@@ -18,6 +18,7 @@ import re as _re
 import httpx
 
 from . import vision
+from .msgshape import utf16
 from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
 
@@ -1147,13 +1148,17 @@ class Telegram:
             # these rules here, so a new path cannot bypass them (live
             # 12-10: the pronoun rule held on the delivery path while the
             # status path sent "that, researching")
+            merged = (f"{getattr(self, '_last_text', '')}\n\n"
+                      f"{outgoing_text(text)}").strip()
+            # A MERGE THAT DOES NOT FIT IS NOT A MERGE (12-19): this was cut
+            # to 4000, so the follow-up's own end was dropped from an edit
+            # that "landed". Too long to join, it goes as its own message.
             if (_points_back(text) and getattr(self, "_last_mid", None)
-                    and self._mergeable(text, _answered, target)):
+                    and self._mergeable(text, _answered, target)
+                    and utf16(merged) <= 4000):
                 # a message that opens by pointing at an earlier one only
                 # means anything next to it: append it to the message
                 # already sent rather than sending a fragment alone
-                merged = (f"{getattr(self, '_last_text', '')}\n\n"
-                          f"{outgoing_text(text)}").strip()[:4000]
                 landed = False
                 try:
                     landed = await self.edit_message(self._last_mid, merged)
@@ -1274,7 +1279,9 @@ class Telegram:
         # Split the scrubbed source once (fence-aware, length-capped), then
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
-        pairs, overflow = _rendered_split(text)
+        sources, overflow = _burst(text)
+        pairs = [(_md_to_html(src), _plain(src)) for src in sources]
+        _last_src = ""          # the source of the piece last_id names
         # ONE ROW FOR THE MESSAGE, OPENED BEFORE THE FIRST PIECE (main 12-17).
         # A long reply is several transport calls, and the record of a send
         # has to exist before the send: for the whole message, not only for
@@ -1320,11 +1327,16 @@ class Telegram:
             last_id = res.get("message_id") if res else None
             if last_id:
                 _landed = last_id
+                _last_src = sources[_ci]
             reply_to = None
         if last_id:
-            # the next backwards-pointing message is appended to this one
+            # the next backwards-pointing message is appended to this one.
+            # THE WORDS OF THAT PIECE, NOT OF THE REPLY (12-19): last_id is
+            # the last piece sent, and keeping the whole reply cut to 4000
+            # kept the FIRST piece's words, so a follow-up after a two-piece
+            # reply rewrote the second message with the first one's text.
             self._last_mid = last_id
-            self._last_text = text[:4000]
+            self._last_text = _last_src
             # a real message reached him, in this turn: the only thing that
             # counts as one (a merge above does not reach this line)
             self._last_turn = self._turn
@@ -3049,6 +3061,16 @@ def _cap_sources(source: str) -> list[str]:
     return out
 
 
+def _burst(text: str) -> tuple[list[str], list[str]]:
+    """(source parts for this burst, source parts that did not fit it):
+    each part renders to one message under the cap."""
+    text = text.replace("\x00", "")   # NUL breaks the API and the stash
+    sources = []
+    for source in _split(scrub_ids(_structure(text))):
+        sources.extend(_cap_sources(source))
+    return _cap_chunks(sources)
+
+
 def _rendered_split(text: str) -> tuple[list, list[str]]:
     """(pairs for this burst, source parts that did not fit it).
 
@@ -3056,11 +3078,7 @@ def _rendered_split(text: str) -> tuple[list, list[str]]:
     rejection can fall back without losing anything. The parts past
     MAX_CHUNKS are returned rather than dropped, so a long answer is split
     and delivered, never truncated (12-16)."""
-    text = text.replace("\x00", "")   # NUL breaks the API and the stash
-    sources = []
-    for source in _split(scrub_ids(_structure(text))):
-        sources.extend(_cap_sources(source))
-    head, rest = _cap_chunks(sources)
+    head, rest = _burst(text)
     return [(_md_to_html(src), _plain(src)) for src in head], rest
 
 
