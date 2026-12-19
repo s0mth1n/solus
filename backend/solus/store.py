@@ -5404,12 +5404,24 @@ class Store:
                 stated.append(v)
         if not stated:
             return {"stated": [], "missing": []}
-        try:
-            rows = [str(r[0] or "") for r in self.db.execute(
-                "SELECT text FROM memory WHERE superseded_by IS NULL"
-            ).fetchall()]
-        except sqlite3.OperationalError:
-            rows = []
+        # WHAT THE TURN WROTE IS NOT ONLY WHAT MEMORY KEPT (#27, 12-19). A
+        # constraint he stated for work - "under 300 dollars" - lands in the
+        # task row and goes to the worker, and this check read memory alone,
+        # so the value it had just used came back as one it had dropped. The
+        # haystack is every row the turn can still read the value from, which
+        # is the list the turn itself would look in.
+        rows = []
+        for sql in ("SELECT text FROM memory WHERE superseded_by IS NULL",
+                    "SELECT title FROM tasks ORDER BY id DESC LIMIT 20",
+                    "SELECT brief FROM tasks ORDER BY id DESC LIMIT 20",
+                    "SELECT text FROM task_notes ORDER BY id DESC LIMIT 20",
+                    "SELECT text FROM reminders ORDER BY id DESC LIMIT 20",
+                    "SELECT text FROM commitments ORDER BY id DESC LIMIT 20"):
+            try:
+                rows.extend(str(r[0] or "")
+                            for r in self.db.execute(sql).fetchall())
+            except sqlite3.OperationalError:
+                continue        # an older store without that table
         norm_rows = [stated_norm(r) for r in rows]
         hay = " \n ".join(norm_rows)
         missing = [v for v in stated if not stated_held(v, norm_rows, hay)]

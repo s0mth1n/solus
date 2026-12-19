@@ -37981,8 +37981,13 @@ def _stated_phrase(text: str, value: str, words: int = 8) -> str:
         at = [k for k, w in enumerate(ws) if v.lower() in w.lower()]
         c = at[0] if at else 0
         lo = max(0, c - words // 2)
-        ws = ws[lo:lo + words]
-        clause = " ".join(ws)
+        hi = lo + words
+        # A CLIPPED CLAUSE SAYS IT IS CLIPPED (#27, 12-19). Without the marks
+        # the fragment reads as the whole of what he wrote - "best standing
+        # desks under 300 dollars and write" - so a quote meant to name the
+        # fact instead looks like a sentence he wrote and got wrong.
+        clause = (("..." if lo > 0 else "") + " ".join(ws[lo:hi])
+                  + ("..." if hi < len(ws) else ""))
     return clause
 
 
