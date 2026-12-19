@@ -19102,6 +19102,13 @@ class Solus:
             return False
 
     def _day_fact(self, text: str, msg_id=None):
+        # THE CUE IS HIS, NOT THE FACT'S (12-19, #51). The correction cues are
+        # stripped from a fact before it is stored, so a leading "actually" no
+        # longer survives into `q` - and the cue check below reads `q`. The
+        # message as he sent it is kept for that check: "actually the dentist
+        # appointment is on tuesday" with nothing to correct still has to say
+        # the row is new, which is what the cue is for.
+        _his = text
         text = _strip_imperative(text)
         # REG-625 regression: two dated facts in one sentence were composed
         # into one row holding both, which is the row that cannot be
@@ -19362,9 +19369,10 @@ class Solus:
             # cue at all and the row it corrects stayed live beside it. Only at
             # the start of the sentence, and only here, where the message has
             # already been read as a day statement.
-            cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
+            cue = bool(_CORR_CLAIM.search(_his) or _CORRECTION_CUE.search(_his)
+                       or _CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
                        or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
-                       or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
+                       or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", _his))
             rows = self.store.db.execute(
                 "SELECT id, text FROM memory WHERE superseded_by IS NULL"
                 " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
