@@ -70,9 +70,9 @@ solus behaves, and its design rules are hard.
 - Never weaken a test unless the PR shows the product is right and the test is
   stale, and say so in those words.
 - CI compares against `backend/tests/ci_known_red.txt`: a PR adds no new reds.
-  If CI cannot run (for example, Actions minutes at zero), say that in the PR
-  and run the same commands locally instead. Never claim CI passed when it did
-  not run.
+  A PR body says what CI actually said - the run's status - and never a reason
+  it did not run that nobody read. If a run cannot start, say that, run the
+  same commands locally, and never claim CI passed when it did not run.
 
 ## Commits
 
