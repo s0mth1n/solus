@@ -7,7 +7,7 @@ rehearse was the one that had to work.
 
 ```sh
 cd backend && python3 -m solus --rehearse            # the real thing
-cd backend && python3 -m solus --rehearse --fast-venv # system python3, no pip
+cd backend && python3 -m solus --rehearse --fast-venv # this python3, no pip
 cd backend && python3 -m solus --rehearse --keep     # leave the root to look at
 ```
 
@@ -126,8 +126,12 @@ only ever decides where one model call goes.
   checked here as content, not by rebooting a machine.
 - **The real host's packages, swap and system user.** Those steps are skipped
   in a test root by design and are the VPS's job.
-- **A pip install, under `--fast-venv`.** That flag symlinks the system
-  `python3` instead of building the venv, which keeps the test suite quick. The
+- **A pip install, under `--fast-venv`.** That flag points the prefix's venv
+  at the interpreter running the rehearsal instead of building one, which keeps
+  the test suite quick, so `requirements.txt` has to be installed for that
+  interpreter already; the run prints which one as its `venv:` line. (It used
+  to take whatever `python3` was first on PATH, which from a venv was the
+  system one, so the install ran on packages the run had never checked.) The
   full run without it builds the venv and installs `requirements.txt`.
 - **The committed tree only.** A clone carries commits, so uncommitted changes
   are not rehearsed. The transcript prints the head it is rehearsing and says

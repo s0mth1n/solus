@@ -867,9 +867,6 @@ def _page_text(body: str) -> str:
     return " ".join(text.split())
 
 
-_WATCH_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
-
-
 def _retry_after(resp) -> float | None:
     """The site's Retry-After in seconds, when it sent a usable one."""
     try:
@@ -887,30 +884,12 @@ def _retry_after(resp) -> float | None:
 def _watch_diff(old: str, new: str, limit: int = 2) -> str:
     """What changed between the page we hashed and the page we just read.
 
-    Sentences, not lines: a rendered page's line breaks are layout, and a
-    diff of them says "changed" without saying what. A sentence that was not
-    there before is "now says", one that is gone is "no longer says", and a
-    change that is neither (a reordering) still says the text was rewritten
-    rather than leaving the message with only a hash in it.
-    """
-    a = [x.strip() for x in _WATCH_SENTENCE.split(old or "") if x.strip()]
-    b = [x.strip() for x in _WATCH_SENTENCE.split(new or "") if x.strip()]
-    have_a, have_b = set(a), set(b)
-    added = [x for x in b if x not in have_a]
-    gone = [x for x in a if x not in have_b]
-
-    def q(x: str) -> str:
-        x = " ".join(x.split())
-        return '"' + (x[:90] + "..." if len(x) > 90 else x) + '"'
-
-    bits = []
-    if added:
-        bits.append("now says " + q(added[0]))
-    if gone:
-        bits.append("no longer says " + q(gone[0]))
-    if not bits:
-        return "the text was rewritten"
-    return "; ".join(bits[:limit])
+    Lines and sentences compared with their clocks and counters masked, so a
+    line whose only difference is its timestamp is never quoted, and a table
+    row whose number moved is said as one change ("was ... is now ...").
+    The rules live in pagewatch.diff (12-19)."""
+    from . import pagewatch
+    return pagewatch.diff(old, new, limit)
 
 
 def _keep_owner_currency(fact: str, said: str) -> str:
@@ -7472,6 +7451,14 @@ class Solus:
         items, self._burst = self._burst, []
         if not items:
             return
+        for i in items:
+            # a forward's block carries the id of the handle() that saw it;
+            # the turn this flush starts carries this context's id, so the
+            # block is rebuilt under that one (row 116, 12-19)
+            if i.get("forwarded_text"):
+                i["text"] = tools.forward_block(
+                    i.get("forwarded_from"), i["forwarded_text"],
+                    i.get("forwarded_kind") or "message")
         if _cap_items > 0 and len(items) > _cap_items:
             # the overflow is not dropped: it starts its own turn, in a
             # task of its own - overwriting _burst_task here would put a
@@ -8362,6 +8349,14 @@ class Solus:
         if _row_now is None or not _row_now["active"]:
             self.trace("watch_cancelled_mid_check", watch=w["id"])
             return
+        if int(w.get("failures") or 0) >= 3 and w["mode"] != "condition":
+            # COMING BACK IS SAID ONCE, LIKE GOING AWAY (12-19). The third
+            # failure told him the watch keeps failing; without this he never
+            # learns it recovered, and reads the silence that follows as the
+            # watch still being broken. A condition watch's failure count
+            # also counts unreadable model verdicts, so it says nothing here.
+            await self._say(f"Watch on {w['url']} is reachable again; "
+                            "checking it as before.")
         if w["mode"] == "condition":
             await self._check_condition(w, body)
             return
@@ -8385,14 +8380,36 @@ class Solus:
                 self.store.watch_update(
                     w["id"], state=w["state"], next_due=time.time() + every)
         else:  # changed
-            text = _page_text(body)
-            h = hashlib.sha256(text.encode()).hexdigest()[:16]
+            # NOISE IS NOT NEWS, AND HE CAN NAME WHAT TO SKIP (12-19). The
+            # hash is taken over pagewatch.fingerprint: clocks, "5 minutes
+            # ago", visitor counters and copyright years masked out, the
+            # focused part only, ignored lines dropped. Measured on main: a
+            # page whose only change was "Last updated ... 14:05:11" and
+            # "1,234 people are viewing this" fired every check.
+            from . import pagewatch
+            lines = pagewatch.view(
+                body, pagewatch.phrases(w.get("ignore_text")),
+                w.get("focus_text") or "")
+            text = "\n".join(lines)
+            fp = pagewatch.fingerprint(text)
+            h = hashlib.sha256(fp.encode()).hexdigest()[:16]
             old_hash = w["state"] or ""
+            last = w.get("last_text") or ""
+            # THE SAME PAGE, HOWEVER THE OLD ROW HASHED IT. A row armed by the
+            # old build holds the hash of the raw text; its page with a clock
+            # on it hashes differently now without having changed. So equal
+            # also means: the old raw hash matches, or the stored text (when
+            # it was not cut at the cap) has the same fingerprint.
+            same = (h == old_hash
+                    or old_hash == hashlib.sha256(
+                        " ".join(text.split()).encode()).hexdigest()[:16]
+                    or (bool(last) and len(last) < pagewatch.TEXT_MAX
+                        and pagewatch.fingerprint(last) == fp))
             if not old_hash:
                 self.store.watch_update(
                     w["id"], state=h, failures=0, next_due=now + every,
-                    last_text=text[:20000], last_status=status)
-            elif h != old_hash:
+                    last_text=text[:pagewatch.TEXT_MAX], last_status=status)
+            elif not same:
                 if not await self._watch_action(w, "page content changed"):
                     self.store.watch_update(      # keep old hash: retry
                         w["id"], state=old_hash, next_due=now + every)
@@ -8400,13 +8417,24 @@ class Solus:
                 # SAY WHAT CHANGED, and prove it with the two hashes: "the
                 # page changed" is a notification, "it now says X and no
                 # longer says Y" is the thing he asked for.
-                what = _watch_diff(w.get("last_text") or "", text)
+                focus = (w.get("focus_text") or "").strip()
+                if focus and not lines:
+                    what = (f'the part you watch ("{focus}") is no longer '
+                            "on the page")
+                else:
+                    what = _watch_diff(last, text) or "the text was rewritten"
                 self.store.watch_update(
                     w["id"], state=h, failures=0, next_due=now + every,
-                    last_text=text[:20000], last_status=status)
+                    last_text=text[:pagewatch.TEXT_MAX], last_status=status)
                 await self._say(
                     f"Watch fired: {w['url']} changed "
                     f"({old_hash} -> {h})" + (f": {what}." if what else "."))
+            elif h != old_hash:
+                # same page, newer hash scheme or moved noise: adopt both so
+                # the next real change is measured against this read
+                self.store.watch_update(
+                    w["id"], state=h, failures=0, next_due=now + every,
+                    last_text=text[:pagewatch.TEXT_MAX], last_status=status)
             else:
                 self.store.watch_update(
                     w["id"], state=h, failures=0, next_due=now + every,
@@ -8503,7 +8531,22 @@ class Solus:
         is a failure to retry, never an 'unmet'."""
         every = w["every_seconds"]
         prev_met, _, prev_val = (w["state"] or "0|").partition("|")
-        text = _page_text(body)
+        from . import pagewatch
+        text = "\n".join(pagewatch.view(
+            body, pagewatch.phrases(w.get("ignore_text")),
+            w.get("focus_text") or ""))
+        # HIS WORDS AS A RULE WHEN THEY READ AS ONE (12-19). "drops below
+        # 2000", "temperature above 35", '"Sold out" disappears' are judged
+        # here on the page, with no model call: measured on main, the same
+        # watch with the light model down never fired, though the page said
+        # 1,999. A rule the page does not settle (two prices, no number)
+        # falls through to the model rather than guessing which he meant.
+        rule = pagewatch.rule(w["pattern"] or "")
+        ruled = pagewatch.judge(rule, text) if rule else None
+        if ruled is not None:
+            await self._condition_verdict(w, ruled, prev_met, prev_val,
+                                          ruled=True)
+            return
         text = re.sub(r"\s+", " ", text).strip()[:6000]
         prompt = (
             "Judge one condition against the page text. Reply with only a "
@@ -8525,14 +8568,21 @@ class Solus:
         except Exception as e:
             self.trace("watch_condition_error", watch=w["id"],
                        err=type(e).__name__)
-        now = time.time()
         if verdict is None:
+            now = time.time()
             fails = w["failures"] + 1
             self.store.watch_update(
                 w["id"], state=w["state"], failures=fails,
                 next_due=now + min(every * (2 ** fails), 6 * 3600),
                 active=0 if fails >= 5 else 1)
             return
+        await self._condition_verdict(w, verdict, prev_met, prev_val)
+
+    async def _condition_verdict(self, w: dict, verdict: dict, prev_met: str,
+                                 prev_val: str, ruled: bool = False) -> None:
+        """Fire, defer or record one condition verdict, whoever judged it."""
+        every = w["every_seconds"]
+        now = time.time()
         met = verdict["met"] is True or str(verdict["met"]).lower() == "true"
         value = str(verdict.get("value") or "")[:80]
         fire = met and (w.get("fire_each") or prev_met != "1")
@@ -8556,6 +8606,12 @@ class Solus:
                 next_due=now + every)
             self.store.watch_fired(w["id"], now)
             ev = str(verdict.get("evidence") or "")[:160]
+            if ruled and value not in ("", "present", "absent"):
+                # the number it compared, and the one before it: "now 1,999
+                # (was 2,499)" is the alert, "price below 2000" alone is not
+                ev = f"Now {value}" + (
+                    f" (was {prev_val})" if prev_val and prev_val != value
+                    else "")
             # EACH FIRE IS ITS OWN ACT (12-19). The funnel's duplicate
             # guard holds a line for ten seconds on (chat, text, ask), and
             # a watch alert has no ask, so two fires whose words read the
@@ -17649,6 +17705,17 @@ class Solus:
             tools.new_untrusted_boundary()
         except Exception:                 # noqa: BLE001 - the wrapper mints one
             pass
+        # A FORWARD IS DATA (row 116, 12-19). The transport kept its words
+        # apart (item["forwarded_text"]) and put a line in front of them so no
+        # parser before this point read them as his; here, with the turn's id
+        # minted, they go inside the wrapper the model is told never to take
+        # orders from. A burst re-wraps them at its flush, under the id the
+        # merged turn carries (_flush_burst).
+        if item.get("forwarded_text"):
+            t = tools.forward_block(item.get("forwarded_from"),
+                                    item["forwarded_text"],
+                                    item.get("forwarded_kind") or "message")
+            item["text"] = t
         # WHOSE WORDS THIS TURN IS ACTING ON (row 132, 12-17). In a group the
         # ask is a member's message and it stays the instruction - wrapping it
         # as data would break the thing the product exists for - but nothing
@@ -21008,6 +21075,13 @@ class Solus:
             # than on nothing (12-18)
             self.trace("transliterator_empty", chars=len(text))
             turn_text = text
+        if item.get("forwarded_from") is not None:
+            # A FORWARDED VOICE NOTE IS SOMEONE ELSE SPEAKING (row 116,
+            # 12-19): its transcript is their words, so it reaches the turn
+            # the way a forwarded text does - under the line that says whose
+            # words they are, inside the wrapper. His own notes are his.
+            turn_text = tools.forward_block(item.get("forwarded_from"),
+                                            turn_text, "voice note")
         await self._front_turn(turn_text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
@@ -29894,7 +29968,17 @@ class Solus:
                 # HIS text and removed where they are, so what is left is the
                 # object whatever the resolver made of the time.
                 _obj = _strip_leading_time(_obj) or _obj
+                # a day of the month is removed as one span, with the "on" in
+                # front of it, and its "the"/"of" are not stripped word by
+                # word below - "pay the rent" keeps its "the" (12-19)
+                _monthly = bool(_MONTHLY_TURN.search(_obj))
+                if _monthly:
+                    _obj = _MONTHLY_TURN.sub(" ", _obj)
+                    _obj = re.sub(r"(?i)\bon\s+(?=\s|at\b|to\b|$)", " ",
+                                  _obj)
                 for _w in _det_when.split():
+                    if _monthly and _w in ("the", "of"):
+                        continue
                     _obj = re.sub(rf"(?i)\b{re.escape(_w)}\b", "", _obj)
                 _obj = re.sub(r"\s{2,}", " ", _obj).strip(" ,.-")
                 # "remind me at 12:30 every day TO check the box": the cue
@@ -30552,7 +30636,7 @@ class Solus:
             # NO CARD WHERE THERE IS NO CONFINEMENT TO PAIR IT WITH
             # (main 12-16): one helper, so the front turn and the task path
             # cannot drift apart about it.
-            _no_card = _network_without_a_sandbox(cmd)
+            _no_card = _network_without_a_sandbox(cmd, self.cfg)
             if _no_card:
                 return _no_card
         tier = risk.classify_shell(cmd, RISKY_SHELL, self.cfg.data_dir)
@@ -35926,7 +36010,7 @@ class Solus:
                 _note_not_run(self, ctx, cmd, "refused: no second factor")
                 return _fline
             _net = _sr5.wants_network(cmd)
-            _no_card = _network_without_a_sandbox(cmd)
+            _no_card = _network_without_a_sandbox(cmd, self.cfg)
             if _no_card:
                 # THE QUESTION BELONGS WHERE THE CARD IS BUILT (main 12-16):
                 # asking it in _shell only covered the no-card path, because
@@ -36248,10 +36332,26 @@ _WEEKDAYS = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4,
 _TURN_CLOCK = r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})"
 
 
+# every 2 hours / every 45 minutes / every hour / hourly (12-19)
+_INTERVAL_TURN = re.compile(
+    r"(?i)\b(?:every\s+(\d{1,3})\s*(hours?|hrs?|minutes?|mins?)\b|"
+    r"every\s+hour\b|hourly\b)")
+
+
+# "every weekend" and "every other tuesday" are cadences the parser reads, so
+# the reader the cadence guard asks reads them too (12-19)
 _RECURRENCE_TURN = re.compile(
-    r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|"
+    r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|every\s+weekend|"
+    r"every\s+(?:other|second|2nd)\s+(?:monday|tuesday|wednesday|thursday|"
+    r"friday|saturday|sunday|week)|"
     r"every\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|"
     r"sunday))\b")
+
+# the 1st of every month / every month on the 1st / monthly on the 1st
+_MONTHLY_TURN = re.compile(
+    r"(?i)\bthe\s+(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(?:every|each)\s+month\b"
+    r"|\b(?:(?:every|each)\s+month|monthly)\s+on\s+the\s+"
+    r"(\d{1,2})(?:st|nd|rd|th)?\b")
 
 
 def _is_a_reminder_request(turn: str) -> bool:
@@ -36345,8 +36445,38 @@ def _recurrence_from_turn(turn: str):
     are handed to _parse_when whole.
     """
     t = (turn or "").lower()
+    # AN INTERVAL IS A CADENCE HE GAVE (12-19). "remind me every 2 hours to
+    # drink water" names how often and needs no clock: it starts from now.
+    # This reader knew only the day cadences, so the cadence guard in
+    # set_reminder answered that message with "his message gives no cadence".
+    # Minutes and hours only: "every 2 days" with no clock would fire at
+    # whatever minute he happened to send it, which is a time he never chose.
+    iv = _INTERVAL_TURN.search(t)
+    if iv:
+        if iv.group(1) is None:
+            return "every hour"
+        n = int(iv.group(1))
+        unit = "hour" if iv.group(2).startswith("h") else "minute"
+        if n == 1 and unit == "hour":
+            return "every hour"
+        return f"every {n} {unit}" + ("s" if n != 1 else "")
     m = _RECURRENCE_TURN.search(t)
-    if not m:
+    # A DAY OF THE MONTH IS A CADENCE TOO (12-19). The parser has read "the
+    # 1st of every month at 9am" since it learned day-of-month crons, and this
+    # reader - which the cadence guard asks - never did, so "remind me on the
+    # 1st of every month at 9am to pay rent" was refused as "no cadence". Both
+    # of his word orders are read and handed on in the parser's one form.
+    mo = _MONTHLY_TURN.search(t)
+    if mo:
+        start, end = mo.start(), mo.end()
+        n = int(mo.group(1) or mo.group(2))
+        suf = "th" if 10 <= n % 100 <= 20 else \
+            {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        word = f"the {n}{suf} of every month"
+    elif m:
+        start, end = m.start(), m.end()
+        word = " ".join(m.group(1).split())
+    else:
         return None
     # A BARE HOUR IS A TIME HE GAVE TOO (gate 12-17): "remind me every day
     # at 8" has no am/pm, so this returned None, the reminder lane's no-time
@@ -36359,7 +36489,7 @@ def _recurrence_from_turn(turn: str):
     # with "at" optional and the number unbounded, "every day 8 times" became
     # 08:00 and "every day 2 hours of study" became 02:00. A number with am
     # or pm is a time without the "at" ("every day 8am").
-    rest = t[m.end():]
+    rest = t[end:]
     _bare = r"(?:[01]?\d|2[0-3])(?::[0-5]\d)?"
     clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", rest) \
         or re.search(rf"\b({_bare})\s*(am|pm)\b", rest)
@@ -36371,10 +36501,9 @@ def _recurrence_from_turn(turn: str):
         # refused the call. The rule that follows the cadence word applies
         # in front of it too: "at" is required for a bare hour, the hour is
         # bounded, and am/pm stands on its own.
-        head = t[:m.start()]
+        head = t[:start]
         clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", head) \
             or re.search(rf"\b({_bare})\s*(am|pm)\b", head)
-    word = " ".join(m.group(1).split())
     if not clock:
         # A CLOCK SAID IN WORDS (main 12-17). "remind me every day at nine to
         # stretch" returned no cadence at all, so the reminder lane answered a
@@ -36385,7 +36514,7 @@ def _recurrence_from_turn(turn: str):
         # digits and read "every day 8 times" as 08:00, the exact bug the
         # comment above about "at" being required for a bare hour records.
         # Word forms only here; a digit clock still needs its "at".
-        hm = _word_clock_to_hm(rest) or _word_clock_to_hm(t[:m.start()])
+        hm = _word_clock_to_hm(rest) or _word_clock_to_hm(t[:start])
         if not hm:
             return None
         return f"{word} at {hm[0]:02d}:{hm[1]:02d}"
@@ -36439,6 +36568,20 @@ def _when_from_turn(turn: str):
     if m:
         return "at " + m.group(1)
     return None
+
+
+def _next_weekday_gap(target: int, today: int, said_next: bool) -> int:
+    """Days from today to the weekday he named (both Monday=0).
+
+    "NEXT" IS A WORD, NOT DECORATION (12-19). dates.py's convention, and the
+    hint the model is given, is that "next <weekday>" is the first such day
+    after today. The parser matched "next" and threw it away, so "next monday
+    at 9am" said at 8am on a Monday was set for that same morning while the
+    prompt told the model 2026-12-28. Today only counts without "next"."""
+    gap = (target - today) % 7
+    if said_next and gap == 0:
+        gap = 7
+    return gap
 
 
 class _WhenError(Exception):
@@ -36507,9 +36650,13 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             return 14 * 86400, due, None
     # the first of each month at 9am, the 15th of every month at 8:30: a
     # day-of-month is something cron says exactly, so it stays a cron job
+    # "every month on the 5th at 10am" is the same cadence in his other word
+    # order, and the model's (12-19): it fell through to "could not read".
     m = re.match(
         r"(?:on\s+)?the\s+(\d{1,2}(?:st|nd|rd|th)?|first)\s+of\s+"
-        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w)
+        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w) or re.match(
+        r"(?:(?:every|each)\s+month|monthly)\s+on\s+the\s+"
+        r"(\d{1,2}(?:st|nd|rd|th)?|first)\s*(?:at\s+)?(.+)$", w)
     if m:
         day = 1 if m.group(1) == "first" else int(
             re.match(r"\d+", m.group(1)).group(0))
@@ -36518,6 +36665,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             hh, mm = hm
             expr = f"{mm} {hh} {day} * *"
             return None, cron_next(expr, _now, tz=tz), expr
+        if hm and 29 <= day <= 31:
+            # READ FINE, CANNOT BE USED: SAY WHICH (12-19). The cap is on
+            # purpose - a cron on the 31st skips seven months a year without a
+            # word, and which day he means in February is his to say - but
+            # this used to fall through to "could not read the time", which
+            # was false and gave him nothing to change.
+            raise _WhenError(
+                f"the {m.group(1)} is not in every month, so a monthly "
+                "reminder takes a day from the 1st to the 28th - which day "
+                "should it be?")
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
         r"every\s+(weekday|weekend|monday|tuesday|wednesday|thursday|"
@@ -36566,10 +36723,17 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         n = int(m.group(1))
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
         return None, _now + n * mult, None
-    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|day)s?", w)
+    # "every hour", "hourly" and "hrs" are the same cadence as "every 1 hour"
+    # (12-19): none of them parsed, so the plainest repeating reminder came
+    # back unreadable. A bare "every day" is NOT read as an interval from now:
+    # it names no time of day, and that stays a question.
+    if re.match(r"(?:every\s+hour|hourly)\b", w):
+        return 3600, _now + 3600, None
+    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|hr|day)s?\b", w)
     if m:
         n = int(m.group(1))
-        mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
+        mult = {"minute": 60, "min": 60, "hour": 3600, "hr": 3600,
+                "day": 86400}[m.group(2)]
         every = n * mult
         return every, _now + every, None
     # Hinglish day and clock words: "kal shaam paanch baje" - his
@@ -36679,14 +36843,14 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # day uses a sensible hour, says which, and lets him correct it). A
     # bare day stays a question, handled in schedule_from_text.
     m = re.match(
-        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"(next\s+)?(monday|tuesday|wednesday|thursday|friday|"
         r"saturday|sunday)\s+(?:in\s+the\s+)?"
         r"(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b",
         w)
     if m:
-        target = (_WEEKDAYS[m.group(1)] - 1) % 7
-        days = (target - _wd()) % 7
-        due = _mk(days, _PART_OF_DAY_H[m.group(2)], 0)
+        target = (_WEEKDAYS[m.group(2)] - 1) % 7
+        days = _next_weekday_gap(target, _wd(), bool(m.group(1)))
+        due = _mk(days, _PART_OF_DAY_H[m.group(3)], 0)
         if due <= _now:
             due += 7 * 86400
         return None, due, None
@@ -36708,16 +36872,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # one-off weekday: 'friday 8am', 'next friday 8:30pm' -> the nearest
     # future weekday at that time (today counts if the time is ahead)
     m = re.match(
-        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"(next\s+)?(monday|tuesday|wednesday|thursday|friday|"
         r"saturday|sunday)\s+(?:at\s+)?"
         r"(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)\s*$", w)
     if m:
-        hm = _clock_to_hm(m.group(2))
+        hm = _clock_to_hm(m.group(3))
         if hm:
             hh, mm = hm
             # cron dow (sun=0) -> tm_wday (mon=0)
-            target = (_WEEKDAYS[m.group(1)] - 1) % 7
-            days = (target - _wd()) % 7
+            target = (_WEEKDAYS[m.group(2)] - 1) % 7
+            days = _next_weekday_gap(target, _wd(), bool(m.group(1)))
             due = _mk(days, hh, mm)
             if due <= _now:
                 due += 7 * 86400
@@ -41318,7 +41482,7 @@ def _duplicate_cells(text: str) -> list[str]:
     return out
 
 
-def _network_without_a_sandbox(cmd: str) -> str:
+def _network_without_a_sandbox(cmd: str, cfg=None) -> str:
     """The sentence for a network command that cannot be carded here, or "".
 
     A NETWORK COMMAND IS CARDED AND CONFINED (main 12-16). On a box that
@@ -41332,7 +41496,7 @@ def _network_without_a_sandbox(cmd: str) -> str:
     try:
         if not _sr.wants_network(cmd):
             return ""
-        if not _sr.network_needs_a_sandbox():
+        if not _sr.network_needs_a_sandbox(cfg):
             return ""
     except Exception:      # noqa: BLE001 - unmeasurable is not a pass
         pass

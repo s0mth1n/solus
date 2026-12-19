@@ -396,5 +396,9 @@ def proven_sandbox(monkeypatch):
     tests/test_egress.py.
     """
     from solus import shellrun as _sr
-    monkeypatch.setattr(_sr, "network_needs_a_sandbox", lambda: False)
+    # it takes the loaded config since 12-19 (limits.shell_network_unsandboxed
+    # reaches the card gate); a stub without the argument raised TypeError,
+    # which the gate reads as "unmeasurable", and refused the card again
+    monkeypatch.setattr(_sr, "network_needs_a_sandbox",
+                        lambda cfg=None: False)
     yield

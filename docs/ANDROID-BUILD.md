@@ -124,3 +124,35 @@ SDK, that resources and the manifest merge, and that Chaquopy's Python
 packages install. It does not prove anything about runtime behaviour: the
 projection consent flow, the VirtualDisplay, the frame encoding and the alarm
 all need a device.
+
+## Battery optimisation (Doze) exemption
+
+The embedded agent serves HTTP on 127.0.0.1:8787. In deep Doze, or a while
+after a natural screen-off, that socket stops answering unless the app is on
+the device-idle whitelist; the foreground service and the wake lock are not
+enough (B18; a retest with the whitelist passed 6 of 6). Services shows a
+"Battery optimisation" row read straight from
+`PowerManager.isIgnoringBatteryOptimizations` every time, and an "Allow in
+background" button that opens Android's own exemption dialog (falling back to
+the battery optimisation list) only when tapped. The phone ping sends
+`battery_exempt` only from that same fresh read, and leaves it out when the
+read fails, so an unknown is never reported as exempt (B19). The decision
+logic is `android/core` `DozeExemption`. Whether Doze still blocks the socket
+can only be proved on a phone:
+
+```
+adb forward tcp:8787 tcp:8787
+T=$(adb shell run-as dev.solus.app cat files/solus/app_token)  # debug build
+adb shell dumpsys deviceidle whitelist | grep dev.solus.app   # empty = not exempt
+adb shell dumpsys battery unplug
+adb shell input keyevent KEYCODE_POWER                         # screen off
+adb shell dumpsys deviceidle force-idle                        # prints "Now forced in to deep idle mode"
+curl -s -m 10 -H "Authorization: Bearer $T" http://127.0.0.1:8787/v1/health  # repeat over ~5 min
+adb shell dumpsys deviceidle unforce && adb shell dumpsys battery reset
+```
+
+Any HTTP answer (even a 401) means the socket is up; a curl timeout is the
+B18 failure. Run it once before tapping "Allow in background" (expect
+timeouts) and once after (expect answers; the row should read Exempt and the
+whitelist grep should show the package).
+

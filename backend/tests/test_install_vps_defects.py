@@ -616,6 +616,36 @@ def test_secrets_with_no_file_is_refused(tmp_path):
     assert "--secrets needs a file" in out, out
 
 
+def _git_version() -> str:
+    out = subprocess.run(["git", "--version"], capture_output=True, text=True)
+    return out.stdout.strip().replace("git version ", "") or "unknown"
+
+
+def _git_hides_a_skip_worktree_file(tmp_path) -> bool:
+    """Can this git leave a skip-worktree file torn after checkout-index?
+
+    Measured rather than assumed by version: git 2.34.1 (Ubuntu 22.04, what
+    the VPS runs) writes the file and leaves only the flag, while 2.43 skips
+    it and leaves the half-written file. The probe is a scratch repo, so the
+    answer is this box's git and not a version table.
+    """
+    probe = tmp_path / "git-skip-worktree-probe"
+    probe.mkdir()
+    (probe / "f.txt").write_text("whole\n")
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(probe)] + list(args),
+                              capture_output=True, text=True)
+    git("init", "-q", ".")
+    git("add", "f.txt")
+    git("-c", "user.name=probe", "-c", "user.email=probe@example.invalid",
+        "commit", "-qm", "one")
+    git("update-index", "--skip-worktree", "f.txt")
+    (probe / "f.txt").write_text("torn\n")
+    git("checkout-index", "-a", "-f")
+    return (probe / "f.txt").read_text() != "whole\n"
+
+
 def _installed_root(tmp_path):
     """Run the install once on a throwaway root and hand back the pieces the
     tree-check cases need: the env, and the checkout it made."""
@@ -727,7 +757,93 @@ def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
     assert "are not trusted" in out, out
     assert "Restoring them from" in out, out
     assert "restored:" in out, out
+    if not _git_hides_a_skip_worktree_file(tmp_path):
+        pytest.skip(
+            "git %s restores a skip-worktree file from `checkout-index -a -f` "
+            "by itself, so a torn file cannot be made here and this test has "
+            "nothing to show; the bit it leaves behind is what the heal has to "
+            "clear, and test_the_heal_clears_the_skip_worktree_bit checks that "
+            "on every git" % _git_version())
     assert tracked.read_text() == "", tracked.read_text()
+
+
+def test_a_torn_file_that_is_also_assume_unchanged_is_restored(tmp_path):
+    """The same torn file, flagged assume-unchanged as well as skip-worktree.
+    `git ls-files -v` tags that file with a lowercase `s`, not `S` (lowercase
+    is how it marks assume-unchanged on top of any tag), so a heal that only
+    cleared the `S` lines left this one hidden from checkout-index and it stayed
+    torn after "restored:". Review of PR #48 (12-19)."""
+    env, prefix = _installed_root(tmp_path)
+    tracked = prefix / "backend/solus/__init__.py"
+    name = "backend/solus/__init__.py"
+    for flag in ("--skip-worktree", "--assume-unchanged"):
+        subprocess.run(["git", "-C", str(prefix), "update-index", flag, name],
+                       check=True)
+    tags = subprocess.run(["git", "-C", str(prefix), "ls-files", "-v", name],
+                          capture_output=True, text=True, check=True).stdout
+    assert tags.startswith("s "), tags        # the lowercase tag the heal must read
+    tracked.write_text("# half of a checkout that was killed\n")
+    whole = subprocess.run(["git", "-C", str(prefix), "show", f"HEAD:{name}"],
+                           capture_output=True, text=True).stdout
+    assert tracked.read_text() != whole, whole        # it starts torn, not whole
+    status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
+                             "--untracked-files=no"], capture_output=True, text=True)
+    assert status.stdout.strip() == "", status.stdout        # status cannot see it
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "restored:" in out, out
+    assert tracked.read_text() == whole, tracked.read_text()
+
+
+def test_the_heal_clears_the_skip_worktree_bit(tmp_path):
+    """The heal leaves no file hidden from the next checkout.
+
+    A SKIP-WORKTREE FILE IS INVISIBLE TWICE OVER (12-19): `git status` does
+    not look at it and `git checkout-index` may not write it, so a killed
+    checkout that left one flagged can come back "restored:" and still be the
+    half-written file. install.sh clears the bits before it writes the tree.
+
+    WHY THIS IS A SEPARATE TEST FROM THE TORN FILE. Whether checkout-index
+    writes a skip-worktree file depends on the git: 2.34.1 (Ubuntu 22.04, the
+    VPS) writes it and 2.43 does not, measured both ways. So the torn-file
+    test above can only fail on a git new enough to skip the file, while the
+    bit the heal clears is observable on every version: on 2.34.1 the file
+    comes back whole and still carries the S flag, which is the state that
+    hides it from the next checkout. This test asks for the flag's absence,
+    so it bites on the deploy target and on a newer box alike.
+    """
+    env, prefix = _installed_root(tmp_path)
+    tracked = "backend/solus/__init__.py"
+    subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
+                    tracked], check=True)
+    (prefix / tracked).write_text("# half of a checkout that was killed\n")
+    flagged = subprocess.run(["git", "-C", str(prefix), "ls-files", "-v",
+                              "--", tracked], capture_output=True, text=True)
+    assert flagged.stdout.startswith("S "), flagged.stdout
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "restored:" in out, out
+    after = subprocess.run(["git", "-C", str(prefix), "ls-files", "-v",
+                            "--", tracked], capture_output=True, text=True)
+    assert not after.stdout.startswith("S "), (
+        "the heal left the file hidden from the next checkout: "
+        + after.stdout)
+    whole = subprocess.run(["git", "-C", str(prefix), "show",
+                            "HEAD:" + tracked], capture_output=True,
+                           text=True).stdout
+    assert (prefix / tracked).read_text() == whole
 
 
 def test_a_lock_left_by_a_killed_checkout_does_not_stop_the_heal(tmp_path):
