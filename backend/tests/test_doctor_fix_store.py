@@ -47,3 +47,39 @@ def test_a_dry_run_lists_what_it_would_change_and_changes_nothing(tmp_path):
         assert (os.stat(app.cfg.data_dir).st_mode & 0o777) == 0o755
     finally:
         srv.stop()
+
+
+def test_a_missing_data_folder_reads_as_a_plan_not_a_report(tmp_path):
+    """The line the operator reads before saying yes says "would create".
+
+    The data_dir repair is the one call to do() that cannot build its would
+    form from the past-tense action by prefixing "would " - that gave "would
+    created", in the one sentence the dry run exists to print.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        fresh = os.path.join(str(tmp_path), "brand-new-data")
+        app.cfg.data_dir = fresh
+        got = _repairs(app, dry_run=True)
+        assert got["data_dir"]["action"] == f"would create {fresh} (0700)", got
+        assert not os.path.isdir(fresh)
+    finally:
+        srv.stop()
+
+
+def test_a_dry_run_does_not_call_the_folder_it_would_create_missing(tmp_path):
+    """With no data folder, the plan stays quiet about what is inside it.
+
+    The real pass creates the folder and then judges its mode and its temp
+    files; a listing that stats the absent folder reported two failures that
+    will not exist, which is a plan that teaches the operator to ignore it.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        app.cfg.data_dir = os.path.join(str(tmp_path), "brand-new-data")
+        got = _repairs(app, dry_run=True)
+        failed = {k: v for k, v in got.items() if not v.get("ok")}
+        assert failed == {}, failed
+        assert not any(k.startswith(("perm:data_dir", "tmp")) for k in got), got
+    finally:
+        srv.stop()

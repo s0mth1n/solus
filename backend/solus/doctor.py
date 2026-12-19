@@ -1721,21 +1721,30 @@ def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
     if not os.path.isdir(cfg.data_dir):
         do("data_dir", f"created {cfg.data_dir} (0700)",
            lambda: (os.makedirs(cfg.data_dir, mode=0o700, exist_ok=True),
-                    os.chmod(cfg.data_dir, 0o700)))
+                    os.chmod(cfg.data_dir, 0o700)),
+           would=f"would create {cfg.data_dir} (0700)")
     for sub in ("out", "backups"):
         p = os.path.join(cfg.data_dir, sub)
         if os.path.isdir(cfg.data_dir) and not os.path.isdir(p):
             do(f"dir:{sub}", f"created {p} (0700)",
                lambda p=p: (os.makedirs(p, mode=0o700, exist_ok=True)),
                would=f"would create {p} (0700)")
-    try:
-        mode = os.stat(cfg.data_dir).st_mode & 0o777
-        if mode & 0o077:
-            do("perm:data_dir", f"chmod 700 {cfg.data_dir} (was {mode:03o})",
-               lambda: os.chmod(cfg.data_dir, 0o700),
-               would=f"would chmod 700 {cfg.data_dir} (was {mode:03o})")
-    except OSError as e:
-        bad("perm:data_dir", e)
+    # A DRY RUN MODELS THE FOLDER THE REAL PASS WOULD HAVE MADE (row 99,
+    # 12-19): when the data folder does not exist yet, the real pass creates
+    # it and then judges it. A listing that stats the absent folder reports
+    # two failures that will not exist, and a plan that cries wolf is a plan
+    # the operator learns to ignore, so nothing below runs until there is a
+    # folder to judge.
+    present = os.path.isdir(cfg.data_dir)
+    if present:
+        try:
+            mode = os.stat(cfg.data_dir).st_mode & 0o777
+            if mode & 0o077:
+                do("perm:data_dir", f"chmod 700 {cfg.data_dir} (was {mode:03o})",
+                   lambda: os.chmod(cfg.data_dir, 0o700),
+                   would=f"would chmod 700 {cfg.data_dir} (was {mode:03o})")
+        except OSError as e:
+            bad("perm:data_dir", e)
     # the whole data folder, not a list of names: everything under it holds
     # something of his, and a list goes stale the next time a file is added
     try:
@@ -1793,22 +1802,24 @@ def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
     except Exception as e:      # noqa: BLE001 - the store is not repaired here
         bad("store", e)
     # stale temp files a crash left behind: provably ours, provably safe
-    # (every writer here writes <name>.tmp then renames it)
-    try:
-        cut = time.time() - 86400
-        for name in os.listdir(cfg.data_dir):
-            if not name.endswith((".tmp", ".setting-tmp", ".doctor-tmp")):
-                continue
-            p = os.path.join(cfg.data_dir, name)
-            try:
-                if os.path.isfile(p) and os.path.getmtime(p) < cut:
-                    do("tmp:" + name, f"removed stale {name}",
-                       lambda p=p: os.remove(p),
-                       would=f"would remove stale {name}")
-            except OSError as e:
-                bad("tmp:" + name, e)
-    except OSError as e:
-        bad("tmp", e)
+    # (every writer here writes <name>.tmp then renames it). Only when there
+    # is a folder: a listing must not report the absent one as a failure.
+    if present:
+        try:
+            cut = time.time() - 86400
+            for name in os.listdir(cfg.data_dir):
+                if not name.endswith((".tmp", ".setting-tmp", ".doctor-tmp")):
+                    continue
+                p = os.path.join(cfg.data_dir, name)
+                try:
+                    if os.path.isfile(p) and os.path.getmtime(p) < cut:
+                        do("tmp:" + name, f"removed stale {name}",
+                           lambda p=p: os.remove(p),
+                           would=f"would remove stale {name}")
+                except OSError as e:
+                    bad("tmp:" + name, e)
+        except OSError as e:
+            bad("tmp", e)
     return done
 
 class _ProviderView:
