@@ -83,13 +83,17 @@ def test_a_retired_model_is_benched_for_a_day_and_not_chosen(tmp_path):
 # ---- row 85: the caller asks for the light provider ----
 
 def test_the_light_provider_is_asked_for_by_the_caller_not_a_detector(tmp_path):
-    """Row 85: nothing classifies a turn as casual chat.
+    """Row 85, the llm layer: LLM.chat classifies nothing on its own.
 
     The flag is the caller's: `light=True` narrows the chain to the entry
     marked light, and a casual sentence through the ordinary path is served
-    by the front provider. If a detector were ever added that routed casual
-    turns to the light model, the second assertion would go red - which is
-    the whole claim.
+    by the front provider. If llm.py ever started routing casual turns to the
+    light model by itself, the second assertion would go red.
+
+    CORRECTED 12-19 (issue 10): the front agent IS a caller that asks for
+    light on short plain chat (_effort_tier in agent.py), so "nothing
+    classifies a turn" was never true of the product, only of this layer.
+    tests/test_light_provider_reached_first.py pins the front's routing.
     """
     import asyncio
     llm = _llm(tmp_path, [_ok("front"), _ok("small")],
