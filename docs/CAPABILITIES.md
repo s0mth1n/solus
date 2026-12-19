@@ -169,7 +169,7 @@ it on in the config; the key is named.
 
 | id | what it does | backed by |
 | --- | --- | --- |
-| approvals | risk tiers with an approval card; hidden content in a command is shown on the card | `<!-- check: solus.risk -->` `<!-- check: solus.carddisplay -->` `<!-- check: solus.shellgate -->` |
+| approvals | risk tiers with an approval card; hidden content in a command is shown on the card, and shell calls inside `python -c` style code are scored too | `<!-- check: solus.risk -->` `<!-- check: solus.carddisplay -->` `<!-- check: solus.shellgate -->` `<!-- check: solus.shellmask -->` |
 | consent-links | one-time approval and secret-entry links outside the chat | `<!-- check: solus.consent -->` |
 | second-factor | a second factor for actions that cannot be taken back | `<!-- check: solus.secondfactor -->` |
 | secrets | model-blind secrets: the model sees a name, the value is swapped in per host | `<!-- check: solus.secrets -->` `<!-- check: solus.secretpaths -->` |
