@@ -24,11 +24,16 @@ to a caller who is not him:
   yes. The card goes through the agent's own approval path (_ask_request ->
   _ask_approval), wired in appapi.mcp_server.
 
-What it does NOT run: tools whose approval gate lives on the chat turn's own
-path in agent.py rather than in tools.run_tool (the shell and code tiers, the
-mail and calendar send gates). This server calls tools.run_tool, so those
-cards would never be shown; they are refused at load with that reason rather
-than run ungated (AGENT_GATED).
+What it does NOT run (NOT_REMOTE, refused at load with the reason):
+* tools whose approval gate lives on the chat turn's own path in agent.py
+  rather than in tools.run_tool (the shell and code tiers, the mail and
+  calendar send gates). This server calls tools.run_tool, so those cards
+  would never be shown (AGENT_GATED);
+* start_command, which has no card on any path and starts a job that outlives
+  the call;
+* recipe_save and recipe_run: a recipe step runs as his own saved list
+  (origin internal), past the door and past the cards above, so a saved step
+  naming shell or mail_send would carry another client straight to them.
 
 Transport: JSON-RPC 2.0 over HTTP POST to /mcp, one JSON reply per request,
 with an Mcp-Session-Id issued at initialize. No SSE stream, no server-to-client
@@ -55,8 +60,21 @@ OFF_SENTENCE = ("MCP server mode is off on this box (mcp_server in config), "
 
 # Tools whose approval card lives in agent.py's front path, not in run_tool.
 # Run from here, they would skip that card, so they are never offered.
-AGENT_GATED = frozenset({"shell", "execute_code", "start_command",
+AGENT_GATED = frozenset({"shell", "execute_code",
                          "mail_send", "mailbox_send", "calendar_manage"})
+
+# Every tool this server never offers, with the reason the refusal gives.
+NOT_REMOTE = {name: ("its approval card lives on the chat turn's own path, "
+                     "which this server does not run, so it is not offered")
+              for name in AGENT_GATED}
+NOT_REMOTE["start_command"] = (
+    "it starts a detached command that outlives the call, with no card on "
+    "any path, so it is not handed to another client")
+for _name in ("recipe_save", "recipe_run"):
+    NOT_REMOTE[_name] = (
+        "a recipe step runs as his own saved list, past the door and past "
+        "the shell, mail and calendar cards, so it is not handed to another "
+        "client")
 
 
 def bind_problem(host) -> str | None:
@@ -114,10 +132,8 @@ def plan_allowlist(names) -> tuple[list, list]:
         name = str(raw).strip()
         if not name or name in ok:
             continue
-        if name in AGENT_GATED:
-            problems.append(f"{name}: its approval card lives on the chat "
-                            "turn's own path, which this server does not run, "
-                            "so it is not offered")
+        if name in NOT_REMOTE:
+            problems.append(f"{name}: {NOT_REMOTE[name]}")
         elif name not in grouped:
             problems.append(f"{name}: not in any toolset group")
         elif name not in front:
@@ -216,8 +232,10 @@ class McpServer:
             return None
         card = sess.get("card")
         if card is not None and card.done():
+            # a cancelled card (shutdown, stop_all) is a no: result() would
+            # raise CancelledError, which is not an Exception
             try:
-                yes = bool(card.result())
+                yes = (not card.cancelled()) and card.result() is True
             except Exception:          # noqa: BLE001 - a broken card is a no
                 yes = False
             sess["approved"] = yes
@@ -232,6 +250,7 @@ class McpServer:
                 "An MCP client on this box wants to call your tools.\n"
                 f"It calls itself: {sess['client']} (any local program can "
                 "claim any name)\n"
+                f"Session: {sess['tag']}\n"
                 f"It could reach only: {listed}\n"
                 "Approve it for this session?")
             sess["card"] = asyncio.ensure_future(self._ask(summary))
@@ -285,7 +304,12 @@ class McpServer:
             if card is not None and not card.done():
                 card.cancel()
         sid = secrets.token_hex(16)
-        self.sessions[sid] = {"client": label, "approved": None, "card": None}
+        # the card shows a tag of its own, never the bearer id: with it, two
+        # sessions never ask the same text, so a second one can never ride
+        # the first one's card (agent._ask_approval reuses an open card for
+        # an identical ask) and be approved by a tap meant for the other
+        self.sessions[sid] = {"client": label, "approved": None, "card": None,
+                              "tag": secrets.token_hex(3)}
         return sid
 
     async def handle(self, msg, session_id=None):

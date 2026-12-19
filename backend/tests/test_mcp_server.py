@@ -314,3 +314,81 @@ def test_the_listener_speaks_json_rpc_on_loopback(tmp_path):
 
     run(go())
     assert runner.calls == []
+
+
+# ---- review fixes ----
+
+def test_a_recipe_cannot_carry_a_call_past_the_gated_tools(tmp_path):
+    # a recipe step runs as his own saved list (origin internal), so a step
+    # naming shell or mail_send would run with no card: recipe_save then
+    # recipe_run would hand another client the tools this server refuses
+    srv, card, runner = _server(tmp_path, ["weather", "recipe_save",
+                                           "recipe_run", "recipe_list"])
+    assert srv.allowed == ["weather", "recipe_list"]
+    for name in ("recipe_save", "recipe_run"):
+        assert any(p.startswith(f"{name}:") and "card" in p
+                   for p in srv.problems), srv.problems
+
+    async def go():
+        sid = await _approved(srv, card)
+        out = await _call(srv, sid, "recipe_save", {
+            "name": "x", "steps": [{"tool": "shell",
+                                    "args": {"command": "id"}}]})
+        assert out["result"]["isError"] is True
+        assert "not on this server's tool list" in \
+            out["result"]["content"][0]["text"]
+
+    run(go())
+    assert runner.calls == []
+
+
+def test_start_command_is_not_said_to_have_a_card(tmp_path):
+    # start_command has no card on any path (it refuses the carded cases
+    # itself), so its refusal must not claim one lives on the chat turn
+    _, problems = ms.plan_allowlist(["start_command"])
+    assert len(problems) == 1 and problems[0].startswith("start_command:")
+    assert "card lives" not in problems[0], problems[0]
+
+
+def test_two_sessions_never_share_one_card(tmp_path):
+    # the agent's card path lets a second ask with the same text ride the
+    # card already open, so two clients with the same self-declared name
+    # would both be approved by one tap. Each session's card is its own.
+    srv, card, runner = _server(tmp_path, ["weather"])
+
+    async def go():
+        sids = []
+        for i in (1, 2):
+            _, sid = await srv.handle({"jsonrpc": "2.0", "id": i,
+                                       "method": "initialize",
+                                       "params": {"clientInfo": {
+                                           "name": "editor"}}})
+            sids.append(sid)
+            await _call(srv, sid, "weather")
+            await asyncio.sleep(0)
+        assert len(card.asked) == 2
+        assert card.asked[0] != card.asked[1]
+        for sid in sids:                 # the tag is not the bearer id
+            assert all(sid not in a for a in card.asked)
+
+    run(go())
+    assert runner.calls == []
+
+
+def test_a_cancelled_card_is_a_no_not_a_crash(tmp_path):
+    srv, card, runner = _server(tmp_path, ["weather"])
+
+    async def go():
+        _, sid = await srv.handle({"jsonrpc": "2.0", "id": 1,
+                                   "method": "initialize", "params": {}})
+        await _call(srv, sid, "weather")
+        await asyncio.sleep(0)
+        srv.sessions[sid]["card"].cancel()   # shutdown, stop_all, eviction
+        await asyncio.sleep(0)
+        out = await _call(srv, sid, "weather")
+        text = out["result"]["content"][0]["text"]
+        assert out["result"]["isError"] is True
+        assert text.startswith("refused"), text
+
+    run(go())
+    assert runner.calls == []
