@@ -16,6 +16,9 @@ import json
 import os
 import time
 
+import pytest
+
+from solus.store import StoreOrphaned
 from test_core import make_app, run
 
 REPORT = "Install check 5a2e5c verified successfully."
@@ -63,6 +66,58 @@ def test_a_send_that_began_without_a_recorded_outcome_is_not_resent(tmp_path):
         rec = _dead_letters(app)
         assert rec, "nothing was set aside"
         assert "never recorded" in str(rec[-1].get("reason") or ""), rec[-1]
+    finally:
+        srv.stop()
+
+
+def test_a_send_whose_claim_was_lost_is_not_sent_again(tmp_path):
+    """The one state the marker is still read for, built the way it happens.
+
+    The sweep reads the claim before this marker now, so a pass that dies
+    inside the send is closed by its claim and never reaches here. What does
+    reach here is the pass whose CLAIM could not be written: _deliver takes
+    that claim with a bare store write and swallows the refusal, so a store
+    that refuses that one write and takes the marker's leaves a send that
+    began with no claim to show for it. If this branch were deleted, that
+    state would be swept as an untouched row and the report said again.
+    """
+    app, srv = make_app(tmp_path, {})
+    try:
+        tid = _task(app)
+        traced = []
+        real_trace = app.trace
+        app.trace = lambda ev, **kw: (traced.append((ev, kw)),
+                                      real_trace(ev, **kw))
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key.startswith("delivery_sending:"):
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        async def die(text, **kw):
+            raise RuntimeError("the process died in the send")
+
+        app.store.kv_set = refuse
+        app.tg.send = die
+        try:
+            with pytest.raises(RuntimeError):
+                run(app._deliver({"task_id": tid, "ok": True,
+                                  "text": REPORT, "files": []}))
+        finally:
+            app.store.kv_set = real_set
+        assert not app.store.kv_get(f"delivery_sending:{tid}", ""), \
+            "the claim landed, so this is not the state the test names"
+        assert app.store.kv_get(f"deliver_started:{tid}", ""), \
+            "the marker did not land, so nothing would stop the duplicate"
+        del app.tg.send
+        run(app._delivery_sweep())
+        run(app._delivery_sweep())
+        assert not any(REPORT in t for t in _texts(app)), _texts(app)
+        verdicts = [kw for ev, kw in traced if ev == "delivery_dead_lettered"]
+        assert verdicts, [ev for ev, _ in traced]
+        assert "never recorded" in str(verdicts[-1].get("reason") or ""), \
+            verdicts[-1]
     finally:
         srv.stop()
 

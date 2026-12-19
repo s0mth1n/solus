@@ -2896,11 +2896,48 @@ class Solus:
             # dead pass was inside is closed as unconfirmed instead of
             # spoken twice. A normal return releases it: whatever was said,
             # the row is not mid-send any more and the next pass may decide.
+            #
+            # THE CLAIM IS READ BEFORE THE MARKER (main 12-19). _deliver_body
+            # writes the marker on its way into the send, so a pass that dies
+            # inside the send leaves BOTH records - and the order of these two
+            # reads decides what the record says about it. Marker first sent
+            # the row down the uncertain dead-letter path and left it open,
+            # where the claim's own close is the honest one: the line may have
+            # gone, nothing says it landed, and the row is closed so no later
+            # pass speaks for it again.
             if self.store.kv_get(f"delivery_sending:{row['id']}"):
                 self._delivery_close_unconfirmed(
                     row["id"], text,
                     "the pass that spoke for it did not come back")
                 continue
+            # A SEND WHOSE OUTCOME WAS NEVER RECORDED IS NOT RETRIED
+            # (main 12-19). The marker is written before the send and cleared
+            # with the delivered mark, so its presence means the line may
+            # already be on his phone: retrying is how one report became five,
+            # and the record then called it undelivered. It is set aside once,
+            # with the sentence the record can support - that it cannot tell.
+            #
+            # WHAT IS STILL REACHABLE HERE, said plainly because the claim is
+            # read first now: the pass whose CLAIM could not be written. Every
+            # other pass that sets this marker holds the claim as well, so the
+            # read above takes it first. _deliver takes its claim with a bare
+            # store write and swallows the refusal (a claim it cannot record is
+            # not a reason to stay silent), and a store that refuses that one
+            # write while it takes the marker's leaves exactly this state: a
+            # send began and no claim says so. This branch is then the only
+            # record that stops the duplicate, so it stays - pinned by
+            # tests/test_a_lost_mark_is_not_a_lost_send.py::
+            # test_a_send_whose_claim_was_lost_is_not_sent_again.
+            if self._delivery_started(row["id"]):
+                await self._dead_letter(
+                    row, self._delivery_attempt(row["id"]),
+                    "a send began and its outcome was never recorded",
+                    uncertain=True)
+                continue
+
+            _r = {"task_id": row["id"],
+                  "ok": row["status"] == "done", "text": text,
+                  "files": files, "caveat": "", "verbatim": False}
             if not self._kv_set(f"delivery_sending:{row['id']}", str(now)):
                 # THE CLAIM IS WHAT STOPS A SECOND COPY after a pass dies
                 # inside the send. Unwritable, this pass does not speak: a
