@@ -51,7 +51,8 @@ jobs:
           # inflated by hundreds of them measures nothing (#255 measured 320
           # zombies against 0 live on this box).
           : > "$RUNNER_TEMP/bwrap_live.txt"
-          ( while :; do
+          ( echo 0 >> "$RUNNER_TEMP/bwrap_live.txt"
+            while :; do
               ps -eo stat=,comm= | awk '$2=="bwrap" && $1 !~ /^Z/' | wc -l \
                 >> "$RUNNER_TEMP/bwrap_live.txt"
               sleep 1
@@ -64,7 +65,7 @@ jobs:
         if: always()
         run: |
           HWM=$(sort -n "$RUNNER_TEMP/bwrap_live.txt" 2>/dev/null | tail -1)
-          echo "live bwrap high-water mark: ${HWM:-unknown} (sampled every second)"
+          echo "live bwrap high-water mark: ${HWM:-unknown - the sampler never ran} (sampled every second)"
           if grep -q "Creating new namespace failed" "$RUNNER_TEMP/pytest.log" 2>/dev/null; then
             N=$(grep -c "Creating new namespace failed" "$RUNNER_TEMP/pytest.log")
             echo "::warning::this runner ran out of namespaces ($N bwrap failures): the red tests in that window are runner exhaustion, not defects. Compare the failure set against a run without this line before treating any of them as a regression."
