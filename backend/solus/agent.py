@@ -8773,6 +8773,14 @@ class Solus:
             try:
                 if not self.paused:
                     await self.heartbeat.tick()
+                    # THE BEAT WORKS WHAT IS WAITING (issue #163). _heartbeat_once
+                    # is the only caller of _drain_pending_work, which is the only
+                    # code that works an ask held while no model was reachable -
+                    # and nothing called it, so a held ask stayed queued for good
+                    # and pending_work_done never appeared. It is also the only
+                    # automatic caller of the document-index slice, so the index
+                    # was only brought up to date by the manual /backfill.
+                    await self._heartbeat_once()
                     g = getattr(self, "goals", None)
                     if g is not None:
                         await g.tick()
