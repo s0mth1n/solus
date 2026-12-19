@@ -97,7 +97,15 @@ def test_batches_attribution_trust_and_cleanup(tmp_path):
     assert "hunter2hunter2" not in calls[0]                     # masked before the call
     rows = {r["text"]: r for r in st.db.execute("SELECT * FROM memory")}
     a = rows["Asha's sister Meera lives in Goa"]
-    b = rows["Cormac is moving to Pune in March"]
+    # HIS WORDS PLUS THE DAY HE MEANT (store.py -> dates.annotate): a stored
+    # fact keeps the relative phrase as he said it and gains the absolute day
+    # worked out when it was told, because the phrase would otherwise be
+    # re-read against a different today at recall time. This test pinned the
+    # bare sentence, so it went red the day the annotation landed while the
+    # fact itself was still stored exactly as intended.
+    b = next(r for r in rows.values()
+             if r["text"].startswith("Cormac is moving to Pune in March"))
+    assert " (resolved: in march = " in b["text"], b["text"]
     assert (a["status"], a["trust"], a["source"]) == ("tentative", "peer", "whatsapp_import")
     assert (b["status"], b["trust"]) == ("tentative", "owner")
     assert not any("hunter2" in t for t in rows)                # secret fact dropped
