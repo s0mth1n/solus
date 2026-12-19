@@ -10,14 +10,28 @@ from __future__ import annotations
 import re
 import time
 
+_WHY = ""
 try:
     from fpdf import FPDF
     from fpdf.fonts import FontFace
     _HAVE = True
-except Exception:      # no renderer on this box: a known condition
+except Exception as _e:      # no renderer on this box: a known condition
     FPDF = object      # type: ignore[assignment]
     FontFace = None    # type: ignore[assignment]
     _HAVE = False
+    # WHY, NOT ONLY THAT (12-20). This except used to throw the exception
+    # away, so every caller said "no PDF renderer on this box" whether the
+    # package was absent, half-installed, or broken by a new release - and
+    # seven tests went red on CI with the reason gone. A condition that
+    # sounds benign and hides a fault costs hours; the reason travels with
+    # the sentence now.
+    _WHY = f"{type(_e).__name__}: {_e}"
+
+
+def why_unavailable() -> str:
+    """The import failure behind available() being False, or "" when there
+    is a renderer. One line, for the message a caller gives."""
+    return _WHY
 
 
 def available() -> bool:

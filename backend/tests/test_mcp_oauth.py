@@ -34,11 +34,38 @@ def _cfg(**kw):
 
 # ---- the token store -------------------------------------------------
 
+def _mcp_or_skip():
+    """The MCP SDK, or a skip that says which kind of absent it was.
+
+    `_mcp_or_skip()` skips only when the module is MISSING. When
+    the package directory is on sys.path - pytest puts it there - `import
+    mcp` finds the package's own `solus/mcp.py`, whose relative import raises
+    `ImportError: attempted relative import with no known parent package`,
+    and a graceful skip becomes a hard failure. Ten tests failed that way on
+    CI at main's head while the SDK was installed.
+
+    So: skip when the SDK is genuinely absent, and skip with a different
+    sentence when what answered was our own file, because that is a path
+    problem and not a missing package.
+    """
+    import os as _os
+    try:
+        import mcp as _mcp
+    except ModuleNotFoundError:
+        pytest.skip("the official MCP SDK is not installed")
+    where = getattr(_mcp, "__file__", "") or ""
+    if _os.path.basename(_os.path.dirname(where)) == "solus":
+        pytest.skip("'mcp' resolved to the package's own solus/mcp.py (the "
+                    "package directory is on sys.path), so the SDK cannot be "
+                    "imported from here")
+    return _mcp
+
+
 def test_a_token_is_stored_as_a_secret_on_the_servers_host():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     Storage = mcp_auth._storage_class()
     st = Storage("http://localhost:8001/mcp", "demo")
-    tok = pytest.importorskip("mcp.shared.auth").OAuthToken(
+    tok = _mcp_or_skip().shared.auth.OAuthToken(
         access_token="at-123", token_type="Bearer", expires_in=3600,
         refresh_token="rt-456")
     run(st.set_tokens(tok))
@@ -52,10 +79,10 @@ def test_a_token_is_stored_as_a_secret_on_the_servers_host():
 
 
 def test_a_token_for_another_host_does_not_resolve_here():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     Storage = mcp_auth._storage_class()
     st = Storage("http://localhost:8001/mcp", "demo")
-    tok = pytest.importorskip("mcp.shared.auth").OAuthToken(
+    tok = _mcp_or_skip().shared.auth.OAuthToken(
         access_token="at-123", token_type="Bearer")
     run(st.set_tokens(tok))
     other = Storage("http://evil.example/mcp", "demo")
@@ -71,7 +98,7 @@ def test_a_plain_server_keeps_the_hand_rolled_client():
 
 
 def test_a_server_that_asks_for_oauth_or_elicitation_gets_the_sdk_client():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     assert type(mcp.make_client(_cfg(oauth=True))).__name__ == "SdkClient"
     assert type(mcp.make_client(_cfg(elicitation=True))).__name__ == "SdkClient"
 
@@ -131,7 +158,7 @@ class _Params:
 
 
 def test_an_elicitation_goes_to_him_and_his_answer_is_returned():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     seen = {}
 
     async def ask(question, schema):
@@ -146,7 +173,7 @@ def test_an_elicitation_goes_to_him_and_his_answer_is_returned():
 
 
 def test_an_elicitation_nobody_answers_is_declined_not_defaulted():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     client = mcp_sdk.SdkClient(_cfg(elicitation=True), ask=None)
     assert run(client._on_elicit(None, _Params())).action == "decline"
 
@@ -176,7 +203,7 @@ mcp.run()
 
 
 def test_a_real_stdio_server_through_the_sdk(tmp_path):
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "srv.py"
     srv.write_text(SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="proof", transport="stdio",
@@ -227,7 +254,7 @@ def test_a_server_that_asks_him_something_mid_call(tmp_path):
     told there is no way to ask. Both are honest outcomes; a silent default
     answer would not be.
     """
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "ask.py"
     srv.write_text(ASK_SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="asker", transport="stdio",
@@ -296,7 +323,7 @@ def test_on_the_current_protocol_the_question_comes_back_and_is_asked(tmp_path):
     back, and the client answers by retrying with input_responses. This is
     that loop, against a real stdio server.
     """
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "resolver.py"
     srv.write_text(RESOLVER_SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="resolver", transport="stdio",
@@ -323,7 +350,7 @@ def test_on_the_current_protocol_the_question_comes_back_and_is_asked(tmp_path):
 
 
 def test_a_declined_question_reaches_the_server_as_a_decline(tmp_path):
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "resolver2.py"
     srv.write_text(RESOLVER_SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="resolver2", transport="stdio",
@@ -358,7 +385,7 @@ def test_a_real_streamable_http_server_through_the_sdk():
     whole open in one except it would report "could not connect" - a wrong
     cause for a right failure, which is what this test is for.
     """
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     pytest.importorskip("uvicorn")
     import socket
     import threading
