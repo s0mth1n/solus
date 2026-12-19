@@ -70,6 +70,16 @@ async def d3_a_long_tool_loop_still_finishes():
             d.app.handle({"text": "add up these numbers for me",
                           "message_id": 1}), timeout=60)
         assert d.texts(), "the turn ended without a line to him"
+        # WHAT HE IS TOLD AT THE CAP MUST BE TRUE OF THE CAP (main 12-19).
+        # Today it is the app's own "Nothing is running right now.", which is
+        # a line about a task that does not exist: he asked for arithmetic,
+        # not for a continuation. Expected RED until the cap says what it is.
+        line = str(d.texts()[-1])
+        low = line.lower()
+        assert "nothing is running" not in low, (
+            f"at the step cap the line was the app's own, not the cap: {line!r}")
+        assert any(w in low for w in ("step", "limit", "ran out", "budget")), (
+            f"the line at the step cap does not name the cap: {line!r}")
         calls = len(d.srv.requests)
         assert calls <= d.app.cfg.front_max_steps + 3, (
             f"{calls} model calls for a {d.app.cfg.front_max_steps}-step turn")

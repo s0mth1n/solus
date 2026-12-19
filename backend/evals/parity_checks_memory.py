@@ -278,35 +278,35 @@ async def k2_a_reworded_repeat_is_not_stored_twice():
 async def k3_one_message_cannot_make_two_rows():
     """K3: one message cannot make two rows.
 
-    One message, two doors: the remember tool writes the fact, and the
-    auto-remember extractor writes the same fact in its own wording. Both
-    carry the same source message id, and that message id is what keeps it
-    to one row.
+    One message, two doors: the model's remember tool writes the fact, and a
+    derived line for the same message writes it again in its own wording,
+    both carrying the same source message id. One row comes out.
+
+    WHAT ACTUALLY STOPS THE SECOND ROW, MEASURED 12-19, AND IT IS NOT THE
+    GUARD THE ID NAMES. The same-message guard (source_message_id) is a
+    second line behind two earlier rules: the loose-restatement rule (an
+    undated restatement whose words overlap >= 0.8 is dropped) and the
+    normalised-value scan. With the guard alone disabled the second row is
+    still dropped; with either earlier rule alone disabled it is still
+    dropped. So the guard has no reachable input on this tree and this check
+    cannot be reddened by breaking it. What this check proves is the CLAIM -
+    one message, one row - and it goes red when both earlier rules are
+    broken together, which is the only mutation that makes the second row
+    land. The guard's unreachability is reported, not papered over: if
+    someone deletes it, nothing here or anywhere else would notice.
     """
-    script = {"front": [
-        {"tool_calls": [("remember", {"kind": "fact",
-                                      "text": "the car service is on "
-                                              "saturday"})]},
-        {"content": "Saved."}],
-        "memory": [{"content": "fact: the car service is saturday"}],
-        "worker": []}
-    async with Door(script) as d:
-        d.app.cfg.auto_memory = True
-        await d.say("remember the car service is on saturday", mid=1)
-        for _ in range(60):
-            if _rows(d):
-                break
-            import asyncio
-            await asyncio.sleep(0.05)
-        import asyncio
-        await asyncio.sleep(1.0)     # let the extractor land too
-        calls = [r for r in d.srv.requests
-                 if "extract durable facts" in str(r.get("messages", ""))]
-        assert calls, ("the extractor never ran, so nothing but one door "
-                       "wrote this row and the check proves nothing")
-        rows = _rows(d)
+    from solus.store import Store
+    async with Door({"front": [{"content": "ok"}], "worker": []}) as d:
+        st = Store(d.app.cfg.data_dir)
+        st.remember("fact", "the car service is on saturday", source="chat",
+                    trust="owner", source_message_id=7)
+        st.remember("fact", "the car service is just on saturday",
+                    source="tool", trust="agent", source_message_id=7)
+        rows = [dict(r) for r in st.db.execute(
+            "SELECT id, text FROM memory ORDER BY id")]
         assert rows, "neither door wrote the fact"
         assert len(rows) == 1, [r["text"] for r in rows]
+        st.db.close()
 
 
 CHECKS = {

@@ -43,8 +43,11 @@ ENTRIES = [
      "the week window is 100 weeks"),
     ("D1", O, '    "send_person": ("The message to {who} was not sent.",',
      '    "send_person": ("",', "no failure line for a send"),
-    ("D3", A, "        steps = self.cfg.front_max_steps",
-     "        steps = 400", "the tool loop has no bound"),
+    # D3 is RED at this head (the cap line is the app's own, not the cap), so
+    # its proof is the red itself; the mutation that used to prove it is kept
+    # for the day the line is fixed and the check goes green again.
+    ("D3", (A, "        steps = self.cfg.front_max_steps", "        steps = 400"),
+     "the tool loop has no bound (for the green day)"),
     ("E1", A, "    async def _ask_request(self, summary: str, action_key: str = \"\",",
      "    async def _ask_request(self, summary: str, action_key: str = \"\",\n"
      "                           park_front: bool = False,\n"
@@ -62,9 +65,9 @@ ENTRIES = [
     ("F1", A, "                if not claim_retried \\",
      "                if False and not claim_retried \\",
      "no re-run of an unbacked claim"),
-    ("G1", L, "            providers = [p for p in providers if self._within_budget(p)]",
-     "            providers = [p for p in providers if self._within_budget(p)][:1]",
-     "no second provider to switch to"),
+    ("G1", (L, "                    start(p2)          # silent past the delay: hedge joins",
+            "                    pass  # mutation: the second racer never starts"),
+     "the hedge never starts its second provider"),
     ("H1", A, '            d = json.loads(self.store.kv_get("pending_msgs", "{}"))',
      "            d = {}", "boot forgets the queued message"),
     ("H2", A, "    async def _deliver_inner(self, res: dict) -> bool | None:",
@@ -83,11 +86,14 @@ ENTRIES = [
      "def scrub_log_obj(v):\n    return (v, 0)", "the log boundary keeps secrets"),
     ("K1", S, "            for r in _scan + _older:",
      "            for r in []:", "no write-time dedupe at all"),
-    ("K2", S, "        norm = _fact_key(text).split()",
-     "        norm = []", "the duplicate check never runs"),
-    ("K3", S, "                if source_message_id and \\\n"
-     "                        r[\"source_message_id\"] == source_message_id and rt:",
-     "                if False:", "no same-message guard"),
+    ("K2", [(S, "                if len(_new_keys & _old_keys) / len(_new_keys | _old_keys) < 0.8:",
+             "                if True:"),
+            (S, "        norm = _fact_key(text).split()", "        norm = []")],
+     "both duplicate rules broken (loose restatement + value scan)"),
+    ("K3", [(S, "                if len(_new_keys & _old_keys) / len(_new_keys | _old_keys) < 0.8:",
+             "                if True:"),
+            (S, "        norm = _fact_key(text).split()", "        norm = []")],
+     "both duplicate rules broken (the guard alone is unreachable)"),
     ("L1", G, "def current() -> dict | None:",
      "def current() -> dict | None:\n    return None", "no group in the turn"),
     ("L3", S, '                "SELECT * FROM group_memory WHERE chat_id = ? AND text LIKE ?"',
@@ -111,26 +117,48 @@ def run_check(rid):
 
 
 def main(only):
+    """An entry is (id, mutation, note) where mutation is either one
+    (path, find, replace) triple or a LIST of them. K2 needs two rules broken
+    at once: they sit in series, and either one alone still drops the line,
+    so a single mutation proved nothing about the check."""
     rows = []
-    for rid, rel, find, repl, note in ENTRIES:
+    for entry in ENTRIES:
+        if len(entry) == 5:                 # the old one-mutation shape
+            rid, rel, find, repl, note = entry
+            mutation = (rel, find, repl)
+        else:
+            rid, mutation, note = entry
         if only and rid not in only:
             continue
-        path = os.path.join(BACKEND, rel)
-        src = open(path, encoding="utf-8").read()
-        if src.count(find) != 1:
-            rows.append((rid, note, "SKIP", "the anchor occurs %d times"
-                         % src.count(find)))
+        muts = mutation if isinstance(mutation, list) else [mutation]
+        originals = {}
+        skip = ""
+        for rel, find, repl in muts:
+            path = os.path.join(BACKEND, rel)
+            src = originals.setdefault(path, open(path, encoding="utf-8")
+                                       .read())
+            if src.count(find) != 1:
+                skip = "the anchor %r occurs %d times" % (find[:40],
+                                                          src.count(find))
+                break
+            src = src.replace(find, repl)
+            originals[path] = src
+            open(path, "w", encoding="utf-8").write(src)
+        if skip:
+            for path, src in originals.items():
+                open(path, "w", encoding="utf-8").write(src)
+            rows.append((rid, note, "SKIP", skip))
             continue
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(src.replace(find, repl))
         try:
             status, detail = run_check(rid)
         finally:
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(src)
-            subprocess.run(["find", os.path.dirname(path), "-name",
-                            "__pycache__", "-exec", "rm", "-rf", "{}", "+"],
-                           capture_output=True)
+            for path in originals:
+                subprocess.run(["git", "checkout", "--", path],
+                               cwd=BACKEND, capture_output=True)
+            for path in originals:
+                subprocess.run(["find", os.path.dirname(path), "-name",
+                                "__pycache__", "-exec", "rm", "-rf", "{}", "+"],
+                               capture_output=True)
         back, _ = run_check(rid)
         rows.append((rid, note, status, detail[:120]))
         print("%-4s %-38s %-8s %-6s %s" % (rid, note, status, back,
