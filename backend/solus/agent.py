@@ -22820,7 +22820,26 @@ class Solus:
                                 "start the update as soon as it is done.")
                 waited = 0.0
                 while waited < _UPDATE_WAIT_CAP:
-                    await asyncio.sleep(_UPDATE_WAIT_POLL)
+                    # THE WAIT MUST NOT WEDGE THE LANE (main 12-19). This turn
+                    # holds the handle lock, and messages are handled strictly
+                    # in arrival order behind it: ten minutes of holding it
+                    # while a job finishes is the hang this feature exists to
+                    # prevent. So the lock is handed back for each poll and
+                    # taken again after it, the same way a turn parked on a
+                    # card gives it up (see _ask_approval's cell).
+                    _cell = _LOCK_HELD.get()
+                    _gave = False
+                    if _cell and _cell["held"] and self._handle_lock.locked():
+                        _cell["held"] = False
+                        self._handle_lock.release()
+                        _gave = True
+                    try:
+                        await asyncio.sleep(_UPDATE_WAIT_POLL)
+                    finally:
+                        if _gave:
+                            await self._handle_lock.acquire()
+                            if _cell is not None:
+                                _cell["held"] = True
                     waited += _UPDATE_WAIT_POLL
                     if not self.store.running_tasks():
                         break

@@ -97,3 +97,52 @@ def test_no_running_work_means_no_waiting_and_one_card(tmp_path, monkeypatch):
     assert not any("Waiting for" in s for s in said)
     assert len(asked) == 1
     assert marker.read_text().strip() == "--upgrade"
+
+
+def test_the_wait_hands_the_handle_lock_back_while_it_polls(tmp_path,
+                                                            monkeypatch):
+    """Main 12-19: the wait held the handle lock for up to ten minutes, and
+    messages are handled in arrival order behind it - so "update now" plus one
+    ordinary question was ten silent minutes, the hang the feature exists to
+    prevent. The lock is handed back for each poll and taken again after.
+
+    The turn is simulated the way a real one runs: the handle lock is taken and
+    the _LOCK_HELD cell is set, because that cell is what tells the release
+    path (and _safe_handle's finally) who owns the lock."""
+    import asyncio as _asyncio
+
+    marker = tmp_path / "ran.txt"
+    prefix = _install(tmp_path, marker)
+    app, said, asked = _app(tmp_path, monkeypatch, prefix)
+    app._approve_answer = True
+    _running(app, "a long job")
+    real = app.store.running_tasks
+    looks = {"n": 0}
+
+    def finishing():
+        looks["n"] += 1
+        return real() if looks["n"] == 1 else []
+    app.store.running_tasks = finishing
+    _fast(monkeypatch, cap=10.0)
+    seen = []
+    real_sleep = _asyncio.sleep
+
+    async def spy(d):
+        seen.append(app._handle_lock.locked())
+        await real_sleep(d)
+    monkeypatch.setattr(agent_mod.asyncio, "sleep", spy)
+
+    async def drive():
+        await app._handle_lock.acquire()
+        tok = agent_mod._LOCK_HELD.set({"held": True})
+        try:
+            return await app._command("/update now", {"message_id": 15})
+        finally:
+            agent_mod._LOCK_HELD.reset(tok)
+            if app._handle_lock.locked():
+                app._handle_lock.release()
+
+    assert run(drive()) is True
+    assert seen, "the wait never slept, so nothing was measured"
+    assert not any(seen), "the handle lock was still held during a poll"
+    assert marker.read_text().strip() == "--upgrade"     # and it still ran
