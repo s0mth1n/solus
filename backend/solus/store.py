@@ -1382,6 +1382,64 @@ def _poison_stems() -> set:
     return _STEM_POISON
 
 
+# THE WORDS HE TYPES ARE NOT ALWAYS THE WORDS THE FACT WAS TOLD IN, AND PORTER
+# DOES NOT COVER THREE COMMON CASES (COMPARISON row 18, 12-19, measured on
+# evals/recall_hard_queries.json: 13/20 at hit@1 on main, six of the seven
+# misses SILENT with the answer in the store). Porter folds "expires" into
+# "expire"; it does not fold an irregular past tense ("lend" never meets
+# "lent"), a word he split ("wi fi", "user name", "e mail" never meet "wifi",
+# "username", "email"), or a misspelling ("dentst", "convacation"). The
+# allergies/allergic pair is the same gap from the stemmer's side: porter makes
+# them "allergi" and "allerg", one edit apart and never equal. Each case is
+# closed below without a model, a new package or a second index: a fixed table
+# for the verbs, and for the other two a lookup in the porter index recall
+# already queries, so the cost on a 1-core box is a handful of FTS lookups.
+_IRREGULAR = (
+    ("lend", "lent"), ("tell", "told"), ("buy", "bought"), ("pay", "paid"),
+    ("meet", "met"), ("send", "sent"), ("spend", "spent"),
+    ("give", "gave", "given"), ("take", "took", "taken"), ("get", "got"),
+    ("make", "made"), ("lose", "lost"), ("find", "found"), ("keep", "kept"),
+    ("sell", "sold"), ("bring", "brought"), ("think", "thought"),
+    ("teach", "taught"), ("write", "wrote", "written"),
+    ("drive", "drove", "driven"), ("forget", "forgot", "forgotten"),
+    ("choose", "chose", "chosen"), ("win", "won"), ("hear", "heard"),
+    ("build", "built"), ("go", "went", "gone"), ("feel", "felt"),
+    ("sleep", "slept"), ("break", "broke", "broken"),
+)
+# Not leave/left: "what is left on the list" asks what remains, and searching
+# "leave" for it reaches "Meera is on leave until the 20th". A form goes in
+# this table only when it means the same verb in every question he asks.
+_VERB_FORMS: dict = {}
+for _grp in _IRREGULAR:
+    for _w in _grp:
+        _VERB_FORMS.setdefault(_w, set()).update(x for x in _grp if x != _w)
+del _grp, _w
+
+
+def _edits(a: str, b: str, most: int) -> int:
+    """Edit distance with adjacent transposition (optimal string alignment),
+    giving up as soon as it passes `most`: a respelling only ever wants to know
+    whether two stems are within one or two edits, and a transposed pair
+    ("recieve") is one slip of the fingers, not two."""
+    if abs(len(a) - len(b)) > most:
+        return most + 1
+    prev2 = None
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            v = min(prev[j] + 1, cur[j - 1] + 1,
+                    prev[j - 1] + (a[i - 1] != b[j - 1]))
+            if (i > 1 and j > 1 and a[i - 1] == b[j - 2]
+                    and a[i - 2] == b[j - 1]):
+                v = min(v, prev2[j - 2] + 1)
+            cur[j] = v
+        if min(cur) > most:
+            return most + 1
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
 # A question's words are rarely the words the fact was told in
 # (dogfood parity K1: "where did we eat" never matches "dinner at
 # Malaka Spice" in FTS). The semantic lane (B3) is the real bridge;
@@ -5765,7 +5823,110 @@ class Store:
         say said tell me my your his her their our is are was were be been
         that this these those of to in on at and or but if then than there
         here it its i you we they he she them us
+        kya hai hain tha thi kab kaun kahan kitna kitni kitne mera meri mere
+        ka ki ke ko se mein aur bhi
         """.split())
+    # The last line is his Hinglish filler (12-19): "mess kab band hota hai"
+    # is a question about the mess, and "kab" and "hai" matched every Hinglish
+    # fact he has ever told (the canteen one in recall_hard_queries.json), the
+    # same noise "when" and "is" would be if they were searched.
+
+    # THE THREE RESPELLINGS (row 18, 12-19; the gap is described at
+    # _IRREGULAR). False searches exactly the words he typed, as before.
+    RECALL_RESPELL = True
+    # The stem a misspelling has to reach before it is corrected at all, and
+    # the edits allowed: one below RESPELL_TWO_EDITS, two from it. A four
+    # letter stem has too many one-edit neighbours ("blod" is one edit from
+    # bold, blog and blot) to guess which he meant, so it is left alone.
+    RESPELL_MIN_STEM = 5
+    RESPELL_TWO_EDITS = 9
+
+    def _in_memory_index(self, term: str) -> bool:
+        """Does any live memory row hold this term? The porter index is shared
+        with messages and pages, and his own messages carry his typos, so
+        "in the vocabulary" is not "in a fact" - only a memory row counts."""
+        try:
+            return self.db.execute(
+                "SELECT 1 FROM vault_fts WHERE vault_fts MATCH ? AND "
+                "source='memory' LIMIT 1",
+                (ftsquery.quote(term),)).fetchone() is not None
+        except sqlite3.Error:
+            return False
+
+    def _respell(self, raw: str, searched: list) -> dict:
+        """Extra terms for the words of this question that no fact holds:
+        the other forms of an irregular verb, the joined form of a split
+        word, and the stored stem a misspelt one is closest to. Keyed by what
+        he typed, so recall_why can say what was searched in its place.
+
+        Additive only: every word he typed is still searched, and a word
+        some fact already holds is never respelled - so a question that
+        matches as typed asks exactly what it asked before."""
+        out: dict = {}
+        if not self.RECALL_RESPELL or not searched:
+            return out
+        have = {w.lower() for w in searched}
+        for w in searched:
+            forms = sorted(_VERB_FORMS.get(w.lower(), set()) - have)
+            if forms:
+                out[w] = forms
+        # A SPLIT WORD: two neighbours he typed, joined, that a fact holds as
+        # one word. Read from the raw text, because "e" in "e mail" is a one
+        # letter word the tokenizer already dropped.
+        toks = re.findall(r"[A-Za-z]+", raw or "")
+        for a, b in zip(toks, toks[1:]):
+            joined = (a + b).lower()
+            if (len(joined) >= 4 and joined not in have
+                    and self._in_memory_index(joined)):
+                out.setdefault(f"{a} {b}", []).append(joined)
+                have.add(joined)
+        # A MISSPELLING: a word no fact holds, whose stem is within an edit
+        # or two of a stem some fact does hold. Candidates come from the
+        # index's own vocabulary, one first letter at a time (an fts5vocab
+        # range scan, not the whole table), and each one is checked against
+        # the memory rows before it is used.
+        try:
+            self.db.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS temp.solus_vault_vocab "
+                "USING fts5vocab(main, vault_fts, row)")
+        except sqlite3.Error:
+            return out
+        for w in searched:
+            lw = w.lower()
+            if not lw.isalpha() or lw in out:
+                continue
+            stem = _porter_stem(lw)
+            if len(stem) < self.RESPELL_MIN_STEM or self._in_memory_index(lw):
+                continue
+            most = 2 if len(stem) >= self.RESPELL_TWO_EDITS else 1
+            near = []
+            try:
+                for term, doc in self.db.execute(
+                        "SELECT term, doc FROM temp.solus_vault_vocab "
+                        "WHERE term >= ? AND term < ?",
+                        (stem[0], chr(ord(stem[0]) + 1))):
+                    if abs(len(term) - len(stem)) > most or term == stem:
+                        continue
+                    d = _edits(stem, term, most)
+                    if d <= most:
+                        near.append((d, -int(doc), term))
+            except sqlite3.Error:
+                continue
+            near.sort()
+            picked = []
+            for d, _doc, term in near:
+                if picked and d > near[0][0]:
+                    break
+                # the term goes back through porter at query time, so only a
+                # stem that porter leaves as it is can be searched for
+                if (_porter_stem(term) == term
+                        and self._in_memory_index(term)):
+                    picked.append(term)
+                if len(picked) == 2:
+                    break
+            if picked:
+                out[w] = picked
+        return out
 
     def _vec_ready(self) -> bool:
         """True only when vec0 is reachable AND the embedding model is
@@ -6267,9 +6428,17 @@ class Store:
         # only means a preposition once porter has folded it
         _poison = _poison_stems()
         searched = [w for w in words if _porter_stem(w.lower()) not in _poison]
+        # what he typed, plus what it could have been told as (row 18, 12-19;
+        # see _respell): searched after his own words, so bm25 still sees
+        # every word he typed
+        _respelt = self._respell(query or "", searched)
+        for _extra in _respelt.values():
+            searched += [t for t in _extra if t not in searched]
         if explain is not None:
             explain["words"] = list(searched)
             explain["dropped"] = [w for w in words if w not in searched]
+            if _respelt:
+                explain["respelled"] = dict(_respelt)
         rows = []
         if searched:
             # every term quoted so punctuation never breaks the FTS syntax.

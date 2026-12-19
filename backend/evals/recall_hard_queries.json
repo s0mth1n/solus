@@ -1,0 +1,355 @@
+{
+ "about": "The second recall set (COMPARISON row 18, 12-19): the shapes the first set (recall_queries.json) had saturated at 20/21 do not test. Every question here is worded the way he actually types into Telegram - a misspelt word, a word split in two, an irregular past tense, a Hinglish question, an answer that is only in a months-old fact while a fresh one shares the subject, and a correction where both values are still live. Every value is invented; the shapes are his. Run it with: cd backend && python3 -m evals.recall --set evals/recall_hard_queries.json The numbers this set gave when the respelling landed are in recall_hard_baseline.json; on main before it: hit@1 13/21, hit@3 15/21, silent 6, invented 0/5.",
+ "shapes": [
+  "typo",
+  "split word",
+  "irregular verb",
+  "hinglish",
+  "old answer",
+  "correction",
+  "stem gap",
+  "paraphrase",
+  "control"
+ ],
+ "facts": [
+  {
+   "id": "h-elec-old",
+   "text": "the electricity bill for the old apartment was 2300 rupees",
+   "age_days": 75,
+   "shape": "old answer"
+  },
+  {
+   "id": "h-elec-new",
+   "text": "the hostel room electricity is included in the fees",
+   "age_days": 3,
+   "context": "a fresh fact on the same subject: the question about the old apartment must not be answered with it"
+  },
+  {
+   "id": "h-dentist",
+   "text": "Dr Suresh is my dentist at Deenanath hospital",
+   "age_days": 10,
+   "shape": "typo"
+  },
+  {
+   "id": "h-passport",
+   "text": "my passport expires in March 2029",
+   "age_days": 140,
+   "shape": "typo"
+  },
+  {
+   "id": "h-convocation",
+   "text": "the convocation is on 14 February in the main auditorium",
+   "age_days": 6,
+   "shape": "typo"
+  },
+  {
+   "id": "h-scholarship",
+   "text": "the scholarship renewal form needs the principal's signature",
+   "age_days": 12,
+   "shape": "typo"
+  },
+  {
+   "id": "h-allergy",
+   "text": "I am allergic to peanuts",
+   "age_days": 200,
+   "shape": "stem gap"
+  },
+  {
+   "id": "h-wifi",
+   "text": "the hostel wifi network is called AIT-Boys-5G",
+   "age_days": 30,
+   "shape": "split word"
+  },
+  {
+   "id": "h-leetcode",
+   "text": "my leetcode username is ironsprout",
+   "age_days": 25,
+   "shape": "split word"
+  },
+  {
+   "id": "h-mail",
+   "text": "my college email id is 22cs104 at the institute domain",
+   "age_days": 40,
+   "shape": "split word"
+  },
+  {
+   "id": "h-roommate-lent",
+   "text": "my roommate lent me 500 rupees for the Goa trip",
+   "age_days": 160,
+   "shape": "irregular verb"
+  },
+  {
+   "id": "h-roommate-lab",
+   "text": "my roommate is in my DBMS lab group",
+   "age_days": 2,
+   "context": "the fresh fact about the same person: it shares roommate and nothing else with the money question"
+  },
+  {
+   "id": "h-told-mom",
+   "text": "I told mom the semester ends on 5 May",
+   "age_days": 20,
+   "shape": "irregular verb"
+  },
+  {
+   "id": "h-bought-shoes",
+   "text": "I bought running shoes from Decathlon for 2499",
+   "age_days": 45,
+   "shape": "irregular verb"
+  },
+  {
+   "id": "h-office-old",
+   "text": "the E-Cell office is in the admin block",
+   "age_days": 210,
+   "context": "the older value, still live in the store (the write path did not pair it with the move): a hit on it first is a wrong answer"
+  },
+  {
+   "id": "h-office-new",
+   "text": "the E-Cell office moved to the library annexe",
+   "age_days": 4,
+   "shape": "correction"
+  },
+  {
+   "id": "h-demo-old",
+   "text": "the hackathon demo is on Friday",
+   "age_days": 30,
+   "context": "the older value of the demo day, still live"
+  },
+  {
+   "id": "h-demo-new",
+   "text": "the hackathon demo moved to Monday",
+   "age_days": 2,
+   "shape": "correction"
+  },
+  {
+   "id": "h-ramesh",
+   "text": "Ramesh bhaiya ka number 9876500000 hai",
+   "age_days": 15,
+   "shape": "hinglish"
+  },
+  {
+   "id": "h-mess",
+   "text": "the mess closes at 9:30 pm on weekdays",
+   "age_days": 9,
+   "shape": "hinglish"
+  },
+  {
+   "id": "h-partner",
+   "text": "Priya is my lab partner for the networks course",
+   "age_days": 11,
+   "shape": "hinglish"
+  },
+  {
+   "id": "h-canteen",
+   "text": "canteen wale bhaiya ka paisa dena hai, 120 rupees",
+   "age_days": 1,
+   "context": "a Hinglish fact full of the same filler words as the Hinglish questions: filler alone must not make it the answer"
+  },
+  {
+   "id": "h-goa-hotel",
+   "text": "we stayed at Casa Baga hotel in Goa",
+   "age_days": 380,
+   "shape": "old answer"
+  },
+  {
+   "id": "h-rent",
+   "text": "I pay 12000 a month for the flat in Pune",
+   "age_days": 50,
+   "shape": "paraphrase"
+  },
+  {
+   "id": "h-bike",
+   "text": "bike service done, chain replaced at Sai Motors",
+   "age_days": 70,
+   "shape": "old answer"
+  },
+  {
+   "id": "h-bike-new",
+   "text": "the bike insurance renews next week",
+   "age_days": 1,
+   "context": "the fresh bike fact: it must not bury the service visit"
+  }
+ ],
+ "people": [],
+ "messages": [],
+ "cases": [
+  {
+   "id": "elec-typo-old",
+   "shape": "typo",
+   "query": "how much was the electrcity bill at the old apartment",
+   "expect": "h-elec-old",
+   "why": "a misspelt subject AND an answer 75 days old while a 3-day-old fact shares the subject"
+  },
+  {
+   "id": "dentist-typo",
+   "shape": "typo",
+   "query": "who is my dentst",
+   "expect": "h-dentist",
+   "why": "the only content word is misspelt: nothing matches lexically"
+  },
+  {
+   "id": "passport-typo",
+   "shape": "typo",
+   "query": "when does my pasport expire",
+   "expect": "h-passport",
+   "why": "misspelt subject on a 140-day-old fact; 'expire' and 'expires' share a stem"
+  },
+  {
+   "id": "convocation-typo",
+   "shape": "typo",
+   "query": "when is my convacation",
+   "expect": "h-convocation",
+   "why": "one vowel wrong in a long word"
+  },
+  {
+   "id": "scholarship-typo",
+   "shape": "typo",
+   "query": "what does the scholarshp form need",
+   "expect": "h-scholarship",
+   "why": "a dropped letter; 'form' alone also matches"
+  },
+  {
+   "id": "allergy-stem",
+   "shape": "stem gap",
+   "query": "what are my allergies",
+   "expect": "h-allergy",
+   "why": "porter folds allergies and allergic to different stems, so the plural never meets the adjective"
+  },
+  {
+   "id": "wifi-split",
+   "shape": "split word",
+   "query": "send me the wi fi details",
+   "expect": "h-wifi",
+   "why": "he types wi fi, the fact says wifi, and no other word of the question is in the store"
+  },
+  {
+   "id": "leetcode-split",
+   "shape": "split word",
+   "query": "which user name did i pick",
+   "expect": "h-leetcode",
+   "why": "user name against username, with nothing else to match on"
+  },
+  {
+   "id": "mail-split",
+   "shape": "split word",
+   "query": "what is my e mail",
+   "expect": "h-mail",
+   "why": "e mail against email; the lone e is dropped as a one-letter word, so mail is all that is searched"
+  },
+  {
+   "id": "roommate-lend",
+   "shape": "irregular verb",
+   "query": "how much did my roommate lend me",
+   "expect": "h-roommate-lent",
+   "why": "lend against lent - porter does not fold irregular verbs - on a 160-day-old fact while a 2-day-old one shares roommate"
+  },
+  {
+   "id": "tell-mom",
+   "shape": "irregular verb",
+   "query": "what did i tell mom about the semester",
+   "expect": "h-told-mom",
+   "why": "tell against told; semester still matches"
+  },
+  {
+   "id": "buy-shoes",
+   "shape": "irregular verb",
+   "query": "where did i buy my running shoes",
+   "expect": "h-bought-shoes",
+   "why": "buy against bought; shoes still matches"
+  },
+  {
+   "id": "office-now",
+   "shape": "correction",
+   "query": "where is the e-cell office",
+   "expect": "h-office-new",
+   "why": "both values are live and the old one is the shorter, better bm25 match; the one he holds now must lead"
+  },
+  {
+   "id": "demo-now",
+   "shape": "correction",
+   "query": "when is the hackathon demo",
+   "expect": "h-demo-new",
+   "why": "both values live: the newer one must lead"
+  },
+  {
+   "id": "ramesh-number",
+   "shape": "hinglish",
+   "query": "ramesh bhaiya ka number kya hai",
+   "expect": "h-ramesh",
+   "why": "Hinglish question, Hinglish fact"
+  },
+  {
+   "id": "mess-kab",
+   "shape": "hinglish",
+   "query": "mess kab band hota hai",
+   "expect": "h-mess",
+   "why": "Hinglish question about an English fact: the fillers (kab, hota, hai) match the Hinglish canteen fact"
+  },
+  {
+   "id": "partner-kaun",
+   "shape": "hinglish",
+   "query": "mera lab partner kaun hai",
+   "expect": "h-partner",
+   "why": "Hinglish question; 'lab' also matches the roommate lab-group fact"
+  },
+  {
+   "id": "goa-hotel",
+   "shape": "old answer",
+   "query": "which hotel did we stay at in goa",
+   "expect": "h-goa-hotel",
+   "why": "over a year old; the Goa trip loan shares 'goa'"
+  },
+  {
+   "id": "bike-service",
+   "shape": "old answer",
+   "query": "where did i get the bike serviced",
+   "expect": "h-bike",
+   "why": "70 days old against a 1-day-old bike fact"
+  },
+  {
+   "id": "rent-paraphrase",
+   "shape": "paraphrase",
+   "query": "how much is my rent",
+   "expect": "h-rent",
+   "why": "no shared word at all: kept as the honest measure of what the lexical lanes cannot do without vectors"
+  },
+  {
+   "id": "partner-typo",
+   "shape": "typo",
+   "query": "who is my lab partnr",
+   "expect": "h-partner",
+   "why": "HELD OUT: written after the respelling was built, to check it on a question it was not shaped around. 'lab' alone also matches the fresher roommate fact"
+  }
+ ],
+ "controls": [
+  {
+   "id": "aadhaar",
+   "shape": "control",
+   "query": "what is my aadhaar",
+   "why": "nothing recorded about it"
+  },
+  {
+   "id": "brother-wedding",
+   "shape": "control",
+   "query": "when is my brothers wedding",
+   "why": "no brother was ever recorded"
+  },
+  {
+   "id": "blod-type",
+   "shape": "control",
+   "query": "whats my blod type",
+   "why": "a misspelt question with no answer: typo tolerance must not turn 'blod' into some other word in the store and invent a hit"
+  },
+  {
+   "id": "dentest-control",
+   "shape": "control",
+   "query": "when is the dental camp",
+   "why": "close to 'dentist' in spelling but a different word with no answer: a correction that reaches for the nearest stored word would invent the dentist fact"
+  },
+  {
+   "id": "official-holiday",
+   "shape": "control",
+   "query": "what is the official holiday list",
+   "why": "HELD OUT, and the known cost of the respelling: 'official' is a real word that no fact holds, and its stem is one edit from the stem of 'office', so the E-Cell office fact comes back for a question it does not answer. Kept so the trade is visible in the numbers rather than argued away"
+  }
+ ]
+}
