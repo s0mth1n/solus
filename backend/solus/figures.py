@@ -527,8 +527,15 @@ def missing(claim_figs, src_figs) -> list:
 
 
 def nearest(fig: Figure, src_figs) -> Figure | None:
-    """The source figure closest to this one, to name in a refusal."""
-    pool = [g for g in src_figs if g.kind == fig.kind]
+    """The source figure closest to this one, to name in a refusal.
+
+    THE SAME KIND OF FIGURE (12-19): the same kind AND the same unit, so a
+    date is answered with the page's dates and "2 days" with the page's
+    durations. A page with nothing of that kind gives None, and a refusal
+    then says nothing about figures rather than pointing him at an unrelated
+    number - "does not carry 03 (it says two days)" sent him to check the
+    engineer's visit for a claim about the boiler's service date."""
+    pool = [g for g in src_figs if g.kind == fig.kind and g.unit == fig.unit]
     if not pool:
         return None
     if fig.kind == "date" or fig.value is None:
