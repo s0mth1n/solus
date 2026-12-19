@@ -1687,28 +1687,41 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
     return new, moved
 
 
-def network_needs_a_sandbox() -> bool:
+def network_needs_a_sandbox(cfg=None) -> bool:
     """Would a network command be refused here because the box cannot prove
     its sandbox? The one question the card path has to ask before it offers an
-    approval: a card is not enough when confinement cannot be proven."""
+    approval: a card is not enough when confinement cannot be proven.
+
+    `cfg` is the loaded config, so limits.shell_network_unsandboxed is read
+    here as well as the variable (see network_when_unsandboxed)."""
     try:
         st = sandbox_state()
     except Exception:      # noqa: BLE001 - an unmeasurable box is not proven
-        return not network_when_unsandboxed()
-    return st.get("state") != "passed" and not network_when_unsandboxed()
+        return not network_when_unsandboxed(cfg)
+    return st.get("state") != "passed" and not network_when_unsandboxed(cfg)
 
 
-def network_when_unsandboxed() -> bool:
+def network_when_unsandboxed(cfg=None) -> bool:
     """May a network command run on a box with no proven sandbox?
 
     Off by default. The netns is what keeps a shell off the network, so
     without it the command is refused rather than handed the host's reach.
     SOLUS_SHELL_NETWORK_UNSANDBOXED=1 (or limits.shell_network_unsandboxed)
     turns it back on for a deployment that has decided otherwise.
+
+    THE CONFIG SWITCH NEVER REACHED THE CARD (main 12-19). This read only the
+    variable, and the card gate (network_needs_a_sandbox) calls it, so a
+    deployment that set limits.shell_network_unsandboxed: true - the switch
+    config.example.yaml documents - was still refused at the card, while the
+    runner, which is handed the config value, would have run it. With `cfg`
+    given, the config switch counts here exactly as the variable does.
     """
     env = str(os.environ.get("SOLUS_SHELL_NETWORK_UNSANDBOXED", "")) \
         .strip().lower()
-    return env in ("1", "true", "yes", "on")
+    if env in ("1", "true", "yes", "on"):
+        return True
+    return cfg is not None and \
+        getattr(cfg, "shell_network_unsandboxed", False) is True
 
 
 def require_sandbox_state() -> dict:

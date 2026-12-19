@@ -30550,7 +30550,7 @@ class Solus:
             # NO CARD WHERE THERE IS NO CONFINEMENT TO PAIR IT WITH
             # (main 12-16): one helper, so the front turn and the task path
             # cannot drift apart about it.
-            _no_card = _network_without_a_sandbox(cmd)
+            _no_card = _network_without_a_sandbox(cmd, self.cfg)
             if _no_card:
                 return _no_card
         tier = risk.classify_shell(cmd, RISKY_SHELL, self.cfg.data_dir)
@@ -35924,7 +35924,7 @@ class Solus:
                 _note_not_run(self, ctx, cmd, "refused: no second factor")
                 return _fline
             _net = _sr5.wants_network(cmd)
-            _no_card = _network_without_a_sandbox(cmd)
+            _no_card = _network_without_a_sandbox(cmd, self.cfg)
             if _no_card:
                 # THE QUESTION BELONGS WHERE THE CARD IS BUILT (main 12-16):
                 # asking it in _shell only covered the no-card path, because
@@ -41306,7 +41306,7 @@ def _duplicate_cells(text: str) -> list[str]:
     return out
 
 
-def _network_without_a_sandbox(cmd: str) -> str:
+def _network_without_a_sandbox(cmd: str, cfg=None) -> str:
     """The sentence for a network command that cannot be carded here, or "".
 
     A NETWORK COMMAND IS CARDED AND CONFINED (main 12-16). On a box that
@@ -41320,7 +41320,7 @@ def _network_without_a_sandbox(cmd: str) -> str:
     try:
         if not _sr.wants_network(cmd):
             return ""
-        if not _sr.network_needs_a_sandbox():
+        if not _sr.network_needs_a_sandbox(cfg):
             return ""
     except Exception:      # noqa: BLE001 - unmeasurable is not a pass
         pass
