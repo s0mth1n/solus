@@ -294,6 +294,7 @@ def test_the_approval_page_asks_for_the_code_only_when_it_is_needed(
     assert b'name="code"' in api._consent_form(consent.get(gated["id"]))
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_a_gated_delete_that_also_wants_the_network_is_ONE_card(
         tmp_path, monkeypatch):
     """THE DECISION, PINNED. A command that is both a delete that cannot be

@@ -218,6 +218,16 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
                                  "reason": "launcher_missing", "detail": ""})
+    # A BOX WHERE NOTHING CONFINES (main 12-19): since the ladder landed, a
+    # required sandbox is met by any proven rung, so on a box with no
+    # bubblewrap the landlock floor ran the command confined and the refusal
+    # below was never reached. What this test is about is the config's three
+    # states, so every rung is made to fail - the same box on every host.
+    from solus import confinement
+    monkeypatch.setattr(confinement, "prove",
+                        lambda rung, *a, **k: {"rung": rung, "proven": False,
+                                               "why": f"{rung} is stubbed out",
+                                               "detail": "", "launcher": ""})
     good = tmp_path / "c.yaml"
     good.write_text("limits:\n  shell_sandbox_required: true\n")
     monkeypatch.setenv("SOLUS_CONFIG", str(good))

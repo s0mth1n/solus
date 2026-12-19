@@ -23,6 +23,16 @@ whatsapp:
   port: 8790
   path: /webhook
 
+# Telegram userbot: sends from YOUR OWN account, not the bot. Off by default
+# and it stays off unless you accept the ban risk: automating a user account
+# is against Telegram's terms and can get your account limited or banned.
+# Its session file lives under the data dir and is never the bot token file.
+# Every send needs an approval card. `touch <data>/userbot.off` stops it
+# without a restart. No user-session client ships with Solus.
+userbot:
+  enabled: false
+  session: ""                   # e.g. userbot.session, relative to the data dir
+
 # Domain policy for every fetch and page open. Deny wins; a rule covers its
 # subdomains. Empty allow means any public host. SOLUS_NET_ALLOW / SOLUS_NET_DENY
 # (comma lists) add to these.
@@ -50,6 +60,8 @@ net:
 
 services:
   app_api: true                 # the phone app talks to Solus on loopback
+  # app_dashboard: false        # read-only page at /dashboard over the app's
+  #   own routes; loopback only, same token (as the basic-auth password)
   # mcp_config: mcp.json        # MCP servers, default <data>/mcp.json.
   #   Copy mcp.example.json there to get the weather tools (open-meteo).
   #   Cost, measured: npx route ~190 MB resident (npm exec wrapper ~104 MB
@@ -316,6 +328,14 @@ paths:
   # app's data folder, its databases, its secrets store and key). Each entry is
   # a path; a tool call that names one is refused with the reason.
   deny: []
+
+# Optional, off by default: your own plugins (solus/plugins.py). A plugin is a
+# Python file at <data>/plugins/<name>.py (or <name>/__init__.py) with a
+# register(app) function, and NOTHING is imported unless its name is listed
+# here. A plugin runs with this process's privileges; its tools still go
+# through tools.policy.deny and the toolset switches like every other tool.
+# plugins:
+#   enabled: [my_plugin]
 
 timezone: Asia/Calcutta
 

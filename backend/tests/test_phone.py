@@ -140,7 +140,14 @@ def test_shell_huge_output_capped(tmp_path):
                            ctx, app))
     srv.stop()
     assert out.startswith("exit 0")
-    assert len(out) <= 8100            # 30MB in, ~8KB out
+    # 30MB in, ~8KB out. The first line is the exit note, a sentence whose
+    # length depends on the box and not on the output: under bwrap it is
+    # "(no network)", and with no bubblewrap the landlock floor names the
+    # folder it confined the command to (main 12-19). So the cap is pinned on
+    # what the command printed, and the note is only held to sentence size.
+    head, _, body = out.partition("\n")
+    assert len(body) <= 8100, len(body)
+    assert len(head) <= 1000, head
 
 
 def test_shell_output_and_exit_code(tmp_path):
@@ -156,7 +163,16 @@ def test_shell_output_and_exit_code(tmp_path):
     # The exit code and the body are asserted exactly as before; only where
     # they sit changed.
     head, _, rest = out.partition("\n")
-    assert head == "exit 3 (no network)"          # sandbox note, 5e77cf2
+    from solus import shellrun
+    if shellrun.sandbox_state().get("state") == "passed":
+        assert head == "exit 3 (no network)"      # sandbox note, 5e77cf2
+    else:
+        # NO BUBBLEWRAP, THE LANDLOCK FLOOR (main 12-19): the note names the
+        # wall and that it denies TCP - it cannot say "no network", because
+        # landlock has no UDP rule. The exit code is pinned the same way.
+        assert head.startswith("exit 3 ("), head
+        assert "landlock confines this command" in head, head
+        assert "denies its TCP connects" in head, head
     m = re.fullmatch(r'<untrusted id="[0-9a-f]+" source="shell output">\n'
                      r'(.*)\n</untrusted>', rest, re.S)
     assert m, out

@@ -137,11 +137,21 @@ def test_scenarios_fail_on_old_behaviour(monkeypatch):
     # network command still carded, the scenario still passed, and the check
     # could not fail for a long time without anyone noticing. Mutate the
     # classifier, which is what the scenario is about.
-    from solus import risk
+    from solus import risk, shellrun
+    # ON A BOX THAT CANNOT PROVE ITS SANDBOX THE SCENARIO SKIPS (main 12-19):
+    # its force-push rows are a network card, and there is no network card
+    # there (12-16). It used to FAIL on that box with or without the mutation,
+    # so these two checks were passing without testing anything. Say which
+    # it is: a mutation that cannot be measured here is a named SKIP, never a
+    # FAIL read as a catch.
+    def _caught(r):
+        if shellrun.network_needs_a_sandbox():
+            return r["status"] == "SKIP" and "sandbox" in r["detail"]
+        return r["status"] == "FAIL"
     real_classify = risk.classify_shell
     monkeypatch.setattr(risk, "classify_shell", lambda *a, **k: "low")
     r = ev.run_all(scenarios=[by["shell_risk_tiers"]], timeout=15)[0]
-    assert r["status"] == "FAIL", r
+    assert _caught(r), r
     monkeypatch.setattr(risk, "classify_shell", real_classify)
     # and the card path removed outright, so this check never rests on one
     # term of that OR again: every ask answers itself
@@ -151,7 +161,7 @@ def test_scenarios_fail_on_old_behaviour(monkeypatch):
         return True
     monkeypatch.setattr(Solus, "_ask_approval", yes)
     r = ev.run_all(scenarios=[by["shell_risk_tiers"]], timeout=15)[0]
-    assert r["status"] == "FAIL", r
+    assert _caught(r), r
     monkeypatch.undo()
     # restart notices are dropped
     from solus.agent import Solus

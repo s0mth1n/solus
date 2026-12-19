@@ -5,6 +5,8 @@ import json
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from solus import tools
 
 from solus.telegram import Telegram, NullTG, _md_to_html, _rich, _plain
@@ -480,6 +482,7 @@ def test_3899_char_command_arrives_in_one_message_with_buttons():
     run(tg.close())
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_too_long_command_is_not_a_denial(tmp_path):
     from solus.agent import Solus
     a = object.__new__(Solus)

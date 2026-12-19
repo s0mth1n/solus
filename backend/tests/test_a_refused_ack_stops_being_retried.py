@@ -91,9 +91,13 @@ def test_a_channel_that_comes_back_still_gets_its_line(tmp_path):
         asyncio.run(app._ack_task(tid, origin=1, ask="check the water filter"))
         assert len(sent) == 1, sent
 
+        # WHAT _say RETURNS, NOT A BARE ID (12-19): a send's answer now
+        # carries whether it reached him (agent._Went), and a bare int is
+        # read as no evidence of a delivery - so a fake returning 4242 was a
+        # channel that never came back, and the test measured its own fake.
         async def working(text, *a, **k):
             sent.append(text)
-            return 4242
+            return A._Went(4242, True)
 
         app._say = working
         assert asyncio.run(app._ack_task(tid, origin=1,

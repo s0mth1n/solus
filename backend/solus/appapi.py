@@ -92,6 +92,49 @@ HISTORY_TYPES = ("reply", "file", "proactive", "boundary")
 HISTORY_DEFAULT = 50
 HISTORY_MAX = 200
 
+# ---- the read-only page (row 110, off by default) ----
+# One page over the JSON routes the app already reads. It is a view, not a
+# store: every figure on it comes out of /v1/health, /v1/usage, /v1/history
+# or the /v1/events replay, through the same code that answers those routes.
+# It only answers GET, it is only offered when services.app_dashboard is on,
+# and it is only offered on a loopback bind.
+DASHBOARD_HISTORY = 20                  # messages shown, one /v1/history page
+DASHBOARD_EVENTS = 200                  # events read back from the replay
+DASHBOARD_USAGE_DAYS = 7
+_FORWARDED = ("x-forwarded-for", "forwarded", "x-real-ip")
+
+
+def _loopback_host(host) -> bool:
+    """True for a bind that only this machine can reach."""
+    import ipaddress
+    h = str(host or "").strip().strip("[]")
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False                    # "", "0.0.0.0" is not, a name is not
+
+
+class _Capture:
+    """A writer that keeps what a route wrote, so the page can read a route's
+    own answer instead of asking the store a second time."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def write(self, data: bytes) -> None:
+        self.buf += data
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    def get_extra_info(self, _name, default=None):
+        return default
+
 
 def schema() -> list:
     """Tables this module owns (interface contract in docs/PLAN.md)."""
@@ -223,7 +266,14 @@ class AppAPI:
                  on_session_resume=None, on_session_resumed=None, on_budget_change=None, on_side=None, on_model_config=None, on_provider_models=None,
                  on_secret=None, on_skill_rollback=None,
                  token: str | None = None, out_dir: str | None = None,
-                 host: str = HOST, port: int = PORT, now=time.time):
+                 host: str = HOST, port: int = PORT, now=time.time,
+                 dashboard: bool = False):
+        # THE PAGE IS LOOPBACK ONLY (row 110): asked for on a bind another
+        # machine can reach, the API refuses to be built at all rather than
+        # quietly serving it there or quietly leaving it off.
+        self.dashboard = bool(dashboard)
+        self.host = host
+        self._dashboard_bind_ok()
         self.store = store
         self.data_dir = data_dir
         # THE PAGE'S CODE CHECK IS INSTALLED HERE, ONCE (12-17): the gate
@@ -265,6 +315,9 @@ class AppAPI:
         self.port = port
         self._now = now
         self._fails: dict = {}          # peer ip -> (count, locked_until)
+        # agent-to-agent gateway (solus/a2a.py, row 79). None unless
+        # a2a.enabled is on: register() is the only place that builds it
+        self.a2a = None
         self._server = None
         self._loop = None
         self._wake = None
@@ -565,6 +618,7 @@ class AppAPI:
         self._wake = asyncio.Event()
         os.makedirs(self.in_dir, exist_ok=True)
         os.makedirs(self.out_dir, exist_ok=True)
+        self._dashboard_bind_ok()        # the host may have moved since init
         self._server = await asyncio.start_server(
             self._client, self.host, self.port)
         if self.port == 0:
@@ -586,6 +640,189 @@ class AppAPI:
             self._server.close()
             self._set_wake()
             self._server = None
+
+    # ---- the read-only page (row 110) ----
+
+    def _dashboard_bind_ok(self) -> None:
+        """Refuse to offer the page on a bind another machine can reach."""
+        if self.dashboard and not _loopback_host(self.host):
+            raise ValueError(
+                f"the dashboard is loopback only; refusing to serve it on "
+                f"{self.host!r}. Bind the app API to 127.0.0.1 or turn "
+                f"services.app_dashboard off.")
+
+    async def _endpoint(self, target: str) -> dict:
+        """One GET route's own JSON answer, read through _route itself, so
+        the page cannot hold a figure the route would not have given."""
+        cap = _Capture()
+        await self._route("GET", urlsplit(target), {}, b"", cap)
+        _head, _, data = bytes(cap.buf).partition(b"\r\n\r\n")
+        return json.loads(data)
+
+    async def _dashboard(self, method, headers, writer, peer) -> None:
+        # Loopback only, at the door too: a peer that is not this machine,
+        # or a request a proxy forwarded, is refused before the token is
+        # even read.
+        if not _loopback_host(peer) or any(h in headers for h in _FORWARDED):
+            raise _Bad(403, "the dashboard is loopback only")
+        # The same token as every route, nothing new. A browser cannot send
+        # a bearer header on a page load, so here (and only here) the token
+        # may also come as the password of HTTP basic auth; it goes through
+        # the same check and the same lockout.
+        auth = headers.get("authorization", "")
+        if auth[:6].lower() == "basic ":
+            try:
+                pw = base64.b64decode(auth[6:].strip()).decode().split(":", 1)
+                auth = "Bearer " + (pw[1] if len(pw) == 2 else "")
+            except (ValueError, UnicodeDecodeError):
+                auth = "Bearer "
+        try:
+            self._auth(peer, auth)
+        except _Bad as e:
+            if e.status != 401:
+                raise
+            return await self._send(
+                writer, 401, "text/plain; charset=utf-8", b"bad token\n",
+                'WWW-Authenticate: Basic realm="solus", charset="UTF-8"\r\n')
+        # Nothing on this page writes: any method but GET is refused here,
+        # before anything is read, and the page has no form and no script.
+        if method != "GET":
+            return await self._send(
+                writer, 405, "text/plain; charset=utf-8",
+                b"the dashboard is read-only\n", "Allow: GET\r\n")
+        page = await self._dashboard_page()
+        await self._send(writer, 200, "text/html; charset=utf-8", page,
+                         "Referrer-Policy: no-referrer\r\n"
+                         "X-Frame-Options: DENY\r\n"
+                         "Content-Security-Policy: default-src 'none'; "
+                         "style-src 'unsafe-inline'; form-action 'none'; "
+                         "base-uri 'none'; frame-ancestors 'none'\r\n")
+
+    async def _dashboard_page(self) -> bytes:
+        """The page. Each figure is drawn with the route it came from
+        (data-src) and where in that route's answer it sits (data-path), so a
+        test can read the route and compare, and a reader can check by hand.
+        Nothing here queries the store."""
+        import html as _h
+        e = _h.escape
+
+        def val(src, path, v, cut=0):
+            s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+            more = ""
+            if cut and len(s) > cut:
+                s, more = s[:cut], " <span class=\"muted\">[cut]</span>"
+            flag = ' data-cut="1"' if more else ""
+            return (f"<span data-src=\"{e(src)}\" data-path=\"{e(path)}\""
+                    f"{flag}>{e(s)}</span>{more}")
+
+        def table(heads, rows):
+            if not rows:
+                return "<p class=\"muted\">nothing yet</p>"
+            return ("<table><tr>" + "".join(f"<th>{e(x)}</th>" for x in heads)
+                    + "</tr>" + "".join("<tr>" + "".join(
+                        f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+                    + "</table>")
+
+        parts = []
+
+        async def section(title, src, draw):
+            try:
+                data = await self._endpoint(src)
+            except Exception as exc:      # noqa: BLE001 - said, not hidden
+                parts.append(f"<h2>{e(title)}</h2><p>could not read {e(src)}: "
+                             f"{e(type(exc).__name__)}</p>")
+                return None
+            parts.append(f"<h2>{e(title)}</h2>"
+                         f"<p class=\"muted\">from {e(src)}</p>" + draw(data))
+            return data
+
+        def draw_health(d, src="/v1/health"):
+            keys = sorted(k for k, v in d.items()
+                          if v is None or isinstance(v, (str, int, float)))
+            rows = [[e(k), val(src, k, d[k])] for k in keys]
+            rest = sorted(set(d) - set(keys))
+            note = (f"<p class=\"muted\">not drawn here: {e(', '.join(rest))}"
+                    "</p>") if rest else ""
+            return table(("field", "value"), rows) + note
+
+        usrc = f"/v1/usage?days={DASHBOARD_USAGE_DAYS}"
+
+        def draw_usage(d, src=usrc):
+            out = "<h3>Today</h3>" + table(
+                ("calls", "prompt", "completion", "tokens", "cost (USD)"),
+                [[val(src, f"today.{k}", (d.get("today") or {}).get(k))
+                  for k in ("calls", "prompt", "completion", "tokens",
+                            "cost")]])
+            out += table(("budget usd", "budget tokens", "paused",
+                          "unpriced calls", "estimated calls"),
+                         [[val(src, "budget.usd",
+                               (d.get("budget") or {}).get("usd")),
+                           val(src, "budget.tokens",
+                               (d.get("budget") or {}).get("tokens")),
+                           val(src, "paused", d.get("paused")),
+                           val(src, "unpriced_calls", d.get("unpriced_calls")),
+                           val(src, "estimated_calls",
+                               d.get("estimated_calls"))]])
+            for i, w in enumerate(d.get("warnings") or []):
+                out += f"<p>{val(src, f'warnings.{i}', w)}</p>"
+            out += "<h3>By day</h3>" + table(
+                ("day", "calls", "tokens", "cost (USD)"),
+                [[val(src, f"by_day.{i}.{k}", r.get(k))
+                  for k in ("day", "calls", "tokens", "cost")]
+                 for i, r in enumerate(d.get("by_day") or [])])
+            out += "<h3>By provider</h3>" + table(
+                ("provider", "calls", "tokens", "cost (USD)"),
+                [[val(src, f"by_provider.{i}.{k}", r.get(k))
+                  for k in ("provider", "calls", "tokens", "cost")]
+                 for i, r in enumerate(d.get("by_provider") or [])])
+            return out
+
+        hsrc = f"/v1/history?limit={DASHBOARD_HISTORY}"
+
+        def draw_history(d, src=hsrc):
+            msgs = d.get("messages") or []
+            return table(("id", "who", "type", "ts", "text"), [
+                [val(src, f"messages.{i}.{k}", m.get(k))
+                 for k in ("id", "role", "type", "ts")]
+                + [val(src, f"messages.{i}.text", m.get("text") or "", 400)]
+                for i, m in enumerate(msgs)]) + (
+                f"<p class=\"muted\">last event seq "
+                f"{val(src, 'last_seq', d.get('last_seq'))}</p>")
+
+        await section("Health", "/v1/health", draw_health)
+        await section(f"Spend, last {DASHBOARD_USAGE_DAYS} days", usrc,
+                      draw_usage)
+        hist = await section("Recent conversation", hsrc, draw_history)
+        # The tool runs come from the same replay /v1/events streams: the
+        # route's own events_since, from a point the history answer gave.
+        if hist is not None:
+            since = max(0, int(hist.get("last_seq") or 0) - DASHBOARD_EVENTS)
+            esrc = f"/v1/events?since={since}"
+            runs = [ev for ev in self.events_since(since, DASHBOARD_EVENTS)
+                    if ev.get("type") == "tool_call"]
+            parts.append(
+                "<h2>Recent tool runs</h2>"
+                f"<p class=\"muted\">from {e(esrc)}, tool_call events among "
+                f"the last {DASHBOARD_EVENTS}</p>" + table(
+                    ("seq", "tool", "ok", "ts"),
+                    [[val(esrc, f"seq={ev['seq']}.{k}", ev.get(k))
+                      for k in ("seq", "name", "ok", "ts")]
+                     for ev in reversed(runs)]))
+        return ("<!doctype html><html lang=\"en\"><head>"
+                "<meta charset=\"utf-8\">"
+                "<meta name=\"viewport\" content=\"width=device-width,"
+                "initial-scale=1\">"
+                "<meta name=\"referrer\" content=\"no-referrer\">"
+                "<meta name=\"robots\" content=\"noindex,nofollow\">"
+                "<title>solus</title>"
+                f"<style>{_CONSENT_CSS}body{{max-width:60rem}}"
+                "table{border-collapse:collapse;margin:.5rem 0}"
+                "td,th{border:1px solid #8884;padding:.25rem .5rem;"
+                "text-align:left;vertical-align:top;font-size:.9rem}</style>"
+                "</head><body><h1>solus</h1>"
+                "<p class=\"muted\">Read-only. Every figure is the answer of "
+                "the route named above it.</p>"
+                + "".join(parts) + "</body></html>").encode()
 
     # ---- auth ----
 
@@ -638,6 +875,17 @@ class AppAPI:
                 return await self._download_link(method, url, writer)
             if "origin" in headers:
                 raise _Bad(403, "browser origin refused")
+            if self.a2a is not None and (
+                    url.path == self.a2a.path
+                    or url.path.startswith(self.a2a.path + "/")):
+                # A PEER IS NOT THE OWNER (row 79): it never holds the app's
+                # token, so its own pinned key is checked by the gateway, from
+                # the headers, before its body is parsed. Only reached when
+                # a2a.enabled is on; off, the path falls through to the
+                # owner's token like any unknown route.
+                return await self._a2a(method, url, headers, body, writer)
+            if self.dashboard and url.path == "/dashboard":
+                return await self._dashboard(method, headers, writer, peer)
             self._auth(peer, headers.get("authorization", ""))
             await self._route(method, url, headers, body, writer)
         except _Bad as e:
@@ -2476,6 +2724,19 @@ class AppAPI:
             print(f"[appapi] deliver failed: {type(e).__name__}: {e}\n"
                   + traceback.format_exc()[-800:], flush=True)
 
+    async def _a2a(self, method, url, headers, body, writer) -> None:
+        """POST /a2a submits one envelope; GET /a2a/task/<id> is that peer's
+        own task state. The gateway answers both, identity first."""
+        if url.path == self.a2a.path and method == "POST":
+            status, payload = await self.a2a.submit(headers, body)
+            return await self._json(writer, status, payload)
+        pre = self.a2a.path + "/task/"
+        if url.path.startswith(pre) and method == "GET":
+            status, payload = self.a2a.status(
+                headers, unquote(url.path[len(pre):]))
+            return await self._json(writer, status, payload)
+        raise _Bad(404, "not found")
+
     async def _approval(self, writer, obj: dict) -> None:
         aid, dec = obj.get("id"), obj.get("decision")
         choice, reason = obj.get("choice"), obj.get("reason")
@@ -2492,6 +2753,13 @@ class AppAPI:
         if reason is not None and (not isinstance(reason, str)
                                    or len(reason) > 500):
             raise _Bad(400, "reason is text up to 500 characters")
+        if self.a2a is not None and self.a2a.owns(aid):
+            # a card a peer's request put in front of him: decided here, so
+            # agent.py never holds a peer's task
+            r = await self.a2a.decide(aid, dec == "yes")
+            if r == "answered":
+                raise _Bad(409, "already answered")
+            return await self._json(writer, 200, {"ok": True})
         if self.on_approval is None:
             raise _Bad(404, "unknown approval")
         extra = {k: v for k, v in (("choice", choice), ("reason", reason))
@@ -2512,7 +2780,10 @@ class AppAPI:
         r = self.on_approval_pending() if self.on_approval_pending else []
         if asyncio.iscoroutine(r):
             r = await r
-        await self._json(writer, 200, {"ok": True, "approvals": r or []})
+        r = list(r or [])
+        if self.a2a is not None:
+            r += self.a2a.pending_cards()
+        await self._json(writer, 200, {"ok": True, "approvals": r})
 
     async def _stream(self, writer, since: int) -> None:
         writer.write(
@@ -2803,11 +3074,42 @@ def register(app) -> AppAPI:
         on_session_resume=getattr(app, "app_session_resume", None),
         on_session_resumed=getattr(app, "app_session_resumed", None),
         on_budget_change=getattr(app, "app_budget_changed", None),
-        port=int(getattr(cfg, "app_port", PORT)))
+        port=int(getattr(cfg, "app_port", PORT)),
+        dashboard=bool(getattr(cfg, "app_dashboard", False)))
     api.tz = getattr(cfg, "timezone", None)
     api.import_date_order = getattr(cfg, "import_date_order", "dmy")
     api.import_timezone = getattr(cfg, "import_timezone", "")
     api.provider_envs = {p.api_key_env for p in getattr(cfg, "providers", [])
                          if getattr(p, "api_key_env", "")}
+    # OFF BY DEFAULT (row 79): with a2a.enabled unset the module is not even
+    # imported, and api.a2a stays None, so nothing answers a peer
+    if getattr(cfg, "a2a_enabled", False):
+        from . import a2a as _a2a
+        api.a2a = _a2a.build(cfg, app.store, emit=api.emit, app=app)
     app.appapi = api
     return api
+
+
+def mcp_server(app):
+    """MCP server mode (row 64), wired to the agent's own hooks, or None.
+
+    OFF IS NOTHING: with cfg.mcp_server false (the default) this returns None
+    before solus.mcp_server is even imported, so no server object exists and
+    no port is bound. On, the server gets two of the agent's paths and no
+    other: tools.run_tool for the call, judged on the chat turn's context it
+    is handed, and the agent's request card (_ask_request, which is
+    _ask_approval) for approving a client. A worker child never serves."""
+    cfg = app.cfg
+    if not getattr(cfg, "mcp_server", False) \
+            or getattr(app, "_worker_child", False):
+        return None
+    from . import mcp_server as _mcp_srv
+    from . import tools as _tools
+
+    async def run(name, args, ctx):
+        return await _tools.run_tool(name, args, ctx, app=app, origin="model")
+
+    async def ask(summary):
+        return await app._ask_request(summary)
+
+    return _mcp_srv.McpServer(cfg, app.store, run, ask)

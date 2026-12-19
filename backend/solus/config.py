@@ -168,6 +168,12 @@ class Config:
     whatsapp_host: str = "127.0.0.1"   # behind the TLS proxy; never 0.0.0.0
     whatsapp_port: int = 8790
     whatsapp_path: str = "/webhook"
+    # TELEGRAM USERBOT (row 126): a second identity that sends from his own
+    # account. Off unless userbot.enabled is true AND a session path is set;
+    # its session file lives under the data dir and is never the bot token
+    # or its file (solus/userbot.py).
+    userbot_on: bool = False
+    userbot_session: str = ""
     max_workers: int = 4     # subagent-pool survey: default cap 4; 0 = no cap
     pace_start_rpm: int = 20     # calls/min a provider with no rpm set starts at
     pace_floor_rpm: int = 2      # a 429 never pushes the learned pace below this
@@ -336,6 +342,11 @@ class Config:
     worker_timeout: int = 1800   # hard cap on one task, seconds
     llm_max_concurrent: int = 0  # in-flight model calls; 0 = no cap (the learned pace guards the rate)
     app_api: bool = False        # serve the app interface on loopback
+    # --- agent-to-agent requests (solus/a2a.py, row 79): OFF unless
+    # a2a.enabled is true, and even then only peers pinned in a2a.peers
+    # ({name, pin}, pin = sha256 of the peer's key) get past the door ---
+    a2a_enabled: bool = False
+    a2a_peers: list = field(default_factory=list)
     # --- key gateway (solus/gateway.py): the one owner of the model keys ---
     gateway_enabled: bool = False   # serve the OpenAI-compatible key pool
     gateway_host: str = "127.0.0.1"
@@ -350,9 +361,21 @@ class Config:
                                  # ~/.ssh, the data folder, its databases and
                                  # the secrets store are always denied
     app_port: int = 8787
+    #: the read-only page over the app API's own routes (row 110). Off by
+    #: default; loopback only, the API refuses to start it on another bind.
+    app_dashboard: bool = False
     #: his own mailbox over IMAP/SMTP (solus/mail.py). The credential is NOT
     #: here: `secret` names a vault item, read when mail is used.
     mailbox: dict = None
+    #: HIS HOME HUB (row 81, solus/home.py): one HTTP API behind a token, in
+    #: Home Assistant's shape. OFF BY DEFAULT and with no default endpoint:
+    #: an empty base URL or token env var means the home tools are not
+    #: offered at all. The token is NOT here - token_env names the
+    #: environment variable that holds it. home_entities is the whole of what
+    #: the tools may touch: nothing is discovered from the hub.
+    home_base_url: str = ""
+    home_token_env: str = ""
+    home_entities: list = field(default_factory=list)
     approval_mode: str = "smart"   # smart | manual | off (solus/risk.py)
     public_base_url: str = ""     # https origin a one-time consent link is
                                   # built on; empty = in-chat answers only
@@ -380,6 +403,10 @@ class Config:
     # WHAT NO TOOL MAY DO (row 57): tool-name globs from tools.policy.deny.
     # Deny only - see the note above tools.set_deny_policy.
     tools_deny: list = field(default_factory=list)
+    # PLUGINS (row 75): the names under plugins.enabled. Empty means nothing
+    # is imported, whatever sits in <data>/plugins - a file on disk is not a
+    # plugin that is on (solus/plugins.py).
+    plugins_enabled: list = field(default_factory=list)
     auto_memory: bool = True     # index durable facts from his messages
     # mark the stable prefix (system prompt and tools) as cacheable on the
     # providers that bill prompt caching. Off means no cache_control field
@@ -398,6 +425,17 @@ class Config:
     # routes, off by default like the Anthropic one: the OpenAI-compatible
     # endpoint works until he holds a native key (row 87)
     gemini_native: bool = False
+    # MCP SERVER MODE (row 64): another MCP client on this box may call a
+    # NAMED few of his tools. Off by default, and off means no listener at
+    # all, not one that refuses. On, it binds a loopback address only (a
+    # 0.0.0.0 here is how a single-owner box becomes a public one by typo),
+    # offers only the tools named in mcp_server_tools, judges every call with
+    # a chat turn's own context, and a client he has not approved gets his
+    # approval card before any result (solus/mcp_server.py)
+    mcp_server: bool = False
+    mcp_server_host: str = "127.0.0.1"
+    mcp_server_port: int = 8791
+    mcp_server_tools: list = field(default_factory=list)
 
     def validate(self) -> None:
         """Fail fast on config that would break at runtime."""
@@ -484,11 +522,21 @@ class Config:
                 # front of loopback is the shape the deploy doc describes
                 problems.append("whatsapp.host must be loopback (a TLS proxy "
                                 "or tunnel publishes it)")
+        if self.userbot_session:
+            why = self.userbot_session_problem()
+            if why:
+                problems.append(why)
         if not self.allowed_users and not self.app_api \
                 and not self.telegram_on and not self.whatsapp_on:
             problems.append("no front door: set a Telegram token and "
                             "allowed_users, or turn on services.app_api, "
                             "or whatsapp.enabled")
+        if self.mcp_server:
+            # read only when the mode is on: off, the module is not imported
+            from . import mcp_server as _mcp_srv
+            _why = _mcp_srv.bind_problem(self.mcp_server_host)
+            if _why:
+                problems.append(_why)
         if problems:
             raise ValueError("bad config: " + "; ".join(problems))
 
@@ -519,6 +567,47 @@ class Config:
         optional: with none, the owner links their account by pairing
         code. Otherwise Solus is app-only (needs services.app_api)."""
         return bool(self.telegram_on and self.telegram_token)
+
+    @property
+    def userbot_session_path(self) -> str:
+        """The userbot's session file, absolute, or "" when there is none or
+        it is not one it may use (see userbot_session_problem)."""
+        if not self.userbot_session or self.userbot_session_problem():
+            return ""
+        return os.path.realpath(os.path.join(self.data_dir,
+                                             self.userbot_session))
+
+    def userbot_session_problem(self) -> str:
+        """Why the configured userbot session path is refused, or "".
+
+        It has to sit under the data dir, and it can never be the bot's
+        token file or the bot's onboarding file: the userbot is a second
+        identity, and sharing a file with the bot is how the two would mix."""
+        data = os.path.realpath(self.data_dir)
+        p = os.path.realpath(os.path.join(data, self.userbot_session))
+        if os.path.commonpath([data, p]) != data or p == data:
+            return "userbot.session must be a file under the data dir"
+        bot_files = {os.path.realpath(os.path.join(data, n))
+                     for n in ("telegram_token", "telegram.json",
+                               "solus.db", "solus.db-wal", "solus.db-shm")}
+        env_file = os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip()
+        if env_file:
+            bot_files.add(os.path.realpath(env_file))
+        if p in bot_files:
+            return "userbot.session must not be the bot token's file"
+        # a hard link has its own name and no symlink for realpath to follow:
+        # compare the files themselves
+        for f in bot_files:
+            try:
+                if os.path.samefile(p, f):
+                    return "userbot.session must not be the bot token's file"
+            except OSError:
+                continue
+        # both user-session libraries name their file *.session; the suffix
+        # also keeps it off every file Solus itself keeps in the data dir
+        if not p.endswith(".session"):
+            return "userbot.session must be a *.session file"
+        return ""
 
     @property
     def telegram_token(self) -> str:
@@ -575,6 +664,20 @@ def _deny_globs(tools_section) -> list:
     if isinstance(deny, str):
         deny = [deny]
     return [str(p).strip() for p in (deny or []) if str(p).strip()]
+
+
+def _plugin_names(section) -> list:
+    """plugins.enabled, read defensively like tools.policy.deny: anything but
+    a mapping with a list (or one name) under enabled is no plugins at all,
+    never a guess at which file he meant."""
+    if not isinstance(section, dict):
+        return []
+    names = section.get("enabled")
+    if isinstance(names, str):
+        names = [names]
+    if not isinstance(names, list):
+        return []
+    return [str(n).strip() for n in names if str(n).strip()]
 
 
 def load(path: str) -> Config:
@@ -645,7 +748,10 @@ def load(path: str) -> Config:
     paths = raw.get("paths", {})
 
     wa = dict(raw.get("whatsapp") or {})
+    ub = dict(raw.get("userbot") or {})
     cfg = Config(
+        userbot_on=ub.get("enabled", False) is True,
+        userbot_session=str(ub.get("session") or ""),
         telegram_token_env=tg.get("token_env", "SOLUS_TG_TOKEN"),
         whatsapp_on=(wa.get("enabled", False) is True
                      or os.environ.get("SOLUS_WA_ENABLED", "").lower()
@@ -783,10 +889,17 @@ def load(path: str) -> Config:
             (raw.get("telemetry") or {}).get("otlp_endpoint", "") or ""),
         anthropic_native=bool(raw.get("anthropic_native", False)),
         gemini_native=bool(raw.get("gemini_native", False)),
+        mcp_server=bool(raw.get("mcp_server", False)),
+        mcp_server_host=str(raw.get("mcp_server_host", "127.0.0.1") or ""),
+        mcp_server_port=int(raw.get("mcp_server_port", 8791)),
+        mcp_server_tools=[str(t) for t in (raw.get("mcp_server_tools")
+                                           or [])],
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),
         app_api=bool(raw.get("services", {}).get("app_api", False)),
+        a2a_enabled=_flag((raw.get("a2a") or {}).get("enabled", False), False),
+        a2a_peers=list((raw.get("a2a") or {}).get("peers") or []),
         gateway_enabled=bool((raw.get("gateway") or {}).get("enabled", False)),
         gateway_host=str((raw.get("gateway") or {}).get("host", "127.0.0.1")),
         gateway_port=int((raw.get("gateway") or {}).get("port", 8788)),
@@ -798,7 +911,14 @@ def load(path: str) -> Config:
         gateway_account_rpd=int((raw.get("gateway") or {}).get(
             "account_rpd", 10000)),
         app_port=int(raw.get("services", {}).get("app_port", 8787)),
+        app_dashboard=bool(raw.get("services", {}).get("app_dashboard",
+                                                       False)),
         mailbox=dict(raw.get("mailbox") or {}),
+        home_base_url=str((raw.get("home") or {}).get("base_url", "")
+                          or "").strip().rstrip("/"),
+        home_token_env=str((raw.get("home") or {}).get("token_env", "")
+                           or "").strip(),
+        home_entities=list((raw.get("home") or {}).get("entities") or []),
         approval_mode=(raw.get("approval_mode") if raw.get("approval_mode")
                        in ("smart", "manual", "off") else "smart"),
         public_base_url=str(raw.get("public_base_url", "") or "").rstrip("/"),
@@ -819,6 +939,7 @@ def load(path: str) -> Config:
         deployment=str(raw.get("deployment", "") or ""),
         shell_enabled=bool(raw.get("services", {}).get("shell", True)),
         tools_deny=_deny_globs(raw.get("tools")),
+        plugins_enabled=_plugin_names(raw.get("plugins")),
     )
     # the owner's own switches (set from chat, always approved) win over
     # the yaml; read errors leave the yaml values alone

@@ -2407,6 +2407,8 @@ class Solus:
             await _hooks.stop(self)
         except Exception:       # noqa: BLE001 - a stop never blocks a stop
             pass
+        if getattr(self, "plugins", None) is not None:
+            await self.plugins.fire("shutdown")
         # the bot's profile says Offline on a clean stop, never on a crash
         # (find 37): the last thing a person can see before the box goes away
         _off = getattr(self.tg, "status_offline", None)
@@ -2544,6 +2546,8 @@ class Solus:
             except Exception as e:
                 self.trace("appapi_early_start_failed", err=type(e).__name__)
         self._jobs_spec()
+        if getattr(self, "plugins", None) is not None:
+            await self.plugins.fire("boot")
         try:        # the renderer is a known condition, checked once
             from . import docgen as _dg
             self.trace("pdf_renderer", available=bool(_dg.available()))
@@ -2625,6 +2629,9 @@ class Solus:
                                      self._loop_stall_watch()))
         if self.appapi is not None:
             loops.append(self._hold_task("loop:appapi", self.appapi.serve()))
+        if getattr(self, "mcp_server", None) is not None:
+            loops.append(self._hold_task("loop:mcp_server",
+                                         self.mcp_server.serve()))
         if getattr(self, "gateway", None) is not None:
             # guarded: an enabled gateway that cannot start says so once and
             # leaves the turn path alone (the gateway is an extension)
@@ -3745,6 +3752,20 @@ class Solus:
                     default=("telegram" if cfg.telegram_enabled
                              else "whatsapp"),
                     default_of=self._channel_now)
+        # TELEGRAM USERBOT (row 126): a second identity that sends from his
+        # own account. Nothing is imported or built unless userbot.enabled is
+        # on and a session path is set; every send then goes through
+        # _ask_approval (solus/userbot.py), and `touch <data>/userbot.off`
+        # stops it without a restart.
+        self.userbot = None
+        if getattr(cfg, "userbot_on", False) \
+                and getattr(cfg, "userbot_session_path", "") \
+                and not getattr(self, "_worker_child", False):
+            try:
+                from . import userbot as _ub
+                self.userbot = _ub.register(self)
+            except Exception as e:      # noqa: BLE001 - never block the boot
+                self.trace("userbot_register_error", err=type(e).__name__)
         # INBOUND HOOKS (row 46): one authenticated POST /hook/<name> that
         # becomes a task with the payload wrapped as untrusted. Off unless a
         # secret is configured; hook.py did the work and nothing constructed
@@ -3756,6 +3777,20 @@ class Solus:
                 self.hooks = _hooks.register(self)
             except Exception as e:      # noqa: BLE001 - never block the boot
                 self.trace("hook_register_error", err=type(e).__name__)
+        # PLUGINS (row 75): nothing is imported unless plugins.enabled names
+        # it, so the default config never reaches solus/plugins.py. A plugin
+        # that will not load is reported by name inside the host and the boot
+        # goes on; its tools join the worker catalog through the registry.
+        self.plugins = None
+        if getattr(cfg, "plugins_enabled", None) \
+                and not getattr(self, "_worker_child", False):
+            try:
+                from . import plugins as _plugins
+                if _plugins.register(self) is not None:
+                    self._extra_tools += self.plugins.tool_schemas()
+            except Exception as e:      # noqa: BLE001 - never block the boot
+                self.plugins = None
+                self.trace("plugins_register_error", err=type(e).__name__)
         self.appapi = None
         if cfg.app_api and not getattr(self, "_worker_child", False):
             self.app_approval = self._app_approval
@@ -3776,6 +3811,8 @@ class Solus:
                 self, "_worker_child", False):
             from . import gateway as gateway_mod
             self.gateway = gateway_mod.register(self)
+        # MCP server mode (row 64): None unless mcp_server is on
+        self.mcp_server = appapi.mcp_server(self)
         if cfg.browser_enabled:
             browser.register(self)
             self._extra_tools += self.browser_tools
@@ -3802,6 +3839,12 @@ class Solus:
                 # HIS OWN MAILBOX IS NOT GOOGLE (12-18): offered when config
                 # names an imap_host, because that is when it can work.
                 self._extra_tools += tools.mailbox_tools()
+        # HIS HOME HUB (row 81): off by default. home_tools is [] unless a
+        # base URL, a token env var and at least one entity are configured.
+        _home_tools = tools.home_tools(cfg)
+        if _home_tools:
+            self._extra_tools += _home_tools
+            self.trace("home_tools_on", tools=len(_home_tools))
 
     # ---------- emergency stop (idea: hermes agent/estop.py, MIT, which
     # ported gastown's estop.go) ----------
@@ -6334,8 +6377,12 @@ class Solus:
         await self._cap_blind_check()
         prev_exit = ("first" if not last else
                      "clean" if clean else "killed")
+        # THE PID SAYS WHICH BOOT THIS IS (B12, 12-19): two boots 22s apart
+        # on the phone were either the app's own restart (same process) or a
+        # new process after Android killed the old one, and the line could not
+        # tell them apart.
         self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
-                   prev_exit=prev_exit,
+                   prev_exit=prev_exit, pid=os.getpid(),
                    down_s=(round(time.time() - last) if last else None))
         await self._say_why_it_restarted(prev_exit, last)
         for t in lost:
@@ -9750,8 +9797,10 @@ class Solus:
                     r"(?i)\s*(every|daily|\*|\d+\s+\S+\s+\S+\s+\S+)", when):
                 self.trace("when_from_turn", model=when[:40], used=_tw)
                 when = _tw
+        from .tools import hinglish_remind_ask as _hi_ask
         if task_id is None and _turn and not (_TIME_ASK.search(_turn)
-                                               or _TIME_IMPERATIVE.search(_turn)):
+                                               or _TIME_IMPERATIVE.search(_turn)
+                                               or _hi_ask(_turn)):
             # no reminder cue in his message: no schedule and no card
             # (owner ruling 12-09: "chai break, back in 20" fired one)
             self.trace("schedule_not_asked", when=when[:40])
@@ -14296,6 +14345,10 @@ class Solus:
                                   json.dumps(left[-20:]))
                 self.trace("memory_drain_item_stored",
                            text=(p.get("text") or "")[:60])
+                # THE CHECK ITS TURN DEFERRED (B11, 12-19): a queued item was
+                # not reported at its turn, so a value that still did not land
+                # once the extraction finally ran is reported here.
+                await self._gap_after_drain(p.get("text") or "")
         finally:
             self._ar_draining = False
 
@@ -14369,8 +14422,18 @@ class Solus:
             # told him "I did not keep what you told me about 'remind me to
             # check the box at 12:30'" one line before the reminder it had
             # just set. The row is the record; the gap check is for facts.
+            # A DECLINED SECRET IS NOT A DROPPED FACT (B16, 12-19). "remember
+            # my pin is 4321" is refused whole by the secret guard, which says
+            # "keep it out of chat and I'll treat it as unsaid"; this check
+            # then read the PIN as a value that never landed and said "I did
+            # not keep what you told me about ... Say it again and I will" -
+            # an invitation to type it again, with a card's digits half
+            # redacted in the quote. Not storing it was the decision, and the
+            # refusal already said so.
+            _declined = isinstance(text, str) and tools.looks_secret(text)
             gap = ({"stated": [], "missing": []}
-                   if isinstance(text, str) and _schedule_imperative(text)
+                   if isinstance(text, str) and (
+                       _schedule_imperative(text) or _declined)
                    else self.store.stated_not_stored(text, msg_id))
             # A QUESTION STATES NOTHING (12-19): the extraction's question gate is
             # anchored at the first word, so a lead-in ("hmm, what did I") walked
@@ -14403,38 +14466,18 @@ class Solus:
                 # put it in his history a second time. He said them, so he
                 # can say them again - what he could not do was know they
                 # were lost.
-                try:
-                    _n = len(gap["missing"])
-                    # NAME IT, DO NOT COUNT IT (main 12-18). A count told him
-                    # something was lost and gave him nothing to do about it.
-                    # The phrase is his own words back in his own chat, so
-                    # nothing new is disclosed - and it is redacted on the way
-                    # out, because a line is written to the messages table
-                    # too, which is the same reason the audit row carries no
-                    # values.
-                    _phrase = ""
-                    for _v in gap["missing"]:
-                        _phrase = _stated_phrase(text, _v)
-                        if _phrase:
-                            break
-                    try:
-                        _phrase = (self.store.redact_text(_phrase)
-                                   if _phrase else "")
-                    except Exception:          # noqa: BLE001
-                        _phrase = ""
-                    if _phrase:
-                        await self._say(
-                            f'I did not keep what you told me about "'
-                            f'{_phrase}". Say it again and I will.')
-                    else:
-                        await self._say(
-                            "One thing you told me just now did not make it "
-                            "into memory" if _n == 1 else
-                            f"{_n} things you told me just now did not make "
-                            "it into memory")
-                except Exception as _se:           # noqa: BLE001
-                    self.trace("stated_not_stored_say_failed",
-                               err=type(_se).__name__)
+                # NOT LOST WHILE IT IS QUEUED (B11, 12-19). When every
+                # provider is cooling the extraction fails, _auto_remember
+                # puts his words in auto_remember_pending and returns, and
+                # the drain stores them once a provider is back. Telling him
+                # "I did not keep that, say it again" then was false and
+                # asked him to repeat something already on its way in. The
+                # audit row and the trace above still record the gap.
+                if self._extraction_queued(text):
+                    self.trace("stated_not_stored_queued",
+                               n=len(gap["missing"]))
+                else:
+                    await self._say_not_kept(text, gap)
         except Exception as e:      # noqa: BLE001
             self.trace("line_unsaid", where="_memory_extract", what="_say", err=type(e).__name__)
         # the extraction returned, so the turn is written: the intake row
@@ -14453,6 +14496,70 @@ class Solus:
             self._arm_pending_drain()
         else:
             self.trace("memory_extract_stored", msg=msg_id)
+
+    async def _say_not_kept(self, text, gap) -> None:
+        """The line that tells him a stated value did not land. One place, so
+        the turn and the drain of a queued extraction say it the same way."""
+        try:
+            _n = len(gap["missing"])
+            # NAME IT, DO NOT COUNT IT (main 12-18). A count told him
+            # something was lost and gave him nothing to do about it.
+            # The phrase is his own words back in his own chat, so
+            # nothing new is disclosed - and it is redacted on the way
+            # out, because a line is written to the messages table
+            # too, which is the same reason the audit row carries no
+            # values.
+            _phrase = ""
+            for _v in gap["missing"]:
+                _phrase = _stated_phrase(text, _v)
+                if _phrase:
+                    break
+            try:
+                _phrase = (self.store.redact_text(_phrase)
+                           if _phrase else "")
+            except Exception:          # noqa: BLE001
+                _phrase = ""
+            if _phrase:
+                await self._say(
+                    f'I did not keep what you told me about "'
+                    f'{_phrase}". Say it again and I will.')
+            else:
+                await self._say(
+                    "One thing you told me just now did not make it "
+                    "into memory" if _n == 1 else
+                    f"{_n} things you told me just now did not make "
+                    "it into memory")
+        except Exception as _se:           # noqa: BLE001
+            self.trace("stated_not_stored_say_failed",
+                       err=type(_se).__name__)
+
+    async def _gap_after_drain(self, text) -> None:
+        try:
+            if not isinstance(text, str) or _schedule_imperative(text) \
+                    or _turn_is_a_question(text):
+                return
+            gap = self.store.stated_not_stored(text)
+            if gap["missing"]:
+                from .store import gap_fields as _gap_fields
+                # counts only, through the same helper as the turn's event
+                self.trace("stated_not_stored_drained", **_gap_fields(gap))
+                await self._say_not_kept(text, gap)
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_gap_after_drain", what="_say",
+                       err=type(e).__name__)
+
+    def _extraction_queued(self, text) -> bool:
+        """His words are waiting in auto_remember_pending for a retry. Matched
+        on the text the queue keeps, not on the queue's length: the same call
+        may have drained an older item while queueing this one."""
+        key = (text or "")[:1500]
+        try:
+            pend = json.loads(self.store.kv_get(
+                "auto_remember_pending", "[]") or "[]")
+        except ValueError:
+            return False
+        return any(isinstance(p, dict) and p.get("text") == key
+                   for p in pend)
 
     def _pending_len(self) -> int:
         try:
@@ -17751,6 +17858,9 @@ class Solus:
             self._turn_open = True
             self.__dict__["_turn_acks"] = []
             self.__dict__["_turn_said"] = 0
+            if owner_turn and getattr(self, "plugins", None) is not None:
+                await self.plugins.fire("turn_start",
+                                        message_id=item.get("message_id"))
             await self._handle_inner(item)
         finally:
             # the turn has spoken (or ended without speaking): every result
@@ -17780,6 +17890,12 @@ class Solus:
                 self._mark(item, "model")
             if hist_tok is not None:
                 _TURN_HIST.reset(hist_tok)
+            # last, so a hook that is slow or cancelled cannot hold back
+            # anything the turn's own close does above
+            if owner_turn and getattr(self, "plugins", None) is not None:
+                await self.plugins.fire(
+                    "turn_end", message_id=item.get("message_id"),
+                    seconds=round(time.time() - t0, 3))
 
     @staticmethod
     def _origin_key(origin):
@@ -27534,6 +27650,7 @@ class Solus:
         # than none: it would let last turn's names through and refuse this
         # turn's.
         self._schema_names = None
+        self._prefetch_load = None      # (url, ok, out) once the prefetch ran
         user_content = await self._prefetch_url(user_content)
         # a rate-limit retry the turn sits out says so (main 12-16): only
         # the front turn speaks, so the hook is set for its duration
@@ -27690,6 +27807,14 @@ class Solus:
         except Exception as e:
             self.trace("prefetch_failed", err=type(e).__name__)
             return user_content
+        # A PAGE OPENED BEFORE THE LOOP IS A PAGE LOAD OF THIS TURN (B13,
+        # 12-19). The loop's page gate replaces the answer when every load it
+        # recorded failed, and it recorded only its own: "open <url>, read it,
+        # click Next, read that, then go back" whose last load did not happen
+        # lost both readings to "Couldn't open the page", although page 1 was
+        # opened right here and handed to the model.
+        self._prefetch_load = (url, not page.startswith(("error", "BLOCKED")),
+                               page[:400])
         if page.startswith("error"):
             return user_content
         self.trace("prefetch_url", url=url[:80], size=len(page))
@@ -29591,6 +29716,8 @@ class Solus:
         nudged = False
         empty_retries = 0
         page_loads = []   # (url, ok, why) for every page load this turn
+        if getattr(self, "_prefetch_load", None):
+            page_loads.append(self._prefetch_load)   # opened before the loop
         salvages = 0
         self._browser_used_turn = False
         bundle = isinstance(user_content, str) and \
@@ -29637,6 +29764,18 @@ class Solus:
             if _g:
                 base_front_tools = list(base_front_tools) + _g
                 self.trace("google_turn_in_front", tools=len(_g))
+        # HIS HOME HUB ON THE TURN THAT ASKS ABOUT IT (row 81), in the google
+        # turn's shape. Nothing is added unless a hub is configured. The front
+        # context carries no cfg, so the home gate in tools.tool_allowed reads
+        # this flag, set from the same predicate on every turn.
+        from . import home as _home_mod
+        fc.home_ok = _home_mod.configured(self.cfg)
+        if isinstance(user_content, str) and not page_turn and fc.home_ok:
+            if _home_mod.asks_about_home(user_content, self.cfg):
+                _h = tools.home_tools(self.cfg)
+                if _h:
+                    base_front_tools = list(base_front_tools) + _h
+                    self.trace("home_turn_in_front", tools=len(_h))
         if isinstance(user_content, str) and not page_turn \
                 and getattr(self, "mcp", None):
             # A CONFIGURED SERVER'S TOOLS ARE OFFERED ON THE TURN THAT NAMES
@@ -29755,7 +29894,17 @@ class Solus:
                 # HIS text and removed where they are, so what is left is the
                 # object whatever the resolver made of the time.
                 _obj = _strip_leading_time(_obj) or _obj
+                # a day of the month is removed as one span, with the "on" in
+                # front of it, and its "the"/"of" are not stripped word by
+                # word below - "pay the rent" keeps its "the" (12-19)
+                _monthly = bool(_MONTHLY_TURN.search(_obj))
+                if _monthly:
+                    _obj = _MONTHLY_TURN.sub(" ", _obj)
+                    _obj = re.sub(r"(?i)\bon\s+(?=\s|at\b|to\b|$)", " ",
+                                  _obj)
                 for _w in _det_when.split():
+                    if _monthly and _w in ("the", "of"):
+                        continue
                     _obj = re.sub(rf"(?i)\b{re.escape(_w)}\b", "", _obj)
                 _obj = re.sub(r"\s{2,}", " ", _obj).strip(" ,.-")
                 # "remind me at 12:30 every day TO check the box": the cue
@@ -31831,12 +31980,20 @@ class Solus:
         failed or generic result must run again."""
         try:
             row = self.store.db.execute(
-                "SELECT result, files FROM tasks WHERE id=?",
+                "SELECT result, files, delivered FROM tasks WHERE id=?",
                 (tid,)).fetchone()
         except Exception:
             return True
         if row is None:
             return True
+        # THE ROW SAYS WHETHER IT REACHED HIM (B17, 12-19). The text was
+        # read and the delivery was not: a task finished with a real answer,
+        # the send of that answer failed, he asked again, and he was told
+        # "Already did that one" about an answer he never got. delivered is
+        # the store's own record of the answer reaching him, so an
+        # undelivered result runs again like an empty one.
+        if not row["delivered"]:
+            return False
         res = (row["result"] or "").strip()
         try:
             has_files = bool(json.loads(row["files"] or "[]"))
@@ -35270,6 +35427,8 @@ class Solus:
             return bool(risk.browser_outward(name, args))
         if name in ("mail_send", "mailbox_send"):
             return True
+        if name in ("home_turn_on", "home_turn_off", "home_set_temperature"):
+            return True      # acts in his house (row 81)
         if name == "calendar_manage" and str(args.get("action", "")).lower() \
                 in ("create", "update", "delete", "respond"):
             return True
@@ -36099,10 +36258,26 @@ _WEEKDAYS = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4,
 _TURN_CLOCK = r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})"
 
 
+# every 2 hours / every 45 minutes / every hour / hourly (12-19)
+_INTERVAL_TURN = re.compile(
+    r"(?i)\b(?:every\s+(\d{1,3})\s*(hours?|hrs?|minutes?|mins?)\b|"
+    r"every\s+hour\b|hourly\b)")
+
+
+# "every weekend" and "every other tuesday" are cadences the parser reads, so
+# the reader the cadence guard asks reads them too (12-19)
 _RECURRENCE_TURN = re.compile(
-    r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|"
+    r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|every\s+weekend|"
+    r"every\s+(?:other|second|2nd)\s+(?:monday|tuesday|wednesday|thursday|"
+    r"friday|saturday|sunday|week)|"
     r"every\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|"
     r"sunday))\b")
+
+# the 1st of every month / every month on the 1st / monthly on the 1st
+_MONTHLY_TURN = re.compile(
+    r"(?i)\bthe\s+(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(?:every|each)\s+month\b"
+    r"|\b(?:(?:every|each)\s+month|monthly)\s+on\s+the\s+"
+    r"(\d{1,2})(?:st|nd|rd|th)?\b")
 
 
 def _is_a_reminder_request(turn: str) -> bool:
@@ -36126,10 +36301,13 @@ def _is_a_reminder_request(turn: str) -> bool:
     # day is wrong" - each of which wrote a row with the complaint as its
     # text. A list of exclusions always has one more sentence in it, so the
     # gate now requires a REQUEST SHAPE and everything else goes to the model.
-    if not re.search(r"(?i)(\bremind\s+(me|us)\b|"
-                     r"\bset\b[^.!?]{0,24}\breminder\b|"
-                     r"\b(?:don'?t|do\s+not)\s+forget\b|"
-                     r"\btell\s+me\b[^.!?]{0,60}\bto\b)", t):
+    from .tools import hinglish_remind_ask as _hi_ask
+    _hinglish = _hi_ask(t)
+    if not _hinglish and not re.search(
+            r"(?i)(\bremind\s+(me|us)\b|"
+            r"\bset\b[^.!?]{0,24}\breminder\b|"
+            r"\b(?:don'?t|do\s+not)\s+forget\b|"
+            r"\btell\s+me\b[^.!?]{0,60}\bto\b)", t):
         return False
     # "DON'T FORGET THE PLUMBER COMES TUESDAY" IS A SAVE, NOT A REMINDER
     # (main 12-19). This list takes any "don't forget ..." as a reminder
@@ -36157,7 +36335,9 @@ def _is_a_reminder_request(turn: str) -> bool:
     # those.
     _polite = bool(re.match(r"(?i)^\s*(?:please\s+)?(?:can|could|would|"
                             r"will|are|do)\s+you\b", t))
-    if not _polite and re.match(
+    # The English question openers are English: "do baje yaad dila dena" is
+    # "remind me at two", and "do" there is the number (12-19).
+    if not _polite and not _hinglish and re.match(
             r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
             r"was|were|can|could|should|would|will|have|has|am)\b", t):
         return False
@@ -36191,8 +36371,38 @@ def _recurrence_from_turn(turn: str):
     are handed to _parse_when whole.
     """
     t = (turn or "").lower()
+    # AN INTERVAL IS A CADENCE HE GAVE (12-19). "remind me every 2 hours to
+    # drink water" names how often and needs no clock: it starts from now.
+    # This reader knew only the day cadences, so the cadence guard in
+    # set_reminder answered that message with "his message gives no cadence".
+    # Minutes and hours only: "every 2 days" with no clock would fire at
+    # whatever minute he happened to send it, which is a time he never chose.
+    iv = _INTERVAL_TURN.search(t)
+    if iv:
+        if iv.group(1) is None:
+            return "every hour"
+        n = int(iv.group(1))
+        unit = "hour" if iv.group(2).startswith("h") else "minute"
+        if n == 1 and unit == "hour":
+            return "every hour"
+        return f"every {n} {unit}" + ("s" if n != 1 else "")
     m = _RECURRENCE_TURN.search(t)
-    if not m:
+    # A DAY OF THE MONTH IS A CADENCE TOO (12-19). The parser has read "the
+    # 1st of every month at 9am" since it learned day-of-month crons, and this
+    # reader - which the cadence guard asks - never did, so "remind me on the
+    # 1st of every month at 9am to pay rent" was refused as "no cadence". Both
+    # of his word orders are read and handed on in the parser's one form.
+    mo = _MONTHLY_TURN.search(t)
+    if mo:
+        start, end = mo.start(), mo.end()
+        n = int(mo.group(1) or mo.group(2))
+        suf = "th" if 10 <= n % 100 <= 20 else \
+            {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        word = f"the {n}{suf} of every month"
+    elif m:
+        start, end = m.start(), m.end()
+        word = " ".join(m.group(1).split())
+    else:
         return None
     # A BARE HOUR IS A TIME HE GAVE TOO (gate 12-17): "remind me every day
     # at 8" has no am/pm, so this returned None, the reminder lane's no-time
@@ -36205,7 +36415,7 @@ def _recurrence_from_turn(turn: str):
     # with "at" optional and the number unbounded, "every day 8 times" became
     # 08:00 and "every day 2 hours of study" became 02:00. A number with am
     # or pm is a time without the "at" ("every day 8am").
-    rest = t[m.end():]
+    rest = t[end:]
     _bare = r"(?:[01]?\d|2[0-3])(?::[0-5]\d)?"
     clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", rest) \
         or re.search(rf"\b({_bare})\s*(am|pm)\b", rest)
@@ -36217,10 +36427,9 @@ def _recurrence_from_turn(turn: str):
         # refused the call. The rule that follows the cadence word applies
         # in front of it too: "at" is required for a bare hour, the hour is
         # bounded, and am/pm stands on its own.
-        head = t[:m.start()]
+        head = t[:start]
         clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", head) \
             or re.search(rf"\b({_bare})\s*(am|pm)\b", head)
-    word = " ".join(m.group(1).split())
     if not clock:
         # A CLOCK SAID IN WORDS (main 12-17). "remind me every day at nine to
         # stretch" returned no cadence at all, so the reminder lane answered a
@@ -36231,7 +36440,7 @@ def _recurrence_from_turn(turn: str):
         # digits and read "every day 8 times" as 08:00, the exact bug the
         # comment above about "at" being required for a bare hour records.
         # Word forms only here; a digit clock still needs its "at".
-        hm = _word_clock_to_hm(rest) or _word_clock_to_hm(t[:m.start()])
+        hm = _word_clock_to_hm(rest) or _word_clock_to_hm(t[:start])
         if not hm:
             return None
         return f"{word} at {hm[0]:02d}:{hm[1]:02d}"
@@ -36285,6 +36494,20 @@ def _when_from_turn(turn: str):
     if m:
         return "at " + m.group(1)
     return None
+
+
+def _next_weekday_gap(target: int, today: int, said_next: bool) -> int:
+    """Days from today to the weekday he named (both Monday=0).
+
+    "NEXT" IS A WORD, NOT DECORATION (12-19). dates.py's convention, and the
+    hint the model is given, is that "next <weekday>" is the first such day
+    after today. The parser matched "next" and threw it away, so "next monday
+    at 9am" said at 8am on a Monday was set for that same morning while the
+    prompt told the model 2026-12-28. Today only counts without "next"."""
+    gap = (target - today) % 7
+    if said_next and gap == 0:
+        gap = 7
+    return gap
 
 
 class _WhenError(Exception):
@@ -36353,9 +36576,13 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             return 14 * 86400, due, None
     # the first of each month at 9am, the 15th of every month at 8:30: a
     # day-of-month is something cron says exactly, so it stays a cron job
+    # "every month on the 5th at 10am" is the same cadence in his other word
+    # order, and the model's (12-19): it fell through to "could not read".
     m = re.match(
         r"(?:on\s+)?the\s+(\d{1,2}(?:st|nd|rd|th)?|first)\s+of\s+"
-        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w)
+        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w) or re.match(
+        r"(?:(?:every|each)\s+month|monthly)\s+on\s+the\s+"
+        r"(\d{1,2}(?:st|nd|rd|th)?|first)\s*(?:at\s+)?(.+)$", w)
     if m:
         day = 1 if m.group(1) == "first" else int(
             re.match(r"\d+", m.group(1)).group(0))
@@ -36364,6 +36591,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             hh, mm = hm
             expr = f"{mm} {hh} {day} * *"
             return None, cron_next(expr, _now, tz=tz), expr
+        if hm and 29 <= day <= 31:
+            # READ FINE, CANNOT BE USED: SAY WHICH (12-19). The cap is on
+            # purpose - a cron on the 31st skips seven months a year without a
+            # word, and which day he means in February is his to say - but
+            # this used to fall through to "could not read the time", which
+            # was false and gave him nothing to change.
+            raise _WhenError(
+                f"the {m.group(1)} is not in every month, so a monthly "
+                "reminder takes a day from the 1st to the 28th - which day "
+                "should it be?")
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
         r"every\s+(weekday|weekend|monday|tuesday|wednesday|thursday|"
@@ -36412,10 +36649,17 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         n = int(m.group(1))
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
         return None, _now + n * mult, None
-    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|day)s?", w)
+    # "every hour", "hourly" and "hrs" are the same cadence as "every 1 hour"
+    # (12-19): none of them parsed, so the plainest repeating reminder came
+    # back unreadable. A bare "every day" is NOT read as an interval from now:
+    # it names no time of day, and that stays a question.
+    if re.match(r"(?:every\s+hour|hourly)\b", w):
+        return 3600, _now + 3600, None
+    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|hr|day)s?\b", w)
     if m:
         n = int(m.group(1))
-        mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
+        mult = {"minute": 60, "min": 60, "hour": 3600, "hr": 3600,
+                "day": 86400}[m.group(2)]
         every = n * mult
         return every, _now + every, None
     # Hinglish day and clock words: "kal shaam paanch baje" - his
@@ -36525,14 +36769,14 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # day uses a sensible hour, says which, and lets him correct it). A
     # bare day stays a question, handled in schedule_from_text.
     m = re.match(
-        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"(next\s+)?(monday|tuesday|wednesday|thursday|friday|"
         r"saturday|sunday)\s+(?:in\s+the\s+)?"
         r"(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b",
         w)
     if m:
-        target = (_WEEKDAYS[m.group(1)] - 1) % 7
-        days = (target - _wd()) % 7
-        due = _mk(days, _PART_OF_DAY_H[m.group(2)], 0)
+        target = (_WEEKDAYS[m.group(2)] - 1) % 7
+        days = _next_weekday_gap(target, _wd(), bool(m.group(1)))
+        due = _mk(days, _PART_OF_DAY_H[m.group(3)], 0)
         if due <= _now:
             due += 7 * 86400
         return None, due, None
@@ -36554,16 +36798,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # one-off weekday: 'friday 8am', 'next friday 8:30pm' -> the nearest
     # future weekday at that time (today counts if the time is ahead)
     m = re.match(
-        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"(next\s+)?(monday|tuesday|wednesday|thursday|friday|"
         r"saturday|sunday)\s+(?:at\s+)?"
         r"(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)\s*$", w)
     if m:
-        hm = _clock_to_hm(m.group(2))
+        hm = _clock_to_hm(m.group(3))
         if hm:
             hh, mm = hm
             # cron dow (sun=0) -> tm_wday (mon=0)
-            target = (_WEEKDAYS[m.group(1)] - 1) % 7
-            days = (target - _wd()) % 7
+            target = (_WEEKDAYS[m.group(2)] - 1) % 7
+            days = _next_weekday_gap(target, _wd(), bool(m.group(1)))
             due = _mk(days, hh, mm)
             if due <= _now:
                 due += 7 * 86400
@@ -36793,8 +37037,13 @@ _WORD_CLOCK = (r"(?:" + _NAMED_CLOCK + r"|half\s+(?:past\s+)?" + _WORD_HOUR +
                r"|quarter\s+(?:past|to)\s+" + _WORD_HOUR + r"|" +
                _WORD_HOUR + r"(?:\s+" + _WORD_MINUTE + r")?)")
 
+# "baje" is his o'clock (12-19): "kal subah 7 baje" is a clock the resolver
+# reads through dates.when, and without the mark no window of a Hinglish
+# sentence was ever handed to it, so a reminder he set in Hinglish fell to the
+# schedule lane, where quiet hours hold it, instead of firing when he said.
 _CLOCK_MARK = re.compile(
     r"(?i)(\b" + _NAMED_CLOCK + r"\b|(?<![a-z])(?:am|pm)\b|o'?clock|"
+    r"\bbaje\b|\u092c\u091c\u0947|"
     r"\b\d{1,2}:\d{2}\b|\bat\s+(?:\d|" + _WORD_CLOCK + r"))")
 
 
@@ -43216,12 +43465,30 @@ _SECRET_REFUSAL = re.compile(
     r"|[^.!?\n]*\bI won'?t save that[^.!?\n]*[.!?]?", re.I)
 
 
+# A CREDENTIAL WORD THAT NAMES SOMETHING ELSE (B16, 12-19). "remember my pin
+# code is 411001" got "Keep PINs and codes out of chat. I won't save that.
+# Got it" and the row was stored: a PIN code is the Indian postal code, and
+# the bare word "pin" kept the model's refusal. A clinic's "token number" and
+# "secret santa" were kept the same way. These compounds are taken out before
+# the word check, so the words left are the ones that name a credential. A pin
+# with a bank's word in front of it (upi, atm, card...) is never a postcode,
+# so it is not taken out, and neither is any other credential word beside it.
+_NOT_A_CREDENTIAL = re.compile(
+    r"\b(?<!upi )(?<!atm )(?<!card )(?<!bank )(?<!sim )(?<!debit )"
+    r"(?<!credit )(?<!phone )(?<!login )"
+    r"pin(?:\s*-?\s*code)?\b(?:\s+\w+){0,4}?\s*[:#-]?\s*[1-9]\d{2}\s?\d{3}"
+    r"(?!\d)"
+    r"|\btoken\s+(?:number|no\b\.?|#)"
+    r"|\bsecret\s+santa\b", re.I)
+
+
 def _drop_false_secret_refusal(reply: str, owner_text: str) -> str:
     """The model sometimes refuses to save a secret the owner never sent
     (a colour, a sister's name) and then saves it anyway. A refusal only
     stands when the message really carries a secret."""
     if not reply or tools.looks_secret(owner_text) \
-            or _SECRETISH_WORDS.search(owner_text):
+            or _SECRETISH_WORDS.search(
+                _NOT_A_CREDENTIAL.sub(" ", owner_text)):
         return reply
     out = _SECRET_REFUSAL.sub("", reply)
     # tidy the gap the removed sentence leaves, and NOTHING else. This was

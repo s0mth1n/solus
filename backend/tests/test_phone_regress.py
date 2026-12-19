@@ -1014,6 +1014,10 @@ def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
         # fake without it raised AttributeError before any assertion ran.
         fake = SimpleNamespace(trace=lambda *a, **k: None, _chat=chat,
                                _kv_set=lambda *a, **k: None)
+        # and the stop record it writes is the real one (12-19): _forced_final
+        # now records the stop through self._note_stop, which the fake did not
+        # carry, so the test died on an AttributeError before its first check.
+        fake._note_stop = types.MethodType(Solus._note_stop, fake)
         return await Solus._forced_final(
             fake, [], ctx, "errors", 74, steps=15, cap=40, last_tool="plan_update")
     # no rows read: the model's invented tally is dropped
