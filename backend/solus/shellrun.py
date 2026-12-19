@@ -147,11 +147,15 @@ _GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
 #: No argument: the next word is the subcommand. --exec-path belongs here
 #: rather than above: `git --exec-path /tmp status` prints the exec path and
 #: exits, it does not consume /tmp.
+#: Git's own usage line is the source for this list, so it grows with git.
+#: --no-advice and --no-lazy-fetch arrived after 2.34 and the CI runner's 2.56
+#: names both; neither takes a following word (they are negations of the
+#: advice and lazyFetch config, used as `git --no-advice status`).
 _GIT_FLAGS = {"--version", "-v", "--help", "-h", "--html-path", "--man-path",
               "--info-path", "-p", "--paginate", "-P", "--no-pager",
               "--no-replace-objects", "--bare", "--literal-pathspecs",
               "--glob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
-              "--exec-path"}
+              "--no-advice", "--no-lazy-fetch", "--exec-path"}
 
 
 def _git_subcommand(args) -> str:
