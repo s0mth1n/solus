@@ -36,6 +36,15 @@ SPECS = {
         "what": "voice replies",
         "bound": "on, off or always",
     },
+    "unprompted": {
+        # the ceiling on messages Solus starts in a day. Store, not yaml,
+        # for the reason the spend cap is: it is a limit he changes in plain
+        # words, and one home means the number in force is the one he heard
+        "home": "store", "kv": "unprompted_per_day",
+        "restart": False, "ask": False,
+        "what": "the number of messages it starts on its own in a day",
+        "bound": "a whole number 0 or more, 0 for no ceiling",
+    },
     "model": {
         "home": "store", "chat_setting": "model",
         "restart": False, "ask": False,
@@ -71,6 +80,33 @@ SPECS = {
 
 def _cfg_path(cfg) -> str:
     return getattr(cfg, "_loaded_from", "") or ""
+
+
+def _count_from_words(value):
+    """A whole number from words or digits, or None when it is neither.
+
+    He says "three a day", and a setting that only took `3` would refuse
+    the way he actually talks. Zero and the words for "no ceiling" are the
+    same answer: off.
+    """
+    words = {"none": 0, "no": 0, "off": 0, "zero": 0, "never": 0,
+             "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+             "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+             "twelve": 12, "fifteen": 15, "twenty": 20}
+    v = str(value or "").strip().lower()
+    for junk in ("a day", "per day", "daily", "a", "messages",
+                 "message", "times", "max", "ceiling", "cap", "/day"):
+        v = v.replace(junk, " ")
+    v = v.strip(" .!")
+    if not v:
+        return None
+    if v in words:
+        return words[v]
+    try:
+        n = int(v)
+    except ValueError:
+        return None
+    return n if n >= 0 else None
 
 
 def _on_off(value):
@@ -201,6 +237,11 @@ def current(cfg, store, key: str):
             return float(store.kv_get("budget_usd", 0) or 0)
         except (TypeError, ValueError):
             return 0.0
+    if key == "unprompted":
+        try:
+            return max(0, int(store.kv_get("unprompted_per_day", 0) or 0))
+        except (TypeError, ValueError):
+            return 0
     if spec["home"] == "services":
         return bool(_services(cfg).get(spec["service"],
                                        getattr(cfg, f"{spec['service']}_enabled",
@@ -219,6 +260,8 @@ def _show(key, value) -> str:
         return str(value)
     if key == "cap":
         return f"${float(value):.2f} a day" if float(value) else "no cap"
+    if key == "unprompted":
+        return f"{int(value)} a day" if int(value) else "no ceiling"
     if key == "allowlist":
         return ", ".join(str(v) for v in value) or "nobody"
     return "on" if value else "off"
@@ -257,6 +300,11 @@ def parse(cfg, key: str, value):
         if v < 0 or v != v:
             return False, None, f"the cap takes {spec['bound']}"
         return True, v, ""
+    if key == "unprompted":
+        n = _count_from_words(value)
+        if n is None or n < 0:
+            return False, None, f"the ceiling takes {spec['bound']}"
+        return True, n, ""
     ids = []
     for part in str(value).replace("+", "").split(","):
         part = part.strip()
@@ -343,6 +391,8 @@ def apply(cfg, store, key: str, value) -> dict:
             store.kv_set("chat_settings", json.dumps(st))
         elif key == "cap":
             store.kv_set("budget_usd", str(new))
+        elif key == "unprompted":
+            store.kv_set("unprompted_per_day", str(int(new)))
     # the live config follows the file, so this turn already behaves
     if key == "quiet_hours":
         cfg.quiet_start, cfg.quiet_end = new
@@ -390,6 +440,8 @@ def undo_action(cfg, store, act: dict) -> dict:
     elif key == "allowlist":
         res = apply(cfg, store, key, ",".join(str(i) for i in old))
     elif key == "cap":
+        res = apply(cfg, store, key, str(old))
+    elif key == "unprompted":
         res = apply(cfg, store, key, str(old))
     else:
         res = apply(cfg, store, key, "on" if old is True else
