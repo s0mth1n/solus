@@ -393,6 +393,19 @@ async def amain() -> None:
             f.write(str(os.getpid()))
     except OSError:
         pass
+    # AND WHICH BUILD THAT PROCESS LOADED (main 12-19). The install's no-op
+    # rule needs the running process's build; the app API answers it only on a
+    # box that turned the API on, and the install's own default turns it off,
+    # so a re-run over a working box restarted the agent every time. This is
+    # the same answer on disk, tied to this pid and the kernel's start time for
+    # it so a record cannot outlive the process that wrote it. A record is
+    # never worth a failed boot: it is written after the lock, and a box that
+    # cannot write it keeps running and simply gets restarted by an install.
+    try:
+        from . import runningbuild as _runningbuild
+        _runningbuild.write(cfg.data_dir)
+    except Exception:          # noqa: BLE001 - not a reason to refuse to boot
+        pass
 
     print(f"[boot] opening the store in {cfg.data_dir}", flush=True)
     # A STORE THIS BUILD CANNOT READ IS NOT STARTED (live 12-16): a migration

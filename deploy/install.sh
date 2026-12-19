@@ -335,8 +335,9 @@ solus_py() {
 
 #: the build the RUNNING process reports, and what asking it returned
 #: (see the capture below). RUNNING_ASK: 0 answered, 3 the app API did not
-#: answer, 4 the box's config turns the app API off so it cannot be asked.
-#: Both non-zero cases restart: see must_restart_for_build.
+#: answer, 4 the box's config turns the app API off so it cannot be asked,
+#: 5 the process's own boot record answered instead. 3 and 4 restart unless
+#: the record can answer: see must_restart_for_build.
 RUNNING_BUILD=""
 RUNNING_ASK=0
 
@@ -407,15 +408,50 @@ RBASK
   printf '%s' "$_rb_out"
 }
 
+# THE SAME ANSWER WHEN THE API CANNOT BE ASKED (main 12-19).
+#
+# The install's own default config turns the app API off (services.app_api:
+# false), so on a default box the question "is the process on this code?" had
+# exactly one answer available: restart. Measured on the upgrade row: a second
+# upgrade with nothing changed restarted the agent a third time while printing
+# "already current" two lines above, and every re-run of a working box did the
+# same - the operator's reason for re-running it is usually that the agent is
+# not answering, and it interrupted the agent again.
+#
+# So the process writes its own answer at boot, beside solus.pid: the build it
+# loaded, its pid, and the kernel's start time for that pid (runningbuild.py).
+# This reads that line and takes it only when /proc still shows the pid as that
+# same process - same start time, so a pid the kernel has since handed to
+# another process is not mistaken for the one that wrote the record, and a
+# record left by a process that has died is not evidence about anything running
+# now. Nothing here asks git what is on disk: the record says what the process
+# loaded, and running_is_disk compares that with the commit.
+running_build_recorded() {
+  _rec="$DATADIR/.running-build"
+  [ -f "$_rec" ] || return 3
+  read -r _rb_build _rb_pid _rb_ticks < "$_rec" 2>/dev/null || return 3
+  [ -n "$_rb_build" ] && [ -n "$_rb_pid" ] && [ -n "$_rb_ticks" ] || return 3
+  [ -d "/proc/$_rb_pid" ] || return 3
+  # field 22 of /proc/<pid>/stat, after the comm in parentheses, which may
+  # itself hold a ')' - so the strip is anchored on the last one
+  _rb_now=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$_rb_pid/stat" 2>/dev/null)
+  [ -n "$_rb_now" ] && [ "$_rb_now" = "$_rb_ticks" ] || return 3
+  printf '%s' "$_rb_build"
+}
+
 # A NEEDLESS RESTART IS CHEAPER THAN A GREEN RESULT OVER A STALE PROCESS
 # (main 12-18, decided). So the rule is: restart unless the process is PROVEN to
-# be on this code. Asked and matching is the only no-op. Asked and different is
-# a restart, and so is every way the question cannot be put - the app API off in
-# the config, no token, nothing listening - because none of them make the files
-# evidence about the process, and the cost of being wrong is a fix that looks
-# deployed and is not. There is no box where a restart is impossible: the
-# rehearsal and dry-run paths exit before this decision, and the real path has
-# already required systemd.
+# be on this code. Asked and matching is a no-op, and so is the process's own
+# boot record when /proc shows that same process still running (12-19: see
+# running_build_recorded - without it the install's own default config, which
+# turns the app API off, left no route to the process and a re-run restarted a
+# working agent every time). Asked and different is a restart, and so is every
+# way the question cannot be put - no token, nothing listening, no record, a
+# record whose process is gone - because none of them make the files evidence
+# about the process, and the cost of being wrong is a fix that looks deployed
+# and is not. There is no box where a restart is impossible: the rehearsal and
+# dry-run paths exit before this decision, and the real path has already
+# required systemd.
 must_restart_for_build() {
   running_is_disk && return 1
   return 0
@@ -427,6 +463,10 @@ say_not_this_code() {
   if [ "${RUNNING_ASK:-0}" = "0" ] && [ -n "$RUNNING_BUILD" ]; then
     printf '  the code on disk is %s but the running process reports %s\n' \
       "${_disk:0:12}" "$RUNNING_BUILD"
+  elif [ "${RUNNING_ASK:-0}" = "5" ] && [ -n "$RUNNING_BUILD" ]; then
+    printf '  the process wrote at its boot that it is on %s, and the code on\n' \
+      "$RUNNING_BUILD"
+    printf '  disk is %s\n' "${_disk:0:12}"
   elif [ "${RUNNING_ASK:-0}" = "4" ]; then
     printf '  the app API is off in %s, so the running process could not be\n' \
       "$ETC/config.yaml"
@@ -1027,6 +1067,14 @@ if [ "$DRY" != "1" ]; then
   # the code out from under it.
   RUNNING_ASK=0
   RUNNING_BUILD=$(running_build_asked) || RUNNING_ASK=$?
+  if [ "$RUNNING_ASK" != "0" ]; then
+    # the API could not be asked. The process's own boot record can still say
+    # which build it loaded, as long as /proc shows that same process alive.
+    if _recorded_build=$(running_build_recorded); then
+      RUNNING_BUILD="$_recorded_build"
+      RUNNING_ASK=5
+    fi
+  fi
 
   if [ -d "$PREFIX/.git" ]; then
     # BEFORE ANY GIT COMMAND THAT WRITES THE INDEX (main 12-17): a checkout killed
