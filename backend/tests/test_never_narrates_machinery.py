@@ -87,3 +87,23 @@ def test_outgoing_text_drops_a_step_list_and_keeps_what_follows():
 def test_outgoing_text_leaves_an_ordinary_sentence_alone():
     line = "The workers at the site are on strike. Your train is at 6."
     assert telegram.outgoing_text(line) == line
+
+
+def test_an_everyday_agent_and_an_instruction_survive():
+    """Review, 12-19: "agent" is an everyday noun and a single labelled step is
+    how he is told what to do. Neither is narration about our machinery."""
+    keep = [
+        "I'll ask the letting agent about the deposit.",
+        "The travel agent sent the itinerary.",
+        "Step 1: turn the boiler off.",
+        "Step 1: search your inbox for the receipt.",
+    ]
+    for text in keep:
+        assert style.narrates_machinery(text) == "", text
+    caught = [
+        "Step 1: search the fares.",
+        "Step 1: fetch the listing. Step 2: compare the prices.",
+        "I'll spin up a worker to do that.",
+    ]
+    for text in caught:
+        assert style.narrates_machinery(text), text

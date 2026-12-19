@@ -125,6 +125,20 @@ _PROGRESS = re.compile(
 #: narration by construction; a numbered list ("1. the cheap fare") is not.
 _STEP_LABEL = re.compile(r"(?i)^\s*step\s*(?:\d+|one|two|three|four|five)\b"
                          r"\s*[:.)-]?")
+#: "the letting agent", "the travel agent", "the estate agent" - the everyday
+#: noun, not our machinery. Removed before the machinery match so the sentence
+#: cannot be dropped for using the word in its ordinary sense (review, 12-19).
+_ORDINARY_AGENT = re.compile(
+    r"(?i)\b(?:letting|travel|estate|ticket|booking|insurance|sales|press|"
+    r"customs|secret|literary|booking)\s+agents?\b")
+
+
+#: The verbs that name our own work when they appear inside a step label.
+_OUR_WORK = re.compile(
+    r"(?i)\b(?:search|fetch|look\s+up|lookup|check|compare|find|scan|read|"
+    r"query|browse|research|pull|collect|gather)\b")
+#: ...unless the step is addressed to him: "Step 1: search your inbox".
+_SECOND_PERSON = re.compile(r"(?i)\b(?:you|your|yours)\b")
 
 
 def narrates_machinery(text: str) -> str:
@@ -142,10 +156,18 @@ def narrates_machinery(text: str) -> str:
 
     Returns the fragment rather than a bool so a caller can say what it
     caught, and so a test can assert which part fired."""
-    for line in str(text or "").split("\n"):
-        if _STEP_LABEL.match(line):
-            return line.strip()[:120]
-    for sentence in re.split(r"(?<=[.!?])\s+", str(text or "")):
+    text = str(text or "")
+    # A LABELLED STEP IS NARRATION WHEN THE STEP IS OUR WORK, not his (review,
+    # 12-19). "Step 1: search the fares" narrates what the product is doing;
+    # "Step 1: turn the boiler off" is an instruction to him and must survive,
+    # so the label alone is not enough and the verb inside it decides.
+    steps = [ln for ln in text.split("\n") if _STEP_LABEL.match(ln)]
+    for ln in steps:
+        if _MACHINERY.search(ln) or (_OUR_WORK.search(ln)
+                                     and not _SECOND_PERSON.search(ln)):
+            return ln.strip()[:120]
+    ordinary = _ORDINARY_AGENT.sub(" ", text)
+    for sentence in re.split(r"(?<=[.!?])\s+", ordinary):
         if _MACHINERY.search(sentence) and (
                 _SELF_REFERENCE.search(sentence)
                 or _PROGRESS.search(sentence)):
