@@ -340,6 +340,15 @@ def save(name: str, value: str, hosts: list, origins=None) -> None:
             "covered where it appears in Telegram or WhatsApp output")
     store = dict(_load())
     ent = {"value": value, "hosts": hosts}
+    # A SAVE OVER AN EXISTING ITEM MOVES ITS REV ON (issue 100): a one-time
+    # reveal link is bound to the rev it was made for, and a rev that went
+    # back to an old number could let a stale link show a newer value.
+    _prev = store.get(name)
+    if isinstance(_prev, dict) and "rev" in _prev:
+        try:
+            ent["rev"] = int(_prev.get("rev") or 0) + 1
+        except (TypeError, ValueError):
+            pass
     # An explicit origin list, when the caller has one, is what the fill path
     # binds to. Without it the origins are derived from the hosts as https://
     # <host>, which is the safe reading: a plain-http page or another port is
@@ -355,6 +364,122 @@ def save(name: str, value: str, hosts: list, origins=None) -> None:
     # before the write: a value registered and not stored only over-masks.
     _register(value)
     _write(store)
+
+
+# ---- generated passwords (issue 100, piece 2) ---------------------------
+# A password Solus makes for him goes straight into this store and is shown
+# to him once, on a one-time page (consent kind "reveal"). The model is told
+# the NAME and nothing else, exactly as for a secret he typed himself.
+
+_GEN_LOWER = "abcdefghijkmnopqrstuvwxyz"
+_GEN_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+_GEN_DIGIT = "23456789"
+_GEN_SYMBOL = "-_.!@#%+="
+_GEN_MIN = 12
+_GEN_MAX = 128
+
+
+def _new_password(length: int) -> str:
+    """A random password from the stdlib CSPRNG with at least one lowercase
+    letter, uppercase letter, digit and symbol. Look-alikes (0/O, 1/l/I) are
+    left out because he may have to type it on a phone."""
+    import secrets as _rand
+    classes = (_GEN_LOWER, _GEN_UPPER, _GEN_DIGIT, _GEN_SYMBOL)
+    alphabet = "".join(classes)
+    chars = [_rand.choice(c) for c in classes]
+    chars += [_rand.choice(alphabet) for _ in range(length - len(chars))]
+    # a Fisher-Yates shuffle on the CSPRNG, so the guaranteed four are not
+    # always at the front
+    for i in range(len(chars) - 1, 0, -1):
+        j = _rand.randbelow(i + 1)
+        chars[i], chars[j] = chars[j], chars[i]
+    return "".join(chars)
+
+
+def generate(name: str, hosts=None, origins=None, length: int = 24) -> dict:
+    """Make a new password for NAME and store it. Returns metadata only.
+
+    A new item needs hosts (the same rule as save). An existing item is a
+    CHANGE: its value is replaced and the old one is gone from the store; its
+    hosts, origins, kind and any other keys stay unless new hosts are given.
+    Every write bumps `rev`, which is what a one-time reveal page is bound
+    to, so a link opened after a second change shows nothing.
+
+    The value is never in the return: {"name", "hosts", "rev", "changed"}."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name or ""):
+        raise SecretError("bad name")
+    try:
+        length = int(length or 24)
+    except (TypeError, ValueError):
+        raise SecretError("length must be a whole number")
+    if length < max(_GEN_MIN, REDACT_MIN) or length > _GEN_MAX:
+        raise SecretError(f"length must be between "
+                          f"{max(_GEN_MIN, REDACT_MIN)} and {_GEN_MAX}")
+    new_hosts = [str(h).strip().lower().lstrip("*.") for h in hosts or []
+                 if str(h).strip()]
+    store = dict(_load())
+    old = store.get(name)
+    changed = isinstance(old, dict) and "value" in old
+    if changed:
+        ent = {k: v for k, v in old.items()}
+        if new_hosts:
+            ent["hosts"] = new_hosts
+            want = [str(o).strip().rstrip("/").lower()
+                    for o in (origins or []) if str(o).strip()]
+            if want:
+                ent["origins"] = want
+            else:
+                ent.pop("origins", None)
+    else:
+        if not new_hosts:
+            raise SecretError("list at least one host")
+        ent = {"hosts": new_hosts}
+        want = [str(o).strip().rstrip("/").lower() for o in (origins or [])
+                if str(o).strip()]
+        if want:
+            ent["origins"] = want
+    value = _new_password(length)
+    while changed and value == str(old.get("value") or ""):
+        value = _new_password(length)        # vanishingly rare, but certain
+    try:
+        rev = int((old or {}).get("rev") or 0) + 1 if changed else 1
+    except (TypeError, ValueError):
+        rev = 1
+    ent["value"] = value
+    ent["rev"] = rev
+    ent["generated"] = True
+    store[name] = ent
+    _register(value)                         # same order as save(): register
+    _write(store)                            # first, then write
+    return {"name": name, "hosts": list(ent.get("hosts") or []), "rev": rev,
+            "changed": bool(changed)}
+
+
+def rev_of(name: str) -> int:
+    ent = _load().get(name)
+    if not isinstance(ent, dict):
+        return 0
+    try:
+        return int(ent.get("rev") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def reveal_value(name: str, rev: int) -> str | None:
+    """The value of NAME, only while its rev is still `rev`.
+
+    FOR THE ONE-TIME REVEAL PAGE ONLY (consent.reveal). Nothing the model can
+    reach calls this: it exists so the page can show a generated password
+    once, and a link minted before a later change shows nothing at all."""
+    ent = _load().get(name)
+    if not isinstance(ent, dict) or "value" not in ent:
+        return None
+    try:
+        if int(ent.get("rev") or 0) != int(rev):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return str(ent["value"])
 
 
 def delete(name: str) -> bool:

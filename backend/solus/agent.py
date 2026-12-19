@@ -5518,6 +5518,53 @@ class Solus:
                    name=name, gate=g.get("id"))
         return link
 
+    async def generate_password_link(self, name: str, hosts: list,
+                                     why: str = "", length: int = 24) -> dict:
+        """Make a password for NAME, save it, and send the owner a one-time
+        link that shows it once (issue 100, piece 2). Returns metadata only:
+        {"name", "hosts", "rev", "changed", "sent", "link_ok"}. The value
+        goes from secrets.generate into the store and out only through the
+        /r/ page; it is never returned here, said in the chat or traced.
+
+        Refused before anything is generated when this box has no public
+        link: a password the owner cannot see is a password nobody can use
+        outside Solus, and a change would have replaced the old one."""
+        from . import consent as _cns
+        from . import secrets as _sec
+        if not _cns.base_url():
+            raise _cns.ConsentError(
+                "no public link is configured on this box (public_base_url "
+                "is empty), so there is no page to show the owner the new "
+                "password on, and nothing was generated or sent")
+        meta = _sec.generate(name, list(hosts or []), length=length)
+        hosts_now = meta.get("hosts") or []
+        try:
+            g = _cns.open_reveal(name, int(meta["rev"]))
+            if not g.get("link"):
+                raise _cns.ConsentError("no public link")
+        except Exception as e:             # noqa: BLE001 - said, not hidden
+            # SAID HONESTLY (issue 100): the password exists and is saved,
+            # but no page was made to show it.
+            self.trace("reveal_link_not_opened", name=name,
+                       err=type(e).__name__)
+            await self._say(
+                f"I made a new password for {name} and saved it, but I "
+                "could not make the one-time link to show it to you. Solus "
+                f"can still fill it on {', '.join(hosts_now)}.")
+            return dict(meta, sent=False, link_ok=False)
+        link = g.get("link") or ""
+        mins = max(1, int((float(g.get("expires_at") or 0) - time.time())
+                          // 60))
+        _went = await self._say(
+            f"One-time link to see the new password for {name}:\n{link}\n"
+            f"It works once, and expires in {mins} min. It is already saved, "
+            f"so I can fill it on {', '.join(hosts_now)} without you typing "
+            "it, and I never see it.")
+        sent = self._went_ok(_went)
+        self.trace("reveal_link_sent" if sent else "reveal_link_not_sent",
+                   name=name, gate=g.get("id"), changed=meta.get("changed"))
+        return dict(meta, sent=sent, link_ok=bool(link))
+
     async def _app_skill_rollback(self, entry_id: str):
         """Undo one skill mutation from the app screen, behind the owner's card.
 

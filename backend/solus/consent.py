@@ -44,7 +44,7 @@ from . import secrets as _vault
 
 SOURCES = ("agent", "telegram_button", "telegram_command", "app", "link",
            "system")
-KINDS = ("approve", "secret", "factor_enrol")
+KINDS = ("approve", "secret", "factor_enrol", "reveal")
 
 OPEN = "open"
 APPROVED = "approved"
@@ -332,7 +332,8 @@ def link(token: str, kind: str = "approve") -> str:
 
 
 def page_path(kind: str = "approve") -> str:
-    return {  "approve": "/c/", "secret": "/s/", "factor_enrol": "/f/"}[kind]
+    return {  "approve": "/c/", "secret": "/s/", "factor_enrol": "/f/",
+              "reveal": "/r/"}[kind]
 
 
 def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
@@ -352,11 +353,12 @@ def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
     now = time.time()
     life = max(60, min(MAX_TTL, int(ttl or _ttl or DEFAULT_TTL)))
     name = str(secret_name or "").strip()
-    if kind == "secret":
+    if kind in ("secret", "reveal"):
         if not _NAME_OK.fullmatch(name):
             raise ConsentError("secret names are 1-40 chars of letters, "
                                "digits, dot, dash or underscore")
-        if not [h for h in (hosts or []) if str(h).strip()]:
+        if kind == "secret" and not [h for h in (hosts or [])
+                                     if str(h).strip()]:
             raise ConsentError("list at least one host the secret is for")
     hlist = [str(h).strip().lower().lstrip("*.") for h in (hosts or [])
              if str(h).strip()]
@@ -676,6 +678,74 @@ def submit_secret(token: str, value, hosts: list | None = None,
     _ledger(str(row["id"]), "secret_saved", principal, "saved")
     return {"outcome": "saved", "name": str(row["secret_name"]),
             "gate": get(str(row["id"]))}
+
+
+# ---- show once (issue 100, piece 2) ------------------------------------
+# A password Solus generated is shown to the owner on a one-time page and
+# nowhere else. Same tokens, same TTL, same ledger as the other kinds: the
+# gate holds the item's NAME and the digest of (name, rev), never the value.
+
+def open_reveal(name: str, rev: int, ttl: int | None = None,
+                hosts: list | None = None) -> dict:
+    """Open a one-time page that shows the current value of NAME once, and
+    only while the item is still at `rev`."""
+    name = str(name or "").strip()
+    if not _NAME_OK.fullmatch(name):
+        raise ConsentError("secret names are 1-40 chars of letters, digits, "
+                           "dot, dash or underscore")
+    try:
+        rev = int(rev)
+    except (TypeError, ValueError):
+        raise ConsentError("rev must be a whole number")
+    return open_gate("reveal", f"Show the new password for {name} once",
+                     digest=action_digest("reveal", name, rev),
+                     secret_name=name, hosts=list(hosts or []), ttl=ttl)
+
+
+def reveal(token: str, principal: Principal | None = None) -> dict:
+    """The page's POST. Spends the gate and returns the value ONCE.
+
+    {"outcome": "shown", "name", "value"} on the first spend only. Afterwards
+    already_answered; past the TTL expired; when the item changed again
+    since the link was made, "stale" and nothing is shown. The value is never
+    written to the gate, the ledger or an error."""
+    principal = principal or Principal.link()
+    if not isinstance(principal, Principal) or principal.source == "agent":
+        # the model asked for the password to be made; it must never be the
+        # one that opens it
+        return {"outcome": "self_approval_refused"}
+    row = _by_token(token)
+    if row is None or row["kind"] != "reveal":
+        return {"outcome": "unknown"}
+    name = str(row["secret_name"])
+    now = time.time()
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE gates SET state=?, principal=?, decided_at=? "
+            "WHERE id=? AND state=? AND expires_at>?",
+            (USED, json.dumps(principal.as_dict()), now, str(row["id"]),
+             OPEN, now))
+        ok = cur.rowcount == 1
+    if not ok:
+        cur = _by_id(str(row["id"]))
+        st = str(cur["state"]) if cur is not None else ""
+        if cur is not None and st == OPEN:
+            _expire(cur, now)
+            st = EXPIRED
+        return {"outcome": "expired" if st == EXPIRED else "already_answered",
+                "name": name}
+    # the gate is spent before the value is read: a second open, or two at
+    # once, can only lose the race, never show the value twice
+    rev = _vault.rev_of(name)
+    value = None
+    if hmac.compare_digest(str(row["digest"] or ""),
+                           action_digest("reveal", name, rev)):
+        value = _vault.reveal_value(name, rev)
+    if value is None:
+        _ledger(str(row["id"]), "refused", principal, "stale")
+        return {"outcome": "stale", "name": name}
+    _ledger(str(row["id"]), "revealed", principal, "shown")
+    return {"outcome": "shown", "name": name, "value": value}
 
 
 # ---- reading the record -----------------------------------------------

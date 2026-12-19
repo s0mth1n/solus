@@ -644,6 +644,16 @@ WORKER_TOOLS = [
         {"name": {"type": "string"},
          "hosts": {"type": "array", "items": {"type": "string"}},
          "why": {"type": "string"}}, ["name", "hosts"]),
+    _fn("generate_password", "Make a strong new password for a login and "
+        "save it under NAME; the owner gets a one-time link to see it. You "
+        "never see the value: write {{secret:NAME}} where it belongs. A new "
+        "NAME needs hosts. An existing NAME is a change and the old value is "
+        "gone, so when changing a site's password fill its current-password "
+        "field with {{secret:NAME}} BEFORE calling this.",
+        {"name": {"type": "string"},
+         "hosts": {"type": "array", "items": {"type": "string"}},
+         "length": {"type": "integer"},
+         "why": {"type": "string"}}, ["name"]),
     _fn("verify",
         "Run the check that proves the work before you report done: the "
         "tests, the build, or the command that opens what you produced. It "
@@ -1190,7 +1200,10 @@ REDUCED_NOTE = ("Runs unattended with reduced tools: no shell, phone, "
                 "files and fetch web pages, and write files under out/ only.")
 
 REDUCED_BLOCKED = {"shell", "execute_code", "remember", "forget",
-                   "memory_update", "skill_save", "skill_manage"}
+                   "memory_update", "skill_save", "skill_manage",
+                   # a password change is a state write on his accounts:
+                   # never from a job he did not mark (issue 100)
+                   "generate_password"}
 
 # fact_history IS A FRONT TOOL (12-18). It was taken off the front schema on
 # 12-17 as a byte move and left in FRONT_ADMIN, which saved nothing (it was
@@ -1624,7 +1637,10 @@ TOOLSETS = {
     # rarely used admin tools in the front's schema (FRONT_ADMIN)
     "admin": set(),
     # dynamic families match by prefix, not membership
-    "browser": set(),
+    # generate_password is a browser-vault act (issue 100): it is offered
+    # wherever the browser group is, so a lane pinned to the browser to
+    # change a site's password still has it.
+    "browser": {"generate_password"},
     "phone": set(),
     "mcp": set(),
     # owner-installed plugins (row 75, solus/plugins.py): every tool a plugin
@@ -2446,7 +2462,8 @@ def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
 GROUP_GUEST_BLOCKED = {
     "shell", "execute_code", "write_file", "read_file", "read_document",
     "send_person", "delegate_task", "delegate_group", "schedule_task",
-    "watch", "set_reminder", "request_secret", "forget", "use_toolsets",
+    "watch", "set_reminder", "request_secret", "generate_password",
+    "forget", "use_toolsets",
     "browser", "device_status", "group_state",
     "home_turn_on", "home_turn_off", "home_set_temperature",
 }
@@ -11456,6 +11473,56 @@ async def _request_secret(args, ctx, app):
             "only on the hosts he approved. Never ask him to paste it here.")
 
 
+async def _generate_password(args, ctx, app):
+    """Make a password, save it under NAME, and send the owner a one-time
+    link that shows it once (issue 100, piece 2).
+
+    THE RESULT NEVER CARRIES THE VALUE. It names the item, says whether it
+    was new or a change, and says a link went to the owner; the value goes
+    from secrets.generate into the store and out only through the /r/ page.
+    """
+    name = " ".join(str(args.get("name") or "").split())
+    hosts = args.get("hosts") or []
+    if isinstance(hosts, str):
+        hosts = [h for h in re.split(r"[,\s]+", hosts) if h]
+    why = " ".join(str(args.get("why") or "").split())[:160]
+    length = args.get("length") or 24
+    if app is None or not hasattr(app, "generate_password_link"):
+        return "error: no agent to send the link, so nothing was generated"
+    from . import consent as _cns
+    from . import secrets as _sec
+    try:
+        meta = await app.generate_password_link(name, list(hosts), why,
+                                                length=length)
+    except _cns.ConsentError as e:
+        return (f"error: {e}. Tell him plainly that no password was made "
+                "and nothing was sent; never say a link is on its way.")
+    except _sec.SecretError as e:
+        return (f"error: {e}. No password was made or changed.")
+    except Exception as e:                 # noqa: BLE001 - say it plainly
+        return (f"error: could not make the password "
+                f"({_words(e)[:120]}). Tell him plainly; do not assume it "
+                "changed.")
+    hosts_now = ", ".join(meta.get("hosts") or []) or "its hosts"
+    if meta.get("changed"):
+        what = (f"changed the password saved as {name}; the old value is "
+                "gone from the store")
+    else:
+        what = f"made a new password and saved it as {name} for {hosts_now}"
+    if meta.get("sent"):
+        told = "A one-time link to see it was sent to the owner."
+    elif meta.get("link_ok"):
+        told = ("The one-time link could NOT be delivered to the owner; "
+                "tell him so plainly.")
+    else:
+        told = ("No link could be made to show it to him; he was told. "
+                "Do not say a link is on its way.")
+    return (f"{what}. {told} You never see the value. Write "
+            f"{{{{secret:{name}}}}} wherever the password belongs (for "
+            f"example the site's new-password and confirm fields); it is "
+            f"filled in only on {hosts_now}.")
+
+
 def _history_search(args, ctx, app):
     ids = args.get("ids")
     if ids not in (None, [], ""):
@@ -13290,6 +13357,7 @@ _IMPLS = {
     "send_person": _send_person,
     "person": _person,
     "request_secret": _request_secret,
+    "generate_password": _generate_password,
     "briefcase": _briefcase,
     "remember": _remember,
     "memory_file": _memory_file,

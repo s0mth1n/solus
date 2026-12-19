@@ -319,6 +319,14 @@ front door to the same agent loop, same chat id, same store.
   into the store above. The page works once, expires (consent_ttl_minutes,
   default 15) and never echoes the value; the model only ever sees the
   name. An existing name, or a link already open for it, is refused.
+- Show-once links (one-time, no bearer token): the agent's
+  `generate_password` tool makes a password, saves it in the store under
+  NAME (a change replaces the old value), and sends the owner
+  <public_base_url>/r/<token>. GET shows only the item's name and a "Show
+  the password" button, so a chat app's link preview does not spend it;
+  POST shows the value once. A second open, the TTL, or a later change to
+  the same item leaves the link showing nothing. The tool result and the
+  chat carry only the name; the value is never in consent.db.
 - Approval links (one-time, no bearer token): every approval card also
   opens a gate in data/consent.db when public_base_url is set, and the card
   text carries <public_base_url>/c/<token>. GET renders the exact action
