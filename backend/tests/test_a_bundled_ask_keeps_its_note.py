@@ -1,6 +1,6 @@
 """A bundled ask keeps its note, and the ack says only what was kept (IC-H3).
 
-ONE MESSAGE, TWO ASKS: "remind me at 5 to call the plumber and note that the
+ONE MESSAGE, TWO ASKS: "remind me at 5pm to call the plumber and note that the
 boiler is making a noise". The reminder belongs to the schedule lane and the
 note is a fact he dictated. Measured on this tree at 6501eda8, the 12-19
 guard ("a schedule operation is not a fact") read the whole message and the
