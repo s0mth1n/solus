@@ -19,6 +19,7 @@ import os
 import subprocess
 
 from . import codepatch
+from . import gitrun
 from . import hygiene
 from . import repo
 from . import reviewfix
@@ -32,8 +33,12 @@ class BatchError(Exception):
 
 def _git(root: str, args: list, check: bool = True) -> str:
     try:
-        res = subprocess.run(["git"] + args, cwd=root, capture_output=True,
-                             text=True, timeout=120)
+        # A REPO HOOK DOES NOT RUN FOR A BATCH FIX (#184): this module
+        # commits, and it ran git with the repo's hooks armed while
+        # worktree's copy refused them - so a hook in the repo got the
+        # agent's privileges.
+        res = subprocess.run(gitrun.argv(args), cwd=root, capture_output=True,
+                             text=True, timeout=120, env=gitrun.env())
     except (OSError, subprocess.SubprocessError) as e:
         raise BatchError("git could not be run: %s" % e)
     if check and res.returncode != 0:
