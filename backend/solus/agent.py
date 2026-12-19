@@ -36165,6 +36165,12 @@ _WEEKDAYS = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4,
 _TURN_CLOCK = r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})"
 
 
+# every 2 hours / every 45 minutes / every hour / hourly (12-19)
+_INTERVAL_TURN = re.compile(
+    r"(?i)\b(?:every\s+(\d{1,3})\s*(hours?|hrs?|minutes?|mins?)\b|"
+    r"every\s+hour\b|hourly\b)")
+
+
 _RECURRENCE_TURN = re.compile(
     r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|"
     r"every\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|"
@@ -36257,6 +36263,21 @@ def _recurrence_from_turn(turn: str):
     are handed to _parse_when whole.
     """
     t = (turn or "").lower()
+    # AN INTERVAL IS A CADENCE HE GAVE (12-19). "remind me every 2 hours to
+    # drink water" names how often and needs no clock: it starts from now.
+    # This reader knew only the day cadences, so the cadence guard in
+    # set_reminder answered that message with "his message gives no cadence".
+    # Minutes and hours only: "every 2 days" with no clock would fire at
+    # whatever minute he happened to send it, which is a time he never chose.
+    iv = _INTERVAL_TURN.search(t)
+    if iv:
+        if iv.group(1) is None:
+            return "every hour"
+        n = int(iv.group(1))
+        unit = "hour" if iv.group(2).startswith("h") else "minute"
+        if n == 1 and unit == "hour":
+            return "every hour"
+        return f"every {n} {unit}" + ("s" if n != 1 else "")
     m = _RECURRENCE_TURN.search(t)
     if not m:
         return None
@@ -36478,10 +36499,17 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         n = int(m.group(1))
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
         return None, _now + n * mult, None
-    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|day)s?", w)
+    # "every hour", "hourly" and "hrs" are the same cadence as "every 1 hour"
+    # (12-19): none of them parsed, so the plainest repeating reminder came
+    # back unreadable. A bare "every day" is NOT read as an interval from now:
+    # it names no time of day, and that stays a question.
+    if re.match(r"(?:every\s+hour|hourly)\b", w):
+        return 3600, _now + 3600, None
+    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|hr|day)s?\b", w)
     if m:
         n = int(m.group(1))
-        mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
+        mult = {"minute": 60, "min": 60, "hour": 3600, "hr": 3600,
+                "day": 86400}[m.group(2)]
         every = n * mult
         return every, _now + every, None
     # Hinglish day and clock words: "kal shaam paanch baje" - his
