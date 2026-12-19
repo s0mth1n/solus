@@ -88,14 +88,17 @@ def test_no_policy_denies_nothing():
     assert front_call_allowed("delegate_task", None, ctx())
 
 
-def test_run_tool_says_which_pattern_refused_it():
+def test_run_tool_says_which_pattern_refused_it(tmp_path):
     """A refusal has to teach: the pattern, so he can see what the list says
-    rather than guess why a tool went quiet."""
+    rather than guess why a tool went quiet. "Nothing ran" is checked
+    against the command and not only said: the command leaves a file."""
     tools.set_deny_policy(["shell"])
-    out = asyncio.run(run_tool("shell", {"command": "true"}, ctx()))
+    marker = tmp_path / "ran"
+    out = asyncio.run(run_tool("shell", {"command": f"touch {marker}"}, ctx()))
     assert "tools.policy" in out, out
     assert "'shell'" in out, out
     assert "Nothing ran" in out, out
+    assert not marker.exists(), "the denied command ran anyway"
 
 
 def test_the_config_carries_the_list_and_the_app_applies_it(tmp_path):

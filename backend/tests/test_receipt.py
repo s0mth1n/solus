@@ -267,8 +267,14 @@ def test_a_total_that_did_not_add_up_is_carried_into_the_row(tmp_path):
 
 
 def test_the_sheet_is_never_filed_or_sent(tmp_path):
-    out, _app_ = _sheet(tmp_path, [CLEAN])
+    out, app = _sheet(tmp_path, [CLEAN])
     assert "Nothing was filed, submitted or sent" in out, out
+    # THE SENTENCE IS NOT THE FACT (12-19): the rows are. A sheet that was
+    # filed or sent and then described as neither would pass the line above.
+    for table in ("delivery", "sent_files"):
+        n = app.store.db.execute(
+            f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
+        assert n == 0, (table, n, out)
 
 
 def test_two_unreadable_receipts_are_two_rows_not_one(tmp_path):
