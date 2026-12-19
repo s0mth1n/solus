@@ -6173,7 +6173,15 @@ class Solus:
                     self.store.add_message(CHAT_SESSION, "assistant", line)
                 except Exception:       # noqa: BLE001
                     pass
-                await self._say(line)
+                # THE COUNTER IS THE AUTHORITY, NOT THE DUPLICATE GUARD
+                # (12-19). A turn that kills the process on every boot says
+                # the same words for the same ask inside the duplicate window,
+                # so the guard swallowed boots 2 and 3: he was told once and
+                # then heard nothing until the give-up line, and the three
+                # announcements this bound exists to make came out as one. The
+                # attempt counter above is what decides when the line is owed
+                # and when it stops, which is exactly the case repeat_ok is for.
+                await self._say(line, repeat_ok=True)
             self.trace("turn_interrupted_notice", n=len(cut),
                        too_old=too_old, gave_up=gave_up)
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
