@@ -13,6 +13,8 @@ import os
 import re
 import time
 
+from . import privatefs
+
 FILES = {"soul": "SOUL.md", "user": "USER.md", "memory": "MEMORY.md",
          "people": "PEOPLE.md", "projects": "PROJECTS.md"}
 MAX_CHARS = {"soul": 4000, "user": 2000, "memory": 4000, "people": 6000,
@@ -110,7 +112,7 @@ def _backup(data_dir: str, key: str, p: str) -> None:
                 if f.startswith(key + ".") and f.split(".")[1].isdigit()]
         if have and stamp <= max(have):
             stamp = max(have) + 1          # two saves in one millisecond
-        with open(p, "rb") as src, open(
+        with open(p, "rb") as src, privatefs.private_open(
                 os.path.join(d, f"{key}.{stamp}.md"), "wb") as dst:
             dst.write(src.read(MAX_CHARS[key] * 8))
         olds = sorted(f for f in os.listdir(d) if f.startswith(key + "."))
@@ -174,7 +176,7 @@ def write(data_dir: str, which: str, text: str,
     os.makedirs(data_dir, exist_ok=True)
     tmp = f"{p}.tmp-{os.getpid()}"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with privatefs.private_open(tmp, "w", encoding="utf-8") as f:
             f.write(body + ("\n" if body else ""))
         _backup(data_dir, key, p)
         os.replace(tmp, p)
@@ -331,7 +333,7 @@ def seed(data_dir: str) -> None:
             continue
         try:
             os.makedirs(data_dir, exist_ok=True)
-            with open(p, "x", encoding="utf-8") as f:
+            with privatefs.private_open(p, "x", encoding="utf-8") as f:
                 f.write(body)
         except OSError:
             pass
