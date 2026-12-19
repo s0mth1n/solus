@@ -832,7 +832,8 @@ class Telegram:
                     if frm.get("id") == self.owner_id:
                         self.chat_id = (msg.get("chat") or {}).get(
                             "id", self.chat_id)
-                    out.append({"callback_id": cb["id"],
+                    out.append({"update_id": u["update_id"],
+                                "callback_id": cb["id"],
                                 "data": cb.get("data", ""),
                                 "message_id": msg.get("message_id"),
                                 "from_id": frm.get("id"),
@@ -857,7 +858,8 @@ class Telegram:
                 _frm = _mc.get("from") or {}
                 if _new in ("left", "kicked") \
                         and _frm.get("id") == self.owner_id:
-                    out.append({"event": "left_group",
+                    out.append({"update_id": u["update_id"],
+                                "event": "left_group",
                                 "chat_id": _chat.get("id"),
                                 "chat_title": _chat.get("title") or "",
                                 "chat_type": _chat.get("type", "group"),
@@ -867,7 +869,8 @@ class Telegram:
                     # it was ADDED somewhere: who did it matters, because
                     # that is the only evidence it has about whether he is
                     # in the group (solus/group-uninvited)
-                    out.append({"event": "joined_group",
+                    out.append({"update_id": u["update_id"],
+                                "event": "joined_group",
                                 "chat_id": _chat.get("id"),
                                 "chat_title": _chat.get("title") or "",
                                 "chat_type": _chat.get("type", "group"),
@@ -964,7 +967,8 @@ class Telegram:
                     if text and chat.get("id") is not None:
                         self._group_buf_note(chat["id"], frm, text)
                     continue
-            item = {"text": text, "message_id": m["message_id"],
+            item = {"update_id": u["update_id"],
+                    "text": text, "message_id": m["message_id"],
                     "edited": "edited_message" in u,
                     "chat_id": chat.get("id"),
                     "chat_title": chat.get("title") or "",
