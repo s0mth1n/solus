@@ -9614,7 +9614,16 @@ def _task_cp_pick(ctx, which: str):
     which = str(which or "last").strip().lower()
     if which in ("", "last", "latest", "previous"):
         mine = _task_cp_key(ctx)
-        for man in _cp.list_tasks(data):
+        from .unreadable import Unreadable
+        try:
+            kept = _cp.list_tasks(data)
+        except Unreadable as e:
+            # "THERE IS NOTHING TO UNDO" IS A CLAIM, and this code has not
+            # managed to look. It says which one it is.
+            return None, (f"I could not read {e.what}, so I cannot tell you "
+                          "whether there is anything to undo. Try again in a "
+                          "moment.")
+        for man in kept:
             if man.get("key") != mine and man.get("changes"):
                 return man, ""
         return None, ("No task has changed a file that I kept a record of, "

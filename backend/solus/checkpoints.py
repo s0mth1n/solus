@@ -315,12 +315,22 @@ def _ledger_path(data_dir: str) -> str:
 
 
 def _read_ledger(data_dir: str) -> dict:
+    """The writes ledger: what each task left at each path.
+
+    NO LEDGER AND AN UNREADABLE LEDGER ARE DIFFERENT ANSWERS (issue #180). No
+    file means nothing has been written yet, and {} is the truth. A ledger that
+    is there and cannot be read or parsed means the record of what was changed
+    is unknown, and answering {} there lets "undo the last task" tell him there
+    is nothing to undo while the files were changed."""
+    from .unreadable import Unreadable
     try:
         with open(_ledger_path(data_dir), "r", encoding="utf-8") as f:
             got = json.load(f)
         return got if isinstance(got, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        raise Unreadable("the record of what tasks wrote", e) from e
 
 
 def _write_ledger(data_dir: str, ledger: dict) -> None:
@@ -498,10 +508,13 @@ def _write_task(data_dir: str, man: dict) -> None:
 def list_tasks(data_dir: str) -> list:
     """Every task manifest kept, newest change first."""
     got = []
+    from .unreadable import Unreadable
     try:
         names = os.listdir(_tasks_dir(data_dir))
-    except OSError:
-        return []
+    except FileNotFoundError:
+        return []                     # no task has been kept yet: the truth
+    except OSError as e:
+        raise Unreadable("the kept task manifests", e) from e
     for n in names:
         if n.endswith(".json") and task_key_ok(n[:-5]):
             man = read_task(data_dir, n[:-5])

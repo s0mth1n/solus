@@ -1284,8 +1284,16 @@ def doctor(app, cfg_path: str = "") -> dict:
     # a copy of his database, and it is the one he needs when a migration is
     # what went wrong (12-16)
     from . import backupcheck
-    points = backupcheck.restore_points(cfg.data_dir)
-    if not points:
+    from .unreadable import Unreadable
+    try:
+        points = backupcheck.restore_points(cfg.data_dir)
+    except Unreadable as e:
+        add("backup", "warn", f"Could not read {e.what}, so the backup state "
+            "is unknown.", "Check the data folder's permissions and owner.")
+        points = None
+    if points is None:
+        pass
+    elif not points:
         add("backup", "warn", "No restore point yet; the weekly job makes "
             "the first one.", "Keep the weekly_backup job enabled.")
     else:
