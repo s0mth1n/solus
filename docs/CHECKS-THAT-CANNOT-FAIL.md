@@ -344,3 +344,31 @@ The same night, 20 bites across the delivery, store, front-door and front-gate
 families: 20 landed, 18 went red, one stayed green because the product answers
 the same question twice, and one because the test asserted less than its name
 claimed (tightened in the same commit).
+
+## Two shapes that make a scan lie about a test
+
+Measured 12-19 while sweeping the suite for tests that cannot fail. Two
+mechanical checks produced 1,291 hits and then 68; the honest count was five.
+Both shapes are the same mistake in different clothes: the scanner reads the
+syntax and not the intent.
+
+- **`all()` over an empty list is true.** A `try:` with only a `finally:` has
+  no handlers, so "every handler swallows the assertion" is satisfied without
+  a handler existing, and every `assert` inside a `try/finally` is reported as
+  swallowed. Require a non-empty handler list before asking what the handlers
+  catch. This shape alone accounted for 1,233 of the 1,291.
+- **`assert False, "must raise"` is a failure, not a tautology.** The idiom
+  `try: call(); assert False, "must raise"` with `except RuntimeError: pass`
+  is how the suite says a call must raise, and `AssertionError` is not caught
+  by a handler for `RuntimeError`. A scan for constant assertions must flag
+  truthy constants only, and must read what the enclosing handler catches
+  before calling an assertion swallowed.
+
+A third, quieter one: the same expression on both sides of `==` is a
+determinism claim when that expression is a call, so
+`_block(_cfg()) == _block(_cfg())` runs the builder twice and is a real test.
+Compare syntax trees for a bare name repeated, not the text of two calls.
+
+The five that survived both scans were tests whose name promises a claim and
+whose body only proves the call does not raise, plus one `assert B and True`
+where `B` is a module and therefore always truthy.
