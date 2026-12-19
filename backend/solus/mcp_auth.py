@@ -19,6 +19,8 @@ sentence instead of importing halfway.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import time
 from urllib.parse import urlparse
@@ -62,6 +64,24 @@ def _secret_names(server: str) -> tuple:
 def _hosts(server_url: str) -> list:
     host = urlparse(server_url or "").hostname or ""
     return [host] if host else []
+
+
+def pin_of(credential: str) -> str:
+    """The pin for a credential: its sha256, hex. What the box keeps for a
+    pinned identity is this and never the credential itself - the same hash
+    pin McpManager holds for an approved mcp.json. Used for agent-to-agent
+    peers (solus/a2a.py), which are named and bound the way a server is
+    here: a name the owner gave it, and a credential tied to that name."""
+    return hashlib.sha256(str(credential or "").encode("utf-8")).hexdigest()
+
+
+def pin_matches(pin: str, credential: str) -> bool:
+    """Whether a presented credential is the one that was pinned. Constant
+    time, and an empty pin or credential never matches."""
+    pin = str(pin or "").strip().lower()
+    if not pin or not credential:
+        return False
+    return hmac.compare_digest(pin_of(credential).encode(), pin.encode())
 
 
 def _storage_class():

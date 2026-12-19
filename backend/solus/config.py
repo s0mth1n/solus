@@ -337,6 +337,11 @@ class Config:
     llm_max_concurrent: int = 0  # in-flight model calls; 0 = no cap (the learned pace guards the rate)
     app_api: bool = False        # serve the app interface on loopback
     # --- key gateway (solus/gateway.py): the one owner of the model keys ---
+    # --- agent-to-agent requests (solus/a2a.py, row 79): OFF unless
+    # a2a.enabled is true, and even then only peers pinned in a2a.peers
+    # ({name, pin}, pin = sha256 of the peer's key) get past the door ---
+    a2a_enabled: bool = False
+    a2a_peers: list = field(default_factory=list)
     gateway_enabled: bool = False   # serve the OpenAI-compatible key pool
     gateway_host: str = "127.0.0.1"
     gateway_port: int = 8788
@@ -827,6 +832,8 @@ def load(path: str) -> Config:
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),
         app_api=bool(raw.get("services", {}).get("app_api", False)),
+        a2a_enabled=_flag((raw.get("a2a") or {}).get("enabled", False), False),
+        a2a_peers=list((raw.get("a2a") or {}).get("peers") or []),
         gateway_enabled=bool((raw.get("gateway") or {}).get("enabled", False)),
         gateway_host=str((raw.get("gateway") or {}).get("host", "127.0.0.1")),
         gateway_port=int((raw.get("gateway") or {}).get("port", 8788)),
