@@ -52,13 +52,34 @@ def duplicates(path: str) -> dict:
 
 
 def modules(where: str):
+    """Every module under `where` - or `where` itself when it is a file.
+
+    A FILE ARGUMENT IS A FILE TO SCAN, NOT A FOLDER WITH NOTHING IN IT (review
+    on #279). Handed main's agent.py, the walk found no folders, scanned no
+    modules and printed "no module binds a name twice" with exit 0 - on a file
+    that holds the duplicate. A check that scanned nothing looks exactly like a
+    check that is not looking.
+
+    TESTS ARE SCANNED TOO (same review). A test module that defines a name
+    twice loses the first one silently - a test that never runs - which is the
+    same defect in the place that is supposed to catch it.
+    """
+    if os.path.isfile(where):
+        if where.endswith(".py"):
+            yield where
+        return
     for dirpath, dirnames, filenames in os.walk(where):
         dirnames[:] = sorted(d for d in dirnames
-                             if d not in ("tests", "__pycache__", ".git",
+                             if d not in ("__pycache__", ".git",
                                           "node_modules"))
         for fn in sorted(filenames):
             if fn.endswith(".py"):
                 yield os.path.join(dirpath, fn)
+
+
+def count(where: str) -> int:
+    """How many modules a scan of `where` would look at."""
+    return sum(1 for _ in modules(where))
 
 
 def scan(where: str = "") -> list:
@@ -81,8 +102,20 @@ def main(argv=None) -> int:
     ap.add_argument("paths", nargs="*", help="folders to scan (default: backend/)")
     args = ap.parse_args(argv)
     found = []
+    looked = 0
     for where in (args.paths or [PRODUCT]):
+        if not os.path.exists(where):
+            print("unique_names: no such file or folder: %s" % where,
+                  file=sys.stderr)
+            return 2
+        looked += count(where)
         found += scan(where)
+    if not looked:
+        # A CHECK THAT COVERS NOTHING IS NOT A CLEAN TREE (review on #279)
+        print("unique_names: scanned no modules under %s - that is not a "
+              "clean result, it is no result"
+              % ", ".join(args.paths or [PRODUCT]), file=sys.stderr)
+        return 2
     for path, dups in found:
         for name, lines in sorted(dups.items()):
             print("%s: %s is defined at lines %s - the last one wins"
