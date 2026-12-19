@@ -24,10 +24,7 @@ __all__ = ["BLOCK_RULES", "CONSENT_RULES", "decide", "explain", "raise_tier", "t
 # The effects that are catastrophic and provable, so a card would be the
 # product offering him a catastrophe and calling it a choice.
 BLOCK_RULES = frozenset(
-    {"catastrophic-delete", "raw-disk-op", "fork-bomb", "permission-change",
-     # a machine shutdown stops everything on the box, this agent included,
-     # and cannot be undone from the command that did it (12-19)
-     "system-power"}
+    {"catastrophic-delete", "raw-disk-op", "fork-bomb", "permission-change"}
 )
 
 # Asked, and never remembered: nobody read what this runs.

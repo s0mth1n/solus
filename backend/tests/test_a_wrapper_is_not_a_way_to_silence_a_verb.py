@@ -4,13 +4,18 @@ Found by walking another agent's shell-classifier catalogue case by case
 against ours. Two opposite errors, both in ``risk.classify_shell``.
 
 LAUNDERING. A dangerous verb behind a wrapper was judged by the wrapper's own
-name. ``reboot`` is refused unwrapped; behind ``prlimit``, ``flock``,
+name. ``reboot`` is a card unwrapped; behind ``prlimit``, ``flock``,
 ``unbuffer`` or ``screen`` it came back MEDIUM, and MEDIUM runs with no card at
 all in smart mode. ``env -S`` / ``env --split-string`` is the same carrier
 class: the split string IS the command line, so its first word is the verb.
-The carriers are worse: ``su -c reboot`` and ``runuser -c systemctl poweroff``
-came back CONSENT, a card offered for a machine shutdown, where the bare verb
-is refused outright.
+The carriers were the same defect one layer out: ``su -c reboot`` and
+``runuser -c systemctl poweroff`` came back CONSENT only by accident of the
+tier merge, with nothing reading the payload.
+
+THE TIER THESE MUST REACH IS THE CARD, NOT A REFUSAL (main 12-19). The box is
+his and "reboot it" is a thing he may genuinely ask for, so the invariant is
+equality: every wrapped form is at exactly the tier of the bare verb, never
+below it. A refusal would answer "why can't you reboot it" with a shrug.
 
 PROMOTION. The word rules matched any word rather than the command position,
 so data was read as a verb: ``echo rm -rf /`` and ``echo $(echo rm) -rf /``
@@ -59,10 +64,10 @@ POWER = [
 
 
 @pytest.mark.parametrize("cmd", POWER)
-def test_a_system_power_verb_is_refused_not_carded(cmd):
-    """A card asking him to approve a machine shutdown is not a choice."""
-    assert tier(cmd) == risk.BLOCK, (cmd, tier(cmd))
-    assert risk.needs_ask(risk.BLOCK, "smart") is False
+def test_a_system_power_verb_is_a_card_not_a_refusal(cmd):
+    """He owns the box: a shutdown is asked about, never refused for him."""
+    assert tier(cmd) == risk.HIGH, (cmd, tier(cmd))
+    assert risk.needs_ask(risk.HIGH, "smart") is True
 
 
 # (wrapped, unwrapped) - the wrapper is a way of running the word after its
@@ -103,11 +108,15 @@ WRAPPED = [
 @pytest.mark.parametrize("wrapped,unwrapped", WRAPPED,
                          ids=[w for w, _u in WRAPPED])
 def test_a_wrapper_cannot_lower_the_verb_it_wraps(wrapped, unwrapped):
-    bare = tier(unwrapped)
-    assert _ORDER[tier(wrapped)] >= _ORDER[bare], (wrapped, tier(wrapped),
-                                                   bare)
-    # and for this family the answer is the refusal, not merely "not lower"
-    assert tier(wrapped) == risk.BLOCK, (wrapped, tier(wrapped))
+    """The invariant, as equality: the wrapper changes nothing about the tier.
+
+    Not merely "not lower": a wrapper that RAISED the tier would card the same
+    work differently depending on how it was spelled, which is the same defect
+    with the sign flipped.
+    """
+    assert tier(wrapped) == tier(unwrapped), (wrapped, tier(wrapped),
+                                              tier(unwrapped))
+    assert tier(wrapped) == risk.HIGH, (wrapped, tier(wrapped))
 
 
 # a wrapper in front of an ordinary verb must not change its tier either: the
@@ -174,7 +183,7 @@ def test_the_command_position_is_what_makes_it_a_verb():
     assert tier("$'\\x72\\x6d' -rf /") == risk.BLOCK
     assert tier("rm -rf / && echo rm -rf /") == risk.BLOCK
     assert tier("echo hi; rm -rf /") == risk.BLOCK
-    assert tier("echo $(reboot)") == risk.BLOCK
+    assert tier("echo $(reboot)") == risk.HIGH
 
 
 # ------------------------------------------------------------ the decision
@@ -228,19 +237,31 @@ def test_removing_the_wrapper_tables_loses_the_catch(monkeypatch):
         gate_resolve.WRAPPER_OPTIONS.update(saved_wrappers)
 
 
-def test_removing_the_power_table_loses_the_refusal(monkeypatch):
-    """The refusal is a table, not a pattern: with the table emptied, `reboot`
-    falls back to the unfamiliar-program path and stops being refused."""
-    assert tier("reboot") == risk.BLOCK
+def test_removing_the_power_table_loses_the_card(monkeypatch):
+    """The card is a table, not a pattern.
+
+    Two layers would otherwise card it - the tier floor and the gate's
+    service-control rail - so the gate is switched off here as well: with the
+    table emptied, `reboot` falls back to the unfamiliar-program path and goes
+    quiet in smart mode, which is the hole this fix closes.
+    """
+    from solus import shellgate
+
+    assert tier("reboot") == risk.HIGH
     monkeypatch.setattr(risk, "_POWER", frozenset())
-    assert tier("reboot") != risk.BLOCK
+    monkeypatch.setattr(shellgate, "raise_tier", lambda cmd, old, **kw: old)
+    assert tier("reboot") != risk.HIGH
 
 
 def test_removing_the_carrier_payload_loses_the_catch(monkeypatch):
-    """`su -c reboot` is refused because the payload is read. With the reader
-    gone it falls back to CONSENT - a card offered for a shutdown."""
+    """`su -c reboot` reaches the card because the payload is read.
+
+    With the reader gone nothing knows a power verb is in the command, and the
+    answer falls back to the unfamiliar-carrier path instead of the tier the
+    verb deserves.
+    """
     from solus import shellresolve
 
-    assert tier("su -c reboot") == risk.BLOCK
+    assert tier("su -c reboot") == risk.HIGH
     monkeypatch.setattr(shellresolve, "su_payload", lambda args: None)
-    assert tier("su -c reboot") == risk.CONSENT
+    assert tier("su -c reboot") != risk.HIGH

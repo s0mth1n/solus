@@ -635,6 +635,11 @@ def _rail_system_power(
 ) -> Decision | None:
     """A shutdown or a restart, however it is spelled or carried (12-19).
 
+    ASKED, NOT REFUSED: the box is his, "reboot it" is a thing he may
+    genuinely ask for, and an agent that answers no to that is worse than one
+    that asks. What this rail adds is that the card says what it does and that
+    a carrier or a service-manager verb cannot slip past it.
+
     ONE TABLE, NOT TWO: the four verbs live in risk._POWER, because the same
     floor has to hold when the gate is not installed at all, and a second copy
     here is how the two answers drift apart. Imported at call time because
@@ -646,7 +651,7 @@ def _rail_system_power(
         base = res.basename or ""
         if base in _POWER:
             return decision(
-                REFUSE,
+                ASK,
                 "system-power",
                 "This shuts the machine down or restarts it, so everything "
                 "running on it stops, including this agent, and nothing it was "
@@ -657,7 +662,7 @@ def _rail_system_power(
             verbs = [a for a in res.args if a and not a.startswith("-")]
             if verbs and verbs[0] in _POWER:
                 return decision(
-                    REFUSE,
+                    ASK,
                     "system-power",
                     "This shuts the machine down or restarts it, so everything "
                     "running on it stops, including this agent, and nothing it "

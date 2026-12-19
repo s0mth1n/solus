@@ -3,14 +3,18 @@
 low     reads and harmless commands: never asked.
 medium  changes something reversible or local: asked only in manual mode.
 high    hard to undo (force push, installs, rm -r outside scratch, a pipe to
-        a shell): asked unless the owner set a standing "always" rule. A pipe
+        a shell, a machine shutdown or restart): asked unless the owner set a
+        standing "always" rule. A shutdown is a card and not a refusal for the
+        same reason a pipe to a shell is: the box is his, he may genuinely ask
+        for a reboot, and an agent that answers "no" to that is worse than one
+        that asks. A pipe
         to a shell is HIGH and NOT a refusal on purpose, and that is the
         reviewed decision rather than an oversight: the installer one-liner
         (rustup, uv, homebrew) is ordinary work the owner runs himself, so the
         card - whose sentence says code is downloaded and run - is where he
         decides. Moving it to BLOCK means moving this paragraph with it.
-block   catastrophic (wipe home or root, raw disk writes, fork bombs, a
-        machine shutdown or restart): refused outright, never asked.
+block   catastrophic (wipe home or root, raw disk writes, fork bombs):
+        refused outright, never asked.
 
 Modes (config approval_mode): smart (default), manual (ask for medium and
 high), off (only block still applies)."""
@@ -1137,17 +1141,17 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
         return CONSENT
 
 
-# The verbs that shut the machine down or restart it. A card for one of these
-# is the product offering him a catastrophe and calling it a choice: everything
-# running on the box stops, this agent included, and it cannot be undone from
-# inside the command that did it.
+# The verbs that shut the machine down or restart it. A CARD, not a refusal:
+# the box is his and "reboot it" is a thing he may genuinely ask for, so the
+# floor here is that every spelling reaches the card - never below it, and
+# never silent behind a carrier.
 _POWER = frozenset({"shutdown", "reboot", "poweroff", "halt"})
 
 
 def _system_power(cmd: str, depth: int = 0) -> bool:
     """Does this command run a system power verb, however it is carried?
 
-    A HARD FLOOR, NOT A PATTERN (12-19). `reboot` is refused on its own, and
+    A CARD FLOOR, NOT A PATTERN (12-19). `reboot` is a card on its own, and
     every way of running it was read as a different command: prlimit, flock,
     unbuffer and screen ran the word after their own arguments; `env -S` split
     its string into the command line; `su -c` and `runuser -c` hand theirs to a
@@ -1304,12 +1308,6 @@ def _render_argv(head: list) -> str:
 
 def _score(c: str, high_patterns: list, data_dir: str) -> str:
     """The tiers, over one reading of the command."""
-    # A MACHINE SHUTDOWN IS A REFUSAL, WHATEVER CARRIES IT (12-19). This is
-    # the floor, so it is read before any pattern and before the parse-tree
-    # gate: `reboot` behind prlimit, flock, unbuffer, screen or `env -S`, and
-    # `su -c reboot`, all run the same verb, and none of them may be a card.
-    if _system_power(c):
-        return BLOCK
     # backslash-split words (r\m -rf) are read as the word they spell - and
     # re-quoted, so the normalised text still says which characters the shell
     # treated as literal: `"r\m"` names `r\m`, not `rm` (main 12-17)
@@ -1319,6 +1317,13 @@ def _score(c: str, high_patterns: list, data_dir: str) -> str:
         return BLOCK
     if _blocks(c):
         return BLOCK
+    # A MACHINE SHUTDOWN IS A CARD, WHATEVER CARRIES IT (12-19). Read after
+    # the refusals, because a command that also wipes the root is still a
+    # refusal, and before everything else, because `reboot` behind prlimit,
+    # flock, unbuffer, screen, `env -S`, `su -c` or a substitution runs the
+    # same verb and none of those may be the way it goes quiet.
+    if _system_power(c):
+        return HIGH
     # A REFUSAL NEEDS NO PARSE; ANYTHING ELSE WE CANNOT READ IS ASKED (main
     # 12-16). Below this line every tier is a claim about words we did read.
     if cannot_see(c):
