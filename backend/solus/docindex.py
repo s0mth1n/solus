@@ -146,11 +146,17 @@ def index_document(store, path: str, document: str = "") -> dict:
 
 
 def cite(hit: dict, width: int = 160) -> str:
-    """One line naming the passage and where it is: document, page, text."""
+    """One line naming the passage and where it is: document, page, text.
+
+    A SUPERSEDED COPY SAYS SO (12-19): when he sent the correction as a second
+    file, both versions are in the index, and a citation on the old one is the
+    most convincing way to quote a figure he has already replaced."""
     text = " ".join(str(hit.get("text") or "").split())
     if len(text) > width:
         text = text[:width].rstrip() + "..."
-    return f"{hit.get('document')} page {hit.get('page')}: {text}"
+    older = hit.get("superseded_by")
+    mark = f" [superseded by {older}]" if older else ""
+    return (f"{hit.get('document')} page {hit.get('page')}{mark}: {text}")
 
 
 # ---------------------------------------------------------------- backfill
@@ -164,7 +170,9 @@ def cite(hit: dict, width: int = 160) -> str:
 BACKFILL_TOTAL_MB = 200        # ~420 MB of index on a 5 GB box
 BACKFILL_FILE_MB = 20          # the same cap an inbound file already has
 BACKFILL_SECONDS = 3.0         # one slice per turn, not one pass
-KV_BACKFILL = "doc_backfill"   # {"done": [...], "refused": {path: why}}
+KV_BACKFILL = "doc_backfill"   # {"done": [...], "refused": {path: why},
+                               #  "files": {path: [mtime, size]},
+                               #  "superseded": {old_document: new_document}}
 
 
 def _state(store) -> dict:
@@ -177,6 +185,8 @@ def _state(store) -> dict:
         got = {}
     got.setdefault("done", [])
     got.setdefault("refused", {})
+    got.setdefault("files", {})
+    got.setdefault("superseded", {})
     return got
 
 
@@ -227,11 +237,24 @@ def backfill(store, data_dir: str, total_mb: int = BACKFILL_TOTAL_MB,
     # how much of the budget is already used, from what was indexed before
     used_mb = float(state.get("used_mb") or 0.0)
     started = _time.time()
+    files = state.get("files") or {}
     for path in _candidates(data_dir):
-        if path in done or path in refused:
+        if path in refused:
             continue
         try:
-            mb = os.path.getsize(path) / 1048576
+            stat = os.stat(path)
+        except OSError:
+            continue
+        # A CHANGED FILE IS READ AGAIN (12-19). "done" was a set of paths, so
+        # a file he sent again with one figure changed was never looked at:
+        # /docs backfill said "Nothing new to index", the index kept the old
+        # text, and an answer cited the number he had already corrected. The
+        # size and the mtime are what say a path's contents moved.
+        stamp = [float(stat.st_mtime), int(stat.st_size)]
+        if path in done and files.get(path) == stamp:
+            continue
+        try:
+            mb = stat.st_size / 1048576
         except OSError:
             continue
         if mb > file_mb:
@@ -251,8 +274,13 @@ def backfill(store, data_dir: str, total_mb: int = BACKFILL_TOTAL_MB,
             out["indexed"] += 1
             out["chunks"] += got.get("chunks") or 0
             done.add(path)
+            files[path] = stamp
+            state["superseded"] = _note_supersede(store,
+                                                  os.path.basename(path),
+                                                  state.get("superseded") or {})
         state["done"] = sorted(done)
         state["refused"] = refused
+        state["files"] = files
         state["used_mb"] = used_mb
         _save_state(store, state)
         if _time.time() - started > seconds:
@@ -262,6 +290,68 @@ def backfill(store, data_dir: str, total_mb: int = BACKFILL_TOTAL_MB,
     out["used_mb"] = round(used_mb, 1)
     out["total_mb"] = total_mb
     return out
+
+
+# ---- a correction sent as a second file (12-19) ---------------------------
+# The same document sent again under a new name indexed twice, and both
+# passages came back with nothing saying which was current - so a model could
+# quote the figure he had already corrected, with a citation that checks out.
+# A second file whose text is the first with a word or two changed is the same
+# document corrected, and the older name is marked as superseded by the newer
+# one. Nothing is deleted: the older chunks stay, they are labelled and ranked
+# after the current copy.
+SUPERSEDE_RATIO = 0.97      # "one word changed" measures ~0.99; a template
+                            # invoice with different figures measures ~0.9
+SUPERSEDE_MAX_CHARS = 200_000
+
+
+def _documents_text(store) -> dict:
+    """{document: its chunks joined}, for the supersede comparison."""
+    try:
+        rows = store.db.execute(
+            "SELECT document, text FROM document_chunks "
+            "ORDER BY document, idx").fetchall()
+    except Exception:       # noqa: BLE001 - bookkeeping never blocks
+        return {}
+    out = {}
+    for r in rows:
+        out.setdefault(r["document"], []).append(str(r["text"] or ""))
+    return {k: " ".join(v) for k, v in out.items()}
+
+
+def _note_supersede(store, document: str, superseded: dict) -> dict:
+    """Record that `document` replaces an older copy, if it does.
+
+    A document sent again under its own name is not a supersede - the store
+    replaces its chunks by name. This is the other way he sends a correction:
+    a new file name, the same text with a figure changed."""
+    import difflib
+    texts = _documents_text(store)
+    mine = texts.get(document) or ""
+    if not mine or len(mine) > SUPERSEDE_MAX_CHARS:
+        return superseded
+    # a re-sent file under its own name is current again: clear anything that
+    # pointed at or from it
+    superseded = {k: v for k, v in superseded.items()
+                  if k != document and v != document}
+    for other, text in texts.items():
+        if other == document or not text:
+            continue
+        if len(text) > SUPERSEDE_MAX_CHARS:
+            continue
+        if abs(len(text) - len(mine)) > max(200, len(mine) * 0.1):
+            continue
+        sm = difflib.SequenceMatcher(None, mine, text)
+        if sm.quick_ratio() < SUPERSEDE_RATIO:
+            continue
+        if sm.ratio() >= SUPERSEDE_RATIO:
+            superseded[other] = document
+    return superseded
+
+
+def superseded_map(store) -> dict:
+    """{older document: the document that replaces it}."""
+    return dict(_state(store).get("superseded") or {})
 
 
 def backfill_summary(got: dict) -> str:
