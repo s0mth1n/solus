@@ -2347,6 +2347,24 @@ def main() -> int:
             print(f"not writing the artifact: {why}", file=sys.stderr)
             return 1
         atexit.register(_scoreboard.release_lock, lock_dir)
+    # EVERY MODE THAT WRITES TAKES A LOCK (#211): --resolve locks the audit
+    # artifact above, and --write/--gaps write files of their own - the board
+    # and the gap list - which two writers could interleave. Taken here,
+    # before any work, so a refused write costs nothing.
+    write_targets = [t for t in (a.write, a.gaps) if t]
+    if write_targets:
+        sys.path.insert(0, BACKEND)
+        from solus import scoreboard as _scoreboard2
+        _taken = []
+        for _t in write_targets:
+            _ok, _why = _scoreboard2.take_write_lock(_t)
+            if not _ok:
+                for _done in _taken:
+                    _scoreboard2.release_write_lock(_done)
+                print(f"not writing {_t}: {_why}", file=sys.stderr)
+                return 1
+            _taken.append(_t)
+            atexit.register(_scoreboard2.release_write_lock, _t)
     dirty_before = tree_dirty()
     text = open(DOC, encoding="utf-8").read()
     global _TEST_CACHE_FILE

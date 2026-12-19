@@ -31,8 +31,8 @@ def _lock_file(data_dir):
     return os.path.join(str(data_dir), "score-audit.lock")
 
 
-def _write_lock(data_dir, pid, age_s=0.0):
-    with open(_lock_file(data_dir), "w", encoding="utf-8") as fh:
+def _write_lock(data_dir, pid, age_s=0.0, name="score-audit.lock"):
+    with open(os.path.join(str(data_dir), name), "w", encoding="utf-8") as fh:
         json.dump({"pid": pid, "started": time.time() - age_s}, fh)
 
 
@@ -114,3 +114,33 @@ def test_the_app_reservation_for_its_own_child_is_not_a_conflict(tmp_path):
     _write_lock(tmp_path, pid)
     ok, why = scoreboard.take_lock(str(tmp_path))
     assert ok, why
+
+
+def test_a_board_write_refuses_while_another_writer_holds_the_file(
+        tmp_path, other_process):
+    """#211: --write wrote the board and took no lock, so a board write could
+    run beside an audit or beside another board write."""
+    target = tmp_path / "board.md"
+    target.write_text("the board as it was\n", encoding="utf-8")
+    _write_lock(str(tmp_path), other_process, name="board.md.lock")
+    try:
+        r = subprocess.run([sys.executable, SCRIPT, "--write", str(target)],
+                           cwd=BACKEND, capture_output=True, text=True,
+                           timeout=20)
+    except subprocess.TimeoutExpired:
+        raise AssertionError(
+            "the board write ran: without the lock it starts a full pass "
+            "instead of refusing")
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert "another writer holds board.md.lock" in r.stderr, r.stderr
+    assert target.read_text() == "the board as it was\n", (
+        "the refused write changed the board anyway")
+
+
+def test_a_stale_board_lock_does_not_block(tmp_path):
+    target = tmp_path / "board.md"
+    _write_lock(str(tmp_path), _dead_pid(), name="board.md.lock")
+    ok, why = scoreboard.take_write_lock(str(target))
+    assert ok, why
+    scoreboard.release_write_lock(str(target))
+    assert not os.path.exists(str(target) + ".lock")

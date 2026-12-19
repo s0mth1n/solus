@@ -155,6 +155,62 @@ def _lock_path(data_dir: str) -> str:
     return os.path.join(data_dir, "score-audit.lock")
 
 
+def _running_at(lock_path: str) -> int | None:
+    """The pid holding `lock_path`, or None: dead pids and locks past
+    LOCK_STALE_S are not locks."""
+    try:
+        with open(lock_path, encoding="utf-8") as fh:
+            held = json.load(fh)
+        pid = int(held.get("pid") or 0)
+        started = float(held.get("started") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if not pid:
+        return None
+    if started and time.time() - started > LOCK_STALE_S:
+        return None
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return None
+    return pid
+
+
+def take_write_lock(target: str, pid: int | None = None) -> tuple[bool, str]:
+    """A lock beside a file the audit writes, so two writers cannot interleave.
+
+    #211: `--write` and `--gaps` write files and took no lock at all, so a
+    board write could run beside an audit or beside another board write. The
+    lock is a sidecar (`<target>.lock`) holding the pid and when it was taken;
+    a dead or expired one is not a lock.
+    """
+    pid = os.getpid() if pid is None else pid
+    lock = target + ".lock"
+    held = _running_at(lock)
+    if held and held != pid:
+        return False, f"another writer holds {os.path.basename(lock)} (pid {held})"
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+        with open(lock, "w", encoding="utf-8") as fh:
+            json.dump({"pid": pid, "started": time.time()}, fh)
+    except OSError as e:
+        return False, f"the lock could not be written ({e.strerror or e})"
+    return True, ""
+
+
+def release_write_lock(target: str, pid: int | None = None) -> None:
+    """Drop the sidecar lock, unless another writer has taken it since."""
+    pid = os.getpid() if pid is None else pid
+    lock = target + ".lock"
+    held = _running_at(lock)
+    if held is not None and held != pid:
+        return
+    try:
+        os.remove(lock)
+    except OSError:
+        pass
+
+
 def running(data_dir: str) -> int | None:
     """The pid of the audit in flight, or None. A lock whose process is gone
     is not a lock, and neither is one older than LOCK_STALE_S: a killed or
