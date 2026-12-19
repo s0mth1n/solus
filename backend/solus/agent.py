@@ -1048,6 +1048,12 @@ def _retry_line(ask: str, title: str = "") -> str:
     return "Picking that back up."
 
 
+# a start line that carries something he needs still goes out (issue #308):
+# a link, a figure, a question, or a file name. A bare "Working on it" does not.
+_ACK_CARRIES = re.compile(
+    r"(?i)(https?://|\?|\d|\b[\w-]+\.(pdf|docx?|xlsx?|csv|txt|png|jpe?g|zip)\b)")
+
+
 def _ack_line(ask: str, title: str = "") -> str:
     """The one line he gets when a task starts: what is being done, and
     nothing it cannot know yet.
@@ -35049,6 +35055,30 @@ class Solus:
             self.trace("ack_after_failed_delivery_failed", id=task_id,
                        err=type(e).__name__)
 
+    def _ack_reaction_is_the_receipt(self, origin, line: str) -> bool:
+        """Whether the reaction on his message already says the work started.
+
+        A REACTION IS THE RECEIPT FOR WORK TAKEN ON (issue #308, VISION.md:
+        "an answer, a short line, or a visible sign that it landed"). Taking
+        on work already leaves a reaction on the message it was taken from,
+        so a bare "Working on it now." on top of it is the same news twice -
+        the noise the backlog line names.
+
+        Two things keep it honest: only a reaction this process actually
+        placed counts (_react_pick's own record), and a line that carries
+        something he needs - a link, a figure, a question - still goes, so
+        the receipt never swallows information.
+        """
+        if not origin:
+            return False
+        try:
+            reacted = self.__dict__.get("_reacted_ids") or set()
+            if int(origin) not in reacted:
+                return False
+        except (TypeError, ValueError):
+            return False
+        return not _ACK_CARRIES.search(str(line or ""))
+
     async def _ack_task(self, task_id: int, origin, ask: str = "",
                         answer_lost: bool = False) -> bool:
         """He is told the work started, in one short line of our own
@@ -35145,6 +35175,23 @@ class Solus:
         _name = (_row["title"] if _row is not None else "") or ""
         line = _ack_line(ask or self._owner_ask_text(task_id, "", ""),
                          _name)
+        # THE RECEIPT IS ALREADY ON HIS MESSAGE (issue #308): the reaction
+        # this turn placed when it took the work on. Skipping the send still
+        # marks the row acked, because the sweep's job here is to make sure
+        # he was told - and he was, by the reaction.
+        if self._ack_reaction_is_the_receipt(origin, line):
+            self.trace("task_ack_skipped_reaction", id=task_id)
+            try:
+                self.store.task_mark_acked(task_id)
+            except Exception as e:  # noqa: BLE001 - the skip still stands
+                self.trace("task_ack_not_recorded", id=task_id,
+                           err=type(e).__name__)
+            self._ack_pending_clear(task_id)
+            try:
+                self.store.kv_set(f"ack_sending:{task_id}", "")
+            except Exception:       # noqa: BLE001
+                pass
+            return False
         # THE ACK IS ANNOUNCED BEFORE IT IS SENT (main 12-17). The record goes
         # in AFTER the send, so a worker whose first tool call landed in that
         # window saw no progress line and sent one of its own - two messages
