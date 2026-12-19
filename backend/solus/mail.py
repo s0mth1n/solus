@@ -424,6 +424,19 @@ async def mailbox_search(args, ctx, app=None) -> str:
     except Exception as e:          # noqa: BLE001 - a dead server is a sentence
         return ("error: the mailbox did not answer (" + type(e).__name__
                 + ": " + str(e)[:140] + ")")
+    if not found:
+        # AN HONEST NO SAYS WHERE IT LOOKED (12-19). "nothing matched." named
+        # neither the mailbox nor the search, so a reader could not tell an
+        # empty inbox from a query that could never match, and the model
+        # filled the gap with a guess about which one it was. The answer
+        # carries the account, the criteria as they were handed to the
+        # server, and how many of the newest messages were looked at - and
+        # says the mailbox was not changed, because a search that found
+        # nothing is the moment a reader wonders whether something was moved.
+        who = str(account.get("user") or account.get("imap_host") or "").strip()
+        return (f"nothing matched in {who or 'the mailbox'}: searched "
+                f"{crit!r} across the newest {limit} message(s). Nothing was "
+                "moved, marked or deleted.")
     return _render(found)
 
 
