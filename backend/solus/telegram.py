@@ -18,7 +18,7 @@ import re as _re
 import httpx
 
 from . import vision
-from .msgshape import utf16
+from .msgshape import _cut_to, utf16
 from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
 
@@ -42,6 +42,37 @@ _POINTS_BACK = _re.compile(
 #: exists so a one-line follow-up ("that's the one I meant") does not arrive as
 #: its own bubble. It is not a delivery path: see _mergeable.
 MERGE_MAX = 120
+
+
+# Telegram's caption cap, in UTF-16 code units like its 4096 for text (12-19)
+CAPTION_LIMIT = 1024
+
+
+def _caption_parts(caption) -> tuple[str, str]:
+    """A caption as (what fits on the file, what follows as text).
+
+    CAPTIONS ARE COUNTED IN UNITS (12-19): the cut was caption[:1000] in
+    Python characters, so 700 emoji (1,400 units) went over Telegram's 1024
+    and the API refused the file itself; and a long plain caption lost its
+    tail with nothing said. The head now fits in units, is cut between
+    characters (never inside a surrogate pair) at a space where one is near,
+    and the rest is returned so the caller sends it rather than drops it.
+    """
+    caption = str(caption or "").replace("\x00", "")
+    if utf16(caption) <= CAPTION_LIMIT:
+        return caption, ""
+    # one unit kept for the ellipsis that says the caption goes on
+    cut = _cut_to(caption, CAPTION_LIMIT - 1)
+    space = max(caption.rfind(" ", 0, cut + 1), caption.rfind("\n", 0, cut + 1))
+    if space > cut // 2:
+        cut = space
+    rest = caption[cut:].strip()
+    if not rest:
+        return caption[:cut].rstrip(), ""
+    # The rest opens with the same ellipsis, so it reads as the caption's
+    # continuation, and send()'s rules for a fresh message (capitalise the
+    # first letter, drop an opening pronoun) leave its first word alone.
+    return caption[:cut].rstrip() + "\u2026", "\u2026" + rest
 
 
 def _points_back(text: str) -> bool:
@@ -2070,12 +2101,13 @@ class Telegram:
             res = await self._post_quiet(
                 "sendVoice", obligation=False,
                 data=self._threaded({"chat_id": str(self.chat_id),
-                                     "caption": str(
-                                         item.get("caption") or "")[:1000]}),
+                                     "caption": _caption_parts(
+                                         item.get("caption"))[0]}),
                 files={"voice": (os.path.basename(path) or "voice.ogg",
                                  audio)})
             if res is not None:
                 self._forget_temp(path)
+                self._queue_caption_rest(item)
             return res is not None
         if item.get("kind") == "photo":
             try:
@@ -2084,11 +2116,14 @@ class Telegram:
                         "sendPhoto", obligation=False,
                         data=self._threaded(
                             {"chat_id": str(self.chat_id),
-                             "caption": str(item.get("caption") or "")[:1000]}),
+                             "caption": _caption_parts(
+                                 item.get("caption"))[0]}),
                         files={"photo": (os.path.basename(
                             str(item.get("path", ""))), f)})
             except OSError:
                 return False
+            if res is not None:
+                self._queue_caption_rest(item)
             return res is not None
         if item.get("kind") == "doc":
             ok = await self._send_document_once(
@@ -2097,6 +2132,7 @@ class Telegram:
                     str(item.get("path", ""))), obligation=False)
             if ok:
                 self._forget_temp(item.get("path", ""))
+                self._queue_caption_rest(item)
             return ok
         pairs, overflow = _rendered_split(item.get("text", ""))
         _late = item.get("_late_note")
@@ -2357,6 +2393,27 @@ class Telegram:
         except Exception:          # noqa: BLE001
             return []
 
+    async def _send_caption_rest(self, rest: str, landed: bool) -> None:
+        """The part of a caption past Telegram's cap, as its own message.
+
+        Sent right after a file that landed; queued right behind a file that
+        was queued, so the retry delivers both and in order (12-19). No
+        reply_to, so it can never be merged into an earlier message."""
+        if not rest:
+            return
+        if landed:
+            await self.send(rest)
+        else:
+            self._queue({"kind": "text", "text": rest})
+
+    def _queue_caption_rest(self, item: dict) -> None:
+        """A queued file saved by an earlier build carried its whole caption;
+        once it lands from the outbox, what did not fit follows it. Queued,
+        not sent, because this runs inside the outbox flush (12-19)."""
+        rest = _caption_parts(item.get("caption"))[1]
+        if rest:
+            self._queue({"kind": "text", "text": rest})
+
     async def send_document(self, path: str, caption: str = "",
                             name: str | None = None) -> bool:
         """Send a file as a document. `name` is the filename the owner
@@ -2367,13 +2424,16 @@ class Telegram:
             return False
         filename = (str(name or "").strip()
                     or os.path.basename(path))[:120]
+        caption, rest = _caption_parts(caption)
         if await self._send_document_once(path, caption, filename):
+            await self._send_caption_rest(rest, landed=True)
             return True
         # a file he asked for is worth more than a sentence: it rides the
         # same outbox as a failed message and goes out behind the same line
         # (12-16)
         self._queue({"kind": "doc", "path": str(path),
                      "name": filename, "caption": caption})
+        await self._send_caption_rest(rest, landed=False)
         return False
 
     async def _send_document_once(self, path: str, caption: str,
@@ -2385,7 +2445,7 @@ class Telegram:
                     "sendDocument", obligation=obligation,
                     data=self._threaded(
                         {"chat_id": str(self.chat_id),
-                         "caption": (caption or "")[:1000]}),
+                         "caption": _caption_parts(caption)[0]}),
                     files={"document": (filename, f)},
                 )
         except OSError as e:
@@ -2402,8 +2462,9 @@ class Telegram:
         """A voice note (ogg/opus or mp3). Caption = the first line."""
         if self.chat_id is None or not audio:
             return False
+        caption, rest = _caption_parts(caption)
         data = self._threaded({"chat_id": str(self.chat_id),
-                               "caption": caption[:1000]})
+                               "caption": caption})
         if reply_to:
             data["reply_to_message_id"] = str(reply_to)
         res = await self._post_quiet(
@@ -2424,7 +2485,9 @@ class Telegram:
             if path:
                 self._queue({"kind": "voice", "path": path,
                              "caption": caption})
+                await self._send_caption_rest(rest, landed=False)
             return False
+        await self._send_caption_rest(rest, landed=True)
         return True
 
     async def send_photo(self, path: str, caption: str = "",
@@ -2440,8 +2503,9 @@ class Telegram:
                 return await self.send_document(path, caption)
         except OSError:
             pass
+        caption, rest = _caption_parts(caption)
         data = self._threaded(
-            {"chat_id": str(self.chat_id), "caption": caption[:1000]})
+            {"chat_id": str(self.chat_id), "caption": caption})
         if reply_to:
             data["reply_to_message_id"] = str(reply_to)
         with open(path, "rb") as f:
@@ -2451,7 +2515,9 @@ class Telegram:
         if res is None:
             self._queue({"kind": "photo", "path": str(path),
                          "caption": caption})
+            await self._send_caption_rest(rest, landed=False)
             return False
+        await self._send_caption_rest(rest, landed=True)
         return True
 
     # Bot API photo cap; anything bigger must travel as a document
@@ -2465,7 +2531,7 @@ class Telegram:
         group is resent as documents. Returns True when it landed."""
         if self.chat_id is None or not paths:
             return False
-        caption = caption.replace("\x00", "")
+        caption, rest = _caption_parts(caption)
         ok = True
         for i in range(0, len(paths), 10):
             group = paths[i:i + 10]
@@ -2482,6 +2548,11 @@ class Telegram:
                 landed = await self._send_group(group, "document", cap,
                                                 reply_to)
             ok = ok and landed
+        if ok:
+            # an album that failed is the caller's to resend whole (it falls
+            # back to files, caption and all), so only a landed one owes
+            # its caption's rest here (12-19)
+            await self._send_caption_rest(rest, landed=True)
         return ok
 
     async def _send_group(self, group: list, kind: str, caption: str,
@@ -2495,7 +2566,7 @@ class Telegram:
                 files[key] = (os.path.basename(p), f)
                 item = {"type": kind, "media": f"attach://{key}"}
                 if j == 0 and caption:
-                    item["caption"] = caption[:1000]
+                    item["caption"] = _caption_parts(caption)[0]
                 media.append(item)
             data = self._threaded({"chat_id": str(self.chat_id),
                     "media": json.dumps(media)})
