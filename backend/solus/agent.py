@@ -27689,14 +27689,25 @@ class Solus:
                 continue
             blocked = hit | {d.lower()
                              for d in self._WEEKDAY_RE.findall(rt)}
-            alts = [d.title() for d in
-                    ("saturday", "monday", "tuesday", "wednesday",
-                     "thursday") if d not in blocked][:2]
-            if len(alts) < 2:
+            week = ("monday", "tuesday", "wednesday", "thursday",
+                    "friday", "saturday", "sunday")
+            asked_days = [d.lower()
+                          for d in self._WEEKDAY_RE.findall(text)]
+            asked = next((d for d in asked_days if d in hit),
+                         sorted(hit)[0])
+            start = week.index(asked)
+            recommend = next(
+                (week[(start + offset) % len(week)]
+                 for offset in range(1, len(week) + 1)
+                 if week[(start + offset) % len(week)] not in blocked),
+                None)
+            if not recommend:
                 return reply
             self.trace("rule_clash_asked", rule=rt[:60])
-            return (f"That lands on {sorted(hit)[0].title()}, and your rule "
-                    f"says: {_clip(rt, 70)}. {alts[0]} or {alts[1]} instead?")
+            day = recommend.title()
+            return (f"That lands on {asked.title()}, and your rule says: "
+                    f"{_clip(rt, 70)}. I suggest {day}, the next day that "
+                    f"fits your rule. Would {day} work?")
         return reply
 
     _INJECTED_TEXT = re.compile(

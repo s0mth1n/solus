@@ -22,7 +22,7 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 - **Never narrates its own machinery.** Open as a check. Done when: a guard on outgoing text catches "agent", "worker", "tool call" and step lists, with a test.
 - **Leads with the answer, matches his register, no restating his ask.** Partly (prompt rules). Done when: an eval set of terse asks gets terse answers.
 - **Corrects itself out loud.** Partly (the "are you sure" rule). Done when: a figure changed after a re-check is always announced as a correction, with a test.
-- **Asks only for his decisions, and brings a pick.** Open as a check. Done when: a question to him carries a recommended option, with a test on the ask path.
+- **Asks only for his decisions, and brings a pick.** Claimed: #312. Done when: a question to him carries a recommended option, with a test on the ask path.
 - **Undo in plain words.** Claimed: #231.
 
 ## 3. Outcomes

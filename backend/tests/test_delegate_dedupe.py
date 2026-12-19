@@ -920,7 +920,8 @@ def test_a_bare_ack_that_hits_a_standing_rule_asks_the_question(tmp_path):
     srv.stop()
     assert out.startswith("That lands on Friday")
     assert "never book calls on Fridays" in out
-    assert out.endswith("instead?")
+    assert "I suggest Saturday, the next day that fits your rule" in out
+    assert out.endswith("Would Saturday work?")
     # a real answer is left alone, and so is an ask with no rule collision
     assert app._back_rule_clash(
         "Friday is out - Saturday or Monday?",
