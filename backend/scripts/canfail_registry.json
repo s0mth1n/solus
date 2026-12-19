@@ -56,11 +56,11 @@
     "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_version_this_build_does_not_read_is_refused"
   },
   {
-    "name": "a claim of a background job is backed by nothing",
+    "name": "a job acknowledgement is not backed by an unrelated job row",
     "file": "backend/solus/agent.py",
-    "find": "        rows = self._job_rows()\n        ids = [a or b for a, b in _JOB_ID.findall(sentence or \"\")]\n        if ids:\n            return all(i in rows for i in ids)\n        return bool(rows)",
-    "replace": "        return True",
-    "test": "tests/test_a_claim_of_a_job_that_never_started.py"
+    "find": "        return \"start_command\" in (acts or ())",
+    "replace": "        return True  # mutation: any job row backs the acknowledgement",
+    "test": "tests/test_an_acknowledgement_is_not_a_job.py::test_an_acknowledgement_with_no_id_is_not_backed_by_some_other_job"
   },
   {
     "name": "a cleanup signals a pid it never started",
