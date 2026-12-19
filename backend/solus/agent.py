@@ -20060,6 +20060,40 @@ class Solus:
         return True
 
     async def _plain_command_inner(self, text: str, item: dict) -> bool:
+        # PAUSE AND RESUME IN PLAIN WORDS, BEFORE THE STOP (12-19). Solus has
+        # no commands (docs/VISION.md): "pause everything" and "carry on with
+        # the schedules" are read here, deterministically and before any
+        # model call, so they cannot be missed. Pause comes before the stop
+        # check because "stop the scheduled jobs" names automatic work, and
+        # the stop branch would end the running tasks instead; and first in
+        # this function, because "carry on with the schedules" would otherwise
+        # be read as a continuation of a running task.
+        if isinstance(text, str) and _PAUSE_PLAIN.match(text):
+            self.pause(text.strip()[:200])
+            self.store.add_message(CHAT_SESSION, "user", text)
+            await self._send_and_record(
+                "Paused. Schedules, watches and check-ins wait until you tell "
+                "me to carry on. Reminders, running work and your own "
+                "messages still go.", reply_to=item.get("message_id"),
+                path="pause")
+            self.trace("pause_plain", text=text[:40])
+            return True
+        # a bare "resume" with nothing paused is about a parked task, not the
+        # pause: that path is further on, so it falls through
+        if isinstance(text, str) and _RESUME_PLAIN.match(text) \
+                and (self.paused or not _BARE_RESUME.match(text)):
+            was = self.paused
+            note = self.pause_note() if was else {}
+            self.resume(skip_chat=getattr(self.tg, "chat_id", None))
+            why = str(note.get("reason") or "").strip()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            await self._send_and_record(
+                ("Back on: schedules, watches and check-ins run again."
+                 + (f" It was paused with: {why[:100]}" if why else ""))
+                if was else "Nothing was paused.",
+                reply_to=item.get("message_id"), path="resume")
+            self.trace("resume_plain", text=text[:40], was=was)
+            return True
         if await self._workspace_ask(text, item):
             return True
         if isinstance(text, str) and _CLOCK_Q.match(text):
@@ -39000,6 +39034,30 @@ class _StopMatch:
 # no to a pending offer and nothing else, so a worker kept going and delivered
 # a result he had already withdrawn - measured: the full 30s, then the answer.
 # Only the explicit withdrawal phrases: a bare "no" still answers an offer.
+# PAUSE AND RESUME, IN THE WORDS HE WOULD USE (12-19). A pause holds new
+# automatic work - schedules, watches, check-ins - and nothing else; resume lifts
+# it. Short messages only, never questions, and each phrasing names automatic
+# work or "everything", so "pause the video" or "hold on" stays ordinary text.
+_AUTO_WORK = (r"(?:everything|all(?: of it)?|all (?:the )?(?:automatic|"
+              r"background|scheduled) (?:work|jobs|stuff)|(?:the )?(?:automatic|"
+              r"background|scheduled) (?:work|jobs|stuff)|(?:the |all )?"
+              r"schedules?|(?:the )?check-?ins|(?:the )?watches)")
+_PAUSE_PLAIN = re.compile(
+    r"^\s*(?:(?:please|ok|okay|hey)[,. ]+)?(?:"
+    r"(?:pause|hold|freeze)(?: on)? " + _AUTO_WORK + r"(?: for now| please)?"
+    r"|stop (?:" + _AUTO_WORK.replace("everything|", "") + r")(?: for now)?"
+    r"|go quiet(?: for now)?"
+    r")\s*[.!]*\s*$", re.I)
+_BARE_RESUME = re.compile(r"^\s*(?:(?:ok|okay|alright|right)[,. ]+)?(?:resume|unpause)\s*[.!]*\s*$", re.I)
+_RESUME_PLAIN = re.compile(
+    r"^\s*(?:(?:ok|okay|alright|right)[,. ]+)?(?:"
+    r"(?:resume|unpause)(?: " + _AUTO_WORK + r")?"
+    r"|(?:start|restart|turn on|switch on) " + _AUTO_WORK + r"(?: again)?"
+    r"|carry on with " + _AUTO_WORK + r"(?: again)?"
+    r"|you can (?:start|carry on|resume)(?: " + _AUTO_WORK + r")? again"
+    r")\s*[.!]*\s*$", re.I)
+
+
 _NEVER_MIND_RE = re.compile(
     r"^\s*(?:ok(?:ay)?[,.! ]+)?(?:never ?mind|forget (?:it|about it)|"
     r"scratch that|drop it)\b", re.I)
