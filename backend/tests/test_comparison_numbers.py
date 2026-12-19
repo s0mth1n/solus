@@ -221,12 +221,16 @@ def test_a_row_that_gains_a_test_moves_the_completion_count():
             raw[c[0]] = line
     before = A.completion(rows, raw)
     # a row that is built with no test named gains one; its verdict stays
+    # the row has to name code with no test - that is the row the docstring
+    # describes, "built with no test named". A row whose only marker is a test
+    # cannot gain one: appending a second test to it leaves the row with no
+    # code named, so the count does not move and this property cannot be
+    # shown on it (row 85 was the first such row, 12-19).
     target = next(r[0] for r in rows
                   if not (r[A.FIT] or "").strip().lower().startswith(
                       "0 not relevant")
-                  and A.markers_of(raw[r[0]])
-                  and not any((m.get("code") or m.get("stub")) and m.get("test")
-                              for m in A.markers_of(raw[r[0]])))
+                  and any((m.get("code") or m.get("stub")) and not m.get("test")
+                          for m in A.markers_of(raw[r[0]])))
     line = raw[target]
     i = line.rindex("-->")
     gained = (line[:i].rstrip() + " | test=tests/test_score_audit.py -->"
