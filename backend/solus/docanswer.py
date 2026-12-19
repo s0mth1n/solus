@@ -12,7 +12,9 @@ So this module is the answer surface, and its whole job is provenance:
   * `ground()` takes one claim - a sentence - and finds the one passage that
     supports it, or says it has none. A claim is grounded only when a passage
     from his documents carries the claim's own words, not when a passage is
-    merely in the same neighbourhood.
+    merely in the same neighbourhood. A figure in the claim is one of those
+    words and is compared by value and unit rather than by spelling, so a page
+    reading 412.50 does not carry a sentence saying 900 (figures.py).
   * `answer()` grounds a list of claims and returns them split into the ones
     that may be said, each with its file and page, and the ones that may not,
     each with the best passage that came close and why it was not enough.
@@ -39,6 +41,28 @@ import re
 # requiring every word does not. The cost is that an honest paraphrase in
 # different words is refused, which is the safe direction: refused is visible,
 # a fabricated citation is not.
+#
+# A FIGURE IS A WORD OF THAT KIND (12-19). "Every content word" was only ever
+# the letters, because words() keeps [A-Za-z] and a digit cannot match it, so
+# a number was in no comparison at all: "the invoice total was 900 pounds"
+# against a page reading "the invoice total was 412.50 pounds" reduced to the
+# same word set, came back grounded, and was cited to a page stating a
+# different number. That is the one shape a citation must never take, so a
+# claim's figures are compared with the passage's figures by value and unit
+# (figures.py) on top of the word rule - the same comparison research.check
+# makes for a web claim and receipt.check makes for a printed total.
+#
+# WHAT THIS STILL DOES NOT CATCH (12-19), measured on the same reproduction:
+# a number spelled as a word. "Payment is due within two days" against a page
+# saying thirty days is grounded today, because one/two/three are in STOP and
+# figures.py reads digits, so "two" is in neither comparison. The word rule
+# does catch sixty against ninety - that is the example above - but not the
+# small spellings. And a question that is only a number finds no passage at
+# all, because fts_query is built from words(): passages("4471") is empty
+# while store.search_documents("4471") returns the row. Both are the same
+# root cause as the defect this fixes (a number that cannot enter the
+# comparison) and neither is fixed here; they are reported rather than
+# widened into this change.
 #
 # There is no threshold constant here on purpose. The rule is the condition in
 # ground(), and a leftover number would read as if it were still doing the
@@ -114,11 +138,25 @@ def ground(store, claim: str, question: str = "", limit: int = 8,
     share of the claim's content words the passage carries; `why` is written
     for a person, because the caller may have to tell him the sentence is not
     in his files.
+
+    A figure is compared, not read past (12-19): every figure in the claim
+    has to be one the passage states, by value and unit, so 412.50, 412.5 and
+    "£412.50" are one figure and 900 is not it. A unit word the claim's
+    own figure carries ("pounds" in "412.50 pounds") is the figure's word,
+    not a second thing the page must say, so a page writing "£412.50" states
+    that claim without the word "pounds".
     """
+    from . import figures as _fig
     want = words(claim)
-    if not want:
+    mine = _fig.figures(claim)
+    if not want and not mine:
         return {"grounded": False, "why": "that sentence has no words in it "
                                           "to check against the files"}
+    # a unit is the figure's, not the sentence's: the word check below is
+    # about the figure's value, and figures.py compares that
+    unit_words = set()
+    for f in mine:
+        unit_words |= words(f.text) & _fig.UNIT_WORDS
     # THE SEAM IS FOR EVERY CALLER (main 12-17): this call passed no cfg, so
     # grounding took passages' other branch and answered from the word index
     # while the passage list beside it went through index.retrieve. One
@@ -126,31 +164,64 @@ def ground(store, claim: str, question: str = "", limit: int = 8,
     hits = passages(store, f"{question} {claim}".strip() or claim,
                     limit=limit, cfg=cfg)
     best, best_score = None, 0.0
+    stated, stated_score = None, 0.0
     for h in hits:
-        have = words(h.get("text") or "")
+        text = h.get("text") or ""
+        have = words(text)
         if not have:
             continue
-        overlap = want & have
-        score = len(overlap) / len(want)
-        if score > best_score:
+        score = (len(want & have) / len(want)) if want else 0.0
+        if best is None or score > best_score:
             best, best_score = h, score
+        # the passage to cite is the one that states the figures, even when
+        # another passage shares more of the sentence's words
+        if not _fig.missing(mine, _fig.figures(text)):
+            if stated is None or score > stated_score:
+                stated, stated_score = h, score
     if best is None:
         return {"grounded": False,
                 "why": "none of the files he gave me has anything to do with "
                        "that"}
-    missing = sorted(want - words(best.get("text") or ""))
-    if not missing and len(want & words(best.get("text"))) >= MIN_WORDS:
+    if stated is not None:
+        best, best_score = stated, stated_score
+    text = best.get("text") or ""
+    have = words(text)
+    gone = _fig.missing(mine, _fig.figures(text))
+    # a word the claim's own figure carries ("thirty" in "thirty days",
+    # "pounds" in "412.50 pounds") is the figure's word: the figure check
+    # above is what decides whether the page states it, so naming it again as
+    # a missing word would report the same thing twice and refuse a true
+    # sentence for a spelling the figure already covers
+    fig_words = set()
+    for f in mine:
+        fig_words |= words(f.text)
+    missing = [w for w in sorted(want - have)
+               if w not in unit_words and w not in fig_words]
+    # support is what the passage shares with the claim: its words, and a
+    # figure it states exactly. A claim that is nothing but a figure it
+    # states ("412.50 pounds" against a page writing "£412.50") is supported
+    # by that figure, the way research.check grounds a bare "1299 dollars".
+    support = len(want & have) + (len(mine) - len(gone))
+    if (not missing and not gone
+            and (support >= MIN_WORDS
+                 or (mine and not (want - unit_words)))):
         return {"grounded": True,
                 "document": best.get("document"), "page": best.get("page"),
-                "quote": " ".join(str(best.get("text") or "").split())[:300],
+                "quote": " ".join(text.split())[:300],
                 "score": 1.0}
+    lacks = []
+    for f in gone:
+        near = _fig.nearest(f, _fig.figures(text))
+        lacks.append(f"{f.text} (it says {near.text.rstrip('.,')})"
+                     if near else f.text)
+    lacks += missing
     return {"grounded": False,
             "document": best.get("document"), "page": best.get("page"),
             "score": round(best_score, 2),
             "why": (f"the closest passage ({best.get('document')} page "
                     f"{best.get('page')}) does not carry "
-                    + ", ".join(missing[:4])
-                    + ("..." if len(missing) > 4 else ""))}
+                    + ", ".join(lacks[:4])
+                    + ("..." if len(lacks) > 4 else ""))}
 
 
 def answer(store, question: str, claims: list | None = None,

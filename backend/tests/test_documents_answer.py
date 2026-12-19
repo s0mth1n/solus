@@ -5,7 +5,9 @@ The index, the chunking and the page were already there (row 78's stated
 criterion is met and landed). What was missing is the answer surface, and the
 half that makes a citation mean something: a sentence the model writes is
 checked against the passages, and one with nothing behind it comes back
-marked, so it cannot be said as if it were read from a file.
+marked, so it cannot be said as if it were read from a file. A figure in the
+sentence is checked by value, not by spelling, so a page reading 412.50 does
+not carry a sentence saying 900.
 """
 import os
 
@@ -125,6 +127,135 @@ def test_nothing_in_the_files_answers_that(tmp_path):
     finally:
         st.close()
     assert "Nothing in the files" in text, text
+
+
+# ---- a figure is part of the claim (issue #117) ----------------------------
+#
+# THE DEFECT, measured on 586d5701: words() keeps [A-Za-z] and a digit cannot
+# match it, so a number was in no comparison at all. "The invoice total was
+# 900 pounds" came back GROUNDED AND CITED to a file reading 412.50, while a
+# changed word ("5 April") or a changed name ("Priya") was refused. A check
+# that attaches a citation to a wrong figure is worse than no check: it looks
+# checked, and the model then says "Answered from the files."
+#
+# THE FIX. Every figure in the claim has to be one the passage states, by
+# value and unit (figures.py) - the comparison research.check already makes
+# for a web claim and receipt.check makes for a printed total. 412.50, 412.5
+# and "£412.50" are one figure; 900 is not it.
+
+BOILER = ("Boiler service record. The boiler service is on 3 March. "
+          "The invoice total was 412.50 pounds. The engineer is called Dev.")
+
+
+def _one_file(tmp_path, text, name="boiler.txt"):
+    """One indexed text file, so a claim is checked against a page that says
+    exactly what the text says."""
+    st = Store(str(tmp_path))
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    docindex.index_document(st, str(p), name)
+    return st
+
+
+THE_FIVE = [
+    # the claim, whether the page carries it, and what a refusal must name
+    ("The boiler service is on 3 March", True, ""),
+    ("The invoice total was 412.50 pounds", True, ""),
+    ("The invoice total was 900 pounds", False, "412.50 pounds"),
+    ("The boiler service is on 5 April", False, "3 March"),
+    ("The engineer is called Priya", False, "priya"),
+]
+
+
+@pytest.mark.parametrize("claim,carried,wrong", THE_FIVE)
+def test_the_five_sentences_from_the_report(tmp_path, claim, carried, wrong):
+    """Issue #117's reproduction, all five sentences: the two the file states
+    are grounded, the three it does not are refused, and a wrong figure is
+    refused with the figure the page does state."""
+    st = _one_file(tmp_path, BOILER)
+    try:
+        got = docanswer.ground(st, claim, question="boiler service record")
+    finally:
+        st.close()
+    assert got["grounded"] is carried, got
+    if carried:
+        assert got["document"] == "boiler.txt", got
+        assert got["page"] == 1, got
+    else:
+        assert wrong in got["why"], got
+
+
+def test_the_answer_refuses_the_wrong_total_instead_of_citing_it(tmp_path):
+    """What he is told: no citation on a sentence the file does not state,
+    and the number it does state, so the refusal is checkable."""
+    st = _one_file(tmp_path, BOILER)
+    try:
+        res = docanswer.answer(st, "what does the boiler record say",
+                               ["The invoice total was 900 pounds"])
+        text = docanswer.said(res)
+    finally:
+        st.close()
+    assert res["grounded"] == [], res
+    assert "I cannot find this in your files" in text, text
+    assert "900 pounds" in text and "412.50 pounds" in text, text
+    assert "page 1]" not in text, text
+
+
+def test_the_figure_comparison_is_what_refuses_the_wrong_total(tmp_path,
+                                                               monkeypatch):
+    """The check bites: take the figure comparison out and the same sentence
+    is grounded again by the word rule alone, which is exactly the defect."""
+    from solus import figures
+    st = _one_file(tmp_path, BOILER)
+    try:
+        monkeypatch.setattr(figures, "missing", lambda claim, src: [])
+        got = docanswer.ground(st, "The invoice total was 900 pounds",
+                               question="boiler service record")
+    finally:
+        st.close()
+    assert got["grounded"] is True, got
+
+
+NOTATIONS = [
+    # the page, the claim: one figure written two ways
+    ("The invoice total was £412.50.",
+     "The invoice total was 412.50 pounds"),
+    ("The invoice total was 412.5 pounds.",
+     "The invoice total was 412.50 pounds"),
+    ("The boiler service is on 03/03/2026.",
+     "The boiler service is on 3 March"),
+    ("The invoice total was 1,299 dollars.",
+     "The invoice total was $1299"),
+]
+
+
+@pytest.mark.parametrize("page,claim", NOTATIONS)
+def test_the_same_figure_in_another_notation_is_not_refused(tmp_path, page,
+                                                            claim):
+    """The check must not fire when the page states the same number its own
+    way: a symbol for a word, a trailing zero, an ISO date for a written one,
+    a separator."""
+    st = _one_file(tmp_path, page, name="doc.txt")
+    try:
+        got = docanswer.ground(st, claim,
+                               question="invoice total boiler service")
+    finally:
+        st.close()
+    assert got["grounded"] is True, got
+
+
+def test_a_claim_that_is_only_a_figure_the_page_states_is_grounded(tmp_path):
+    """The rule research.check already applies to a bare "1299 dollars": a
+    figure the page states exactly is support on its own."""
+    st = _one_file(tmp_path, "The invoice total was 412.50 pounds.")
+    try:
+        ok = docanswer.ground(st, "412.50 pounds", question="invoice total")
+        no = docanswer.ground(st, "900 pounds", question="invoice total")
+    finally:
+        st.close()
+    assert ok["grounded"] is True, ok
+    assert no["grounded"] is False, no
+    assert "412.50 pounds" in no["why"], no
 
 
 # ---- the tool a turn can call ---------------------------------------------
