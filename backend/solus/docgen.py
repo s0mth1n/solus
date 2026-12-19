@@ -357,7 +357,11 @@ def build_pdf(title: str, body: str, out_path: str,
                 src = f"{src} (accessed {today})"
             _mc(doc, 0, 5, f"{n}. {src}")
 
-    doc.output(out_path)
+    # private by the file's own mode (row 140): the process umask is not the
+    # agent's to rely on
+    from . import privatefs
+    with privatefs.private_open(out_path, "wb") as f:
+        f.write(bytes(doc.output()))
     return out_path
 
 

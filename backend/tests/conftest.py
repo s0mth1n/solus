@@ -9,7 +9,8 @@ _CTXVARS = None
 _CTX_CLEAN = {}
 
 # the umask the process started with, captured before any test can harden it
-# (solus/agent.py's app turn calls privatefs.harden, which sets 077)
+# (a test that calls privatefs.harden sets 077; the app object no longer does,
+# row 140)
 _UMASK_CLEAN = os.umask(0o022)
 os.umask(_UMASK_CLEAN)
 

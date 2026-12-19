@@ -91,6 +91,11 @@ def _forward_result(app) -> None:
 
 
 def main() -> None:
+    # the worker is a process of its own, so it owns its umask: set first,
+    # before anything is written (12-19, row 140 - the app object no longer
+    # sets it for whoever constructs one)
+    from . import privatefs
+    privatefs.harden()
     task_id = int(sys.argv[1])
     cfg_path = os.environ["SOLUS_WORKER_CONFIG"]
     from . import config as cfgmod

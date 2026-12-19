@@ -88,15 +88,21 @@ def test_a_folder_the_agent_makes_is_private_too(tmp_path):
 
 def test_a_file_in_a_folder_the_agent_did_not_make_is_still_private(tmp_path):
     """The file is his even where the folder is not: the mode still holds,
-    and the folder's own mode is left alone because it is not the agent's."""
+    and the folder's own mode is left alone because it is not the agent's.
+
+    Written through a product path (12-19, row 140). This used to write the
+    file with the test's own open() and pass only because constructing the
+    app had set the whole process umask - the leak row 140 closes. The
+    property is the agent's file, so the agent writes it."""
+    from solus import docgen
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     shared = tmp_path / "shared"
     shared.mkdir()
     os.chmod(shared, 0o755)
     try:
-        out = shared / "export.txt"
-        with open(out, "w") as f:
-            f.write("x")
+        out = shared / "export.pdf"
+        docgen.build_pdf("Export", "The freight total is 1000 rupees.",
+                         str(out), data_dir=str(app.cfg.data_dir))
         got = (mode_of(out), mode_of(shared))
     finally:
         srv.stop()

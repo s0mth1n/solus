@@ -26,10 +26,6 @@ import time
 from . import config as config_mod
 from . import privatefs
 from .agent import Solus
-
-# before anything is created: every file and folder this process makes for
-# him is his alone (12-16)
-privatefs.harden()
 from .llm import LLM
 from .store import Store
 from .pairing import Pairing
@@ -530,6 +526,11 @@ def _migrations_pending(data_dir: str) -> bool:
 
 
 if __name__ == "__main__":
+    # before anything is created: every file and folder this process makes for
+    # him is his alone (12-16). HERE, NOT AT IMPORT (12-19, row 140): the
+    # embedded host imports this module for acquire_lock, and an import must
+    # not change the umask of a process this program does not own.
+    privatefs.harden()
     if sys.argv[1:2] == ["doctor"] or "--doctor" in sys.argv:
         # solus doctor [config] [--fix] [--json]: the checks, and the safe
         # repairs. Never starts the agent.

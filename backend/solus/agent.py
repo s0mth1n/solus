@@ -1655,11 +1655,12 @@ class Solus:
         a task read 'interrupted' 21 s after boot while its worker kept
         stepping to step 16)."""
         self.cfg = cfg
-        # every file this process writes for him is private from here on:
-        # set once, at creation, rather than chmod-ed file by file after the
-        # fact (12-16)
-        from . import privatefs
-        privatefs.harden()
+        # NOT THE PROCESS'S UMASK (12-19, row 140). This used to call
+        # privatefs.harden() here, and constructing the app then changed the
+        # mode of every file anything else in the process wrote: the host's,
+        # in the embedded Android app; every later test's, in a test run. The
+        # program that owns the process sets it (__main__, workerd), and the
+        # files the agent writes for him are private by their own mode.
         from . import egress as _egress, netpolicy, secrets as _secrets
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
@@ -13348,7 +13349,7 @@ class Solus:
                 for i in range(n):
                     part_name = f"{name}.part{i + 1}of{n}"
                     part = os.path.join(out_dir, part_name)
-                    with open(part, "wb") as dst:
+                    with privatefs.private_open(part, "wb") as dst:
                         left = room
                         while left > 0:
                             chunk = src.read(min(1048576, left))
@@ -21241,7 +21242,7 @@ class Solus:
         inbox = privatefs.private_dir(os.path.join(self.cfg.data_dir,
                                                    "inbox"))
         path = os.path.join(inbox, f"{int(time.time())}-{name}")
-        with open(path, "wb") as f:
+        with privatefs.private_open(path, "wb") as f:
             f.write(data)
         return path
 
