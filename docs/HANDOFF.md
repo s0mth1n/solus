@@ -69,6 +69,6 @@ These get a comment saying why, and no work:
   out, watching the test go red, and putting it back.
 - Don't weaken a test to make it pass unless the test is stale and you can
   show it.
-- Commits are authored as `s0mth1n <REDACTED>`.
+- Commits are authored as `s0mth1n <227421947+s0mth1n@users.noreply.github.com>` (the clone's `user.email`; the account's noreply address, so attribution survives without a personal address in the history).
 - If a change touches a claim in docs/COMPARISON.md, update the claim and run
   `backend/scripts/docs_truth.py`. Credit ported ideas in docs/PROVENANCE.md.
