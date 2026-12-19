@@ -172,7 +172,7 @@ it on in the config; the key is named.
 | approvals | risk tiers with an approval card; hidden content in a command is shown on the card, and shell calls inside `python -c` style code are scored too | `<!-- check: solus.risk -->` `<!-- check: solus.carddisplay -->` `<!-- check: solus.shellgate -->` `<!-- check: solus.shellmask -->` |
 | consent-links | one-time approval and secret-entry links outside the chat | `<!-- check: solus.consent -->` |
 | second-factor | a second factor for actions that cannot be taken back | `<!-- check: solus.secondfactor -->` |
-| secrets | model-blind secrets: the model sees a name, the value is swapped in per host | `<!-- check: solus.secrets -->` `<!-- check: solus.secretpaths -->` |
+| secrets | model-blind secrets: the model sees a name, the value is swapped in per host; a fill on a site the item is not saved for sends him a one-time allow-once / always-allow link (revocable) and types nothing until he taps | `<!-- check: solus.secrets -->` `<!-- check: solus.secretpaths -->` `<!-- check: solus.vaultgate -->` |
 | redaction | scrubs secrets from what reaches the model and the logs, and audits stores for them | `<!-- check: solus.redact -->` `<!-- check: solus.audit -->` |
 | protected-paths | paths no tool may touch, and files a worker must not write | `<!-- check: solus.deny -->` `<!-- check: solus.protect -->` |
 | egress | outbound calls checked for credentials and allowed destinations | `<!-- check: solus.egress -->` |
