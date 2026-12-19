@@ -380,7 +380,14 @@ def test_front_all_repeats_falls_back_to_real_table(tmp_path):
                                              {"status": 500}]})
     app.llm.cfg.providers[0].cooldown_5xx = 0
     out = run(asyncio.wait_for(app._front_loop("status?", False), 60))
-    assert out == "Nothing is running right now."
+    # THE STATE IS THE ANSWER, THE CAP IS SAID WITH IT (main 12-19). This
+    # used to assert the status sentence alone, which is how the same
+    # sentence reached turns that asked about anything else: the fallback
+    # was the whole reply. A status ask is the one situation it was written
+    # for, so it still answers - on top of the fact that the loop ended
+    # without one (tests/test_the_cap_says_what_happened.py).
+    assert out.endswith("Nothing is running right now.")
+    assert "got stuck on the same call" in out
     srv.stop()
 
 

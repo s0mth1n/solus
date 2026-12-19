@@ -29635,9 +29635,14 @@ class Solus:
                 # stuck repeating: answer now from what the tools returned
                 self.trace("front_repeat_break")
                 return _front_page_gate(
-                    page_loads, await self._front_forced_final(msgs))
+                    page_loads, await self._front_forced_final(
+                        msgs, reason="repeat"))
+        # the loop ran out of steps: the closing turn is the last chance to
+        # answer, and `reason` is what the fallback says happened when it
+        # produces nothing (main 12-19: both doors said "Nothing is running
+        # right now.", and neither is that situation)
         return _front_page_gate(
-            page_loads, await self._front_forced_final(msgs))
+            page_loads, await self._front_forced_final(msgs, reason="steps"))
 
     async def _acquire_lease(self, wait: float) -> bool:
         """Take the browser lease, waiting up to `wait` seconds. Never
@@ -29750,7 +29755,8 @@ class Solus:
             if got:
                 self._browser_lease.release()
 
-    async def _front_forced_final(self, msgs: list) -> str:
+    async def _front_forced_final(self, msgs: list,
+                                  reason: str = "steps") -> str:
         msgs = msgs + [{"role": "user", "content":
                         "No more tool calls. Answer the owner now from the "
                         "results above, one or two plain sentences."}]
@@ -29760,7 +29766,59 @@ class Solus:
                 return msg["content"]
         except Exception:
             pass
-        return self._status_fallback()
+        return self._cap_fallback(msgs, reason)
+
+    def _cap_fallback(self, msgs: list, reason: str = "steps") -> str:
+        """What he hears when the closing turn produced no words of its own.
+
+        THE CAP SAYS THE CAP (main 12-19). This used to be
+        `_status_fallback()` - the sentence written to answer "what is
+        running?" - so a turn about the weather that ran out of steps ended
+        with "Nothing is running right now.", and the repeat break, which is
+        not a step cap at all, said the same thing. A canned line borrowed
+        from another situation answers nothing; a plain account of this one
+        does.
+
+        So the sentence names the loop's own end, and its second half is the
+        account: which tools this turn did run, or that none did. It states
+        no figures - a count of steps or a raw tool result would have to
+        pass the figure guard to be said at all, and neither is what he
+        asked for.
+        """
+        ask = str(getattr(self, "_front_ask", "") or "")
+        stuck = reason == "repeat"
+        if _STATUS_PLAIN.match(ask):
+            # the one ask this fallback can answer in code, and the only
+            # situation the status sentence was written for: he asked what
+            # is running, and the store knows
+            head = ("I got stuck on the same call" if stuck
+                    else "I ran out of steps")
+            return f"{head} before I could write it up. " \
+                + self._status_fallback()
+        head = ("I got stuck repeating the same call, so I stopped before "
+                "I could answer" if stuck
+                else "I ran out of steps before I could answer")
+        calls, outs = [], []
+        for m in msgs:
+            for c in (m.get("tool_calls") or []):
+                calls.append(str((c.get("function") or {}).get("name") or "?"))
+            if m.get("role") == "tool":
+                outs.append(str(m.get("content") or ""))
+        ran = []
+        for name, out in zip(calls, outs):
+            if out.strip() and not _tool_failed(out) and name not in ran:
+                ran.append(name)
+        if not calls:
+            return head + ", and no tool ran in that time, so nothing " \
+                "was done."
+        if not ran:
+            return head + ". Every call I made failed (" \
+                + ", ".join(dict.fromkeys(calls)) + "), so nothing was done."
+        # one tool is "it": "these ran: list_tasks, but I never turned them
+        # into an answer" is the kind of slip he reads as carelessness
+        them = "them" if len(ran) > 1 else "it"
+        return head + ". What ran: " + ", ".join(ran) \
+            + f", but I never turned {them} into an answer."
 
     def _status_fallback(self) -> str:
         running = self.store.running_tasks()
