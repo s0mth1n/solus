@@ -67,7 +67,15 @@ def test_the_files_listing_says_which_folder_it_could_not_read(tmp_path):
     assert got["count"] == 0
 
 
-def test_a_listing_that_could_read_everything_is_complete(tmp_path):
+def test_a_listing_that_could_read_everything_is_complete(tmp_path,
+                                                         monkeypatch):
+    # HIS FOLDER IS ONE THE LISTING CAN LOOK IN (12-19). conftest pins the
+    # workspace root under a regular file so no test can reach the live one;
+    # listing Downloads there is ENOTDIR, which the listing honestly reports
+    # as a place it could not read - so this test, which needs every place
+    # readable, was asserting about the suite's own blocker. A folder that is
+    # simply not there yet is the state a fresh box has.
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "his-folder"))
     api, _ = make(tmp_path)
     os.makedirs(str(api.out_dir), exist_ok=True)
     with open(os.path.join(str(api.out_dir), "kept.txt"), "w") as f:
@@ -76,6 +84,24 @@ def test_a_listing_that_could_read_everything_is_complete(tmp_path):
     assert got["complete"] is True, got
     assert got["unreadable"] == []
     assert got["count"] == 1
+
+
+def test_a_downloads_folder_it_cannot_read_is_named(tmp_path, monkeypatch):
+    """The other side of the test above: his Downloads folder exists and
+    cannot be read, so the listing is not complete and says where."""
+    ws = tmp_path / "his-folder"
+    dl = ws / "Downloads"
+    dl.mkdir(parents=True)
+    (dl / "ticket.pdf").write_text("x")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    api, _ = make(tmp_path)
+    os.chmod(dl, 0o000)
+    try:
+        got = api.files_listing()
+    finally:
+        os.chmod(dl, 0o755)
+    assert got["complete"] is False, got
+    assert any(u["where"] == "download" for u in got["unreadable"]), got
 
 
 def test_an_unreadable_memory_file_is_not_an_empty_one(tmp_path):
