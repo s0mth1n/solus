@@ -187,7 +187,13 @@ CREATE TABLE IF NOT EXISTS messages (
   -- second entry that the row is already there (main 12-16). Old stores get
   -- the column from add_missing_columns on open, which is idempotent - and
   -- the index on it is built after that step, in _migrate, not here.
-  msg_id INTEGER
+  msg_id INTEGER,
+  -- SET WHEN HE UNDOES AN EXCHANGE (12-19, row 143). An archived row is
+  -- still his words and still searchable; it is only out of the next turn's
+  -- history and out of the fold. Nothing is deleted, and the task ledger and
+  -- its obligation rows are not touched - the summary cursor keeps pointing
+  -- where it pointed, and the archived rows simply stop being read.
+  archived INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session, id);
 
@@ -3745,9 +3751,59 @@ class Store:
     def history(self, session: str, limit: int) -> list:
         return self.db.execute(
             "SELECT role, content FROM (SELECT * FROM messages WHERE session=? "
+            "AND archived = 0 "
             "ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
             (session, limit),
         ).fetchall()
+
+    # ---- undoing an exchange, in plain words (12-19, row 143) ----
+
+    def archive_last_exchange(self, session: str = "chat") -> int:
+        """Archive his last message and everything after it. Returns the rows.
+
+        ARCHIVED, NOT DELETED: the rows stay, `chat_row` still returns them,
+        and a search still finds them. What changes is that the next turn does
+        not read them and the fold does not carry them, which is what "undo
+        that" means. Files and outside actions are not touched - that is the
+        other undo, `_undo_action`, and it is a different thing.
+        """
+        row = self.db.execute(
+            "SELECT id FROM messages WHERE session=? AND role='user'"
+            " AND archived=0 ORDER BY id DESC LIMIT 1", (session,)).fetchone()
+        if row is None:
+            return 0
+        return self.archive_after(int(row[0]) - 1, session)
+
+    def message_like(self, words: str, session: str = "chat"):
+        """The newest message of HIS that says `words`, or None.
+
+        Only his own rows: "go back to before I said X" points at something he
+        said, and a reply that happens to carry the same word is not it.
+        """
+        w = " ".join(str(words or "").split()).strip().lower()
+        if not w:
+            return None
+        parts = w.split()
+        row = None
+        for needle in (" ".join(parts[:6]), " ".join(parts[:3]), w):
+            if not needle:
+                continue
+            row = self.db.execute(
+                "SELECT id, role, content, ts FROM messages WHERE session=?"
+                " AND role='user' AND archived=0 AND lower(content) LIKE ?"
+                " ORDER BY id DESC LIMIT 1",
+                (session, f"%{needle}%")).fetchone()
+            if row is not None:
+                break
+        return dict(row) if row else None
+
+    def archive_after(self, row_id: int, session: str = "chat") -> int:
+        """Archive every message in the session after `row_id`."""
+        cur = self.db.execute(
+            "UPDATE messages SET archived=1 WHERE session=? AND id>?"
+            " AND archived=0", (session, int(row_id)))
+        self.db.commit()
+        return int(cur.rowcount or 0)
 
     def last_assistant(self, session: str) -> str | None:
         r = self.db.execute(
@@ -10786,9 +10842,12 @@ class Store:
             self.side_set_title(sid, t, "derived")
 
     def chat_rows_after(self, upto_id: int, session: str = "chat") -> list:
+        # archived rows are out of the fold too (12-19, row 143): an undone
+        # exchange must not come back through the summary either
         return self.db.execute(
             "SELECT id, role, content FROM messages WHERE session=? "
-            "AND id>? ORDER BY id", (session, int(upto_id))).fetchall()
+            "AND id>? AND archived = 0 ORDER BY id",
+            (session, int(upto_id))).fetchall()
 
     def chat_row(self, row_id, session: str = "chat") -> dict | None:
         """One stored message by id, exactly as it was written.

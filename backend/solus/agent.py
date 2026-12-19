@@ -20321,6 +20321,55 @@ class Solus:
         self.trace("keep_plain", text=text[:40], n=int(lp.get("count") or 0))
         return True
 
+    async def _undo_plain(self, text: str, item: dict) -> bool:
+        """ "undo that", "scratch my last message", "go back to before X".
+
+        ROW 143, IN PLAIN WORDS (12-19). The owner's design rule for all of
+        Solus: a good assistant understands the request, it does not need a
+        slash command. So the phrases are read here, deterministically and
+        before any model call.
+
+        WHAT IT DOES: archives the exchange - his message and the reply - so
+        the next turn and the fold do not see it. Nothing is deleted, files
+        and outside actions are untouched, and the reply says both plainly.
+        """
+        if not isinstance(text, str):
+            return False
+        m = _UNDO_BEFORE.search(text)
+        if not m and not _UNDO_EXCHANGE.match(text):
+            return False
+        mid = item.get("message_id")
+        # THE ARCHIVE RUNS BEFORE HIS OWN WORDS ARE STORED: "scratch my last
+        # message" is about the message before it, and a row written first
+        # would be the last one there is.
+        where = (m.group(1) or "").strip() if m else ""
+        if where:
+            row = self.store.message_like(where)
+            if row is None:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                out = (f"I could not find where \"{where[:60]}\" was said, "
+                       "so nothing was archived.")
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="undo_missing")
+                self.trace("undo_plain_missing", words=where[:40])
+                return True
+            n = self.store.archive_after(int(row["id"]) - 1)
+        else:
+            n = self.store.archive_last_exchange()
+        self.store.add_message(CHAT_SESSION, "user", text)
+        if not n:
+            out = "There is nothing in this chat to undo yet."
+        else:
+            out = (f"Archived the last {n} message{'s' if n != 1 else ''} - "
+                   "I will not see them again, and the summary will not "
+                   "carry them. Nothing on your files or outside the chat "
+                   "was undone.")
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="undo_plain")
+        self.trace("undo_plain", rows=n, words=where[:40])
+        return True
+
     async def _plain_command_inner(self, text: str, item: dict) -> bool:
         # PAUSE AND RESUME IN PLAIN WORDS, BEFORE THE STOP (12-19). Solus has
         # no commands (docs/VISION.md): "pause everything" and "carry on with
@@ -20357,6 +20406,8 @@ class Solus:
                     reply_to=item.get("message_id"), path="always_plain")
                 self.trace("always_plain_refused", why=_why)
                 return True
+        if await self._undo_plain(text, item):
+            return True
         if isinstance(text, str) and _PAUSE_PLAIN.match(text):
             self.pause(text.strip()[:200])
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -39805,6 +39856,18 @@ _AUTO_WORK = (r"(?:everything|all(?: of it)?|all (?:the )?(?:automatic|"
               r"background|scheduled) (?:work|jobs|stuff)|(?:the )?(?:automatic|"
               r"background|scheduled) (?:work|jobs|stuff)|(?:the |all )?"
               r"schedules?|(?:the )?check-?ins|(?:the )?watches)")
+#: "undo that", "scratch my last message", "forget the last bit" - row 143 in
+#: plain words (12-19). A slash form may exist beside these; these are the way
+#: in that has to work.
+_UNDO_EXCHANGE = re.compile(
+    r"(?i)^\s*(?:please\s+)?(?:scratch|forget|drop|take back)\s+"
+    r"(?:that|this|it|my last (?:message|bit|ask)|the last (?:bit|message|"
+    r"exchange|turn))\b")
+#: "go back to before I said X" - the same undo, pointed at a place.
+_UNDO_BEFORE = re.compile(
+    r"(?i)\b(?:go back to|take me back to|rewind to|undo back to)\s+before"
+    r"\s+(?:i\s+)?(?:said|asked|mentioned|told you)\s+(?:about\s+)?(.+)$")
+
 _PAUSE_PLAIN = re.compile(
     r"^\s*(?:(?:please|ok|okay|hey)[,. ]+)?(?:"
     r"(?:pause|hold|freeze)(?: on)? " + _AUTO_WORK + r"(?: for now| please)?"

@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 
-CURRENT = 7          # the schema version this build writes
+CURRENT = 8          # the schema version this build writes
 
 
 class MigrationError(Exception):
@@ -464,6 +464,28 @@ def _watches_created_down(db, schema: str = "") -> None:
             pass
 
 
+def _messages_archived(db, schema: str = "") -> None:
+    """messages.archived: the column that lets him undo an exchange.
+
+    NOTHING IS DELETED AND NOTHING IS REWRITTEN (12-19, row 143): the column
+    only says a row is out of the next turn and out of the fold. The task
+    ledger and its obligation rows are not touched by this migration or by the
+    undo that uses it."""
+    have = _columns(db, "messages")
+    if not have or "archived" in have:
+        return
+    db.execute("ALTER TABLE messages ADD COLUMN archived INTEGER NOT NULL"
+               " DEFAULT 0")
+
+
+def _messages_archived_down(db, schema: str = "") -> None:
+    if "archived" in _columns(db, "messages"):
+        try:
+            db.execute("ALTER TABLE messages DROP COLUMN archived")
+        except sqlite3.Error:
+            pass
+
+
 # ------------------------------------------------------------------- the list
 class Migration:
     def __init__(self, version: int, name: str, up, *, data: bool = False,
@@ -504,6 +526,11 @@ MIGRATIONS = [
                   "date every watch from its last fire, or from this upgrade "
                   "if it never fired, so a watch that never changes ends after "
                   "14 quiet days instead of being polled for ever")),
+    Migration(8, "messages.archived", _messages_archived, data=False,
+              down=_messages_archived_down, what=(
+                  "give every stored message the flag that takes it out of "
+                  "the next turn and out of the fold, so he can undo an "
+                  "exchange in plain words without anything being deleted")),
 ]
 
 

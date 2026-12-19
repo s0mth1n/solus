@@ -1,0 +1,119 @@
+"""He undoes an exchange in plain words, and nothing is deleted (12-19, row 143).
+
+THE ASK. "scratch my last message", "forget the last bit", "go back to before
+I said the flights". The owner's design rule for all of Solus: it understands
+the request, it does not need a command.
+
+WHAT IT DOES. The rows are archived, not deleted: the next turn's history and
+the fold stop reading them, `chat_row` still returns them, and nothing on his
+files or outside the chat is touched. The reply says both plainly.
+
+WHAT IS DELIBERATELY NOT TOUCHED: "undo that" already means the ACTION undo
+(`_UNDO_PLAIN` -> `_undo_action`), and that stays exactly as it is. The
+exchange phrases are separate words, so the tested meaning of "undo that" does
+not move. The task ledger and its obligation rows are not read or written by
+any of this, and the summary cursor is left where it points.
+"""
+import asyncio
+
+from solus.agent import Solus
+from solus.store import Store
+
+
+def _store(tmp_path):
+    return Store(str(tmp_path))
+
+
+def _seed(store):
+    store.add_message("chat", "user", "book the goa flight for the 24th")
+    store.add_message("chat", "assistant", "Looking into it.")
+    store.add_message("chat", "user", "what is the weather")
+    store.add_message("chat", "assistant", "Mild, 24 degrees.")
+
+
+def test_the_last_exchange_leaves_the_history_and_the_fold(tmp_path):
+    store = _store(tmp_path)
+    _seed(store)
+    before = [r["content"] for r in store.history("chat", 10)]
+    assert "what is the weather" in before
+    n = store.archive_last_exchange("chat")
+    assert n == 2, n                      # his message and the reply after it
+    after = [r["content"] for r in store.history("chat", 10)]
+    assert "what is the weather" not in after
+    assert "book the goa flight for the 24th" in after
+    # the fold does not carry them either
+    assert all("what is the weather" not in r["content"]
+               for r in store.chat_rows_after(0, "chat"))
+
+
+def test_nothing_is_deleted(tmp_path):
+    store = _store(tmp_path)
+    _seed(store)
+    store.archive_last_exchange("chat")
+    rows = store.db.execute(
+        "SELECT id, content FROM messages WHERE session='chat' ORDER BY id"
+    ).fetchall()
+    assert len(rows) == 4, "a row was deleted by an archive"
+    assert store.chat_row(rows[-2]["id"])["content"] == "what is the weather"
+
+
+def test_going_back_to_before_something_he_said(tmp_path):
+    store = _store(tmp_path)
+    _seed(store)
+    row = store.message_like("the goa flight", "chat")
+    assert row is not None and "goa flight" in row["content"]
+    n = store.archive_after(int(row["id"]) - 1, "chat")
+    assert n == 4
+    assert store.history("chat", 10) == []
+
+
+def test_a_reply_is_not_where_he_said_it(tmp_path):
+    """`message_like` reads his own rows only: a reply carrying the word is
+    not the place "before I said X" points at."""
+    store = _store(tmp_path)
+    store.add_message("chat", "assistant", "you said the goa flight")
+    assert store.message_like("the goa flight", "chat") is None
+
+
+def _app(tmp_path):
+    app = type("A", (), {})()
+    app.store = Store(str(tmp_path))
+    app.trace = lambda *a, **k: None
+    app.said = []
+
+    async def _send_and_record(text, reply_to=None, path=""):
+        app.said.append(text)
+
+    app._send_and_record = _send_and_record
+    return app
+
+
+def test_the_phrase_archives_and_the_reply_says_what_it_did(tmp_path):
+    app = _app(tmp_path)
+    _seed(app.store)
+    ok = asyncio.run(Solus._undo_plain(app, "scratch my last message",
+                                       {"message_id": 1}))
+    assert ok is True
+    assert app.said, "nothing was said back"
+    line = app.said[-1]
+    assert "Archived the last" in line, line
+    assert "Nothing on your files or outside the chat was undone" in line, line
+    contents = [r["content"] for r in app.store.history("chat", 10)]
+    assert "what is the weather" not in contents
+
+
+def test_an_ordinary_message_is_not_an_undo(tmp_path):
+    app = _app(tmp_path)
+    _seed(app.store)
+    assert asyncio.run(Solus._undo_plain(app, "what is the weather",
+                                         {"message_id": 1})) is False
+    assert app.said == []
+
+
+def test_undo_that_still_belongs_to_the_action_undo(tmp_path):
+    """"undo that" keeps its tested meaning; the exchange phrases are the
+    separate way in."""
+    from solus import agent as A
+
+    assert A._UNDO_PLAIN.match("undo that")
+    assert not A._UNDO_EXCHANGE.match("undo that")
