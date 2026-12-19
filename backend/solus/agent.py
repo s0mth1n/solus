@@ -14343,6 +14343,10 @@ class Solus:
                                   json.dumps(left[-20:]))
                 self.trace("memory_drain_item_stored",
                            text=(p.get("text") or "")[:60])
+                # THE CHECK ITS TURN DEFERRED (B11, 12-19): a queued item was
+                # not reported at its turn, so a value that still did not land
+                # once the extraction finally ran is reported here.
+                await self._gap_after_drain(p.get("text") or "")
         finally:
             self._ar_draining = False
 
@@ -14450,38 +14454,18 @@ class Solus:
                 # put it in his history a second time. He said them, so he
                 # can say them again - what he could not do was know they
                 # were lost.
-                try:
-                    _n = len(gap["missing"])
-                    # NAME IT, DO NOT COUNT IT (main 12-18). A count told him
-                    # something was lost and gave him nothing to do about it.
-                    # The phrase is his own words back in his own chat, so
-                    # nothing new is disclosed - and it is redacted on the way
-                    # out, because a line is written to the messages table
-                    # too, which is the same reason the audit row carries no
-                    # values.
-                    _phrase = ""
-                    for _v in gap["missing"]:
-                        _phrase = _stated_phrase(text, _v)
-                        if _phrase:
-                            break
-                    try:
-                        _phrase = (self.store.redact_text(_phrase)
-                                   if _phrase else "")
-                    except Exception:          # noqa: BLE001
-                        _phrase = ""
-                    if _phrase:
-                        await self._say(
-                            f'I did not keep what you told me about "'
-                            f'{_phrase}". Say it again and I will.')
-                    else:
-                        await self._say(
-                            "One thing you told me just now did not make it "
-                            "into memory" if _n == 1 else
-                            f"{_n} things you told me just now did not make "
-                            "it into memory")
-                except Exception as _se:           # noqa: BLE001
-                    self.trace("stated_not_stored_say_failed",
-                               err=type(_se).__name__)
+                # NOT LOST WHILE IT IS QUEUED (B11, 12-19). When every
+                # provider is cooling the extraction fails, _auto_remember
+                # puts his words in auto_remember_pending and returns, and
+                # the drain stores them once a provider is back. Telling him
+                # "I did not keep that, say it again" then was false and
+                # asked him to repeat something already on its way in. The
+                # audit row and the trace above still record the gap.
+                if self._extraction_queued(text):
+                    self.trace("stated_not_stored_queued",
+                               n=len(gap["missing"]))
+                else:
+                    await self._say_not_kept(text, gap)
         except Exception as e:      # noqa: BLE001
             self.trace("line_unsaid", where="_memory_extract", what="_say", err=type(e).__name__)
         # the extraction returned, so the turn is written: the intake row
@@ -14500,6 +14484,70 @@ class Solus:
             self._arm_pending_drain()
         else:
             self.trace("memory_extract_stored", msg=msg_id)
+
+    async def _say_not_kept(self, text, gap) -> None:
+        """The line that tells him a stated value did not land. One place, so
+        the turn and the drain of a queued extraction say it the same way."""
+        try:
+            _n = len(gap["missing"])
+            # NAME IT, DO NOT COUNT IT (main 12-18). A count told him
+            # something was lost and gave him nothing to do about it.
+            # The phrase is his own words back in his own chat, so
+            # nothing new is disclosed - and it is redacted on the way
+            # out, because a line is written to the messages table
+            # too, which is the same reason the audit row carries no
+            # values.
+            _phrase = ""
+            for _v in gap["missing"]:
+                _phrase = _stated_phrase(text, _v)
+                if _phrase:
+                    break
+            try:
+                _phrase = (self.store.redact_text(_phrase)
+                           if _phrase else "")
+            except Exception:          # noqa: BLE001
+                _phrase = ""
+            if _phrase:
+                await self._say(
+                    f'I did not keep what you told me about "'
+                    f'{_phrase}". Say it again and I will.')
+            else:
+                await self._say(
+                    "One thing you told me just now did not make it "
+                    "into memory" if _n == 1 else
+                    f"{_n} things you told me just now did not make "
+                    "it into memory")
+        except Exception as _se:           # noqa: BLE001
+            self.trace("stated_not_stored_say_failed",
+                       err=type(_se).__name__)
+
+    async def _gap_after_drain(self, text) -> None:
+        try:
+            if not isinstance(text, str) or _schedule_imperative(text) \
+                    or _turn_is_a_question(text):
+                return
+            gap = self.store.stated_not_stored(text)
+            if gap["missing"]:
+                from .store import gap_fields as _gap_fields
+                # counts only, through the same helper as the turn's event
+                self.trace("stated_not_stored_drained", **_gap_fields(gap))
+                await self._say_not_kept(text, gap)
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_gap_after_drain", what="_say",
+                       err=type(e).__name__)
+
+    def _extraction_queued(self, text) -> bool:
+        """His words are waiting in auto_remember_pending for a retry. Matched
+        on the text the queue keeps, not on the queue's length: the same call
+        may have drained an older item while queueing this one."""
+        key = (text or "")[:1500]
+        try:
+            pend = json.loads(self.store.kv_get(
+                "auto_remember_pending", "[]") or "[]")
+        except ValueError:
+            return False
+        return any(isinstance(p, dict) and p.get("text") == key
+                   for p in pend)
 
     def _pending_len(self) -> int:
         try:
