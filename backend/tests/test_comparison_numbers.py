@@ -123,7 +123,9 @@ def test_the_weight_distribution_is_the_declared_one():
     # not the table, and the eight extra rows were re-scored 0 in earlier
     # passes by the owner's rulings (row 62 is the dated example above).
     # Declared here so the next change is still a red.
-    assert n["weights"] == {3: 35, 2: 48, 1: 23, 0: 34}, n["weights"]
+    # 12-19: rows 141 and 143 (weight 2) and 142 (weight 1) added by the peer
+    # currency check, so 2: 48 -> 50 and 1: 23 -> 24.
+    assert n["weights"] == {3: 35, 2: 50, 1: 24, 0: 34}, n["weights"]
 
 
 def test_an_unreadable_verdict_refuses_rather_than_scoring():
@@ -200,13 +202,18 @@ def test_the_completion_count_is_the_table_s():
                .group(1)) == c["built_unpinned"], c
     assert int(re.search(r"(\d+) carry no evidence at all", doc)
                .group(1)) == c["no_evidence"], c
-    assert int(re.search(r"none of the (\d+) says the thing is not built", doc)
-               .group(1)) == c["considered"], c
+    # 12-19: the sentence counts the rows that say not built (rows 141-143
+    # carry missing=), where it used to read "none" whatever the table held
+    nb = re.search(r"and (\d+|none) of the (\d+) says? the thing is not built",
+                   doc)
+    assert nb, "the not-built clause is missing or changed shape"
+    assert int(nb.group(2)) == c["considered"], c
+    assert (0 if nb.group(1) == "none" else int(nb.group(1))) \
+        == c["not_built"], c
     assert int(re.search(r"The (\d+) rows whose Fit cell reads", doc)
                .group(1)) == c["set_aside"], c
     assert int(re.search(r"(\d+) of those do say the thing is not built", doc)
                .group(1)) == c["set_aside_not_built"], c
-    assert c["not_built"] == 0, c
 
 
 def test_a_row_that_gains_a_test_moves_the_completion_count():
@@ -258,7 +265,7 @@ def test_a_row_that_gains_a_test_moves_the_completion_count():
     assert after["built_pinned"] == before["built_pinned"] + 1, (target, before, after)
     assert after["built_unpinned"] == before["built_unpinned"] - 1
     # and the weighted score is untouched by that edit
-    assert sum(A.weight_of(r[A.FIT]) or 0 for r in rows) == 224
+    assert sum(A.weight_of(r[A.FIT]) or 0 for r in rows) == 229
 
 
 def _completion_at(rev: str):
