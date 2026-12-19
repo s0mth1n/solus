@@ -41687,8 +41687,17 @@ _CLAIM_NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
 def _claims(text: str) -> list[str]:
-    """AD: figures an answer states (3+ digits, or a decimal), commas
-    stripped, URLs ignored; these must appear in what the worker read."""
+    """AD: figures an answer states that must appear in what the worker read.
+
+    A figure counts when it is 3+ digits, a decimal, or a small number
+    carrying a unit ("9 users", "up 12%", "3 days") - those are quantities,
+    and "9 users" against a source saying 5 was invisible before (12-19).
+    A bare 1-2 digit number stays out on purpose: "2 options" is the answer's
+    own structure as often as it is a figure from the source. Commas
+    stripped, URLs ignored, a bare year skipped because it may come from
+    today's date.
+    """
+    from . import figures as _figures
     body = re.sub(r"https?://\S+", " ", text or "")
     out = []
     for m in _CLAIM_NUM.findall(body):
@@ -41696,6 +41705,17 @@ def _claims(text: str) -> list[str]:
         if re.fullmatch(r"(19|20)\d\d", v):
             continue       # a bare year may come from today's date
         if (len(v.replace(".", "")) >= 3 or "." in v) and v not in out:
+            out.append(v)
+    for f in _figures.figures(body):
+        if f.kind == "date" or f.value is None:
+            continue
+        if not (f.unit or f.kind == "pct"):
+            continue       # a bare small number is structure, not a figure
+        digits = re.sub(r"\D", "", f.text)
+        if not digits or len(digits) >= 3:
+            continue       # already read by the loop above
+        v = str(f.value)
+        if v not in out:
             out.append(v)
     return out
 
@@ -43159,19 +43179,34 @@ def _money_and_flights(text: str) -> list[str]:
 
 def _absent_from(text: str, source: str, money_only: bool = False) -> list[str]:
     """Numbers the text states that the source does not: the answer and
-    the document must come from the same rows."""
+    the document must come from the same rows.
+
+    THE SAME FIGURE IN ANOTHER NOTATION IS NOT ABSENT (12-19). The comparison
+    was string against string, so "1299.00" in an answer against a document
+    printing "1,299" was reported absent - a true figure refused for its
+    spelling. A plain number is compared by value and unit now, the way the
+    documents check and the web check compare theirs (figures.py). A clock
+    time, a sector length and a flight number are not figures and keep the
+    string rules.
+    """
+    from . import figures as _figures
     src = re.sub(r"\s+", "", (source or "").lower())
     _nums = _money_and_flights if money_only else _doc_numbers
     src_nums = set(_nums(source))
     if not money_only:
         # arithmetic on two read figures of one row is admissibility too
         src_nums |= set(_derived_times(source))
+    src_figs = _figures.figures(source or "")
     out = []
     for v in _nums(text):
         if v in src_nums:
             continue
         if re.sub(r"\s+", "", v.lower()) in src:
             continue
+        if re.fullmatch(r"[\d.,]+", v or ""):
+            mine = _figures.figures(v)
+            if mine and not _figures.missing(mine, src_figs):
+                continue
         out.append(v)
     return out
 
