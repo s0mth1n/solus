@@ -859,6 +859,18 @@ class LLM:
                         "served_last": p.name == self.last_served})
         return out
 
+    def light_ready(self) -> bool:
+        """Whether a light call can be made at all right now (row 17).
+
+        The post-turn review asks this BEFORE it calls: a cooling free model
+        costs zero calls rather than one failed call, and the answer is the
+        same question the chain itself asks. Never raises - a chain that
+        cannot say is a chain that cannot serve."""
+        try:
+            return bool(self._available(light=True))
+        except Exception:                          # noqa: BLE001
+            return False
+
     def _available(self, light: bool = False,
                    background: bool = False) -> list[Provider]:
         out = self._available_inner(light, True, background)
