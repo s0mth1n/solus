@@ -31,10 +31,14 @@ class AgentApi(private val base: String, private val token: String) {
         }
     }
 
+    /** A refused call, with its status, for callers that act on the code (12-19). */
+    class HttpError(val code: Int) : IllegalStateException("agent returned HTTP $code")
+
+    /** 409 means the card was already answered elsewhere, 404 that it expired or is gone. */
     fun approve(id: String, yes: Boolean) {
         val body = buildJsonObject { put("id", id); put("decision", if (yes) "yes" else "no") }.toString().toRequestBody(json)
         http.newCall(req("/v1/approval").post(body).build()).execute().use {
-            check(it.isSuccessful) { "agent returned HTTP ${it.code}" }
+            if (!it.isSuccessful) throw HttpError(it.code)
         }
     }
 
