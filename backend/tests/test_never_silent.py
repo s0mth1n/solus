@@ -513,7 +513,8 @@ def test_a_slow_task_acks_then_answers_and_never_acks_after(tmp_path):
         srv.stop()
 
 
-def test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_pdf(tmp_path):
+def test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_pdf(tmp_path,
+                                                            monkeypatch):
     """A PDF ASK IS NOT A REASON TO GO SILENT, and its line is the one edited.
 
     A pdf ask produces nothing until the document exists, so it is slower than
@@ -536,6 +537,14 @@ def test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_pdf(tmp_path):
                                            "filename": "prices.pdf"})]},
                   {"tool_calls": [("file_done", {"path": "out/prices.pdf"})]},
                   {"content": "Plain answer: made the pdf."}]}
+    # THE SEARCH ANSWERS FROM HERE, NOT FROM THE NETWORK (12-19). The script
+    # calls web_search, and the real one went out to the search engines: on a
+    # box that cannot reach them the call failed, the run ended partial on a
+    # failed tool, and the milestone line was closed "- stopped." - a test of
+    # the ack and the pdf edit measuring the host's network instead.
+    from solus import tools as _tools
+    monkeypatch.setitem(_tools._IMPLS, "web_search",
+                        lambda a, c, ap: "1. Phone A - 20,000 - https://a.test")
     app, srv = make_app(tmp_path, script)
     app.cfg.ack_delay_s = 0.2
     real = type(app)._worker_run
