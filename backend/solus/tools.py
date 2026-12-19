@@ -13111,8 +13111,14 @@ async def _watch_add(args, ctx, app):
             resp = await egress.guarded_get(
                 url, timeout=20, headers={"User-Agent": "solus-watch/1.0"})
         except egress.EgressRefused as refused:
+            # THE SENTENCE, NOT THE LABEL (main 12-19): this put refused.why
+            # here, which is the refusal's one-word TYPE ("address", "host",
+            # "loop"), so he read "I will not fetch URL: address." and had to
+            # guess why. refused.text is the line egress wrote for him to read
+            # (which host, what it resolved to, what rule said no).
             ctx.store.watch_cancel(wid)
-            return (f"error: I will not fetch {url}: {refused.why}. "
+            said = (refused.text or "").strip().rstrip(".") or refused.why
+            return (f"error: I will not fetch {url} - {said}. "
                     "The watch was not set")
         body = resp.text
         if mode == "contains" and pattern:
