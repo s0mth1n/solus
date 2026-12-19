@@ -5791,7 +5791,13 @@ class Store:
         behind it or a memory row has no index row. The plain form without the
         1 checks only the index's own internal structure, which is why the
         argument matters for an external content table."""
-        return indexes_intact(self.db)["memory"]
+        try:
+            return indexes_intact(self.db)["memory"]
+        finally:
+            # the FTS5 integrity-check is an INSERT, so it opens a write
+            # transaction; left open it holds the write lock (see
+            # _close_fts_check). This is the only place the check runs.
+            self._close_fts_check()
 
     def vault_fts_intact(self) -> bool:
         """Does the vault index still agree with the rows it indexes?
@@ -5849,7 +5855,10 @@ class Store:
         row has no chunk behind it or a chunk has no index row
         (sqlite.org/fts5.html; sqlite-utils uses the same family of commands
         for rebuild in sqlite_utils/db.py, rebuild_fts)."""
-        return indexes_intact(self.db)["document"]
+        try:
+            return indexes_intact(self.db)["document"]
+        finally:
+            self._close_fts_check()
 
     def rebuild_memory_fts(self) -> int:
         """Re-derive the memory index from the memory table, which is the
