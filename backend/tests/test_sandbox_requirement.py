@@ -61,7 +61,7 @@ def test_a_required_box_refuses_when_no_rung_can_confine_it(monkeypatch,
     assert "\nhi" not in out, out
 
 
-def test_a_box_with_no_rung_left_refuses_instead_of_running(monkeypatch,
+def test_a_box_with_no_rung_left_runs_and_says_nothing_confined_it(monkeypatch,
                                                            tmp_path,
                                                            no_sandbox):
     """THE LAST RUNG RUNS THE COMMAND AND SAYS PLAINLY WHAT IT IS (12-19).

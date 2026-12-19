@@ -15,9 +15,11 @@ can actually walk:
      the real allowlist stops a canary outside itself (solus/landlock.py);
   3. firejail, when it is installed and its jail stops the same canary
      (solus/sandbox.py ``probe_firejail``);
-  4. a refusal. Not a quiet run with less than was asked for: the last rung is
-     a plain sentence saying nothing on this box can confine a shell command,
-     and the command does not run.
+  4. the last rung, which is not a confinement and is named as one: the
+     command runs with nothing around it and the result carries a plain
+     sentence saying that nothing confined it, who it ran as and that its
+     network is the host's own. A box that sets shell_sandbox_required gets a
+     refusal here instead, and so does any call that needs the network.
 
 EVERY RUNG IS PROVED BY AN ESCAPE ATTEMPT, NOT BY A BINARY EXISTING. That is
 the whole discipline of row 49, and it is why this module asks each mechanism
