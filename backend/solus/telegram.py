@@ -393,7 +393,18 @@ class Telegram:
         except httpx.HTTPError:
             self._last_never_left = False
             raise
-        data = r.json()
+        # AN ANSWER THAT IS NOT JSON IS A FAILED CALL, SAID AS ONE (12-19).
+        # An overloaded front end answers 502 with an HTML page; r.json() on
+        # it raised a JSONDecodeError that poll() does not catch, so a passing
+        # 502 counted as a poller death and he was told "Expecting value: line
+        # 1 column 1 (char 0)". The status goes in the words, so the send
+        # path's doubt rule (may_have_landed) still reads a 5xx as a 5xx.
+        try:
+            data = r.json()
+        except ValueError:
+            raise RuntimeError(
+                f"telegram {method} failed: HTTP {r.status_code}, the answer "
+                "was not JSON") from None
         if not data.get("ok"):
             raise RuntimeError(f"telegram {method} failed: {str(data)[:200]}")
         return data["result"]
