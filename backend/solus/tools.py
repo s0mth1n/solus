@@ -5917,11 +5917,33 @@ async def _expand_more(run, out: str, app) -> tuple:
     return (text, meta)
 
 
+def _browser_runner(app):
+    """The browser, reached under the agent's lease (B06, 12-19).
+
+    The owner's turn, a worker and the app share ONE browser (on the phone,
+    one WebView), and agent._browser_call holds `_browser_lease` around each
+    call so two of them never act on the page at once. These doors called
+    `app.browser_run` straight, so a prefetch or an engine search could
+    navigate the page out from under a worker mid-call: its fills came back
+    "not found" while the front turn opened another page. An app with no
+    lease (the tool layer's own tests, a script) gets browser_run as before.
+    """
+    run = getattr(app, "browser_run", None)
+    leased = getattr(app, "_browser_call", None)
+    if run is None or leased is None \
+            or getattr(app, "_browser_lease", None) is None:
+        return run
+
+    async def _leased(name, args, out_dir="."):
+        return await leased(name, args)
+    return _leased
+
+
 async def open_url(url: str, ctx, app) -> str:
     """Read one page: the browser tool (rendered, JavaScript run) when the
     browser service is on, web_fetch otherwise or when the browser could
     not get it. Both paths are logged; a fallback says why."""
-    run = getattr(app, "browser_run", None)
+    run = _browser_runner(app)
     why = ""
     if run is not None:
         out = await run("browser_open", {"url": url},
@@ -6006,7 +6028,7 @@ async def _web_search_inner(args, ctx, app):
     prefix = ""
     if engine:
         label, tmpl = _ENGINE_URLS[engine]
-        run_b = getattr(app, "browser_run", None)
+        run_b = _browser_runner(app)     # under the lease (B06)
         if run_b is not None:
             out = await run_b("browser_open",
                               {"url": tmpl.format(q=urllib.parse.quote_plus(clean))},
