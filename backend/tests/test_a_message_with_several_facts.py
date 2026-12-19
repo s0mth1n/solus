@@ -143,3 +143,15 @@ def test_boot_sweeps_a_row_the_last_process_left_behind(tmp_path):
         assert any("kothrud" in r.lower() for r in _live(app)), _live(app)
     finally:
         srv.stop()
+
+def test_a_sentence_carrying_one_fact_is_never_split_at_and():
+    """The splitter's other failure mode, and the worse one: a sentence that is
+    ONE fact cut at an "and" becomes two rows, so the trip loses its date and
+    the memory fills with fragments. "the kids next week" is not a fact - it
+    carries no verb - and a piece with no verb of its own is part of the
+    sentence it came from."""
+    from solus import agent as A
+    whole = "i am going to goa with my wife and the kids next week"
+    assert A._fact_clauses(whole) == [whole]
+    for one in ("the kids next week", "with my wife", "next week"):
+        assert A._fact_clauses(one) == [one], one

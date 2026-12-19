@@ -43226,6 +43226,33 @@ _CLAUSE_START = re.compile(
     r"he|she|they|we)\b")
 
 
+# A PIECE IS A CLAUSE ONLY IF IT CARRIES A VERB OF ITS OWN (12-19). "the kids
+# next week" is part of the sentence it came from, not a fact: cutting there
+# split "i am going to goa with my wife and the kids next week" into a trip and
+# a fragment, so the trip lost its date. The list is deliberately common verbs
+# rather than a grammar: a missed verb costs the second row this exists to
+# keep, and an invented one costs a fragment in his memory, which is worse.
+_CLAUSE_VERB = re.compile(
+    r"(?i)\b(?:is|are|was|were|am|be|been|being|has|have|had|"
+    r"do|does|did|will|would|shall|should|can|could|may|might|must|"
+    r"go|goes|went|going|come|comes|came|coming|live|lives|lived|"
+    r"work|works|worked|study|studies|studied|call|calls|called|"
+    r"start|starts|started|end|ends|ended|arrive|arrives|arrived|"
+    r"leave|leaves|left|land|lands|landed|fly|flies|flew|"
+    r"meet|meets|met|visit|visits|visited|move|moves|moved|"
+    r"need|needs|needed|want|wants|wanted|like|likes|liked|"
+    r"love|loves|loved|hate|hates|hated|keep|keeps|kept|"
+    r"get|gets|got|make|makes|made|take|takes|took|give|gives|gave|"
+    r"send|sends|sent|buy|buys|bought|sell|sells|sold|pay|pays|paid|"
+    r"owe|owes|owed|own|owns|owned|plan|plans|planned|"
+    r"open|opens|opened|close|closes|closed|bring|brings|brought|"
+    r"hold|holds|held|run|runs|ran|drive|drives|drove|eat|eats|ate|"
+    r"drink|drinks|drank|sleep|sleeps|slept|feel|feels|felt|"
+    r"think|thinks|thought|know|knows|knew|remember|remembers|remembered|"
+    r"forget|forgets|forgot|prefer|prefers|preferred|"
+    r"i'?m|i'?ve|i'?ll|i'?d|you'?re|he'?s|she'?s|it'?s|we'?re|they'?re)\b")
+
+
 def _fact_clauses(fact: str, limit: int = 4) -> list:
     """The facts inside one candidate line, in order.
 
@@ -43244,6 +43271,10 @@ def _fact_clauses(fact: str, limit: int = 4) -> list:
         if len(p.split()) < 3 and not re.search(r"\d", p):
             return [fact]
         if not _CLAUSE_START.match(p):
+            return [fact]
+        if not _CLAUSE_VERB.search(p):
+            # a piece with no verb of its own is the rest of the sentence, not
+            # a second fact: keep the whole thing rather than cut a fact in two
             return [fact]
     return parts
 
