@@ -1864,6 +1864,22 @@ class Solus:
         # or the rollup could see. Installed at startup, by weak reference so
         # a test's dead agent is never written through.
         self._install_threat_reporter()
+        # A STOPPED JOB CLOSES ITS ROW (issue #235): bgjob has no store, so the
+        # app registers the one function that can finish the row a stopped job
+        # owns. A weak method, like the threat reporter, so a test's dead agent
+        # is never written through.
+        try:
+            import weakref
+            from . import bgjob as _bgclose
+            _stopped_ref = weakref.WeakMethod(self._cancel_job_task)
+
+            def _finish_stopped(row, _ref=_stopped_ref):
+                fn = _ref()
+                if fn is not None:
+                    fn(row)
+            _bgclose.set_task_closer(str(cfg.data_dir), _finish_stopped)
+        except Exception:            # noqa: BLE001 - a stop works without it
+            pass
         # THE FOLDER IS HIS AND NOBODY ELSE'S (main 12-16): the store, the log
         # and the memory files were 0644 on a box installed before this, so
         # anyone who could reach the folder could read them. Asserted at boot,
@@ -8870,6 +8886,34 @@ class Solus:
             self.trace("job_closed_task", id=tid)
         except Exception as e:          # noqa: BLE001 - never stop the loop
             self.trace("job_closed_task_error", id=tid, err=str(e)[:100])
+
+    def _cancel_job_task(self, row: dict) -> None:
+        """A STOPPED JOB CLOSES THE ROW THAT STARTED IT (issue #235).
+
+        _close_job_task closes a row when its job ends on its own. This is the
+        other ending, and the one that used to leave a row running for ever: a
+        detached job outlives its worker, so stop_all()'s sweep over live
+        workers never reached the row, and it read running with no result long
+        after the job it belonged to had been killed. The sentence says the job
+        stopped rather than that it finished, because the command did not get
+        to finish.
+        """
+        tid = row.get("task")
+        if not tid:
+            return
+        try:
+            t = self.store.task_get(int(tid))
+            if not t or str(t["status"]) != "running":
+                return
+            jid = str(row.get("id") or "")
+            line = (f"#{jid} stopped. You stopped the work, so it did not "
+                    "finish." if jid else
+                    "The background command stopped. You stopped the work, "
+                    "so it did not finish.")
+            self.store.task_finish(int(tid), "cancelled", line, [])
+            self.trace("job_stopped_task", id=tid)
+        except Exception as e:          # noqa: BLE001 - never block a stop
+            self.trace("job_stopped_task_error", id=tid, err=str(e)[:100])
 
     async def _processes_pass(self) -> None:
         """One look at the registry: one line per ending, once.
