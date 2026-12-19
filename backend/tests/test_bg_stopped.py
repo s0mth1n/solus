@@ -72,6 +72,16 @@ def test_a_stopped_job_stays_stopped_even_if_it_leaves_an_exit_code(
     jid = rec["id"]
     _wait_status(jid, d, "running")
     bgjob.stop(jid, data_dir=d)
+    # A STOP IS A SIGNAL, NOT AN EVENT (12-19, #228). stop() sends it and the
+    # child dies asynchronously, so the next line can run while the process is
+    # still alive: under the full suite's load that is how this test failed on
+    # CI while passing alone. Wait for the state this test asserts, with a
+    # bound, so a stop that never lands fails here with a sentence rather than
+    # hanging the run.
+    st = _wait_status(jid, d, "stopped", seconds=10.0)
+    assert st.get("status") == "stopped", (
+        "the stop was sent and the job still reads %r after 10s: %r"
+        % (st.get("status"), st))
     with open(rec["exit_file"], "w", encoding="utf-8") as f:
         f.write("143")           # the shell's status for SIGTERM
 
