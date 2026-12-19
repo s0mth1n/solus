@@ -31866,6 +31866,16 @@ class Solus:
         task_id = self.store.task_create(
             title, brief, origin_msg=origin, depth=depth,
             parent_id=parent_task_id)
+        # THE OUTCOME CARRIES THE REQUEST IT CAME FROM (12-19, #313, ruled
+        # option A): a row beside the task, written once at creation, nothing
+        # reading it yet. The request is HIS words - the live turn's text -
+        # falling back to the brief only when there is no turn text (a
+        # scheduled or watch task, which has no owner message behind it).
+        try:
+            self.store.outcome_add(_turn or brief or title,
+                                   origin_msg=origin, task_id=task_id)
+        except Exception as e:      # noqa: BLE001 - never blocks the work
+            self.trace("outcome_write_failed", err=type(e).__name__)
         if toolsets is not None:
             self._toolsets_set(task_id, toolsets)
         if model is not None:
