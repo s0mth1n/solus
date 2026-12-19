@@ -113,3 +113,22 @@ def test_a_box_with_no_channel_says_nothing_was_sent(tmp_path):
         _ctx(tmp_path), app=app))
     assert "could not react" in out, out
     assert "asked the channel" not in out, out
+
+
+def test_the_pick_skips_a_reaction_already_used():
+    """The table is the vocabulary and pick chooses within it.
+
+    Row 4's claim, measured: every emoji the picker returns is in TABLE, the
+    first choice is the group's first member, and a member already in the
+    recent window is skipped so the same emoji does not land several turns in
+    a row. The one test that named pick passed an empty window, so it stayed
+    green whatever pick did with the window it was given.
+    """
+    from solus import reacts
+    group = ["👀", "✍️", "🤔"]
+    assert all(e in reacts.TABLE for e in group)
+    assert reacts.pick(group, []) == "👀"
+    assert reacts.pick(group, ["👀"]) == "✍️"
+    assert reacts.pick(group, ["👀", "✍️"]) == "🤔"
+    assert reacts.pick(group, list(group)) == "👀"      # window covers it all
+    assert reacts.pick(reacts.SEEN, []) in reacts.TABLE
