@@ -430,3 +430,50 @@ def test_a_snapshot_that_opens_but_fails_its_integrity_check_is_skipped(tmp_path
     assert st2.restored_backup == "solus-20261201-030000.db"
     rows = st2.db.execute("SELECT text FROM memory").fetchall()
     assert any(r["text"] == "the good fact" for r in rows)
+
+
+def _snapshot_reads_as(monkeypatch, size):
+    """os.path.getsize says `size` for a weekly snapshot and the truth for
+    every other file, so the cap is met without writing 45 MB to disk."""
+    real = os.path.getsize
+
+    def fake(p):
+        name = os.path.basename(str(p))
+        if (os.path.basename(os.path.dirname(str(p))) == "backups"
+                and name.startswith("solus-") and name.endswith(".db")):
+            return size
+        return real(p)
+    monkeypatch.setattr(os.path, "getsize", fake)
+
+
+def test_a_snapshot_over_the_upload_cap_is_not_sent_and_says_so(
+        tmp_path, monkeypatch):
+    """Row 100: the off-host copy has a ceiling, 45 MB, under the bot's
+    upload limit. A snapshot over it does not go to the owner, and that is
+    traced as backup_offhost_skip with its size rather than left silent: a
+    copy that quietly stops leaving the box is the failure this row is for.
+    One at the cap still goes."""
+    cap = 45 * 1024 * 1024
+    st = Store(str(tmp_path))
+    st.remember("fact", "backup me")
+
+    tg = FakeTG()
+    a = _real_trace_agent(st, tmp_path, tg)
+    _snapshot_reads_as(monkeypatch, cap + 1)
+    run(a._backup_run({"name": "weekly_backup"}))
+    assert [p for k, p in tg.sent if k == "doc"] == []
+    skips = [e for e in _events(a) if e.get("event") == "backup_offhost_skip"]
+    assert len(skips) == 1, _events(a)
+    assert skips[0]["size_mb"] == 45, skips
+    # the snapshot itself is kept on the box: only the off-host copy skipped
+    assert len(list((tmp_path / "backups").glob("solus-*.db"))) == 1
+
+    time.sleep(1.1)                  # the next snapshot gets its own stamp
+    tg2 = FakeTG()
+    b = _real_trace_agent(st, tmp_path, tg2)
+    b._log_path = str(tmp_path / "solus2.log")
+    _snapshot_reads_as(monkeypatch, cap)
+    run(b._backup_run({"name": "weekly_backup"}))
+    assert len([p for k, p in tg2.sent if k == "doc"]) == 1
+    assert not [e for e in _events(b)
+                if e.get("event") == "backup_offhost_skip"], _events(b)
