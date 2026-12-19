@@ -9,7 +9,9 @@ import androidx.compose.runtime.setValue
 import dev.solus.core.AgentEvent
 import dev.solus.core.Approval
 import dev.solus.core.ApprovalCards
+import dev.solus.core.Backoff
 import dev.solus.core.Reactions
+import dev.solus.core.ReplyDraft
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,12 +35,21 @@ object Session {
     var working by mutableStateOf(false)
         private set
 
+    /** The reply the agent is writing right now, from "delta" events; empty when there is none (12-19). */
+    var draft by mutableStateOf("")
+        private set
+
+    /** New automatic work is paused (the "paused" event, POST /v1/pause); the owner's chat still runs (12-19). */
+    var paused by mutableStateOf(false)
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var call: Call? = null
     private var lastSeq = 0L
     private var nextId = 0L
     private var api: AgentApi? = null
+    private val replyDraft = ReplyDraft()
 
     private const val TAG = "Session"
 
@@ -46,7 +57,7 @@ object Session {
         if (job?.isActive == true) return
         val app = ctx.applicationContext
         job = scope.launch {
-            var wait = 1000L
+            val backoff = Backoff()
             while (isActive) {
                 // Re-read the token on every attempt: the in-process agent creates its own on first start.
                 val token = Prefs.agentToken(app).ifEmpty { PythonHost.appToken(app) }
@@ -60,14 +71,14 @@ object Session {
                 api = a
                 try {
                     status = "connecting"
-                    a.events(lastSeq, { call = it }, onOpen = { status = "connected"; wait = 1000L }) { e -> wait = 1000L; handle(e) }
+                    a.events(lastSeq, { call = it }, onOpen = { status = "connected"; backoff.reset() }) { e -> backoff.reset(); handle(e) }
                     status = "disconnected, retrying"
                 } catch (e: Exception) {
                     if (!isActive) break
                     status = "offline: ${e.message ?: e.javaClass.simpleName}"
                 }
-                delay(wait)
-                wait = minOf(wait * 2, 15_000L)
+                // A dead stream now ends in a read timeout (StreamPolicy) and lands here like any drop (12-19).
+                delay(backoff.next())
             }
         }
     }
@@ -114,8 +125,14 @@ object Session {
             }
             // A turn can end without a reply (error, stop); never leave the working bubble on.
             "turn_end", "stop" -> working = false
+            "paused" -> e.paused?.let { paused = it }
             else -> Unit
         }
+        // Deltas build the live draft bubble; the reply replaces it, a stop keeps it as a finished
+        // bubble, turn markers clear it. The rules are ReplyDraft's, tested in core (12-19). This runs
+        // after the reply bubble is added, so no frame shows the answer missing.
+        replyDraft.apply(e)?.let { add("Solus", it) }
+        draft = replyDraft.text
     }
 
     /** Asks the agent to stop the current turn. */
@@ -130,6 +147,8 @@ object Session {
         val a = api
         items.clear()
         approvals.clear()
+        replyDraft.clear()
+        draft = ""
         lastSeq = 0L
         if (a != null) scope.launch { try { a.clear() } catch (e: Exception) { add("Solus", "(clear failed) ${e.message}") } }
     }
