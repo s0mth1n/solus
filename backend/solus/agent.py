@@ -2569,8 +2569,7 @@ class Solus:
         # delay the first turn, and a failure is worth a line in the trace
         # (and one message when it is new) rather than a silent pass
         self._spawn(self._doctor_boot())
-        from . import modelcaps
-        self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
+        self._wire_model_caps()
         self._spawn(self._probe_model_caps())
         self._spawn(self._say_boot_disk())
         self._spawn(self._say_boot_window())
@@ -2645,6 +2644,14 @@ class Solus:
         if self.install_task_dump():
             self.trace("task_dump_armed")
         await asyncio.gather(*loops)
+
+    def _wire_model_caps(self) -> None:
+        """Hand photo routing the probed capability table (row 88): with
+        this unset, llm._sees_images_config reads the config flag alone and
+        the catalog the probe fetched decides nothing. Its own method, not
+        two lines inside run_forever, so a test can wire it without booting."""
+        from . import modelcaps
+        self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
 
     async def _probe_model_caps(self) -> None:
         """Best-effort model-capability probe (pass 13.2): photo routing
