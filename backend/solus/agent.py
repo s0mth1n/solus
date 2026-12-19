@@ -3365,6 +3365,31 @@ class Solus:
         except Exception:          # noqa: BLE001 - never blocks a delivery
             pass
 
+    def _note_stop(self, tid, reason: str) -> str:
+        """Record how a run ended, in the store and in this process.
+
+        A LOST WRITE IS NOT A LOST STOP (12-19). The sentence he reads for a
+        run that stopped early comes from this record, and the write used to
+        be swallowed: with the store refusing it, the delivery read nothing,
+        so it fell back to the worker's own shrug - "something broke on my
+        side" for a run that had simply run out of steps. The sentence is
+        kept in memory as well, the same shape as a lost delivered mark, and
+        the read side answers from it. Absent still means speak: a stop
+        nobody wrote and nobody kept leaves the read empty, and the delivery
+        then says what it can rather than staying silent.
+        """
+        _stop = {"steps": "ran out of steps",
+                 "time": "ran out of time",
+                 "repeat": "got stuck repeating one step",
+                 "errors": "kept hitting tool errors",
+                 "stall": "the model stopped answering"}.get(reason, "")
+        if not _stop or not tid:
+            return _stop
+        if not self._kv_set(f"task_stop:{tid}", _stop):
+            self.__dict__.setdefault("_stop_lost", {})[tid] = _stop
+            self.trace("task_stop_lost", id=tid)
+        return _stop
+
     def _replyable_origin(self, origin) -> bool:
         """Whether a reply to this id can reach him at all.
 
@@ -11310,6 +11335,12 @@ class Solus:
                                      or "")
                 except Exception:
                     _stop_said = ""
+                if not _stop_said:
+                    # A LOST WRITE IS NOT A LOST STOP (12-19): the copy this
+                    # process kept is the record when the store refused the
+                    # write, and absent still means speak.
+                    _stop_said = str(
+                        (self.__dict__.get("_stop_lost") or {}).get(tid) or "")
             _wtext = str(res.get("text") or "").strip()
             _generic = (not _wtext
                         or bool(_PLAIN_SHRUG.match(_wtext))
@@ -34728,13 +34759,7 @@ class Solus:
         # sentence he reads comes from here, never from the worker's own note
         # (live 12-10, AR22: a step cap reached him as "something broke on my
         # side")
-        _stop = {"steps": "ran out of steps",
-                 "time": "ran out of time",
-                 "repeat": "got stuck repeating one step",
-                 "errors": "kept hitting tool errors",
-                 "stall": "the model stopped answering"}.get(reason, "")
-        if _stop and task_id:
-            self._kv_set(f"task_stop:{task_id}", _stop)
+        self._note_stop(task_id, reason)
         why = {"repeat": "You repeated the same call.",
                "errors": "Your last tool calls kept failing.",
                "steps": "You are out of steps.",
