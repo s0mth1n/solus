@@ -14721,7 +14721,14 @@ class Solus:
             self.trace("auto_remember_rejected", text=fact[:60])
             return False
         ok = False
-        for _one in _split_two_facts(fact):
+        # EVERY FACT IN THE LINE, NOT THE LINE (12-19): the composer answers
+        # for a dated clause and says stored, which is how the other clauses in
+        # the same sentence were lost.
+        _clauses = _fact_clauses(fact)
+        if len(_clauses) > 1:
+            self.trace("auto_remember_clauses", n=len(_clauses),
+                       text=fact[:60])
+        for _one in _clauses:
             _one = _first_person_fact(_strip_imperative(_one))
             # THE STATEMENT IS ALREADY IN MEMORY (12-19): the composer wrote
             # the row for this same message before this step ran ("my passport
@@ -43116,6 +43123,45 @@ def _split_two_facts(fact: str) -> list:
     if all(_DATED_WORD.search(p) or re.search(r"\d", p) for p in parts):
         return parts
     return [fact]
+
+
+# ONE SENTENCE CAN CARRY SEVERAL FACTS (12-19). "i live in kothrud and my
+# brother is called arjun, and the wedding is on 4 january" reached the one door
+# as a single candidate; the day composer read the whole sentence as one dated
+# statement, wrote the wedding and returned "stored", and the place and the
+# person were never offered at all. Split before offering, not after: each
+# clause is then stored or refused on its own.
+#
+# THE SPLIT IS DELIBERATELY NARROW. A piece only counts when it reads like a
+# clause of its own - three words or a digit, and a subject word to open it -
+# so "me and my brother went to pune" stays one fact instead of becoming "me"
+# and "my brother went to pune".
+_CLAUSE_SPLIT = re.compile(r"(?i)\s*(?:,\s*)?\band\b\s*|\s*;\s*")
+_CLAUSE_START = re.compile(
+    r"(?i)^(?:i|i'm|i've|i'd|my|the|his|her|their|our|a|an|there|it|"
+    r"he|she|they|we)\b")
+
+
+def _fact_clauses(fact: str, limit: int = 4) -> list:
+    """The facts inside one candidate line, in order.
+
+    _split_two_facts keeps its own rule for two dated commitments (the row that
+    cannot be corrected); this is the wider case - several facts of any kind in
+    one sentence - and it gives up rather than guess when a piece does not read
+    like a clause.
+    """
+    two = _split_two_facts(fact)
+    if len(two) > 1:
+        return two
+    parts = [p.strip(" ,.") for p in _CLAUSE_SPLIT.split(fact or "")]
+    if len(parts) < 2 or len(parts) > limit or not all(parts):
+        return [fact]
+    for p in parts:
+        if len(p.split()) < 3 and not re.search(r"\d", p):
+            return [fact]
+        if not _CLAUSE_START.match(p):
+            return [fact]
+    return parts
 
 
 def _place_name(word: str) -> str:
