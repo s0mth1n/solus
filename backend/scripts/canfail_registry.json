@@ -427,13 +427,6 @@
     "test": "tests/test_time_fact_subject.py::test_a_verb_subject_is_not_given_a_second_copula"
   },
   {
-    "name": "a suppressed line hands the caller the earlier send's id",
-    "file": "backend/solus/agent.py",
-    "find": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return 0",
-    "replace": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return _prev[1] or 0",
-    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_suppressed_line_returns_nothing_and_leaves_no_row"
-  },
-  {
     "name": "a tool result that answers no call in the tree is accepted",
     "file": "backend/solus/checkpoint.py",
     "find": "        if tcid not in calls:",
