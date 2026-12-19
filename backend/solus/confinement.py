@@ -229,7 +229,62 @@ def landlock_rules(workspace: str, data_dir: str = "") -> list:
 
     cfg = _Cfg()
     cfg.data_dir = str(data_dir or "")
-    return landlock.allow_list(cfg, workspace, extra_rw=his_folder())
+    # HIS FOLDER, MINUS THE SCRATCH ROOT, WHEN THE COMMAND LIVES IN IT (12-19,
+    # issue #48). His folder is given read-write the way bwrap binds it, and
+    # every job's folder lives inside it - so a job confined by this wall could
+    # write every other job's folder, measured with two real jobs. A landlock
+    # wall can only allow, so the exception is expressed by naming his folder's
+    # entries instead of the folder: everything he has stays writable, and the
+    # branch that holds the scratch (and with it every sibling job folder) is
+    # the one thing left out.
+    return landlock.allow_list(cfg, workspace,
+                               extra_rw=_his_folder_without_the_scratch(workspace))
+
+
+def _his_folder_without_the_scratch(workspace: str) -> tuple:
+    """His folder as writable paths, with the per-job scratch left out.
+
+    Only when the command's own folder is inside the scratch root: a command
+    working in his folder has no sibling job folder to protect, and giving it
+    the folder whole is what the shell's gates expect.
+    """
+    from . import shellrun
+    folders = his_folder()
+    if not folders:
+        return ()
+    try:
+        root = os.path.realpath(shellrun.scratch_root())
+        here = os.path.realpath(workspace)
+    except OSError:
+        return folders
+    if not (here == root or here.startswith(root + os.sep)):
+        return folders
+
+    def split(folder: str, depth: int = 0) -> list:
+        real = os.path.realpath(folder)
+        if real == root:
+            # THE SCRATCH ROOT ITSELF IS NEVER NAMED: naming it would allow
+            # every job folder inside it, which is the hole this exists for.
+            # The command's own folder is the first rule, named before this.
+            return []
+        covers = root.startswith(real + os.sep)
+        if not covers:
+            return [folder]
+        if depth > 6 or not os.path.isdir(real):
+            return []
+        out = []
+        try:
+            names = sorted(os.listdir(real))
+        except OSError:
+            return []
+        for name in names:
+            out.extend(split(os.path.join(real, name), depth + 1))
+        return out
+
+    out = []
+    for folder in folders:
+        out.extend(split(folder))
+    return tuple(out)
 
 
 def his_folder() -> tuple:

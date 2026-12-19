@@ -1531,8 +1531,24 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool, *,
     # caller that needed one more writable folder - a background job writing
     # its own exit status - had no way to ask for it and failed silently
     # inside the namespace.
+    # THE SIBLING SCRATCHES ARE READ-ONLY (12-19, issue #48). A job's folder
+    # lives inside the workspace, and the workspace is bound read-write, so
+    # the bind alone let one job write another's folder - measured with two
+    # real jobs before this line existed. The scratch root goes read-only and
+    # the command's own folder is bound writable after it, so two jobs share
+    # no writable folder. Only when the command's folder is inside the scratch
+    # root: a command working in his own folder has no siblings to protect.
+    lock = []
+    try:
+        root = os.path.realpath(scratch_root())
+        here = os.path.realpath(cwd)
+        if here != root and here.startswith(root + os.sep):
+            lock = [root]
+    except OSError:
+        lock = []
     return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
-                               shell=shell, proc=proc, extra_rw=extra_rw)
+                               shell=shell, proc=proc, extra_rw=extra_rw,
+                               lock_ro=lock)
 
 
 def task_count() -> int:
