@@ -877,15 +877,17 @@ def test_the_matrix_keeps_its_rows_and_its_weight():
     # weight 3 divided 2 and 1, so the row count moves and the weight does not.
     # 132 -> 140 on 12-18: eight decision and defect rows (133-140), every one
     # of them weight 0, so the count moves and the weight does not - which is
-    # why the constant below stays at 224.
-    assert len(rows) == 140, (
-        f"the matrix parses {len(rows)} rows, 140 expected: a row that loses "
+    # why the constant below stayed at 224.
+    # 140 -> 143 on 12-19: the peer currency check added rows 141-143 (what
+    # Hermes 1.0 and nanobot 0.5 shipped), weight 2, 1 and 2, so 224 -> 229.
+    assert len(rows) == 143, (
+        f"the matrix parses {len(rows)} rows, 143 expected: a row that loses "
         "cells leaves the denominator without anything else noticing")
     # 227 -> 224 on 12-17: row 62 (tool count and breadth) went to weight 0 by
     # the owner's ruling, so a weight-3 row left the denominator. A re-score,
     # not a silent edit, so it is dated here and in the weight distribution.
-    assert out["weight"] == 224, (
-        f"the matrix carries weight {out['weight']}, 224 expected")
+    assert out["weight"] == 229, (
+        f"the matrix carries weight {out['weight']}, 229 expected")
 
 
 def test_every_row_in_the_gap_list_is_a_matrix_row():
@@ -1322,3 +1324,21 @@ def test_the_companion_count_finds_literals_anchored_to_text():
             "\\| test=tests/t.py::test_a --> |")
     n, total, rows = A.anchor_counts(line)
     assert (n, total, rows) == (1, 2, ["7"])
+
+
+def test_the_completion_sentence_counts_the_rows_that_say_not_built():
+    """The sentence said "none of the N says the thing is not built" whatever
+    the table held; with missing= rows on the board that was false (12-19)."""
+    text = open(A.DOC, encoding="utf-8").read()
+    rows, raw = A.rows_of(text), {}
+    for line in text.splitlines():
+        c = A.cells(line)
+        if len(c) == A.COLS and c[0].isdigit():
+            raw[c[0]] = line
+    counts = A.completion(rows, raw)
+    line = A.completion_sentence(rows, raw, at="abc1234")
+    if counts["not_built"]:
+        assert f"and {counts['not_built']} of the {counts['considered']} say" \
+            in line, line
+    else:
+        assert f"and none of the {counts['considered']} say" in line, line
