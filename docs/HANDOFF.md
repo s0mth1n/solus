@@ -75,6 +75,22 @@ These get a comment saying why, and no work:
   Never push main and never force-push.
 - Every change has a test that fails without it. Show this by taking the change
   out, watching the test go red, and putting it back.
+  - **A bite is only a bite if the base you revert to is the base the PR merges
+    into.** A revert against an old main looks exactly like a passing negative:
+    the file you reverted may already have changed for other reasons, and the
+    test stays green for a reason that has nothing to do with your change. Fetch
+    `origin/main` before you revert, and where main has moved under a file the
+    PR touches, **mutate the head** - break the one line the change added -
+    rather than reverting the whole file, which can become an ImportError and
+    prove nothing.
+  - **"Already in main" is answered by ancestry, never by a diff.**
+    `git merge-base --is-ancestor <head> origin/main` is the question "is this
+    work in main", and it costs nothing. `git diff origin/main..<branch>` is
+    not: a branch that is merely **behind** main shows main's own work as
+    deletions, so a clean no-op and a branch carrying the whole night can look
+    like the same 60 files. Two branches were called no-ops that way in one
+    evening, and a branch that only repaired one board row was called a
+    sixty-file merge.
 - Don't weaken a test to make it pass unless the test is stale and you can
   show it.
 - Commits are authored as `s0mth1n <227421947+s0mth1n@users.noreply.github.com>` (the clone's `user.email`; the account's noreply address, so attribution survives without a personal address in the history).
