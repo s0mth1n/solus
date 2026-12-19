@@ -26,7 +26,7 @@ done, this file is the only place they live.
 - **It understands plain messages.** While a task runs, a message can be a side question (answer it now, keep the task going), a correction (fold it into the task), new work (take it on), or a stop (stop, and say so). Solus works out which one it is.
 - **"What can you do?" gets a plain answer,** in a few lines of what to ask for, not a list of commands.
 - **It always replies.** It never goes silent while busy. A message gets an answer, a short line, or a visible sign that it landed.
-- **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none.
+- **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none. The check runs on short replies - a bare done, an emoji, "on it", or up to 30 words of promise with none of the three - and bounces them once; long prose is not bounced, because a pattern cannot tell it from a real explanation. <!--claim: rule_09_short_reply_bounced | code=solus/agent.py::_ack = bool(line) and _is_ack_only(line) | test=tests/test_fixes.py::test_done_with_nothing_bounces_back_once -->
 - **An empty reply, a bare "done", or a promise with no figure and no completed action** is bounced once for the real answer, and then replaced by a line saying what stopped it.
 - **A run that stopped without a result** is spoken for, with its last tool outcome as the reason.
 - **A job's clarifying question is a real answer** and is delivered as written.
@@ -58,7 +58,7 @@ done, this file is the only place they live.
 - **Two statements about one subject with different numbers are a correction only when a quantity word comes before the number, or the number carries its own currency or unit.** Otherwise they are two things.
 - **The safe side is the default:** a duplicate row he can see beats silently retiring a real fact.
 - **An undated standing fact that carries money, a quantity or an obligation is marked standing at write** and does not fade; everything else fades. It is standing, not pinned: a pinned row is excluded from the query that retires a corrected fact, so pinning a debt would make the debt impossible to correct.
-- **The memory floor refuses to store an instruction, small talk about the world, a tag question, and a conditional instruction.** An instruction stored as a fact comes back later as something he never claimed.
+- **The memory floor refuses to store an instruction** from every path but his own words, and a question - a tag question included - never writes. It does not yet refuse small talk about the world or a conditional instruction: neither has a pattern or a test. An instruction stored as a fact comes back later as something he never claimed. <!--claim: rule_32_instruction_refused | code=solus/store.py::_INJECTION_PATTERNS | test=tests/test_injection_redteam.py::test_a_memory_note_with_an_emoji_or_a_conjunct_is_not_refused --><!--claim: rule_32_a_question_never_writes | code=solus/agent.py::# a question retrieves, it never writes -->
 
 ### Grounding
 
