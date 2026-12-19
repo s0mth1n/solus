@@ -42,7 +42,11 @@ CALLS = 8
 INPUT_TOKENS = 60_000
 MAX_CALLS = 24
 MAX_INPUT_TOKENS = 240_000
-#: how many times one night may raise its own limit
+#: how many times one night may raise its own limit. THE SECOND IS
+#: UNREACHABLE BY CONSTRUCTION TODAY (review, 12-19): the first raise lifts
+#: the limit to the ceiling, so a night that hits it again is refused there
+#: rather than raising a second time. Two are allowed in case the ceiling
+#: ever becomes a step rather than a top; until then this is a count of one.
 RAISES = 2
 
 
