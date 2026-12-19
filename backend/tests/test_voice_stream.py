@@ -27,7 +27,7 @@ S4 = ("Fourth the bill was paid from the card and the receipt is in the "
 LONG = (S1 + S2 + S3 + S4).strip()
 
 
-def _app(tmp_path, monkeypatch, fail=(), chunk=None, notes=None):
+def _app(tmp_path, monkeypatch, fail=(), chunk=None, notes=None, raise_on=()):
     """An app whose voice notes and synthesis are recorded, not performed."""
     app, srv = make_app(tmp_path, {"front": []})
     app.store.kv_set("voice_out", "always")     # a typed reply that speaks
@@ -53,6 +53,8 @@ def _app(tmp_path, monkeypatch, fail=(), chunk=None, notes=None):
         # until the timeout and fails, instead of quietly passing.
         if n_synth["n"] > 1:
             await asyncio.wait_for(first_note.wait(), 5)
+        if text[:4] in raise_on:
+            raise RuntimeError("engine broke on this piece")
         if text[:4] in fail:
             return None
         log.append(("made", text))
@@ -229,3 +231,19 @@ def test_both_settings_come_from_a_real_config_file(tmp_path):
     cfg2 = config.load(str(plain))
     assert tts.chunk_chars(cfg2) == tts.SPEECH_CHUNK
     assert tts.max_notes(cfg2) == tts.MAX_NOTES
+
+
+def test_a_piece_whose_synthesis_raises_costs_only_that_piece(
+        tmp_path, monkeypatch):
+    """A piece that raises is said as words in its place, and every piece
+    after it is still synthesized and spoken, not dropped with it."""
+    app, srv, log, sent = _app(tmp_path, monkeypatch, chunk=100,
+                               raise_on=("Seco",))
+    try:
+        assert run(app._speak_reply(LONG, 31)) is True
+    finally:
+        srv.stop()
+    made = [t for k, t in log if k == "made"]
+    assert [m[:5] for m in made] == ["First", "Third", "Fourt"], made
+    assert len(sent) == 3
+    assert "Second the car" in " ".join(_says(app)), _says(app)
