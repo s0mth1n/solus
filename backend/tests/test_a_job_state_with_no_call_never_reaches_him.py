@@ -23,6 +23,25 @@ is true is decided by the box's own job registry, not by its words.
 
 WHAT THESE TESTS PIN: the sentence he receives. Not the trace, not the tool
 call - the words on his screen, which is where the defect was measured.
+
+SEEN ONCE, NOT REPRODUCED (12-19). This file was reported red in a ten-file
+pytest invocation, in this order: test_a_frozen_process_is_not_a_dead_poller,
+test_a_job_id_cannot_be_read_as_a_card,
+test_a_job_is_the_first_thing_to_touch_its_scratch, this file,
+test_a_job_that_never_started_is_not_a_finish, test_a_keep_that_was_a_steer,
+test_a_killed_run_cannot_rewrite_a_newer_tree,
+test_a_line_from_the_outbox_is_in_the_record,
+test_a_line_is_not_said_twice_for_the_same_ask,
+test_a_line_that_could_not_be_said_is_named.
+
+Every sweep piece was its OWN pytest process, so that ten-file window WAS the
+whole window - there is no earlier file in the same process to blame. It did
+not reproduce in four attempts at three heads (973f876a, 0f27a218, 848a5934),
+with that command, at the exact order above, and again under six busy-loop
+processes on a single-CPU box. So: genuine and rare rather than a slice of a
+longer run, and the cause is still unnamed. If it reds again, the useful
+evidence is the message it failed with - these tests are order-sensitive only
+through app state built inside each test - not another sweep.
 """
 import asyncio
 import json
