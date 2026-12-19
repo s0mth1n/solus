@@ -167,7 +167,9 @@ async def _request(cfg, method: str, path: str, ctx, app, label: str,
                       f"{max(1, round(until - now))}s). Nothing changed. Say "
                       "that to him rather than calling again.")
     env = str(getattr(cfg, "home_token_env", "") or "").strip()
-    token = os.environ.get(env, "") if env else ""
+    # a token pasted into an env file usually carries a trailing newline; sent
+    # as is, the header is refused and the hub reads as down
+    token = os.environ.get(env, "").strip() if env else ""
     if not token:
         return None, (f"error: the home hub's token is not set (the "
                       f"environment variable {env or 'home.token_env'} is "
@@ -186,6 +188,14 @@ async def _request(cfg, method: str, path: str, ctx, app, label: str,
         return None, (f"error: the home hub did not answer for {label} "
                       f"({type(e).__name__}), so nothing changed. It will not "
                       f"be tried again for {int(COOLDOWN_S)}s.")
+    except Exception as e:       # noqa: BLE001 - a bad URL or token, not a
+        # down hub: no cool-down, and only the type is said, because the
+        # message of a header error can carry the token itself
+        _trace(ctx, app, "home_call_failed", target=label,
+               err=type(e).__name__)
+        return None, (f"error: the request to the home hub for {label} could "
+                      f"not be made ({type(e).__name__}), so nothing changed. "
+                      "home.base_url or the token may be malformed.")
     if r.status_code in (401, 403):
         _trace(ctx, app, "home_call_failed", target=label,
                status=r.status_code)

@@ -261,6 +261,42 @@ def test_a_hub_error_answer_is_a_sentence(tmp_path, monkeypatch):
     assert out.startswith("error:") and "500" in out, out
 
 
+def test_a_token_with_a_trailing_newline_is_sent_trimmed(
+        tmp_path, monkeypatch):
+    # an env file usually leaves a newline on the value; sent as is the
+    # header is illegal and the hub reads as down for a minute
+    hub = _install(monkeypatch, Hub())
+    monkeypatch.setenv(TOKEN_ENV, "fake-token-for-tests\n")
+    cfg = _cfg(tmp_path)
+    out = run(run_tool("home_state", {"device": "switch.kettle"},
+                       _ctx(cfg, tmp_path), app=App(cfg, hub=hub)))
+    assert not out.startswith("error:"), out
+    assert hub.requests[0].headers["Authorization"] \
+        == "Bearer fake-token-for-tests"
+
+
+def test_a_malformed_token_is_a_sentence_that_never_carries_the_token(
+        tmp_path, monkeypatch):
+    # a header error's message and repr carry the header value; neither the
+    # sentence nor any trace line may, and a bad token is not a down hub
+    hub = _install(monkeypatch, Hub())
+    secret = "fake-t\u00f8ken-for-tests"
+    monkeypatch.setenv(TOKEN_ENV, secret)
+    cfg = _cfg(tmp_path)
+    ctx = _ctx(cfg, tmp_path)
+    ctx_traced = []
+    monkeypatch.setattr(ctx, "trace", lambda ev, **kw:
+                        ctx_traced.append((ev, kw)), raising=False)
+    app = App(cfg, hub=hub)
+    out = run(run_tool("home_state", {"device": "switch.kettle"}, ctx,
+                       app=app))
+    assert out.startswith("error: the request to the home hub"), out
+    everything = out + repr(app.traced) + repr(ctx_traced)
+    assert "\u00f8" not in everything and secret not in everything
+    assert [e for e, _ in app.traced] == ["home_call_failed"]
+    assert home._DOWN == {}, "a bad token started the down cool-down"
+
+
 # ---------- only the configured devices ----------
 
 def test_a_device_not_in_the_configured_list_cannot_be_addressed(
