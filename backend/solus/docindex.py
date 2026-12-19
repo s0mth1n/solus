@@ -275,9 +275,9 @@ def backfill(store, data_dir: str, total_mb: int = BACKFILL_TOTAL_MB,
             out["chunks"] += got.get("chunks") or 0
             done.add(path)
             files[path] = stamp
-            state["superseded"] = _note_supersede(store,
-                                                  os.path.basename(path),
-                                                  state.get("superseded") or {})
+            state["superseded"] = _note_supersede(
+                store, os.path.basename(path), state.get("superseded") or {},
+                when=stamp[0])
         state["done"] = sorted(done)
         state["refused"] = refused
         state["files"] = files
@@ -300,9 +300,17 @@ def backfill(store, data_dir: str, total_mb: int = BACKFILL_TOTAL_MB,
 # document corrected, and the older name is marked as superseded by the newer
 # one. Nothing is deleted: the older chunks stay, they are labelled and ranked
 # after the current copy.
-SUPERSEDE_RATIO = 0.97      # "one word changed" measures ~0.99; a template
-                            # invoice with different figures measures ~0.9
+SUPERSEDE_RATIO = 0.97      # "one word changed" measures ~0.99
 SUPERSEDE_MAX_CHARS = 200_000
+# A CORRECTION IS ONE CHANGE, NOT A SIMILAR DOCUMENT (12-19). The ratio alone
+# could not tell them apart: two invoices from one template are 90% the shop's
+# address, GSTIN, bank details and terms, so they measured 0.978 both ways and
+# the older one was recorded as replacing the newer. What separates a
+# correction from a sibling document is the SHAPE of the difference - one
+# contiguous edit, or two, against several scattered ones - so the number of
+# non-equal opcodes decides, and the direction comes from the files' mtimes
+# rather than the order the scan reached them.
+SUPERSEDE_MAX_EDITS = 2
 
 
 def _documents_text(store) -> dict:
@@ -319,17 +327,43 @@ def _documents_text(store) -> dict:
     return {k: " ".join(v) for k, v in out.items()}
 
 
-def _note_supersede(store, document: str, superseded: dict) -> dict:
-    """Record that `document` replaces an older copy, if it does.
+def _documents_mtime(store) -> dict:
+    """{document: the mtime of the file it was indexed from}."""
+    try:
+        rows = store.db.execute(
+            "SELECT document, path FROM document_chunks GROUP BY document"
+        ).fetchall()
+    except Exception:       # noqa: BLE001 - bookkeeping never blocks
+        return {}
+    out = {}
+    for r in rows:
+        try:
+            out[r["document"]] = float(os.stat(str(r["path"])).st_mtime)
+        except OSError:
+            continue
+    return out
+
+
+def _note_supersede(store, document: str, superseded: dict,
+                    when: float = 0.0) -> dict:
+    """Record that one copy of a document replaces another, if it does.
 
     A document sent again under its own name is not a supersede - the store
     replaces its chunks by name. This is the other way he sends a correction:
-    a new file name, the same text with a figure changed."""
+    a new file name, the same text with a figure changed.
+
+    WHICH ONE IS CURRENT COMES FROM THE FILES, NOT THE SCAN (12-19): the
+    scan's order is the inbox's listing order, so indexing oldest-name-first
+    recorded a March invoice as replaced by a January one. The newer mtime
+    wins, and the difference has to be the shape of a correction: at most
+    SUPERSEDE_MAX_EDITS contiguous changes."""
     import difflib
     texts = _documents_text(store)
+    mtimes = _documents_mtime(store)
     mine = texts.get(document) or ""
     if not mine or len(mine) > SUPERSEDE_MAX_CHARS:
         return superseded
+    mine_at = float(when or mtimes.get(document) or 0.0)
     # a re-sent file under its own name is current again: clear anything that
     # pointed at or from it
     superseded = {k: v for k, v in superseded.items()
@@ -341,11 +375,19 @@ def _note_supersede(store, document: str, superseded: dict) -> dict:
             continue
         if abs(len(text) - len(mine)) > max(200, len(mine) * 0.1):
             continue
-        sm = difflib.SequenceMatcher(None, mine, text)
+        sm = difflib.SequenceMatcher(None, mine, text, autojunk=False)
         if sm.quick_ratio() < SUPERSEDE_RATIO:
             continue
-        if sm.ratio() >= SUPERSEDE_RATIO:
+        if sm.ratio() < SUPERSEDE_RATIO:
+            continue
+        edits = sum(1 for op in sm.get_opcodes() if op[0] != "equal")
+        if edits > SUPERSEDE_MAX_EDITS:
+            continue        # a sibling document, not a correction
+        other_at = float(mtimes.get(other) or 0.0)
+        if mine_at >= other_at:
             superseded[other] = document
+        else:
+            superseded[document] = other
     return superseded
 
 
