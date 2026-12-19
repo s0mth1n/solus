@@ -10,6 +10,15 @@ commands: plain words only, plus buttons on cards. Never add a command, keyword,
 mode or toggle. An issue that would add one is reworked into the natural version,
 or comes back to the owner.
 
+## How work moves (from 19 Dec)
+
+Instinct doesn't wait for issues. **It takes the top unclaimed item in [BACKLOG.md](BACKLOG.md)**, claims it, builds it, opens a PR, and takes the next one.
+
+- **Claim:** if the item has an issue, comment "on it" and add the `in-progress` label. If not, open one titled as the item, labelled `in-progress`, and put its number on the backlog line in the PR.
+- **Epics** (an issue with a plan file under docs/plans/) can be split into as many PRs as you like, with your own helpers. Each PR names the epic.
+- **CI** runs on every push and PR (.github/workflows/ci.yml). A PR is ready for review when CI is green.
+- **Claude** ranks the backlog, reviews, and merges. Anything off-limits below, or anything that needs the owner, comes back as a comment on the issue.
+
 ## Labels
 
 - `agent-handoff`: work for Claude. Open it as the owner's account (s0mth1n).
