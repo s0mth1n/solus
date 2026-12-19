@@ -44,6 +44,7 @@ import org.commonmark.node.Text
 import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.Parser
 import dev.solus.app.ui.theme.LightColors
+import dev.solus.core.StreamingMarkdown
 import java.net.URLDecoder
 import dev.solus.app.ui.theme.SolusColors
 
@@ -99,8 +100,12 @@ object MarkdownModel {
         plain(markdown)
     }
 
-    /** 流式片段可停在语法中间；只在显示时补全尾部，不修改实际回答。 */
-    fun parseStreaming(markdown: String, styles: Styles = Styles.Light): List<MdBlock> = parse(StreamingMarkdown.preview(markdown), styles)
+    /**
+     * 流式片段可停在语法中间；只在显示时补全尾部，不修改实际回答。
+     * safePreview, not preview: preview ran outside parse's try/catch, so a slip on a half-written
+     * draft would have crashed the chat screen instead of showing the text plain (12-19).
+     */
+    fun parseStreaming(markdown: String, styles: Styles = Styles.Light): List<MdBlock> = parse(StreamingMarkdown.safePreview(markdown), styles)
 
     /**
      * 回答去掉 Markdown 符号后的纯文字(复制、引用用):段落、标题、代码照原文,各块之间空一行;
