@@ -12056,6 +12056,15 @@ class Solus:
             elif _line_held:
                 self._mark_delivered(tid, sent_files,
                                                index_files=True)
+                # A HELD LINE NEVER WENT, SO NO SEND BEGAN (12-19). The
+                # marker is written above on the way into _autonomous_say,
+                # and the quiet window held the line instead of sending it:
+                # the row is closed against the sweep here, and the marker
+                # has to go with it. Left standing it outlived the claim the
+                # sweep releases on the way out, and the record then said a
+                # send began for a row nothing was ever sent for - the one
+                # state where that marker stands with no claim beside it.
+                self._delivery_started_clear(tid)
                 self.trace("deliver_step", id=tid, step="marked_held",
                            files=len(sent_files))
             else:

@@ -2,6 +2,7 @@
 reads in the morning. The clock is fake, so a night fits in a test.
 """
 import asyncio
+import time
 from datetime import datetime
 
 from test_core import make_app
@@ -52,6 +53,34 @@ def test_a_watch_fire_at_three_am_is_held_then_batched_at_seven(
     assert "Held while you were asleep (2):" in said[0]
     assert said[0].index("price changed") < said[0].index("came back")
     assert app.store.held_all() == []            # and nothing left behind
+    srv.stop()
+
+
+def test_a_held_line_does_not_leave_a_send_marker_behind(tmp_path,
+                                                        monkeypatch):
+    """A line held for the morning was never sent, so nothing may say a send
+    began for it.
+
+    _deliver_body writes the send marker on its way into the send, and the
+    held path marks the row delivered without clearing it. The claim the sweep
+    reads is released on the way out, so the marker outlived it and stayed on
+    a delivered row - the one non-fault state where the marker says a send
+    began and no claim stands beside it.
+    """
+    app, srv = _app(tmp_path, monkeypatch, hour=3)
+    tid = app.store.task_create("Fare check", "check the fare",
+                                origin_msg=None)
+    app.store.task_finish(tid, "done", "The fare is 420 rupees.", [])
+    app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
+                         (time.time() - 120, tid))
+    app.store.db.commit()
+    _run(app._deliver({"task_id": tid, "ok": True,
+                       "text": "The fare is 420 rupees.", "files": []}))
+    assert _texts(app) == []                       # nothing at 3am
+    assert [h["text"] for h in app.store.held_all()], "the line was not held"
+    assert not app.store.kv_get(f"delivery_sending:{tid}", "")
+    assert not app.store.kv_get(f"deliver_started:{tid}", ""), \
+        "a held line left a send marker behind"
     srv.stop()
 
 
