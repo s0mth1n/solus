@@ -31,7 +31,10 @@ front door to the same agent loop, same chat id, same store.
   Events are stored in a sqlite outbox with a seq, so the app replays
   missed events with `since` after a reconnect (nothing is lost while the app
   is closed). Same rules as Telegram: reaction first, plain text, no internal
-  ids in text.
+  ids in text. When there is nothing to send the stream writes an SSE comment
+  `: keepalive` every 15 s (appapi.KEEPALIVE), so a client can treat a
+  stream silent for much longer (the app uses 45 s) as dead and reconnect
+  with `since` (12-19).
 - POST /v1/approval {"id": str, "decision": "yes"|"no"}  answers a gate
   prompt (spec M). The approval id is opaque and never shown in text.
 - GET /v1/file/<name>  Bearer-protected download of an agent output file.

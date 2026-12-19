@@ -32,8 +32,9 @@ animator duration scale (no independent animation loops).
   tool calls as collapsible tool bubbles with header + preview (ToolBubble.kt, ToolBubbleHeader.kt,
   ToolBubblePreview.kt) driven by the tool_call events main already emits, and system/notice lines
   (SystemBubble.kt, GatewayNoticeUi.kt) for connection and pause state.
-- Live streaming draft (StreamingBuffer.kt/StreamingState.kt) once the builder streams deltas;
-  until then the working bubble stays.
+- Live streaming draft: done 12-19. Core's ReplyDraft folds the agent's delta events and the chat
+  shows them in DraftBubble (Screens.kt) with the streaming markdown preview; the working bubble
+  shows only until the first delta.
 - Connection banner (components/ChatConnectionBanner.kt): a slim banner for offline/reconnecting
   instead of only the TopBar subtitle.
 - Jump-to-bottom FAB (components/ChatScrollFab.kt), message timestamps (MessageTimestamp.kt),

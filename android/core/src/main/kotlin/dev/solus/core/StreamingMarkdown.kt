@@ -1,9 +1,29 @@
-// Adapted from Mika (https://github.com/wangzan101/mika, Apache-2.0, a8133a0). Modified for Solus: renamed Mika to Solus.
-// See ../../NOTICE.
-package dev.solus.app.ui
+// Adapted from Mika (https://github.com/wangzan101/mika, Apache-2.0, a8133a0). Modified for Solus: renamed Mika to Solus;
+// moved from app/ui to core so it is unit-tested, and given the guarded entry point safePreview (12-19).
+// See android/NOTICE.
+package dev.solus.core
 
 /** 让还没输出完的行也能按 Markdown 预览；这些临时字符不会进入消息记录。 */
-internal object StreamingMarkdown {
+object StreamingMarkdown {
+    /**
+     * [preview] for a draft bubble that must never throw (12-19).
+     *
+     * The draft is re-rendered on every delta, so preview runs on hundreds of
+     * half-written prefixes per reply: an unclosed fence, a lone backslash at
+     * the end, a table cut mid-row. MarkdownModel.parse already falls back to
+     * plain text when commonmark throws, but preview ran before that guard,
+     * so any slip in this hand-written scanner would have crashed the chat
+     * screen mid-answer instead of showing the raw text. Here a failure shows
+     * the draft as it is; the final "reply" event replaces it anyway.
+     */
+    fun safePreview(markdown: String, render: (String) -> String = ::preview): String = try {
+        render(markdown)
+    } catch (e: Exception) {
+        markdown
+    } catch (e: StackOverflowError) {
+        markdown
+    }
+
     private data class Open(val marker: String, val index: Int)
     private val unfinishedLink = Regex("""!?\[([^\]\n]*)\]\([^\)\n]*$""")
     private val unfinishedLabel = Regex("""!?\[([^\]\n]*)$""")
