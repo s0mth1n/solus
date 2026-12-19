@@ -10,6 +10,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from solus import health as H
 
+
+@pytest.fixture(autouse=True)
+def _provider_keys(monkeypatch):
+    """The provider key this file names is set here, not inherited from
+    the shell (tests/test_test_env_hygiene.py, 12-19)."""
+    monkeypatch.setenv("K", "x")
+
+
 CONFIG = """\
 deployment: "test"
 telegram:

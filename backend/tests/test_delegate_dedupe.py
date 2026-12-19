@@ -364,21 +364,41 @@ def test_a_bare_hour_follows_the_faked_date_not_the_real_one():
         def mktime(self, tup):
             return _t.mktime(tup)
 
+    import os
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    his = ZoneInfo("Asia/Calcutta")
+
     real = ag.time
+    # THE FAKE IS 10:00 HIS TIME, AND THE ANSWER IS READ IN HIS ZONE (12-19):
+    # both used to go through the box's clock (mktime / localtime), so the
+    # test passed on his IST laptop and read 10:30 on a UTC box, where "at 4"
+    # was being asked at 15:30 his time. The process runs in a zone that is
+    # NOT his, so a parse that went back to the box's clock reds on any box.
+    old_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    _t.tzset()
     try:
         # a date deliberately far from today: if any part of the parse
         # reads the real clock, the day it returns will not be this one
-        ag.time = FakeTime(_t.mktime((2026, 3, 14, 10, 0, 0, 0, 0, -1)))
+        ag.time = FakeTime(datetime(2026, 3, 14, 10, 0, tzinfo=his)
+                           .timestamp())
         every, due, cron = _parse_when("at 4", "Asia/Calcutta")
         assert every is None and cron is None
-        assert _t.localtime(due).tm_mday == 14, _t.localtime(due)
-        assert _t.localtime(due).tm_mon == 3, _t.localtime(due)
-        assert _t.localtime(due).tm_hour == 16, _t.localtime(due)
+        got = datetime.fromtimestamp(due, his)
+        assert got.day == 14, got
+        assert got.month == 3, got
+        assert got.hour == 16, got
         # and a weekday rule from the same fake
         every, due2, cron2 = _parse_when("every monday 9am", "Asia/Calcutta")
         assert cron2, (every, due2, cron2)
     finally:
         ag.time = real
+        if old_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old_tz
+        _t.tzset()
 
 
 def test_cancel_appointment_says_the_limit_not_nothing_running(tmp_path):

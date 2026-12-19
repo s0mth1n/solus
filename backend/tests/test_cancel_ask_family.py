@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -50,8 +52,16 @@ def _drive(tmp_path, reminders, ask=ASK):
 
 def _named_at(app, minutes):
     """The clock time a reminder this many minutes out is set for, in his
-    zone - the string a cancel has to match."""
-    return time.strftime("%H:%M", time.localtime(time.time() + minutes * 60))
+    zone - the string a cancel has to match.
+
+    HIS ZONE, NOT THE BOX'S (12-19): this said "in his zone" and read
+    time.localtime, so on a UTC box the ask named 08:27 for a reminder he
+    reads as 13:57 and the product rightly refused it. _drive sets
+    cfg.timezone to Asia/Calcutta; this reads the same zone."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(time.time() + minutes * 60,
+                                  ZoneInfo("Asia/Calcutta")).strftime("%H:%M")
 
 
 def test_a_cancel_that_names_another_time_cancels_nothing(tmp_path):
@@ -62,7 +72,20 @@ def test_a_cancel_that_names_another_time_cancels_nothing(tmp_path):
     assert [e for e, _f in events if e == "reminder_cancel_time_mismatch"]
 
 
-def test_a_cancel_naming_the_reminders_own_time_cancels_it(tmp_path):
+@pytest.fixture
+def _box_in_utc(monkeypatch):
+    """The box in a zone that is NOT his, so a cancel matched against the
+    box's clock reds on any box, not only on a UTC one. monkeypatch puts TZ
+    back; tzset() tells the C library."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_cancel_naming_the_reminders_own_time_cancels_it(tmp_path,
+                                                          _box_in_utc):
     minutes = 60
     hm = _named_at(None, minutes)
     app, srv, events, left, said = _drive(

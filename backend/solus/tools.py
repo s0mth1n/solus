@@ -5917,11 +5917,33 @@ async def _expand_more(run, out: str, app) -> tuple:
     return (text, meta)
 
 
+def _browser_runner(app):
+    """The browser, reached under the agent's lease (B06, 12-19).
+
+    The owner's turn, a worker and the app share ONE browser (on the phone,
+    one WebView), and agent._browser_call holds `_browser_lease` around each
+    call so two of them never act on the page at once. These doors called
+    `app.browser_run` straight, so a prefetch or an engine search could
+    navigate the page out from under a worker mid-call: its fills came back
+    "not found" while the front turn opened another page. An app with no
+    lease (the tool layer's own tests, a script) gets browser_run as before.
+    """
+    run = getattr(app, "browser_run", None)
+    leased = getattr(app, "_browser_call", None)
+    if run is None or leased is None \
+            or getattr(app, "_browser_lease", None) is None:
+        return run
+
+    async def _leased(name, args, out_dir="."):
+        return await leased(name, args)
+    return _leased
+
+
 async def open_url(url: str, ctx, app) -> str:
     """Read one page: the browser tool (rendered, JavaScript run) when the
     browser service is on, web_fetch otherwise or when the browser could
     not get it. Both paths are logged; a fallback says why."""
-    run = getattr(app, "browser_run", None)
+    run = _browser_runner(app)
     why = ""
     if run is not None:
         out = await run("browser_open", {"url": url},
@@ -6006,7 +6028,7 @@ async def _web_search_inner(args, ctx, app):
     prefix = ""
     if engine:
         label, tmpl = _ENGINE_URLS[engine]
-        run_b = getattr(app, "browser_run", None)
+        run_b = _browser_runner(app)     # under the lease (B06)
         if run_b is not None:
             out = await run_b("browser_open",
                               {"url": tmpl.format(q=urllib.parse.quote_plus(clean))},
@@ -10317,6 +10339,26 @@ _REMIND_CUE = re.compile(
     r"(?i)\b(?:remind|reminder|reminders|nudge|alert me|ping me|"
     r"wake me|check back|check in with me|follow up with me|"
     r"don'?t let me forget|do not let me forget|make sure i)\b")
+# HIS HINGLISH ASK IS AN ASK (12-19). "kal subah 7 baje yaad dilana" is
+# "remind me tomorrow at 7", and every cue check knew only the English words,
+# so the model's set_reminder for it came back "his message asks for no
+# reminder" and he got nothing. "yaad dila..." / "yaad karwa..." is the ask,
+# read in Latin through dates.in_latin so the Devanagari the ASR writes is the
+# same words ("yad dilan" is what the transliterator makes of the infinitive).
+# "yaad hai" (I remember) is not an ask, and neither is the past "dilaya"
+# (you reminded me).
+_HI_REMIND_CUE = re.compile(
+    r"\bya+d\s+(?:dil(?!ay)[a-z]*|kar(?:wa|va|a)[a-z]*)")
+
+
+def hinglish_remind_ask(text: str) -> bool:
+    """Does his message ask, in Hinglish, to be reminded?"""
+    if not text:
+        return False
+    from . import dates as _dates
+    return bool(_HI_REMIND_CUE.search(_dates.in_latin(text)))
+
+
 _REMIND_TIME = re.compile(
     r"(?i)\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|"
     r"\d{1,2}(?::\d{2})?\s*(?:am|pm)|"
@@ -10336,7 +10378,7 @@ def _reminder_asked(text: str) -> bool:
     and a word list alone would refuse those, which looks like being
     ignored. A reminder with no cue and no time is still refused."""
     t = text or ""
-    if _REMIND_CUE.search(t):
+    if _REMIND_CUE.search(t) or hinglish_remind_ask(t):
         return True
     # a question is never a request to be reminded, and the test comes
     # before the shape test or "tell me at 6 what the weather is" passes
@@ -11201,6 +11243,12 @@ async def _set_reminder(args, ctx, app):
                     "boundary such as 2:30 AM.")
         if _day and _part and not _clock:
             _d, _p = _day.group(1).lower(), _part.group(1).lower()
+            # "next monday morning": the day word is "monday", and the "next"
+            # in front of it moves the day a week when today is Monday. It
+            # was dropped here, before the parser could read it (12-19).
+            if _d.endswith("day") and _d not in ("today",) and re.search(
+                    r"(?i)\bnext\s+$", _t[:_day.start()]):
+                _d = "next " + _d
             # "tonight" is both a day word and a part of day
             when = f"today {_p}" if _d == _p else f"{_d} {_p}"
             minutes = None

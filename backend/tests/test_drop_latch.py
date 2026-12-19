@@ -93,6 +93,10 @@ def test_a_passing_probe_still_reports_that_the_drop_is_off(monkeypatch):
     monkeypatch.setattr(sandbox, "build_argv", lambda *a, **k: ["/bin/true"])
     monkeypatch.setattr(sandbox, "_probe_run",
                         lambda *a, **k: (0, CLEAN, True, "unchanged"))
+    # the launcher is stubbed with the probe: what is measured here is the
+    # latch, and a box with no bubblewrap must not stop before the probe
+    monkeypatch.setattr(sandbox, "resolve_launcher",
+                        lambda *a, **k: "/usr/bin/bwrap")
     monkeypatch.setattr(sandbox, "_DROP_FAILED", True, raising=False)
     st = sandbox.state("/tmp/ws-drop-state", use_cache=False)
     assert st["state"] == "passed", st

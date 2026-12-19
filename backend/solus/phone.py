@@ -773,6 +773,29 @@ def _wake_note(res) -> str:
     return "; " + "; ".join(bits) if bits else ""
 
 
+def _doze_note(res) -> str:
+    """What the app's ping says about its battery optimisation exemption (B18/B19, 12-19).
+
+    Without the device-idle whitelist the app's sockets stop answering in deep
+    Doze or after a natural screen-off, and the foreground service does not
+    help, so a phone that went quiet is explained by this one fact. Older
+    builds said exempt while they were not (B19); the app now sends the OS's
+    own answer, read at ping time, and leaves the key out when it could not
+    ask. Only a real JSON true reads as exempt; anything that is not a boolean
+    is unknown and says nothing.
+    """
+    if not isinstance(res, dict):
+        return ""
+    v = res.get("battery_exempt")
+    if v is True:
+        return "; the app is exempt from battery optimisation"
+    if v is False:
+        return ("; the app is not exempt from battery optimisation, so it can "
+                "stop answering in Doze or with the screen off (Solus > Services > "
+                "Allow in background turns the exemption on)")
+    return ""
+
+
 def _bad_result(res) -> str | None:
     """An ok reply can still carry an app-level failure
     ({"success": false} or an "error" field): return its reason."""
@@ -977,7 +1000,7 @@ class PhoneTools:
             res = await s.call("ping")
             if res is None:
                 return "error: the phone bridge gave no reply"
-            return "ok" + _wake_note(res)
+            return "ok" + _wake_note(res) + _doze_note(res)
         if name == "phone_tree":
             res = await s.call("tree")
             if not _tree_ok(res):

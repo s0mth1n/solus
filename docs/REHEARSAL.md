@@ -15,6 +15,40 @@ It needs no root, no systemd and no network beyond loopback. It prints one
 line per step and one PASS or FAIL per check, and exits 0 only when every check
 passes.
 
+### Running it, exactly
+
+- **The module is `solus.rehearsal`**, run from `backend/`. There is no
+  `tests.rehearsal`: `from tests import rehearsal` fails with an ImportError.
+  From Python, the same run as `--rehearse --fast-venv --soak 20` is:
+
+  ```sh
+  cd backend && python3 -c 'from solus import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
+  ```
+
+  `main()` prints the transcript and returns the exit code (0 only when every
+  check passed). `rehearsal.run_rehearsal(...)` takes the same arguments,
+  prints the same lines as it goes, and returns `{"ok", "checks", "lines"}`,
+  which is what `tests/test_deploy_rehearsal.py` reads.
+- **How many checks there are is printed, not fixed.** The last line says
+  `rehearsal passed: N/M checks` (or `FAILED: N/M`). Checks get added as the
+  deploy learns things, and some are judged only when the install gets far
+  enough to have something to say, so compare a run against its own last line,
+  not against a number remembered from an older run.
+- **What it writes:** a fresh temp root (`solus-rehearsal-*`, and
+  `solus-upgrade-*` / `solus-rollback-*` for the other two, in the system temp
+  folder) that the installer is pointed at with `SOLUS_ROOT`, plus the two
+  stubs on loopback and the installer's own short-lived `mktemp` files.
+  Nothing outside that root is installed or changed. The
+  root is removed at the end unless `--keep` was given or a process was still
+  running in it, and either way the transcript says `kept: <path>`.
+- **`--fast-venv` builds no venv and runs no pip**, so the interpreter the
+  install is pointed at must already have `backend/requirements.txt`
+  installed; the transcript's `venv:` line names it. The full run builds the
+  venv and installs the requirements itself.
+- **`--soak N`** is how long the installed agent must still be answering
+  (120 seconds by default, as a deploy waits); a shorter soak is fine for a
+  quick look, and the check line names it (`still answering after 20s up`).
+
 ## What the first real install found
 
 The rehearsal was written the day his VPS ran the installer for real, and the

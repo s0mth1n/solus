@@ -3,7 +3,11 @@ package dev.solus.app
 import dev.solus.core.AgentEvent
 import dev.solus.core.SseReader
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,17 +28,25 @@ class AgentApi(private val base: String, private val token: String) {
         .url(base.trimEnd('/') + path)
         .header("Authorization", "Bearer $token")
 
-    fun send(text: String) {
+    /** Returns the owner bubble's /v1/history id (202 {"msg_id"}), which a later react event names; null if absent. */
+    fun send(text: String): Long? {
         val body = buildJsonObject { put("text", text) }.toString().toRequestBody(json)
-        http.newCall(req("/v1/message").post(body).build()).execute().use {
+        return http.newCall(req("/v1/message").post(body).build()).execute().use {
             check(it.isSuccessful) { "agent returned HTTP ${it.code}" }
+            try {
+                Json.parseToJsonElement(it.body?.string().orEmpty()).jsonObject["msg_id"]?.jsonPrimitive?.longOrNull
+            } catch (e: Exception) { null }
         }
     }
 
+    /** A refused call, with its status, for callers that act on the code (12-19). */
+    class HttpError(val code: Int) : IllegalStateException("agent returned HTTP $code")
+
+    /** 409 means the card was already answered elsewhere, 404 that it expired or is gone. */
     fun approve(id: String, yes: Boolean) {
         val body = buildJsonObject { put("id", id); put("decision", if (yes) "yes" else "no") }.toString().toRequestBody(json)
         http.newCall(req("/v1/approval").post(body).build()).execute().use {
-            check(it.isSuccessful) { "agent returned HTTP ${it.code}" }
+            if (!it.isSuccessful) throw HttpError(it.code)
         }
     }
 
