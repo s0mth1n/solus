@@ -14458,6 +14458,12 @@ class Solus:
         truth rather than agreeing to a delete that never happened."""
         topic = _forget_topic(q)
         if not topic:
+            # A FORGET THAT NEVER SEARCHED IS NOT A FORGET THAT FOUND NOTHING
+            # (12-19): with no topic there was no read of the store at all, so
+            # the claim must not record ok - the guard would tell him his
+            # memory holds nothing on it and he would stop asking. The pin
+            # side records the same shape for the same failure.
+            self._last_forget = {"topic": "", "gone": 0, "ok": False}
             return False
         try:
             # A KEPT FACT STAYS ON A TOPIC SWEEP (test_keep_forget): "forget
@@ -14466,6 +14472,11 @@ class Solus:
             # job, where his words can be checked against the fact itself.
             out = self.store.forget_now(topic)
         except Exception as e:
+            # THE STORE RAISED, SO THE ROW IS STILL THERE (12-19): the
+            # failure used to leave the claim ok and the reply said there was
+            # nothing to delete over a store error. Not ok, so the honest
+            # line is the one he hears.
+            self._last_forget = {"topic": topic, "gone": 0, "ok": False}
             self.trace("forget_from_text_failed", err=str(e)[:200])
             return False
         removed = (out or {}).get("removed") or {}
@@ -14491,10 +14502,17 @@ class Solus:
         agreeing to a pin that matched nothing."""
         topic = _pin_topic(q)
         if not topic:
+            # One shape for both tools (12-19): a call that could not be used
+            # records not ok, so the guard's honest line is reachable for a
+            # pin as well as a forget.
+            self._last_pin = {"topic": "", "count": 0, "pinned": [],
+                              "ok": False}
             return False
         try:
             out = self.store.pin_subject(topic)
         except Exception as e:
+            self._last_pin = {"topic": topic, "count": 0, "pinned": [],
+                              "ok": False}
             self.trace("pin_from_text_failed", err=str(e)[:200])
             return False
         self._last_pin = {"topic": topic, "count": int((out or {}).get(

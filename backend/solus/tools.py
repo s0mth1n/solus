@@ -3309,7 +3309,14 @@ def _owner_asked_to_drop(ctx, query: str) -> bool:
 
 
 def _forget(args, ctx, app):
-    q = args["query"]
+    q = str(args.get("query") or "").strip()
+    if not q:
+        # THE CALL THAT COULD NOT BE USED (12-19): a model that sent
+        # {"what": ...} raised KeyError here and the turn went on to answer
+        # "there was nothing in memory on that to delete" over a search that
+        # never ran. memory_pin refuses the same way, and the claim records
+        # not ok, so both tools answer one failure with one sentence.
+        return "error: forget needs the words to match"
     # A PIN IS HIS, AND SO IS THE INSTRUCTION TO DROP IT (main 12-17). The
     # store keeps pinned rows safe from a model-called forget, which is
     # right: a model that misreads a turn must not wipe what he asked to
