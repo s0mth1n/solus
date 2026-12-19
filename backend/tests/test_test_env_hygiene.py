@@ -29,11 +29,26 @@ def _test_files():
                            errors="ignore").read()
 
 
+# A key built by concatenation ("K_" + name.upper(), test_chain_window.py) is
+# not a key named K_: the literal is only a prefix. Such a file states its
+# environment when it writes each provider's key from the provider's own field
+# (os.environ.setdefault(p.api_key_env, ...)), and only then (12-19). A literal
+# full name in the same file is still checked the plain way.
+SETS_FROM_FIELD = re.compile(
+    r"(environ\.setdefault|environ\[|setenv)\s*\(?\s*[A-Za-z_][\w.]*"
+    r"\.api_key_env\b")
+
+
 def test_every_provider_key_a_test_names_is_set_in_that_test_file():
     problems = []
     for fn, src in _test_files():
+        from_field = SETS_FROM_FIELD.search(src) is not None
         for var in set(KEY_ENV.findall(src)):
             if INTENTIONALLY_ABSENT.search(var):
+                continue
+            prefix_only = not re.search(
+                rf'api_key_env\s*=\s*"{re.escape(var)}"(?!\s*\+)', src)
+            if prefix_only and from_field:
                 continue
             # the name must appear somewhere OTHER than the api_key_env
             # declaration itself: a setenv call, an environ write, or a

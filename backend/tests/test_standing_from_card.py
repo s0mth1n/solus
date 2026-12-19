@@ -14,6 +14,8 @@ the card, the typed answer, the app answer and the /rules line.
 """
 import asyncio
 
+import pytest
+
 from solus import agent as ag
 from test_core import make_app
 
@@ -55,6 +57,7 @@ def test_the_policy_names_why_a_command_cannot_be_remembered(tmp_path):
                               data_dir=d) == "it works outside my own folder"
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_a_smart_mode_card_says_it_cannot_be_remembered(tmp_path):
     """A: the card for the canonical "always allow this" command offers no
     standing option and says why, in the card, before he answers."""

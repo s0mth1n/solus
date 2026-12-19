@@ -82,7 +82,16 @@ def test_a_shell_command_cannot_open_its_own_socket(tmp_path):
     _tool("write_file", {"path": "sockprobe.py", "content": code}, ctx)
     out = _tool("shell", {"command": "python3 sockprobe.py"}, ctx)
     assert "connected" not in out
-    assert "unreachable" in out.lower() or "network" in out.lower()
+    # TWO CONFINEMENTS, ONE PROPERTY (main 12-19): bubblewrap unshares the
+    # network and the kernel answers "unreachable"; on a box with no
+    # bubblewrap the landlock floor denies the TCP connect (EACCES) and the
+    # note says so - it cannot say "no network", because UDP is not covered.
+    # Either way the socket stayed shut and the reason is stated.
+    low = out.lower()
+    assert ("unreachable" in low or "network" in low
+            or ("denies its tcp connects" in low
+                and "permission denied" in low)), out
+    assert "connects are allowed" not in low, out
 
 
 def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(

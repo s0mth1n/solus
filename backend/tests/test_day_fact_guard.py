@@ -98,22 +98,37 @@ def test_a_real_fact_with_a_day_is_stored_well_formed(tmp_path, monkeypatch):
 
 
 def test_a_reminder_with_a_weekday_still_works(tmp_path, monkeypatch):
-    app, srv = _app(tmp_path, [{"tool_calls": [("set_reminder",
-                                                {"text": "call the plumber",
-                                                 "when": "friday at 9am"})]},
-                               {"content": "Reminder set."}])
-    _send(app, "remind me to call the plumber on friday at 9am", 1)
-    srv.stop()
+    # HIS FRIDAY AT 9, NOT THE BOX'S (12-19): the reminder is due 09:00 in
+    # cfg.timezone, and this test read it with time.localtime and counted
+    # "the coming Friday" from date.today() - both the box's clock - so it
+    # passed on his IST laptop and read 03:30 on a UTC box. The process runs
+    # in a zone that is NOT his and both sides are read in his zone, so a
+    # product that went back to the box's clock reds on every box.
+    import time as _t
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    monkeypatch.setenv("TZ", "UTC")
+    _t.tzset()
+    try:
+        app, srv = _app(tmp_path, [{"tool_calls": [
+            ("set_reminder", {"text": "call the plumber",
+                              "when": "friday at 9am"})]},
+            {"content": "Reminder set."}])
+        _send(app, "remind me to call the plumber on friday at 9am", 1)
+        srv.stop()
+    finally:
+        monkeypatch.undo()
+        _t.tzset()
     rows = app.store.db.execute(
         "SELECT text, due FROM reminders").fetchall()
     assert rows, "the reminder was not set"
     text, due = rows[0][0], rows[0][1]
     assert "plumber" in text.lower(), text
-    import time as _t
-    got = _t.strftime("%Y-%m-%d %H:%M", _t.localtime(due))
-    from datetime import datetime as _dt
-    want_day = _dt.strptime(str(_next_weekday_on("friday", date.today())),
-                            "%d %b %Y").date().isoformat()
+    his = ZoneInfo(app.cfg.timezone)
+    got = _dt.fromtimestamp(due, his).strftime("%Y-%m-%d %H:%M")
+    want_day = _dt.strptime(
+        str(_next_weekday_on("friday", _dt.now(his).date())),
+        "%d %b %Y").date().isoformat()
     assert got == want_day + " 09:00", (got, want_day)   # the coming Friday
 
 

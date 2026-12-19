@@ -748,6 +748,17 @@ _WHY_ONLY = {
 # unknown: say what is known and stop.
 _STANDS_ALONE = ("probe_self_contradiction", "probe_could_not_run")
 
+# WHAT HELD A JOB WHEN BUBBLEWRAP DID NOT (12-19): the ladder's lower rungs,
+# each with the one clause that is true of it. Neither claims the network:
+# the landlock wall's TCP rule follows the caller's flag, and UDP it never
+# covers.
+_LOWER_RUNG = {
+    "landlock": "there is no bubblewrap here, so a landlock wall held it to "
+                "its own folder",
+    "firejail": "there is no bubblewrap here, so firejail held it to its own "
+                "folder",
+}
+
 _UNCONFINED = {
     k: (f"Ran without the sandbox: {v}." if k in _STANDS_ALONE
         else f"Ran without the sandbox: {v}, so the command had my own access.")
@@ -857,6 +868,16 @@ def render(res: dict) -> str:
         pass
     elif res.get("sandboxed"):
         bits.append("Ran inside the sandbox.")
+    elif _LOWER_RUNG.get(str(res.get("confinement") or "")) and (
+            res.get("confinement") != "landlock" or res.get("landlocked")):
+        # A LOWER RUNG IS STILL THE SANDBOX (main 12-19). On a box with no
+        # bubblewrap the ladder holds a job in the landlock wall (or
+        # firejail), and the row records it - but this read only "sandboxed",
+        # which means bwrap, so every such job told him it "had my own
+        # access". That is false in the direction that sends him to fix a
+        # box that is already confined, and his VPS may be exactly that box.
+        bits.append("Ran inside the sandbox: "
+                    + _LOWER_RUNG[str(res.get("confinement"))] + ".")
     else:
         # A JOB THAT RAN WITHOUT IT SAYS SO (main 12-16). Silence here read as
         # confinement, and the reasons are kept apart because they send him to

@@ -138,6 +138,16 @@ def test_a_multipart_alternative_prefers_the_plain_part():
     assert "plain fallback" in out["body"], out["body"]
 
 
+def test_an_encoded_word_with_no_address_in_it_is_not_a_sender():
+    """The other side of the decode (12-19): a From that is only an encoded
+    name, or two addresses in one word, names no one sender - it is dropped,
+    never shown as the raw =?utf-8?...?= text he would be asked to reply to."""
+    for word in ("=?utf-8?q?just_a_name?=",
+                 "=?utf-8?q?a=40x.test=2C_b=40y.test?="):
+        raw = ("Subject: hi\r\nFrom: %s\r\n\r\nbody" % word).encode()
+        assert mail.decode_message(raw)["from"] == [], word
+
+
 def test_an_html_only_message_is_reduced_to_text_not_dropped():
     raw = (b"Subject: receipt\r\nContent-Type: text/html; charset=utf-8\r\n"
            b"\r\n<p>Total: 42 &amp; tax</p><br>Thanks")

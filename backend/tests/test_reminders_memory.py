@@ -1110,18 +1110,26 @@ def test_a_reminder_he_set_at_midnight_fires_at_midnight(tmp_path):
     app, srv = make_app(tmp_path / "mid", [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me at midnight to check the box")
-    try:
-        out = run(tools.run_tool(
-            "set_reminder", {"text": "check the box", "when": "at midnight"},
-            ctx, app=app))
-    finally:
-        ag._TURN_TEXT.reset(tok)
+    # MIDNIGHT IS HIS MIDNIGHT (12-19): the row is due 00:00 in cfg.timezone,
+    # and this assertion used to read it with time.localtime - the box's
+    # clock - so it passed on his IST laptop and read 18:30 on a UTC box. The
+    # set runs with the process in a zone that is NOT his, and the due is read
+    # in his zone, so a product that went back to the box's clock reds on
+    # every box instead of only on the UTC one.
+    with _process_zone("UTC"):
+        try:
+            out = run(tools.run_tool(
+                "set_reminder", {"text": "check the box",
+                                 "when": "at midnight"},
+                ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
     srv.stop()
     assert not out.startswith("error"), out
     assert "00:00" in out, out
     rows = app.store.reminders_upcoming(5)
     assert rows, out
-    assert time.strftime("%H:%M", time.localtime(rows[0]["due"])) == "00:00"
+    assert _his_hm(app, rows[0]["due"]) == "00:00"
     # it is a REMINDER, not a schedule: the schedule lane is what quiet hours
     # hold, and this ask must not be in it
     assert app.store.schedules_all() == []

@@ -161,6 +161,7 @@ def test_a_tool_call_that_copies_the_config_is_refused(tmp_path):
         tmp_path / "config.yaml")}, cfg)
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_a_command_that_needs_the_network_is_refused_without_an_approval(tmp_path):
     """No network by first word: any injected line can start with curl, and
     with a command that can read the keys that is an exfiltration path. The

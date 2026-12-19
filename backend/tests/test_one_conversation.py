@@ -64,8 +64,19 @@ def test_a_thread_started_on_telegram_continues_on_whatsapp(tmp_path,
     # script's second answer and left the WhatsApp turn with the wrong
     # reply. This test is about one conversation across two doors, so its
     # replies are answers rather than claims.
-    script = {"front": [{"content": "Your flight is at 6pm tomorrow."},
-                        {"content": "Six pm."}]}
+    # AN ANSWER PER QUESTION, NOT PER CALL (12-19). The product now answers
+    # "my flight is at 6pm tomorrow" itself (the day-fact composer, no model
+    # turn), so a list of two answers handed the Telegram turn's answer to the
+    # WhatsApp question. Whether the first turn reaches the model is not what
+    # this test is about; the model here answers the question it is asked.
+    def front(body):
+        users = [str(m.get("content", "")) for m in body.get("messages") or []
+                 if m.get("role") == "user"]
+        last = users[-1].lower() if users else ""
+        if "what time is my flight" in last:
+            return {"content": "Six pm."}
+        return {"content": "Your flight is at 6pm tomorrow."}
+    script = {"front": [front]}
     app, srv = make_app(tmp_path, script)
     graph = None
 
@@ -93,8 +104,12 @@ def test_a_thread_started_on_telegram_continues_on_whatsapp(tmp_path,
     assert any("what time is my flight" in str(r["content"]) for r in rows)
     # and the answer went back out the door it was asked on
     assert wa_texts(graph) == ["Six pm."]
-    assert [t for k, t in tg.sent if k == "text"] == \
-        ["Your flight is at 6pm tomorrow."]
+    # and the Telegram turn's own answer went out on Telegram, once - whether
+    # the model wrote it or the day-fact composer did (it now says "Noted -
+    # my flight is on <day> at 6pm."), it is that turn's answer and only that
+    tg_texts = [t for k, t in tg.sent if k == "text"]
+    assert len(tg_texts) == 1, tg_texts
+    assert "6pm" in tg_texts[0] and "Six pm." not in tg_texts[0], tg_texts
     srv.stop()
 
 

@@ -221,7 +221,14 @@ def test_a_hidden_socket_is_contained_by_the_unshared_network(tmp_path):
     assert res["exit_code"] != 0
     assert "connected" not in res["stdout"]
     reason = (res["stderr"] + res["stdout"]).lower()
-    assert "unreachable" in reason or "network" in reason
+    # the unshared network (bubblewrap) says unreachable; the landlock floor,
+    # on a box with no bubblewrap, refuses the TCP connect with EACCES and
+    # its note names that denial (main 12-19). Either is containment.
+    note = str(res.get("note") or "").lower()
+    assert ("unreachable" in reason or "network" in reason
+            or ("denies its tcp connects" in note
+                and "permission denied" in reason)), (res, note)
+    assert "connects are allowed" not in note, note
 
 
 def test_a_bash_snippet_naming_curl_is_refused(tmp_path):
