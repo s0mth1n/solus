@@ -18150,6 +18150,49 @@ class Solus:
         self.trace("turn_end", deferred=False, turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
+        # THE TURN IS OVER, SO THE SECOND LOOK GOES NOW (COMPARISON row 17):
+        # spawned, never awaited, so the review cannot hold a reply that has
+        # already gone out, and a review that fails says nothing to him.
+        self._spawn_turn_review()
+
+    def _spawn_turn_review(self) -> None:
+        """Fire the post-turn review off the turn path (row 17).
+
+        Sync and total: it either schedules a task or returns. No loop (a
+        unit test driving the seam directly, a shutdown) means nothing to
+        spawn onto, which is not an error."""
+        try:
+            # THE SAME SWITCH AS AUTO-REMEMBER (row 17). Both write what a
+            # turn taught, so "index durable facts from my messages" being off
+            # turns this off too: a review that still wrote tentative rows
+            # would be the automatic memory he switched off, under a new name.
+            if not getattr(self.cfg, "auto_memory", False):
+                return
+            asyncio.get_running_loop()
+        except Exception:                          # noqa: BLE001
+            return
+        try:
+            self._spawn(self._turn_review())
+        except Exception as e:                     # noqa: BLE001
+            self.trace("turn_review_spawn_failed", err=type(e).__name__)
+
+    async def _turn_review(self) -> None:
+        """The background review itself. Never raises into the turn."""
+        try:
+            from . import turnreview
+            # A COOLING LIGHT MODEL COSTS ZERO CALLS, so ask first rather
+            # than call and fail (row 17).
+            light_ok = self.llm.light_ready()
+            await turnreview.review(store=self.store,
+                                    chat=self._turn_review_call,
+                                    light_ready=light_ok,
+                                    trace=self.trace)
+        except Exception as e:                     # noqa: BLE001
+            self.trace("turn_review_failed", err=type(e).__name__)
+
+    async def _turn_review_call(self, messages):
+        return await self.llm.chat(messages, max_tokens=120, light=True,
+                                   task="review", background=True)
 
     def _on_task_finished(self, tid: int) -> None:
         """A task stopping ends the turn it came from, if it was the last one.
