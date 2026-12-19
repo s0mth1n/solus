@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import dev.solus.core.AgentEvent
 import dev.solus.core.Approval
 import dev.solus.core.ApprovalCards
+import dev.solus.core.Reactions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,7 +19,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.Call
 
-data class ChatItem(val id: Long, val who: String, val text: String, val react: String? = null)
+/** [historyId] is the owner bubble's /v1/history id, so a react event can find the message it is on. */
+data class ChatItem(val id: Long, val who: String, val text: String, val react: String? = null, val historyId: Long? = null)
 
 /** The app's live link to the agent: follows the event stream, keeps the chat list and pending approvals. */
 object Session {
@@ -79,9 +81,11 @@ object Session {
 
     fun restart(ctx: Context) { stop(); start(ctx) }
 
-    private fun add(who: String, text: String) {
-        items.add(ChatItem(nextId++, who, text))
+    private fun add(who: String, text: String): Long {
+        val id = nextId++
+        items.add(ChatItem(id, who, text))
         Log.i(TAG, "chat appended: who=$who len=${text.length} count=${items.size}")
+        return id
     }
 
     private fun handle(e: AgentEvent) {
@@ -92,10 +96,14 @@ object Session {
             "reply", "proactive" -> if (!e.text.isNullOrEmpty()) { working = false; add("Solus", e.text!!) }
             "file" -> { working = false; add("Solus", "File: ${e.file?.name ?: ""}") }
             "react" -> e.emoji?.let { em ->
-                // A react belongs to the previous agent message, not its own line.
-                val idx = items.indexOfLast { it.who == "Solus" }
-                if (idx >= 0) { items[idx] = items[idx].copy(react = em); Log.i(TAG, "react $em on item ${items[idx].id}") }
-                else add("Solus", em)
+                // A react is on the OWNER's message (target "user", msg_id = its history id), and it
+                // comes before the reply: it used to land on the previous answer, or become an
+                // emoji-only bubble in an empty chat (12-19). Placement is tested in core.
+                val idx = Reactions.target(items.map { Reactions.Bubble(it.who == "You", it.historyId) }, e)
+                if (idx >= 0) {
+                    items[idx] = items[idx].copy(react = em, historyId = items[idx].historyId ?: e.msgId)
+                    Log.i(TAG, "react $em on item ${items[idx].id}")
+                }
             }
             // A card answered on Telegram, by a link, by timeout or by a stopped task closes with
             // approval_resolved; without it the card stayed with live buttons, and every old card
@@ -129,11 +137,15 @@ object Session {
     fun send(text: String) {
         val a = api
         working = true
-        add("You", text)
+        val mine = add("You", text)
         if (a == null) { working = false; add("Solus", "(not connected yet: the agent is starting or needs keys in Settings)"); return }
         scope.launch {
             try {
-                a.send(text)
+                val hid = a.send(text)
+                if (hid != null) {
+                    val i = items.indexOfFirst { it.id == mine }
+                    if (i >= 0 && items[i].historyId == null) items[i] = items[i].copy(historyId = hid)
+                }
                 Log.i(TAG, "send ok: len=${text.length}")
                 val before = lastSeq
                 delay(90_000)

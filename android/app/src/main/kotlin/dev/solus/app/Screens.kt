@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.solus.app.a11y.CommandServer
+import dev.solus.app.a11y.Doze
 import dev.solus.app.a11y.SolusAccessibilityService
 import dev.solus.app.ui.components.BarIconButton
 import dev.solus.app.ui.components.ButtonKind
@@ -71,6 +72,7 @@ import dev.solus.app.ui.theme.SolusShapes
 import dev.solus.app.ui.theme.SolusSpace
 import dev.solus.app.ui.theme.SolusTheme
 import dev.solus.app.ui.theme.SolusType
+import dev.solus.core.DozeExemption
 
 @Composable
 fun ChatScreen() {
@@ -155,13 +157,23 @@ private fun ChatBubble(m: ChatItem) {
     val c = SolusTheme.colors
     if (m.who == "You") {
         // User: right-aligned bubble, faint accent over the page, tail at the bottom right (Mika's user bubble).
-        Box(Modifier.fillMaxWidth()) {
+        // The agent's reaction is on the owner's message, so its chip sits under this bubble (12-19).
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Box(
-                Modifier.align(Alignment.CenterEnd).widthIn(max = 320.dp)
+                Modifier.widthIn(max = 320.dp)
                     .background(c.userBubble, SolusShapes.UserBubble),
             ) {
                 SelectionContainer {
                     Text(m.text, Modifier.padding(horizontal = 13.dp, vertical = 9.dp), style = SolusType.Body, color = c.ink)
+                }
+            }
+            if (m.react != null) {
+                Box(
+                    Modifier.padding(end = 10.dp, top = 2.dp)
+                        .background(c.fill, androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .padding(horizontal = 7.dp, vertical = 1.dp),
+                ) {
+                    Text(m.react, style = SolusType.Caption, color = c.ink2)
                 }
             }
         }
@@ -234,6 +246,12 @@ fun ServicesScreen() {
     var pin by remember { mutableStateOf("") }
     var pinNote by remember { mutableStateOf(if (SecureStore.has(ctx, "lock_pin")) "PIN saved." else "No PIN saved.") }
     val running = tick >= 0 && SolusAccessibilityService.instance != null
+    // B18/B19 (12-19): read the device-idle whitelist from the OS on every recompose and every
+    // tick, never remembered: a true kept from an earlier read is how B19 lied.
+    val doze = if (tick >= 0) Doze.state(ctx) else DozeExemption.State.UNKNOWN
+    var dozeNote by remember { mutableStateOf("") }
+    // Coming back from the system dialog or settings list re-reads the state.
+    val dozeAsk = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { tick++ }
     PageBackground {
         Column(Modifier.fillMaxSize()) {
             TopBar("Services")
@@ -278,6 +296,29 @@ fun ServicesScreen() {
                         subtitle = PythonHost.status,
                         trailing = { RowValue(if (PythonHost.running) "On" else "Off", tone = if (PythonHost.running) ValueTone.Ok else ValueTone.Plain) },
                     )
+                    ListRow(
+                        SolusIcons.Leaf, "Battery optimisation",
+                        subtitle = dozeNote.ifEmpty { DozeExemption.detail(doze) },
+                        trailing = {
+                            RowValue(
+                                DozeExemption.label(doze),
+                                tone = if (doze == DozeExemption.State.EXEMPT) ValueTone.Ok else ValueTone.Warn,
+                            )
+                        },
+                    )
+                    if (DozeExemption.offerRequest(doze)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = SolusSpace.S8)) {
+                            // Only on the owner's tap: the system dialog is theirs to answer, never raised on its own.
+                            SolusButton(
+                                "Allow in background",
+                                {
+                                    dozeNote = if (Doze.open(ctx) { dozeAsk.launch(it) }) ""
+                                    else "This phone has no battery optimisation screen. Set Solus to Unrestricted in its App info."
+                                },
+                                Modifier.fillMaxWidth(), kind = ButtonKind.Tonal, size = ButtonSize.Small,
+                            )
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(SolusSpace.S8)) {
                     SolusButton(
