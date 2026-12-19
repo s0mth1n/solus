@@ -87,7 +87,20 @@ def test_dream_adds_tentative_and_drops_only_tentative(tmp_path):
                       " WHERE text LIKE 'planning a trip%'").fetchone()
     assert (t[0], t[1]) == ("agent", "dream")
     assert t[2] == mid                       # the verified source message
-    assert rows["planning a trip in March"] == "tentative"
+    # THE STORED TEXT CARRIES THE DATE IT WAS RESOLVED ON (12-19). A fact
+    # keeps the relative phrase as he said it plus the absolute date worked
+    # out when he said it (dates.annotate, dogfood C9), so this row reads
+    # "planning a trip in March (resolved: in march = Monday 2027-03-01)".
+    # Pinning the bare sentence reds the moment the annotation changes - and
+    # did: this assertion raised KeyError at 973f876a and afbdc503 with the
+    # row present, tentative, and tied to its message. What this test is for
+    # is that the entry lands at all, lands tentative, and is the one the
+    # model proposed, so that is what it asks.
+    added = [x for x in st.db.execute("SELECT text, status FROM memory")
+             if x["text"].startswith("planning a trip in March")]
+    assert len(added) == 1, [x["text"] for x in
+                             st.db.execute("SELECT text FROM memory")]
+    assert added[0]["status"] == "tentative"
     assert "talked about the trip" in calls[0][1]["content"]
     assert f"[{mid}]" in calls[0][1]["content"]   # messages reach the model
 
