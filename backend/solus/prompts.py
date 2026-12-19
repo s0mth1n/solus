@@ -233,8 +233,12 @@ def prompt_tool_problems(cfg=None) -> list:
 # used to, and the sentences that say what to do with them are word for word
 # what they were. What changed is where they sit, which is the whole of the
 # cache.
+#: The line that opens the turn's own values. It is also where the stable
+#: head ends, so llm._cache_breakpoints splits the Anthropic request here and
+#: puts the cache breakpoint on the part before it (issue 22).
+NOW_HEAD = "\nNow, for this turn:\n"
 NOW = (
-    "\nNow, for this turn:\n"
+    NOW_HEAD +
     "Today is {today} and his time is {now}. His timezone is {tz}.\n"
     "The turn's id is {untrusted_id}.\n")
 
