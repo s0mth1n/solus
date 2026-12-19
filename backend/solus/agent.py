@@ -38289,7 +38289,14 @@ _JOB_DENIAL = re.compile(
 # because the ask was a one-off background job ... The job is already running
 # (task 41)". The denial was true and the claim beside it was not, so the
 # sentence is cut into clauses and each one is judged on its own.
-_CLAUSE_SPLIT = re.compile(
+# TWO SPLITTERS, TWO NAMES (12-19). This one cuts a sentence into clauses at
+# a full stop, a comma and a joining word; the one far below cuts a fact into
+# parts on "and" and ";". They were both called _CLAUSE_SPLIT, and because
+# Python runs the file top to bottom the later definition won for every call:
+# _asserts_job_state below was silently splitting on "and" alone, so a denial
+# in the first sentence covered a job claim in the second - the exact sentence
+# the guard exists for. The names now say which is which.
+_SENTENCE_CLAUSE_SPLIT = re.compile(
     r"(?<=[.!?])\s+|[,;:]\s+|\s+(?:and|but|so|because|while|though|"
     r"although|which|then|plus)\s+", re.I)
 
@@ -38320,7 +38327,7 @@ def _asserts_job_state(sentence: str) -> bool:
     s = (sentence or "").strip()
     if not s or s.endswith("?"):
         return False
-    for clause in _CLAUSE_SPLIT.split(s):
+    for clause in _SENTENCE_CLAUSE_SPLIT.split(s):
         c = (clause or "").strip()
         if not c or c.endswith("?"):
             continue
