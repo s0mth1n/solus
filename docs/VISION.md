@@ -49,6 +49,8 @@ done, this file is the only place they live.
 ### Outcomes
 
 - **It carries work through to done.** It doesn't stop at the first step or hand the work back half-finished.
+- **Usable features come first and polish later,** with one exception: shell sandbox enforcement is never deferred.
+- **It is judged by behaviour, not by architecture:** the goal is an agent that behaves like the assistant he already has, compared by what it does.
 
 ### Memory
 
@@ -72,6 +74,8 @@ done, this file is the only place they live.
 - **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.
 - **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it.
 - **A decision is kept as a ledger entry,** not as a remembered impression of what was decided.
+- **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.
+- **A tentative fact that reaches a prompt by any route other than the recall tool does not set the trust mark,** and an action resting on it is covered by the ordinary approval gates only.
 
 ### Doing
 
@@ -91,6 +95,12 @@ done, this file is the only place they live.
 - **A standing rule is stated once when it is made,** then applied without asking again.
 - **It touches only what was named.**
 - **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.
+- **Nothing streams:** only the final text is ever sent.
+- **A provider in a cooldown is skipped until the cooldown ends.**
+- **The same tool call twice in one job returns "already ran"** rather than running again.
+- **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
+- **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.
+- **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.
 
 ### Trust
 
@@ -102,6 +112,8 @@ done, this file is the only place they live.
 - **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.
 - **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
 - **The owner's word wins over any record,** and the record is still checked against the world before it is used.
+- **Only the allowed users get answers;** everyone else is ignored.
+- **It is chat only:** one VPS and Telegram, never a phone app.
 
 ### Decided not to guard
 
