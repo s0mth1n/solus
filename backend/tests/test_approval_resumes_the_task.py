@@ -12,6 +12,8 @@ terminal state, and nothing is left waiting that he did not ask for.
 """
 import asyncio
 
+import pytest
+
 from test_core import make_app, run
 
 
@@ -60,6 +62,7 @@ def _tap_and_watch(tmp_path, seconds=10.0):
         srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_the_task_finishes_after_the_owners_tap(tmp_path):
     status, left, tapped = _tap_and_watch(tmp_path)
     assert status != "running", (
@@ -67,6 +70,7 @@ def test_the_task_finishes_after_the_owners_tap(tmp_path):
         f"answered and the work did not move")
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_the_tap_leaves_nothing_else_waiting(tmp_path):
     """A second card id after one tap means he answered and was asked
     again - which reads as the product ignoring him."""

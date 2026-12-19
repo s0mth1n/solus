@@ -369,3 +369,32 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "slow" in item.keywords and not _named_this_run(config, item):
             item.add_marker(skip)
+
+
+@_pytest.fixture
+def proven_sandbox(monkeypatch):
+    """This test is about the approval card, so it states the box the card
+    exists on: one whose sandbox is proven.
+
+    WHY THIS EXISTS (main 12-19). Since 12-16 a network command is carded AND
+    confined, and on a box that cannot prove its sandbox there is nothing to
+    confine it to, so the card is never offered: the command is refused with
+    "this box cannot prove its sandbox" before any approval exists
+    (shellrun.network_needs_a_sandbox, asked in agent.py where the card is
+    built and in tools.py where the command runs). The card tests were written
+    on a laptop with bubblewrap and silently assumed that box. On a box with
+    no bubblewrap - this CI box, likely his VPS - 23 of them failed on the
+    refusal, which is the product being right and the tests asking the wrong
+    question of it.
+
+    Only the card question is answered here. sandbox_state() is left alone,
+    so the runner's own guard still stands: an approved network command on a
+    box that cannot confine it is still refused when it reaches shellrun.run
+    (pinned in tests/test_egress.py). The refusal itself, on a box with no
+    proven sandbox, is pinned through the card path in tests/test_risk.py and
+    tests/test_shell_network_gate.py, and through the run path in
+    tests/test_egress.py.
+    """
+    from solus import shellrun as _sr
+    monkeypatch.setattr(_sr, "network_needs_a_sandbox", lambda: False)
+    yield

@@ -145,6 +145,7 @@ def test_session_and_always_fall_back_to_once_without_a_key(tmp_path):
     assert a._session_allow() == set()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_deny_reason_reaches_the_worker_and_the_event(tmp_path):
     a = agent(tmp_path)
     a._denials = {}
@@ -466,6 +467,7 @@ def test_pending_hides_an_answered_card_before_the_waiter_pops(tmp_path):
     assert run(go()) == []
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_session_allow_never_covers_a_force_push(tmp_path):
     a = agent(tmp_path)
     a._session_allow().add("shell:git push")
