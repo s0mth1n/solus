@@ -72,14 +72,21 @@ def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
 def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     """The planted failure: no bot token, so the preflight must refuse."""
     pytest.importorskip("yaml")
+    from solus import rehearsal
+
+    # THE REF COMES FROM ONE PLACE (12-19). This test resolved its own branch
+    # with the same `rev-parse --abbrev-ref HEAD` that rehearsal._source()
+    # used, so on a detached checkout it asked the installer for a branch
+    # named HEAD and died at the clone with exit 128 - before the preflight
+    # this test exists to watch. _source() now answers with the commit there;
+    # asking it here is what keeps the two from drifting apart again.
+    src, branch, _head, _dirty = rehearsal._source()
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
         "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": REPO,
-        "SOLUS_BRANCH": subprocess.run(
-            ["git", "-C", REPO, "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True, text=True).stdout.strip() or "main",
+        "SOLUS_REPO": src,
+        "SOLUS_BRANCH": branch,
         "SOLUS_TEST_FAST": "1",
         "SOLUS_NO_SYSTEMD": "1",
         "SOLUS_TG_TOKEN": "",            # the failure being planted

@@ -147,16 +147,38 @@ def _install_tail(rep, out: str, limit: int = 15) -> None:
 
 
 def _source() -> tuple:
-    """The checkout being rehearsed, and the revision the clone will hold."""
+    """The checkout being rehearsed, and the revision the clone will hold.
+
+    A DETACHED CHECKOUT HAS NO BRANCH NAME (12-19). `rev-parse --abbrev-ref`
+    answers the literal word HEAD there, and this function handed that word to
+    install.sh as SOLUS_BRANCH. The installer asked the remote for a head of
+    that name, found none, and died at `git clone --branch HEAD` with exit
+    128 before the venv existed - so every rehearsal failed in this fixture
+    rather than in the thing it exists to check, and all three tests in
+    test_deploy_rehearsal.py stopped at the clone without reaching one of
+    their assertions on the 12-19 sweep.
+
+    install.sh already answers this for a caller that leaves SOLUS_BRANCH
+    unset: it falls back to the commit (main 12-17). The rehearsal states its
+    answer explicitly, so that fallback never ran. A gated tree is a detached
+    merge commit, a rollback leaves one behind, and the installer now lands
+    every branch deploy detached on purpose (12-19), so the shape that most
+    needs rehearsing was the shape that could not. The commit is the revision
+    to rehearse: it is exact, and the installer takes a sha as readily as a
+    branch name.
+    """
     here = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
+    head = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
     branch = subprocess.run(["git", "-C", here, "rev-parse", "--abbrev-ref",
                              "HEAD"], capture_output=True, text=True).stdout
-    head = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"],
-                          capture_output=True, text=True).stdout
+    branch = branch.strip()
+    if not branch or branch == "HEAD":
+        branch = head or "main"
     dirty = subprocess.run(["git", "-C", here, "status", "--porcelain"],
                            capture_output=True, text=True).stdout
-    return here, branch.strip(), head.strip(), bool(dirty.strip())
+    return here, branch, head, bool(dirty.strip())
 
 
 def _wait_for(log_path: str, needle: str, proc, deadline: float) -> bool:
@@ -419,7 +441,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
     procs: list = []
     try:
         rep.say(f"source: {src}")
-        rep.say(f"        branch {branch}, head {head[:7]}"
+        rep.say(f"        ref {branch}, head {head[:7]}"
                 + (", working tree dirty (a clone carries commits only, so "
                    "uncommitted changes are not rehearsed)" if dirty else ""))
         rep.say(f"root:   {root}")
