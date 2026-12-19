@@ -18,6 +18,7 @@ import stat
 
 from .carddisplay import escape_unsafe as _display_path
 import re
+import sqlite3
 import time
 import traceback
 import urllib.parse
@@ -3471,6 +3472,17 @@ def _people_audit(args, ctx, app):
 
 
 def _fact_history(args, ctx, app):
+    from .store import StoreUnreadable
+    try:
+        return _fact_history_reads(args, ctx, app)
+    except (StoreUnreadable, sqlite3.OperationalError) as e:
+        line = _unreadable_answer(e)
+        if line is None:
+            raise
+        return line
+
+
+def _fact_history_reads(args, ctx, app):
     """What a fact says now and what it used to say (12-16).
 
     The rows and the audit already hold it; recall returns live rows only, so
@@ -3507,7 +3519,37 @@ def _recall_why(args, ctx, app):
     return render_recall_why(res)
 
 
+#: WHAT HE IS TOLD WHEN THE STORE COULD NOT BE READ. The one answer this
+#: path must never give is "nothing there": a broken index and an empty index
+#: look identical from the outside, and only one of them is the truth.
+UNREADABLE = ("I could not check my memory just now: {what} could not be read, "
+              "which is not the same as nothing being there. Try me again in a "
+              "moment; if it keeps happening the store needs a look.")
+
+
+def _unreadable_answer(err):
+    """The honest line for a read that failed, or None when the failure is a
+    schema this build does not have (an older store, not a broken one)."""
+    from .store import StoreUnreadable, schema_absent
+    if isinstance(err, StoreUnreadable):
+        return UNREADABLE.format(what=err.what)
+    if isinstance(err, sqlite3.OperationalError) and not schema_absent(err):
+        return UNREADABLE.format(what="memory")
+    return None
+
+
 def _recall(args, ctx, app):
+    from .store import StoreUnreadable
+    try:
+        return _recall_reads(args, ctx, app)
+    except (StoreUnreadable, sqlite3.OperationalError) as e:
+        line = _unreadable_answer(e)
+        if line is None:
+            raise
+        return line
+
+
+def _recall_reads(args, ctx, app):
     q = args["query"]
     from . import groups as _grp
     if _grp.current():

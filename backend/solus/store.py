@@ -931,6 +931,45 @@ def stated_held(value: str, norm_rows: list, hay: str) -> bool:
     return False
 
 
+
+class StoreUnreadable(RuntimeError):
+    """A read that failed because the store is broken, not because it is empty.
+
+    THE DIFFERENCE IS THE WHOLE POINT (a broken index must not read as "nothing
+    there"). A query that raises "no such table" means this store predates the
+    feature, and the empty answer is the truth. Any other OperationalError - a
+    malformed image, an I/O error, a corrupt FTS index - means the answer is
+    unknown, and an empty list turns "I could not look" into "I do not know",
+    which the agent then tells him about a fact it holds.
+    """
+
+    def __init__(self, what: str, err: Exception):
+        super().__init__(f"{what} could not be read: "
+                         f"{type(err).__name__}: {err}")
+        self.what = what
+
+
+#: An OperationalError that says the schema this code expects is not there.
+#: That is an older store, not a broken one, and the empty answer is honest.
+_SCHEMA_ABSENT = ("no such table", "no such column", "no such module",
+                  "no such function", "no such index")
+
+
+def schema_absent(err: Exception) -> bool:
+    """Whether this OperationalError means an older store rather than a broken
+    one: the table or module this build expects is not there, so "nothing" is
+    the honest answer and no reader should call it unreadable."""
+    msg = str(err).lower()
+    return any(m in msg for m in _SCHEMA_ABSENT)
+
+
+def _schema_absent(err: Exception, what: str, empty):
+    """The empty answer for a missing schema, a StoreUnreadable for anything
+    else. One call, so every reader answers the same way."""
+    if schema_absent(err):
+        return empty
+    raise StoreUnreadable(what, err) from err
+
 class StoreOrphaned(RuntimeError):
     """A write that did not reach the files other processes read.
 
@@ -5519,8 +5558,8 @@ class Store:
                 "SELECT source, ref, text, bm25(vault_fts) AS rank FROM "
                 "vault_fts WHERE vault_fts MATCH ? ORDER BY rank LIMIT ?",
                 (fts_q, int(limit)))]
-        except sqlite3.OperationalError:
-            return []
+        except sqlite3.OperationalError as e:
+            return _schema_absent(e, "the vault index", [])
 
     def index_chunks(self, document: str, path: str, chunks: list) -> int:
         """Replace a document's chunks in the index. One document, whole: a
@@ -7119,8 +7158,8 @@ class Store:
             rows = self.db.execute(
                 "SELECT text, valid_to FROM memory WHERE superseded_by IS "
                 "NOT NULL ORDER BY id DESC LIMIT 200").fetchall()
-        except sqlite3.OperationalError:
-            return []
+        except sqlite3.OperationalError as e:
+            return _schema_absent(e, "what this fact used to say", [])
         scored = []
         for r in rows:
             hay = re.sub(r"[^a-z0-9 ]", " ",
@@ -7170,8 +7209,8 @@ class Store:
                 "SELECT id, text, status, ts, trust FROM memory WHERE "
                 "superseded_by IS NULL AND text LIKE ? "
                 "ORDER BY ts DESC LIMIT ?", (f"%{name}%", limit)).fetchall()
-        except sqlite3.OperationalError:
-            return []
+        except sqlite3.OperationalError as e:
+            return _schema_absent(e, f"the facts about {name}", [])
 
     def _relation_people(self, words: list) -> list:
         """People whose relation or notes carry one of the question's words.
@@ -7190,8 +7229,8 @@ class Store:
             rows = self.db.execute(
                 "SELECT name, relation, notes FROM people WHERE "
                 "merged_into IS NULL ORDER BY id").fetchall()
-        except sqlite3.OperationalError:
-            return []
+        except sqlite3.OperationalError as e:
+            return _schema_absent(e, "the people table", [])
         out = []
         for row in rows:
             text = " ".join(str(row[k] or "") for k in ("relation", "notes"))
@@ -7853,8 +7892,8 @@ class Store:
                 "SELECT text FROM memory WHERE superseded_by IS NULL "
                 "AND pinned=1 ORDER BY id DESC LIMIT ?",
                 (int(limit),)).fetchall()
-        except sqlite3.OperationalError:
-            return []
+        except sqlite3.OperationalError as e:
+            return _schema_absent(e, "his kept-for-good facts", [])
         out: list[str] = []
         for r in rows:
             t = (r["text"] or "").strip()

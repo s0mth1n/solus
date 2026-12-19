@@ -27712,8 +27712,19 @@ class Solus:
         out = {"pinned": "", "rules": ""}
         try:
             kept = self.store.pinned_facts()
-        except Exception:
+        except Exception as e:                         # noqa: BLE001
             kept = []
+            from .store import StoreUnreadable
+            if isinstance(e, StoreUnreadable):
+                # NOTHING HERE SAYS HE NEVER SAID IT (a broken store must not
+                # become an empty memory): the model is told it could not look,
+                # so it answers "I could not check" instead of "you never told
+                # me".
+                out["pinned"] = (
+                    "\nHis kept-for-good memory could not be read this turn "
+                    "(the store is unreadable). If he asks about something you "
+                    "cannot see, say you could not check just now rather than "
+                    "that he never said it.\n")
         if kept:
             out["pinned"] = ("\nKept for good (he asked me to keep these; "
                              "they never expire and are here every turn):\n"
