@@ -17209,7 +17209,11 @@ class Solus:
                 continue
             if _carries_one_time_link(body):
                 # a link that is already spent is not a candidate: showing it
-                # again answers a new ask with a dead page (issue #65)
+                # again answers a new ask with a dead page (issue #65). The
+                # reply's text goes with it, since a re-show is the whole
+                # body - so an ask only this reply could answer falls through
+                # to a model turn instead. That is the deliberate trade: a
+                # dead page is the worse answer.
                 continue
             if _READBACK_HEAD.match(body):
                 continue
