@@ -3272,11 +3272,40 @@ class Solus:
         write leaves behind, and there the receipt DOES fire: silence while
         the work is still going is the thing he cannot see from his side,
         while a receipt he did not need costs one line."""
+        _lost = self.__dict__.get("_live_lost") or {}
+        if tid in _lost:
+            # A LOST WRITE IS THE LAST WORD THIS PROCESS HAS (12-19): when the
+            # store refused the arm or the disarm, its row still says the
+            # other one, so the copy kept here answers instead.
+            return _lost[tid] != ""
         try:
             live = self.store.kv_get(f"task_live:{tid}")
         except Exception:       # noqa: BLE001 - an unreadable flag is absent
             live = None
         return live != ""
+
+    def _note_live(self, tid, live: bool) -> None:
+        """Arm or disarm the progress receipt, in the store and in this process.
+
+        A LOST DISARM IS A RECEIPT FOR AN ANSWER THAT ALREADY WENT (12-19).
+        _deliver disarms this flag the moment an answer is ready, and a task
+        that outlived the receipt threshold has its arm still standing: with
+        the disarm's write refused, the row kept reading "1" and the receipt
+        fired for a task whose answer he had already read - a line telling him
+        work is still going when it is not. The value this process meant is
+        kept here, the same shape as a lost delivered mark, and the read side
+        answers from it. Absent still means speak: a flag nobody wrote and
+        nobody kept leaves the read empty, and the receipt fires rather than
+        leaving a stalled run silent.
+        """
+        if not tid:
+            return
+        value = "1" if live else ""
+        if not self._kv_set(f"task_live:{tid}", value):
+            self.__dict__.setdefault("_live_lost", {})[tid] = value
+            self.trace("task_live_lost", id=tid, live=bool(live))
+        else:
+            (self.__dict__.get("_live_lost") or {}).pop(tid, None)
 
     def _kv_set(self, key: str, value: str) -> bool:
         """Write a flag and answer whether it landed.
@@ -10282,7 +10311,7 @@ class Solus:
                 # an answer is ready: the receipt timer must not fire now,
                 # even if the task outlived the threshold (main 12-13)
                 if _tid:
-                    self._kv_set(f"task_live:{_tid}", "")
+                    self._note_live(_tid, False)
                 _txt = str(res.get("text") or "")
                 _state = ("no answer"
                           if (_no_answer_line(_txt)
@@ -32884,7 +32913,7 @@ class Solus:
             # _PROGRESS_RECEIPT_S; _deliver clears the marker the moment an
             # answer is ready, and a fast task therefore sends nothing.
             if task_id:
-                self._kv_set(f"task_live:{task_id}", "1")
+                self._note_live(task_id, True)
             _receipt = None
             if task_id:
                 async def _receipt_later(tid=task_id, t=title):
