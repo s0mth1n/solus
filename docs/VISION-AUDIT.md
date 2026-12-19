@@ -18,6 +18,8 @@
 
 The five partials and three absences are filed as issues; the stale "not built" entry is filed too.
 
+**Filed from this audit:** #106 (rule 63, nothing streams), #108 (rule 78, never a phone app), #109 (rules 09 and 32, checks narrower than their rules), #112 (rule 22, no scope question for a steer), #113 (rule 44, no decisions ledger), #114 (rule 84, the secure secret form is built), #23 (VISION.md has no claim markers and `docs_truth.py` does not open it), and rule 07's finding as a comment on #44. The fold epic is #42; the audit issue is #2.
+
 ## The worst gaps
 
 1. **VISION.md has no guard at all** (issue #119). 86 bullets, zero claim markers, and `docs_truth.py` does not open the file. Every other doc the owner judges solus by is checked; the spec they are all measured against is not.
@@ -43,7 +45,7 @@ The five partials and three absences are filed as issues; the stale "not built" 
 | 06 | It understands plain messages: side question, correction, new work, stop | done | `agent.py:15923` `_is_steer` (AMEND/NEW judge), `agent.py:16158` `_maybe_steer`, `agent.py:3889` emergency stop | `test_a_keep_that_was_a_steer.py`, `test_a_silent_steer_judge_is_new_work.py`, `test_plain_pause_resume_stop.py` | - |
 | 07 | "What can you do?" gets a plain answer in a few lines | **partial** | `prompts.py:42` (prompt rule 19), `prompts.py:120` `capabilities()` | no test | It is a prompt line, not a behaviour: nothing deterministic answers the ask, and a model that ignores rule 19 says nothing. The fix is in flight as PR #72 |
 | 08 | It always replies | done | `agent.py:11919` (empty delivery), `agent.py:1051` `_ack_line` | `test_ask_always_answers.py` (36), `test_no_lost_messages.py` | - |
-| 09 | A row is done only when its text holds something the ask can use | **partial** | `agent.py:11917-11921` | `test_empty_reply.py` | The condition is emptiness and a bare "done"/"ok": no figure, no completed action and no reason are required, so prose that answers nothing is delivered |
+| 09 | A row is done only when its text holds something the ask can use | **partial** | `agent.py:11917-11921` | `test_empty_reply.py` | The condition is emptiness and a bare "done"/"ok": no figure, no completed action and no reason are required, so prose that answers nothing is delivered. Rule 13 exempts long prose on purpose, so the rule is over-broad and should be narrowed to short replies |
 | 10 | An empty reply or a bare "done" is bounced once, then replaced by a line saying what stopped it | done | `agent.py:11935-11995` (`empty_bounce` flag, then `empty_delivery` + `_task_last_outcome`) | `test_empty_reply.py`; canfail #59, #97 | - |
 | 11 | A run that stopped without a result is spoken for, with its last tool outcome | done | `agent.py:11964-11975` | `test_a_run_that_produced_nothing_is_not_a_success.py` (9) | - |
 | 12 | A job's clarifying question is a real answer, delivered as written | done | `agent.py:11919` (any non-empty text is delivered), `agent.py:38600` `take_ask_marker` | `test_a_bare_question_is_not_a_reply.py` | - |
