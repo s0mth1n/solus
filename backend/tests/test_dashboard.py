@@ -20,6 +20,13 @@ from solus.config import Provider
 from solus.store import Store
 
 
+@pytest.fixture(autouse=True)
+def _provider_keys(monkeypatch):
+    """The provider key this file names is set here, not inherited from
+    the shell (tests/test_test_env_hygiene.py, 12-19)."""
+    monkeypatch.setenv("K", "x")
+
+
 TOKEN = "tok"
 
 

@@ -12,6 +12,13 @@ import pytest
 from solus.config import Config, Provider
 
 
+@pytest.fixture(autouse=True)
+def _provider_keys(monkeypatch):
+    """The provider key this file names is set here, not inherited from
+    the shell (tests/test_test_env_hygiene.py, 12-19)."""
+    monkeypatch.setenv("K_FOD", "x")
+
+
 def _provider() -> Provider:
     return Provider(name="p", base_url="http://p.test/v1",
                     api_key_env="K_FOD", model="m")

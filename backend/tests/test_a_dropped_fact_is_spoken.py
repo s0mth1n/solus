@@ -72,11 +72,8 @@ def test_a_stated_value_that_never_landed_is_named_back_to_him(tmp_path):
     assert "did not make it into memory" not in line, line
 
 
-def test_a_card_number_in_the_named_phrase_never_reaches_the_line(tmp_path):
-    """The phrase is his own words, and it still goes through the redactor:
-    a line is written to the messages table as well as sent, which is the
-    same reason the audit row carries no values."""
-    app, srv = make_app(tmp_path, {   # no front lane: this test drives the redactor path,
+def _extract(tmp_path, text):
+    app, srv = make_app(tmp_path, {   # no front lane: this drives the line itself
                                    "memory": [{"content":
                                                "fact: my sister is called Meera"
                                                }] * 4,
@@ -88,13 +85,35 @@ def test_a_card_number_in_the_named_phrase_never_reaches_the_line(tmp_path):
         sent.append(str(t))
         return await orig(t, *a, **k)
     app.tg.send = send
-    asyncio.run(app._memory_extract(
-        "my card is 4111 1111 1111 1111 and my sister is called Meera", 1,
-        False))
+    asyncio.run(app._memory_extract(text, 1, False))
     srv.stop()
+    return sent
+
+
+def test_a_card_number_in_the_named_phrase_never_reaches_the_line(tmp_path):
+    """The phrase is his own words, and it still goes through the redactor:
+    a line is written to the messages table as well as sent, which is the
+    same reason the audit row carries no values."""
+    sent = _extract(tmp_path, "the gate code is 48291 and my sister is "
+                              "called Meera")
     said = [t for t in sent if "did not keep" in t]
     assert said, sent
-    assert "4111" not in said[0], said[0]
+    assert "48291" not in said[0], said[0]
+
+
+def test_a_declined_card_is_not_asked_for_again(tmp_path):
+    """A message carrying a card is refused whole by the secret guard ("keep
+    it out of chat and I'll treat it as unsaid"), so the number is not a
+    stated value that went missing: no line asks him to say it again, and
+    no line carries any of its digits (B16, 12-19). This test used to drive
+    the redactor with this message and assert the "did not keep" line was
+    said; that line was the defect, and redact() kept twelve of the sixteen
+    digits of "my card number is 4111 1111 1111 1111" in it."""
+    sent = _extract(tmp_path, "my card is 4111 1111 1111 1111 and my sister "
+                              "is called Meera")
+    blob = " ".join(sent)
+    assert "did not keep" not in blob and "say it again" not in blob.lower(), sent
+    assert "4111" not in blob and "1111" not in blob, sent
 
 
 def test_the_audit_row_is_written_beside_it(tmp_path):

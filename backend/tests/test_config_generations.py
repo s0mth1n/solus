@@ -23,6 +23,15 @@ import asyncio
 from solus import generations as G
 from solus.config import Provider
 from tests.test_fixes import make_app, run
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _provider_keys(monkeypatch):
+    """The provider key this file names is set here, not inherited from
+    the shell (tests/test_test_env_hygiene.py, 12-19)."""
+    monkeypatch.setenv("A_KEY", "x")
+    monkeypatch.setenv("B_KEY", "x")
 
 
 def _cfg(**kw):

@@ -16,11 +16,52 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from solus import outgoing
 from solus.tools import ToolContext, run_tool
 from test_core import make_app, run
+
+
+@pytest.fixture(autouse=True)
+def _example_com_is_a_page_not_the_internet(monkeypatch):
+    """The baseline fetch answers from here, through the real guard.
+
+    THESE TESTS FAILED ON THE HOST, NOT ON THE CARD (main 12-19). Arming a
+    url watch makes one baseline fetch through egress.guarded_get, which
+    resolves the name first; in a container with no outbound DNS that is
+    "I will not fetch https://example.com/p?x=1 ... The watch was not set",
+    so nothing was armed and every id/stop assertion after it cascaded. On a
+    laptop the same tests passed by fetching the real example.com - a unit
+    test of the card path reaching the internet.
+
+    So the name answers one public address and the GET returns a page. The
+    address rule, the pin and the record still run; only the resolver and
+    the wire are replaced, the seam tests/test_web_research.py uses. Every
+    other request (the fake Telegram server) goes to the real client.
+    """
+    import socket
+
+    import httpx
+    real_dns = socket.getaddrinfo
+    real_get = httpx.AsyncClient.get
+
+    def fake_dns(host, port=None, *a, **kw):
+        if (host or "").lower().rstrip(".") == "example.com":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("93.184.216.34", port or 0))]
+        return real_dns(host, port, *a, **kw)
+
+    async def get(self, url, **kw):
+        if httpx.URL(str(url)).host == "example.com":
+            return httpx.Response(200, text="<html><body>price 100</body></html>",
+                                  request=httpx.Request("GET", str(url)))
+        return await real_get(self, url, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_dns)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
 
 
 def _app(tmp_path):
