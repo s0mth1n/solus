@@ -5790,12 +5790,22 @@ class Solus:
                 # 07:00 for him. Without the zone the slot was computed in
                 # whatever zone the host runs, so on a UTC box every cron job
                 # fired at the box's hour - 12:30 his time for a 7am job.
+                # A FIRST RUN CATCHES UP LIKE A LATE ONE (12-19): with no
+                # last_run the slot was asked for after `now`, so it was
+                # always in the future and the line below refused it outright.
+                # A box installed at 19:03 with the nightly hour at 19 waited
+                # until 19:00 the next day - the day fold, the week fold, the
+                # dream pass, the prune and the photo sweep all lost a day,
+                # and the catch-up grace never applied because there was no
+                # slot behind it. Ask from the start of the lookback instead,
+                # then hold it to the same grace test a late run gets.
                 slot = cronmod.cron_next(
-                    job["cron"], after=last if last is not None else now,
+                    job["cron"],
+                    after=last if last is not None else now - 86400,
                     tz=getattr(self.cfg, "timezone", "") or None)
             except ValueError:
                 return False
-            if last is None or slot > now:
+            if slot > now:
                 return False
             grace = max(float(job["grace_s"] or 0),
                         2 * max(5, getattr(self.cfg, "jobs_poll_s", 60)))
