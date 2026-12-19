@@ -32,6 +32,15 @@ big to sit in this file), 20 were answered from something other than a memory
 row - a merged person line, a linked page, a semantic hit. 141 remained, 94
 were distinct, and all 94 replay to the same top row.
 
+ONE HARVESTED ANSWER WAS WRONG, AND IT IS CORRECTED RATHER THAN KEPT (12-19,
+row 18): the harvest records what came back first, not what should have.
+"when did i buy the laptop" recorded "the charger for the laptop arrived on
+the 9th", because "buy" never met "bought" and the charger row was newer. The
+ranking eval (evals/recall_ranking_queries.json, laptop-when) has always said
+the answer is "I bought the laptop on the 3rd"; once recall searches the past
+tense too (Store._respell) that is what comes first, so case 57's expect is
+that row now. The other 93 are unchanged.
+
 RETIRED ROWS ARE NOT CARRIED: no case in this file has one, because the field
 is not in the format. The harvest records the retired rows - bm25 is relative
 to the whole index and they are in it - and exactly one harvested call had one
