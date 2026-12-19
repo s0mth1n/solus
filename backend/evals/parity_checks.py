@@ -109,15 +109,30 @@ async def c9_a_weekday_is_computed_not_guessed():
 
 
 async def c10_history_search_finds_an_earlier_message():
-    """C10: history search hands the model an earlier message it needs"""
-    script = {"front": [{"content": "MODEL ANSWER"},          # the fact
-                        {"tool_calls": [("history_search",
-                                         {"query": "shoot"})]},
-                        {"content": "You said the shoot is on Friday."}],
+    """C10: history search hands the model an earlier message it needs.
+
+    WIRED AT 973f876a (12-19). The skip this replaced said the front-door
+    harness never shows a tool result in the request it records. That is not
+    true on this tree: a tool result arrives as a message with role "tool"
+    (measured, and the probe is in the commit). What WAS true is that the
+    lane script was a shared list, so the day-fact turn - which answers
+    without a model call at all - left the first step for the second turn,
+    and the check drove a conversation nobody wrote. The script is keyed by
+    message id here, which is the harness's own fix for exactly that
+    (test_core's _TURN_KEY).
+
+    The assertion is on the TOOL result, not the conversation: the earlier
+    message is in the prompt either way, so asserting on the whole request
+    would pass with history_search returning nothing at all.
+    """
+    script = {"front": {1: [{"content": "Noted."}],
+                        2: [{"tool_calls": [("history_search",
+                                             {"query": "shoot"})]},
+                            {"content": "You said the shoot is on Friday."}]},
               "worker": []}
     async with Door(script) as d:
-        await d.say("the shoot is on friday")
-        await d.say("what did I first tell you about the shoot")
+        await d.say("the shoot is on friday", mid=1)
+        await d.say("what did I first tell you about the shoot", mid=2)
         # the TOOL result, not the conversation: the earlier message is in
         # the history either way, so asserting on the whole request would
         # pass with history_search returning nothing at all
@@ -233,7 +248,19 @@ async def a5_a_long_job_reports_progress_and_a_result():
         assert "cheapest" in texts[-1].lower(), texts
 
 
+from .parity_checks_media import CHECKS as _MEDIA  # noqa: E402
+from .parity_checks_memory import CHECKS as _MEMORY  # noqa: E402
+from .parity_checks_groups import CHECKS as _GROUPS  # noqa: E402
+from .parity_checks_tools import CHECKS as _TOOLS  # noqa: E402
+from .parity_checks_restarts import CHECKS as _RESTARTS  # noqa: E402
+
 CHECKS = {
+    **_MEDIA,
+    **_MEMORY,
+    **_GROUPS,
+    **_TOOLS,
+    **_RESTARTS,
+    "C10": c10_history_search_finds_an_earlier_message,
     "A1": a1_a_burst_of_messages_is_one_turn,
     "C6-extract": the_extractor_refuses_a_fact_line_with_a_card_number,
     "A5": a5_a_long_job_reports_progress_and_a_result,
@@ -243,9 +270,8 @@ CHECKS = {
     "C9": c9_a_weekday_is_computed_not_guessed,
 }
 
-# C10 is written above but NOT wired: the front-door harness never shows a
-# tool result in the request it records (no message with role "tool" reaches
-# the mock, even when the tool runs), so the check could only be asserted
-# against the conversation - which is in the prompt either way and would pass
-# with history_search returning nothing at all. It needs a harness that
-# surfaces the tool lane; until then C10 is UNCOVERED rather than a pass.
+# C10 was the one skip in the gate, on the reason that the front-door harness
+# never shows a tool result. At 973f876a it does: the tool lane reaches the
+# mock as a message with role "tool" (the probe is in the commit that wired
+# this). The real defect was the shared lane script, fixed above by keying the
+# script to the message id. The gate's skip entry is gone with it.

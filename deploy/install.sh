@@ -148,6 +148,15 @@ esac
 
 say()  { printf '\n== %s\n' "$*"; }
 
+# Health output is diagnostic, not the deploy result. If a pipe reader leaves,
+# ignore SIGPIPE only for this write; then silence later stdout so reporting
+# cannot change the health verdict or trip errexit.
+health_report() {
+  if ! ( trap '' PIPE; printf '%s\n' "$1" 2>/dev/null ); then
+    exec >/dev/null
+  fi
+}
+
 # A HEALTH CHECK TAKEN ONCE CANNOT TELL A SERVICE THAT WORKS FROM ONE THAT
 # WEDGES (main 12-16). Four deploys tonight passed every check and then failed
 # on his box; the last one booted, printed its line, satisfied systemd and
@@ -1842,7 +1851,7 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   # FAILED (the agent itself is not working: not finished).
   H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
       --health "$ETC/config.yaml" ) 2>&1 || true )
-  printf '%s\n' "$H"
+  health_report "$H"
   if printf '%s' "$H" | grep -q 'status:    FAILED'; then
     printf '\ninstall: the agent started and then reported itself broken:\n' >&2
     printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p' >&2
@@ -1999,7 +2008,7 @@ record_migration_backup || true
 # replace, and failing the install for it reported a working box as broken.
 H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
     --health "$ETC/config.yaml" ) 2>&1 || true )
-printf '%s\n' "$H"
+health_report "$H"
 if printf '%s' "$H" | grep -q 'process:   up' \
    && printf '%s' "$H" | grep -q 'store:     opens'; then
   # AND STILL, A MINUTE LATER (main 12-16): the same read that just passed is
@@ -2019,7 +2028,7 @@ if printf '%s' "$H" | grep -q 'process:   up' \
   # the pulse move twice, so the reading the decision is made on is taken here.
   H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
       --health "$ETC/config.yaml" ) 2>&1 || true )
-  printf '%s\n' "$H"
+  health_report "$H"
 
   # THE INSTALL PROVES ITSELF (main 12-16): a process that started and a
   # health read that answered do not show that he can talk to it. One real
