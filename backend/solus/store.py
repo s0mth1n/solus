@@ -1321,28 +1321,50 @@ def _added_words(new_text: str, owner_text: str) -> str | None:
 # the stem of a preposition or an article carries no meaning of its own - so it
 # is dropped from the words that are searched, and kept for the bridge, which
 # is the one place "ate" IS worth something.
-_STEM_DB = None
+_STEM_LOCAL = threading.local()
 _STEM_CACHE: dict = {}
 _STEM_POISON = None
+
+
+def _stem_db() -> sqlite3.Connection:
+    """The stemmer's scratch table, ONE PER THREAD (12-19).
+
+    IT WAS ONE CONNECTION FOR THE WHOLE PROCESS, created by whichever thread
+    asked first, and a sqlite3 connection belongs to the thread that made it.
+    The second thread to reach recall therefore raised "SQLite objects created
+    in a thread can only be used in that same thread", and the turn that hit
+    it answered "Something broke on my side." Measured on a pair of tests in
+    one process: an app-only run started in a background thread after a turn
+    in the main thread failed every turn this way, at
+    _porter_stem -> _STEM_DB.execute("DELETE FROM stems").
+
+    Nothing in the table is worth sharing - it holds one word for the length of
+    one call - and the stems that ARE worth sharing live in _STEM_CACHE, which
+    is a plain dict. A per-thread table costs one in-memory schema per thread
+    and cannot be used from the wrong one.
+    """
+    db = getattr(_STEM_LOCAL, "db", None)
+    if db is None:
+        db = sqlite3.connect(":memory:")
+        db.execute(
+            "CREATE VIRTUAL TABLE stems USING fts5(w, tokenize='porter')")
+        db.execute("CREATE VIRTUAL TABLE stems_v USING fts5vocab(stems, "
+                   "'row')")
+        _STEM_LOCAL.db = db
+    return db
 
 
 def _porter_stem(word: str) -> str:
     """What the index's own tokenizer makes of this word. One row at a time on
     purpose: fts5vocab points every term at the first row when several words
     share a table, which is how a stem test of mine passed while lying."""
-    global _STEM_DB
     got = _STEM_CACHE.get(word)
     if got is not None:
         return got
-    if _STEM_DB is None:
-        _STEM_DB = sqlite3.connect(":memory:")
-        _STEM_DB.execute(
-            "CREATE VIRTUAL TABLE stems USING fts5(w, tokenize='porter')")
-        _STEM_DB.execute("CREATE VIRTUAL TABLE stems_v USING fts5vocab(stems, "
-                         "'row')")
-    _STEM_DB.execute("DELETE FROM stems")
-    _STEM_DB.execute("INSERT INTO stems(w) VALUES (?)", (word,))
-    row = _STEM_DB.execute("SELECT term FROM stems_v").fetchone()
+    db = _stem_db()
+    db.execute("DELETE FROM stems")
+    db.execute("INSERT INTO stems(w) VALUES (?)", (word,))
+    row = db.execute("SELECT term FROM stems_v").fetchone()
     _STEM_CACHE[word] = row[0] if row else word
     return _STEM_CACHE[word]
 

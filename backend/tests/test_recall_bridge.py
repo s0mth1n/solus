@@ -162,3 +162,40 @@ def test_where_did_i_eat_finds_dinner_and_not_the_dentist(store):
     assert any("dinner" in line.lower() for line in lines), lines
     assert not [line for line in lines if "dentist" in line.lower()], lines
     assert not [line for line in lines if "exam" in line.lower()], lines
+
+
+def test_the_stemmer_works_from_more_than_one_thread():
+    """A sqlite connection belongs to the thread that made it (12-19).
+
+    THE STEM TABLE WAS ONE CONNECTION FOR THE WHOLE PROCESS, created by
+    whichever thread asked first. The second thread to reach recall therefore
+    raised "SQLite objects created in a thread can only be used in that same
+    thread", and the turn that hit it answered "Something broke on my side."
+    Measured on two tests in one process: an app-only run started in a
+    background thread after a turn in the main thread failed every turn at
+    _porter_stem -> _STEM_DB.execute("DELETE FROM stems").
+
+    The table holds one word for the length of one call, so nothing in it is
+    worth sharing; the stems worth sharing are in _STEM_CACHE. A fresh word per
+    thread is used on purpose - a cached one would never touch the table and
+    the test would pass on the broken code.
+    """
+    import threading
+    from solus.store import _porter_stem
+
+    main_stem = _porter_stem("sternutation")
+    out = {}
+
+    def other_thread():
+        try:
+            out["stem"] = _porter_stem("quizzicalness")
+        except Exception as e:          # noqa: BLE001 - that is the finding
+            out["error"] = e
+
+    t = threading.Thread(target=other_thread)
+    t.start()
+    t.join(30)
+    assert not t.is_alive(), "the second thread never finished"
+    assert "error" not in out, out.get("error")
+    assert out["stem"] == _porter_stem("quizzicalness")   # same answer both ways
+    assert _porter_stem("sternutation") == main_stem      # and the first stands
