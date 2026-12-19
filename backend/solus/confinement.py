@@ -229,7 +229,23 @@ def landlock_rules(workspace: str, data_dir: str = "") -> list:
 
     cfg = _Cfg()
     cfg.data_dir = str(data_dir or "")
-    return landlock.allow_list(cfg, workspace)
+    return landlock.allow_list(cfg, workspace, extra_rw=his_folder())
+
+
+def his_folder() -> tuple:
+    """(his folder,) when it is a real folder to give a command, else ().
+
+    The same condition bwrap_argv binds it under: a sane setting and a folder
+    that exists. A wall that named a folder bwrap would not bind would be a
+    wider confinement than the rung above it.
+    """
+    from . import shellrun
+    try:
+        if shellrun.workspace_ready():
+            return (shellrun.workspace_root(),)
+    except Exception:                      # noqa: BLE001 - no folder, no rule
+        pass
+    return ()
 
 
 def firejail_argv(cmd: str, cwd: str, shell: str = "/bin/sh", *,

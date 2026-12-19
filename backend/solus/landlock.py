@@ -232,7 +232,7 @@ def covers_store(data_dir: str, folder: str) -> str:
             "nothing was changed.")
 
 
-def allow_list(cfg, workspace: str) -> list:
+def allow_list(cfg, workspace: str, extra_rw=()) -> list:
     """What a command on a REAL box legitimately needs, line by line.
 
     Not a blocklist of his paths - an allowlist, because a blocklist is what a
@@ -278,6 +278,25 @@ def allow_list(cfg, workspace: str) -> list:
     out = [rule(workspace, "rw",
                 "the command's own folder: the only place it may write")]
     seen = {os.path.realpath(workspace)}
+    # HIS FOLDER, READ-WRITE, THE WAY BWRAP BINDS IT (main 12-19). bwrap binds
+    # the workspace root read-write beside the working folder, and the shell's
+    # own gates (a look inside his folder runs without a card, a change to it
+    # cards) were written for that. On a box with no bubblewrap this wall is
+    # the floor, and it named only the working folder - so `ls` of his folder
+    # was "Permission denied" and an approved `echo hi > his/note.txt` never
+    # landed. Each extra folder is judged by the same store rule first.
+    for extra in extra_rw or ():
+        if not extra:
+            continue
+        unsafe = covers_store(getattr(cfg, "data_dir", ""), extra)
+        if unsafe:
+            raise UnsafeWorkspace(unsafe)
+        real = os.path.realpath(extra)
+        if real not in seen:
+            seen.add(real)
+            out.append(rule(extra, "rw",
+                            "his folder: bwrap binds it read-write too, and "
+                            "the approval card governs a change to it"))
 
     def add(entry):
         # one line per real path: on a merged-usr box the venv is /usr and the
