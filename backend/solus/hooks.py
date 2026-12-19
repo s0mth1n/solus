@@ -155,10 +155,14 @@ def register(app):
         from .hook_mcp_events import mcp_event
         mappers.append(("x-mcp-event", mcp_event))
 
+    cfg = getattr(app, "cfg", None)
     srv = HookServer(
         sec, on_event, store=app.store,
-        host=os.environ.get("SOLUS_HOOK_HOST", DEFAULT_HOST),
-        port=int(os.environ.get("SOLUS_HOOK_PORT", DEFAULT_PORT)),
+        # config.yaml's hook: section, with the env names as overrides (#186)
+        host=os.environ.get("SOLUS_HOOK_HOST")
+        or str(getattr(cfg, "hook_host", "") or DEFAULT_HOST),
+        port=int(os.environ.get("SOLUS_HOOK_PORT")
+                 or getattr(cfg, "hook_port", 0) or DEFAULT_PORT),
         path="/hook",
         mappers=tuple(mappers),
         names=names())

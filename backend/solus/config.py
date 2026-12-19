@@ -168,6 +168,10 @@ class Config:
     whatsapp_host: str = "127.0.0.1"   # behind the TLS proxy; never 0.0.0.0
     whatsapp_port: int = 8790
     whatsapp_path: str = "/webhook"
+    # the inbound hook endpoint (solus/hooks.py, #186): where it listens.
+    # SOLUS_HOOK_HOST / SOLUS_HOOK_PORT in the environment still win
+    hook_host: str = "127.0.0.1"
+    hook_port: int = 8791
     # TELEGRAM USERBOT (row 126): a second identity that sends from his own
     # account. Off unless userbot.enabled is true AND a session path is set;
     # its session file lives under the data dir and is never the bot token
@@ -767,6 +771,9 @@ def load(path: str) -> Config:
         whatsapp_host=str(wa.get("host", "127.0.0.1")),
         whatsapp_port=int(wa.get("port", 8790)),
         whatsapp_path=str(wa.get("path", "/webhook") or "/webhook"),
+        hook_host=str((raw.get("hook") or {}).get("host", "127.0.0.1")
+                      or "127.0.0.1"),
+        hook_port=int((raw.get("hook") or {}).get("port", 8791) or 8791),
         allowed_users=_tg_users(tg),
         telegram_on=(tg.get("enabled", False) is True
                      or os.environ.get("SOLUS_TG_ENABLED", "").lower()

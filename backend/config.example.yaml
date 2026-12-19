@@ -23,6 +23,13 @@ whatsapp:
   port: 8790
   path: /webhook
 
+# Inbound hooks (POST /hook/<name>): off until SOLUS_HOOK_SECRET is set in the
+# env file. Where the endpoint listens; SOLUS_HOOK_HOST and SOLUS_HOOK_PORT in
+# the environment override these. Keep it on loopback behind the TLS proxy.
+hook:
+  host: 127.0.0.1
+  port: 8791
+
 # Telegram userbot: sends from YOUR OWN account, not the bot. Off by default
 # and it stays off unless you accept the ban risk: automating a user account
 # is against Telegram's terms and can get your account limited or banned.
