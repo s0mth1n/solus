@@ -2,13 +2,15 @@
 
 Companion to `docs/VISION-AUDIT.md`. The audit asked "does the code do this". This asks a different question: **if the rule flipped tomorrow, would anything go red?**
 
+**Measured against main at `dbc14afd`** (the `backend/` tree the red-checks ran on). The rule numbers are the folded VISION.md's, which is not on main yet, and the line numbers are as of `f7b7c18fb` unless a later one is given: re-checked at `dbc14afd`, the chain's step tuple is at `12608` (was `12630`), the delivery bounce at `11916` (was `11919`) and the blocked sentence at `35545` (was `35544`). Every test file named below exists at `dbc14afd`.
+
 **Correction, 12-19, after the first pass was checked against the whole suite.** The first version of this file was built from the 45 test files that were to hand, not all 1,099, and it called four rules prose that the suite already holds: 14 (`test_fixes.py::test_a_later_turn_reads_the_artefact_it_delivered`, `::test_reg262_control_...`), 25 (the worker tests red when the loop is made to stop after its first step), 40 (`test_fixes.py:16160`, "I have not checked that in this answer"), and 74's naming half (`test_dg2_fixes.py::test_sb1_blocked_job_names_the_missing_login`). They are enforced and are counted as such below. Two rules are genuinely unpinned (35, 65) and one has a half with no test (74's "the others keep going"). The lesson is the audit's own: a search over a subset answers "did I find it", not "is it there".
 
 **Second pass, one mutation per rule where a mutation exists.** Six more collapsed: 01 (the boot refuses a box nobody can reach), 05 (flipping `phone_enabled` reds 5), 13 and 81 (making the bounce fire on a long line reds 1), 79 (`test_deliver_inner_pass.py` already asserts `said: False`), 83 (the same tests as 14). Four did not collapse and stay below: 63 (making the chat turn stream reds nothing), 67 (planting a key literal in the tree reds nothing), 9 (the bounce half reds, the content half has no code), 32 (removing the instruction refusal reds 1, the other two categories have no code).
 
 A rule is **enforced** when a test or a doc marker fails the day the behaviour changes. It is **prose** when it is true today, or false today, and the build would stay green either way. Prose splits two ways: what a claim marker plus a test could hold, and what only a person can judge.
 
-The distinction matters because VISION.md carries no claim markers and `docs_truth.py` does not open it (#23), so for VISION's own rules the only enforcement that can exist is a test.
+The distinction matters because at the audited commit VISION.md carried no claim markers and `docs_truth.py` did not open it (#23, since fixed: `docs/VISION.md` is in `DOCS` at main and markers are being added), so for VISION's own rules the only enforcement that can exist is a test.
 
 ## Counts
 
