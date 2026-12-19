@@ -14665,7 +14665,8 @@ class Solus:
                 # composer had already stored for the same message became a
                 # second row beside it: "my passport expires on 4 march" left
                 # the composed row and his raw sentence live together.
-                _self_line = _self_fact_sentence(q, held_only=True) or \
+                _self_line = _self_fact_sentence(q, held_only=True,
+                                                 standing_ok=True) or \
                     _held_fact_sentence(q)
                 if _self_line and await self._offer_fact_line(
                         f"fact: {_self_line}", text, msg_id, seen_sets,
@@ -47420,7 +47421,8 @@ _SELF_CUE = re.compile(
     r"my|mine|we|we're|our)\b")
 
 
-def _self_fact_sentence(text: str, held_only: bool = False) -> str:
+def _self_fact_sentence(text: str, held_only: bool = False,
+                        standing_ok: bool = False) -> str:
     """His own sentence about himself, kept as he wrote it. A first-person
     fact that is not a dated plan had no deterministic path into memory:
     the extractor answered NOTHING, the row never existed, and the reply
@@ -47446,7 +47448,12 @@ def _self_fact_sentence(text: str, held_only: bool = False) -> str:
     his life; "my sister is called Meera" is). The floor applied that test and
     the self-fallback did not, so the same kind of vague sentence was kept or
     dropped depending on which door of the memory step saw it (12-19). One
-    flag, so both doors ask the one function and cannot disagree."""
+    flag, so both doors ask the one function and cannot disagree.
+
+    `standing_ok` also lets a standing fact through that line - where he
+    works, lives or studies (_STANDING_SELF). Only the self-fallback passes
+    it: it runs when the message stored nothing, so there is no extractor row
+    for his sentence to duplicate."""
     for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
         sent = sent.strip()
         if not sent or sent.endswith("?") or len(sent) > 200:
@@ -47459,7 +47466,8 @@ def _self_fact_sentence(text: str, held_only: bool = False) -> str:
             # the floor is for statements about him, not for a mood
             # (main 12-11: nothing hypothetical is a fact)
             continue
-        if held_only and not _holds_something(sent):
+        if held_only and not (_holds_something(sent) or (
+                standing_ok and _STANDING_SELF.search(sent))):
             # NOTHING HE HOLDS IN IT, SO IT IS THE EXTRACTOR'S CALL (12-19):
             # the next sentence may still carry one, so this skips rather than
             # stopping the search
@@ -47540,6 +47548,17 @@ _PLACE = re.compile(
 # verb, so what he does, where he lives and what he studies are facts, while a
 # proposal ("we should", "let's") and a mood ("i'm heading out now") still fall
 # to the extractor's judgement.
+#
+# ONLY WHERE NOTHING ELSE WAS KEPT (12-19, same day). Added to
+# _holds_something, the cue reached the floor that runs BESIDE the extractor
+# too, so "I work at Fleetline as a designer" was stored twice - the
+# extractor's "works at Fleetline" and his own sentence - and when he moved to
+# Crux the supersede retired only one of them: recall still said Fleetline
+# (tests/test_fact_dedupe.py::test_write_time_supersede_replaces_old_job, red
+# on main since). The cue is for the REG-612 door, the self-fallback that runs
+# when the message stored nothing at all; where the extractor already worded
+# the job, its line is the row. _self_fact_sentence(standing_ok=True) is the
+# one caller.
 _STANDING_SELF = re.compile(
     r"(?i)\bi\s+(?:work|worked|study|studied|live|lived)\s+"
     r"(?:at|for|in|as|with|near|on)\b|"
@@ -47582,7 +47601,7 @@ def _holds_something(sent: str) -> bool:
     cannot disagree about which sentences are facts (row 17)."""
     t = sent or ""
     return bool(_HELD_SIGNAL.search(t) or _RELATION.search(t)
-                or _PLACE.search(t) or _STANDING_SELF.search(t))
+                or _PLACE.search(t))
 
 
 def _held_fact_sentences(text: str, limit: int = 2) -> list:
