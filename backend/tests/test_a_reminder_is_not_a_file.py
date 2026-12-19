@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from solus import agent as A  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 
@@ -60,5 +61,28 @@ def test_a_reminder_ask_is_answered_by_the_schedule_path(tmp_path):
         assert "water filter" in said, said
         row = app.store.schedule_get(sid)
         assert row is None or not row["active"], row
+    finally:
+        srv.stop()
+
+
+def test_a_file_named_after_a_schedule_is_not_taken_by_this_route(tmp_path):
+    """The regression the review reported, checked rather than assumed.
+
+    A file whose name carries a schedule word - reminder.txt, the reminder
+    file, the alarm spreadsheet, schedules.csv - never forms a phrase here:
+    the extension, the path or the file kind makes the ask name its own
+    object, so _referent_head_phrase returns "" and this route declines it
+    BEFORE the schedule guard is consulted. The file tools answer those asks,
+    as they did before #268. Pinned so nobody widens the guard for a case it
+    never sees, and so a future change that does start matching them has to
+    face this test.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        for ask in ("delete reminder.txt", "delete the reminder file",
+                    "delete the alarm spreadsheet", "delete schedules.csv",
+                    "delete notes/reminder"):
+            assert A._referent_head_phrase(ask) == "", ask
+            assert run(app._delete_referent(ask, {"message_id": 8})) is False, ask
     finally:
         srv.stop()
