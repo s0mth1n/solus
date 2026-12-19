@@ -56,6 +56,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 BACKEND = os.path.join(ROOT, "backend")
 DOCS = ["README.md", "docs/COMPARISON.md", "docs/DESIGN.md",
+        # THE RULE THE WHOLE SPEC HANGS ON IS CHECKED NOW (issue: VISION had no
+        # guard). Only the rules that name something checkable carry a marker;
+        # a marker on prose nobody can falsify would make the file look guarded.
+        "docs/VISION.md",
         "docs/PROGRESS.md", "docs/CAPABILITIES.md"]
 # Documents this checker does not open, and why. Without this list the coverage
 # reads as complete when it is not: docs/SCORE-AUDIT.md is nothing but claims
