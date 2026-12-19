@@ -99,6 +99,15 @@ These get a comment saying why, and no work:
     last-before-commit at the head that will merge, commit the file, then
     push. If a branch rebases after that, the sentence names a commit that is
     no longer the head, and it has to be regenerated again (#245).
+  - **A guard carries its own canfail: a case where the thing it exists to
+    catch is present, and the guard must say so.** A check that walks a tree
+    and matches nothing passes, and looks exactly like a clean tree. The
+    canfail is what tells those apart, and it is the only part of a guard that
+    can fail for the right reason on the day it is written - the first version
+    of #268's guard compared `args[0]` (the index of the argument, not the
+    path), which would have matched nothing and passed for ever; its canfail
+    caught it, not its author. Same shape for #264 (a shadow that must be
+    seen) and #257 (a body that must be refused).
 - Don't weaken a test to make it pass unless the test is stale and you can
   show it.
 - Commits are authored as `s0mth1n <227421947+s0mth1n@users.noreply.github.com>` (the clone's `user.email`; the account's noreply address, so attribution survives without a personal address in the history).
