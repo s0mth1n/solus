@@ -161,3 +161,39 @@ def test_a_night_with_no_day_says_nothing_and_writes_nothing(tmp_path):
         assert app.calls == []
     finally:
         srv.stop()
+
+
+def test_a_raise_lifts_the_limit_to_the_ceiling(tmp_path):
+    """A raise has to lift the limit to something, and that something is the
+    ceiling: MAX_CALLS and MAX_INPUT_TOKENS are what a raised night may spend
+    and were named in the module without ever being read."""
+    app, srv = _app(tmp_path)
+    try:
+        app._night_gate = {"calls": periods.CALLS, "tokens": 0,
+                           "raises": 0, "unknown": False}
+        asyncio.run(periods._ask(app, "p", "a short day", "the day"))
+        assert len(app.calls) == 1, "the raise did not let the call through"
+        gate = app._night_gate
+        assert gate["raises"] == 1
+        assert gate["limits"] == {"calls": periods.MAX_CALLS,
+                                  "tokens": periods.MAX_INPUT_TOKENS}
+    finally:
+        srv.stop()
+
+
+def test_a_call_past_the_ceiling_is_refused_even_with_a_raise_left(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        # past the soft input limit, both raises unspent, and the next call
+        # on its own is bigger than the ceiling allows
+        app._night_gate = {"calls": 1, "tokens": periods.INPUT_TOKENS,
+                           "raises": 0, "unknown": False}
+        big = "x" * (3 * periods.MAX_INPUT_TOKENS)
+        with pytest.raises(periods.NightCeiling) as caught:
+            asyncio.run(periods._ask(app, "p", big, "the day"))
+        assert "ceiling" in str(caught.value), str(caught.value)
+        assert app.calls == [], "the fold spent a call past its ceiling"
+        assert app._night_gate["raises"] == 0, (
+            "a raise was spent on a call the ceiling refuses anyway")
+    finally:
+        srv.stop()
