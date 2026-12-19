@@ -155,13 +155,23 @@ private fun ChatBubble(m: ChatItem) {
     val c = SolusTheme.colors
     if (m.who == "You") {
         // User: right-aligned bubble, faint accent over the page, tail at the bottom right (Mika's user bubble).
-        Box(Modifier.fillMaxWidth()) {
+        // The agent's reaction is on the owner's message, so its chip sits under this bubble (12-19).
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Box(
-                Modifier.align(Alignment.CenterEnd).widthIn(max = 320.dp)
+                Modifier.widthIn(max = 320.dp)
                     .background(c.userBubble, SolusShapes.UserBubble),
             ) {
                 SelectionContainer {
                     Text(m.text, Modifier.padding(horizontal = 13.dp, vertical = 9.dp), style = SolusType.Body, color = c.ink)
+                }
+            }
+            if (m.react != null) {
+                Box(
+                    Modifier.padding(end = 10.dp, top = 2.dp)
+                        .background(c.fill, androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .padding(horizontal = 7.dp, vertical = 1.dp),
+                ) {
+                    Text(m.react, style = SolusType.Caption, color = c.ink2)
                 }
             }
         }
