@@ -117,13 +117,22 @@ def test_the_runner_up_is_named_with_what_it_lost_on(tmp_path):
     r = why["runner_up"]
     assert r is not None
     assert "gym membership" in r["line"]
-    # the terms, in the ranking's own numbers
-    assert "recency 0.01 vs 0.98" in r["why_lost"]
+    # THE TERMS THAT ACTUALLY DIFFERED (12-19). This expected
+    # "recency 0.01 vs 0.98" - the 200-day-old price against the 1-day-old
+    # schedule - and the ranking no longer works that way: a STANDING fact (a
+    # price, a membership, something that stays true) keeps full recency by
+    # design (store._standing_ids, RECALL_PIN_FULL_RECENCY), so both rows
+    # carry recency ~1.0 and recency did not separate them. Measured on the
+    # pair: the runner-up is rel 0.97 rec 1.00 trust 0.30, the top rel 1.00
+    # rec 0.98 trust 1.00. The explanation was right and the test named a
+    # dimension the pair did not lose on.
+    assert "relevance 0.97 vs 1.00" in r["why_lost"]
     assert "trust 0.30 vs 1.00" in r["why_lost"]
+    assert "recency" not in r["why_lost"]      # equal, so it is not claimed
     text = render_recall_why(why)
     assert "next best (also returned): the gym membership" in text
     assert ("it lost to the first on relevance 0.97 vs 1.00; "
-            "recency 0.01 vs 0.98") in text
+            "trust 0.30 vs 1.00") in text
 
 
 def test_a_row_that_did_not_make_the_cut_is_the_runner_up(tmp_path):
