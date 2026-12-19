@@ -126,3 +126,69 @@ def test_without_the_token_sweep_it_outlives_the_stop(tmp_path, monkeypatch):
         stray.wait(timeout=10)
         for left in _scan(token):
             _kill(left)
+
+
+def _alive_pid(pid: int, marker: str) -> bool:
+    """Is this exact pid still running, with this marker in its command line?
+
+    Read from /proc directly: the scan above is a substring test, and the
+    whole point of the next two tests is that a substring is not the same
+    question as "is this the job".
+    """
+    try:
+        with open("/proc/%d/cmdline" % int(pid), "rb") as f:
+            return marker.encode() in f.read()
+    except OSError:
+        return False
+
+
+def test_a_stop_does_not_signal_a_process_carrying_a_longer_token(tmp_path):
+    """One job's token is a prefix of another's, so the match needs a boundary.
+
+    new_id's last field is unpadded: `...-45` is a strict prefix of `...-4567`,
+    and both are ids a registry can hold. A substring match then treats the
+    second job's process as the first job's, and stopping the first signals
+    the second's process group - a stop that kills somebody else's command.
+    """
+    jid, data, token, _pid = _start(tmp_path)
+    other = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token + "0"],
+                             start_new_session=True)
+    try:
+        assert _alive_pid(other.pid, token + "0"), "the stand-in did not start"
+        bgjob.stop(jid, data_dir=data, grace=1.0)
+        assert _alive_pid(other.pid, token + "0"), (
+            "a stop of one job killed a process carrying a longer token: the "
+            "match is a substring, not a token")
+    finally:
+        _kill(other.pid)
+        other.wait(timeout=10)
+        for stray in _scan(token):
+            _kill(stray)
+
+
+def test_a_stop_sweeps_a_sandbox_whose_tracked_pid_is_already_gone(tmp_path):
+    """The case the sweep exists for, and the one a `live` sweep misses.
+
+    `live` is the jobs whose tracked pid was alive when the stop landed. When
+    that pid has gone and the sandbox has not - #271's shape - sweeping `live`
+    sweeps nothing, and the stop reports done over a command still running.
+    """
+    jid, data, token, pid = _start(tmp_path)
+    os.kill(pid, signal.SIGKILL)
+    deadline = time.time() + 10
+    while time.time() < deadline and bgjob._alive(pid, token):
+        time.sleep(0.05)
+    assert not bgjob._alive(pid, token), "the tracked pid did not die"
+    stray = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token],
+                             start_new_session=True)
+    try:
+        assert _alive_pid(stray.pid, token), "the stand-in did not start"
+        bgjob.stop(jid, data_dir=data, grace=1.0)
+        assert not _alive_pid(stray.pid, token), (
+            "the stop swept nothing because the tracked pid was already dead, "
+            "so the sandbox it was holding kept running")
+    finally:
+        _kill(stray.pid)
+        stray.wait(timeout=10)
+        for left in _scan(token):
+            _kill(left)

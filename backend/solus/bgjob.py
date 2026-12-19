@@ -203,12 +203,50 @@ def _log_dir(data_dir: str) -> str:
     return d
 
 
+#: what can continue an id, so a token that is a prefix of a longer token is
+#: not mistaken for it
+_ID_CHARS = frozenset(b"0123456789abcdefghijklmnopqrstuvwxyz"
+                      b"ABCDEFGHIJKLMNOPQRSTUVWXYZ_-")
+
+
+def _carries(cmd: bytes, token: str) -> bool:
+    """Does this command line carry this token - and not a longer one?
+
+    A TOKEN IS A PREFIX OF ANOTHER TOKEN (main 12-20). new_id's last field is
+    unpadded, so `solus-bg-...-45` is a strict prefix of `solus-bg-...-4567`,
+    and both are ids a registry can hold. A plain substring test then says the
+    second job's process is the first job's: measured, a process carrying only
+    `solus-bg-1755000000-k1-4567` was returned by a search for
+    `solus-bg-1755000000-k1-45`, so a stop of the first job signalled the
+    second job's process group.
+
+    The boundary is the character after the token. The token rides in the
+    wrapper as a comment (`# solus-bg-...` then a newline), so its own next
+    character is a newline; anything in the id alphabet means a longer token.
+    A boundary rather than zero-padding, because it changes no id already in
+    a registry on disk.
+    """
+    needle = token.encode()
+    if not needle:
+        return False
+    start = 0
+    while True:
+        at = cmd.find(needle, start)
+        if at < 0:
+            return False
+        end = at + len(needle)
+        if end >= len(cmd) or cmd[end] not in _ID_CHARS:
+            return True
+        start = at + 1
+
+
 def _alive(pid: int, token: str) -> bool:
     """Is this pid still the process we started? The token (our marker in the
-    command line) is the proof: a recycled pid is not our job."""
+    command line) is the proof: a recycled pid is not our job. The match is
+    bounded, so a longer token does not stand in for this one."""
     try:
         with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
-            return token.encode() in f.read()
+            return _carries(f.read(), token)
     except (OSError, ValueError):
         return False
 
@@ -741,8 +779,13 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     # pid reported "stopped" while the command kept running to the end, which
     # is a stop that lies. Sweep by token, group first, and count a job as
     # gone only when nothing carries its token any more.
+    # OVER targets, NOT live (main 12-20). live is the jobs whose tracked pid
+    # was alive when the stop landed - and the case this sweep exists for is
+    # the one where that pid is already gone and the sandbox is not. Sweeping
+    # live left exactly that shape unswept: the stop looked done and the
+    # original defect was still there.
     for sig, wait in ((signal.SIGTERM, 1.0), (signal.SIGKILL, 1.0)):
-        strays = [(j, t) for j, _p, t in live if _carriers(t)]
+        strays = [(j, t) for j, _p, t in targets if _carriers(t)]
         if not strays:
             break
         for _j, token in strays:
