@@ -1191,6 +1191,55 @@ def doubts(rows: list) -> list:
     return out
 
 
+#: The rows a product decision took off the board ("0 not relevant. ...").
+#: They are not gaps and not completions: he decided not to do the thing, so
+#: counting them either way answers a question nobody asked.
+_NOT_RELEVANT = "0 not relevant"
+
+
+def completion(rows: list, raw: dict | None = None) -> dict:
+    """How much of what Solus is supposed to do is built, and pinned.
+
+    THE SCORE IS NOT A COMPLETION COUNT (main 12-19). The weighted figure
+    moves only when a verdict moves, so a row that went from nothing to built
+    and tested while it stayed level with a peer moved the number by zero -
+    and "how much is complete" is the question a person actually asks. This
+    counts rows instead: of the rows Solus is supposed to do, how many name
+    both the code and a test on their claim marker, how many name the code
+    with no test, how many say the thing is not built, and how many carry no
+    evidence at all.
+
+    A ROW IS "PROVEN" HERE IN THE BOARD'S OWN SENSE - it names a test that
+    reds when its code breaks - not in the sweep's: a marker is coverage, and
+    only breaking the literal proves it. The name says pinned, and the count
+    moves the day a row gains a test, whatever its verdict does.
+    """
+    out = {"considered": 0, "built_pinned": 0, "built_unpinned": 0,
+           "not_built": 0, "no_evidence": 0, "set_aside": 0,
+           "set_aside_not_built": 0}
+    for r in rows:
+        fit = (r[FIT] or "").strip().lower()
+        line = (raw or {}).get(r[0], "")
+        marks = markers_of(line)
+        if fit.startswith(_NOT_RELEVANT):
+            out["set_aside"] += 1
+            if any("missing" in m for m in marks):
+                out["set_aside_not_built"] += 1
+            continue
+        out["considered"] += 1
+        if any("missing" in m for m in marks):
+            out["not_built"] += 1
+        elif any((m.get("code") or m.get("stub")) and m.get("test")
+                 for m in marks):
+            out["built_pinned"] += 1
+        elif any(m.get("code") or m.get("stub") or m.get("test")
+                 for m in marks):
+            out["built_unpinned"] += 1
+        else:
+            out["no_evidence"] += 1
+    return out
+
+
 def compute(rows: list, audited: dict, downgrade: bool) -> dict:
     """The weighted score, with and without the audit's downgrades."""
     scored, skipped = [], []

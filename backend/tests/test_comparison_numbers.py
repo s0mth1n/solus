@@ -169,3 +169,71 @@ def test_a_cell_states_the_verdict_the_row_carries():
     assert not bad, (
         "rows whose prose states a verdict the cell does not carry: "
         + ", ".join(f"row {n} says {s!r} and carries {v!r}" for n, s, v in bad))
+
+
+def test_the_completion_count_is_the_table_s():
+    """"85 of the 118 rows Solus is supposed to do are built with a test
+    named" - every figure in that sentence, recomputed from the rows.
+
+    THE SCORE IS NOT A COMPLETION COUNT (main 12-19). The weighted figure
+    moves only when a verdict moves, so a row that went from nothing to built
+    and tested while it stayed level with a peer moved the score by zero, and
+    "how much is complete" looked frozen at 55.6. This sentence is the count
+    that moves, and it is checked here for the same reason every other figure
+    on the board is: a sentence that stops describing the table underneath it
+    fails silently.
+    """
+    doc = _doc()
+    rows = A.rows_of(doc)
+    raw = {}
+    for line in doc.splitlines():
+        c = A.cells(line)
+        if len(c) == 9 and c[0].isdigit():
+            raw[c[0]] = line
+    c = A.completion(rows, raw)
+    m = re.search(r"(\d+) of the (\d+) rows Solus is supposed to do are built "
+                  r"with a test named", doc)
+    assert m, "the completion sentence is missing or changed shape"
+    assert int(m.group(1)) == c["built_pinned"], (m.group(1), c)
+    assert int(m.group(2)) == c["considered"], (m.group(2), c)
+    assert int(re.search(r"(\d+) more are built with no test named", doc)
+               .group(1)) == c["built_unpinned"], c
+    assert int(re.search(r"(\d+) carry no evidence at all", doc)
+               .group(1)) == c["no_evidence"], c
+    assert int(re.search(r"none of the (\d+) says the thing is not built", doc)
+               .group(1)) == c["considered"], c
+    assert int(re.search(r"The (\d+) rows whose Fit cell reads", doc)
+               .group(1)) == c["set_aside"], c
+    assert int(re.search(r"(\d+) of those do say the thing is not built", doc)
+               .group(1)) == c["set_aside_not_built"], c
+    assert c["not_built"] == 0, c
+
+
+def test_a_row_that_gains_a_test_moves_the_completion_count():
+    """The property the number exists for: the count changes when work lands
+    even though the verdict, and so the score, does not."""
+    doc = _doc()
+    rows = A.rows_of(doc)
+    raw = {}
+    for line in doc.splitlines():
+        c = A.cells(line)
+        if len(c) == 9 and c[0].isdigit():
+            raw[c[0]] = line
+    before = A.completion(rows, raw)
+    # a row that is built with no test named gains one; its verdict stays
+    target = next(r[0] for r in rows
+                  if not (r[A.FIT] or "").strip().lower().startswith(
+                      "0 not relevant")
+                  and A.markers_of(raw[r[0]])
+                  and not any((m.get("code") or m.get("stub")) and m.get("test")
+                              for m in A.markers_of(raw[r[0]])))
+    line = raw[target]
+    i = line.rindex("-->")
+    gained = (line[:i].rstrip() + " | test=tests/test_score_audit.py -->"
+              + line[i + 3:])
+    raw2 = dict(raw, **{target: gained})
+    after = A.completion(rows, raw2)
+    assert after["built_pinned"] == before["built_pinned"] + 1, (target, before, after)
+    assert after["built_unpinned"] == before["built_unpinned"] - 1
+    # and the weighted score is untouched by that edit
+    assert sum(A.weight_of(r[A.FIT]) or 0 for r in rows) == 224
