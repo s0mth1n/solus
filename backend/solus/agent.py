@@ -14303,12 +14303,11 @@ class Solus:
             # is kept whether or not the extractor also answered. Each
             # candidate is offered only when no live row already says it, so
             # a restatement is not a second row.
-            _floor = [x.strip().rstrip(".,;") for x in _event_sentences(q)[:2]
-                      if not _row_holds_fact(self.store, x)]
+            _floor = [x.strip().rstrip(".,;")
+                      for x in _event_sentences(q)[:2]]
             for _h in _held_fact_sentences(q)[:2]:
                 _h = _h.strip().rstrip(".,;")
-                if _h and _h not in _floor \
-                        and not _row_holds_fact(self.store, _h):
+                if _h and _h not in _floor:
                     _floor.append(_h)
             # his own sentence, when it carries something he holds ("my
             # sister is called Meera", "my passport expires on 4 march"):
@@ -14316,128 +14315,42 @@ class Solus:
             # the extractor kept the other half of the message. A mood
             # ("i'm heading out now") carries nothing he holds and stays the
             # extractor's call, which is the line this floor does not cross.
-            _mine = _self_fact_sentence(q)
-            if _mine and _holds_something(_mine):
+            _mine = _self_fact_sentence(q, held_only=True)
+            if _mine:
                 _mine = _mine.strip().rstrip(".,;")
-                if _mine not in _floor \
-                        and not _row_holds_fact(self.store, _mine):
+                if _mine not in _floor:
                     _floor.append(_mine)
             if _floor and not lines:
                 self.trace("auto_remember_event_fallback", n=len(_floor))
-            lines = lines + [f"fact: {x}" for x in _floor]
+            # the extractor's own lines first, then the floor's, and the
+            # flag says whose sentence each line is: the floor's lines are
+            # HIS, the extractor's are its paraphrase of him
+            lines = [(x, False) for x in lines] + \
+                [(f"fact: {x}", True) for x in _floor]
             seen_sets = []
             stored_any = False
-            for line in lines:
-                kind, _, fact = line.partition(":")
-                kind = kind.strip().lower()
-                fact = fact.strip()
-                if kind not in ("fact", "preference", "project") or not fact:
-                    continue
-                # one message, one fact: the extractor sometimes words the
-                # same fact two ways in its own batch (run10 K3) - a line
-                # whose tokens sit inside an earlier line's adds nothing
-                from .store import _fact_key as _fk
-                toks = set(_fk(fact).split())
-                if toks and any(toks <= s or s <= toks for s in seen_sets):
-                    self.trace("auto_remember_batch_dup", text=fact[:60])
-                    continue
-                seen_sets.append(toks)
-                # the model only extracts; code checks every line again:
-                # no secrets, and the words must come from his own message
-                # (idea: Mika's MemoryExtractor re-validation)
-                if tools.looks_secret(fact):
-                    # refusal is scoped to the secret-shaped sentence: an
-                    # address next to a wifi hint still lands
-                    kept = " ".join(
-                        p for p in re.split(r"(?<=[.!?])\s+", fact)
-                        if not tools.looks_secret(p)).strip()
-                    if len(kept) >= 8 and tools.grounded_in(kept, text):
-                        fact = kept
-                    else:
-                        self.trace("auto_remember_rejected", text=fact[:60])
-                        continue
-                if _schedule_like_fact(fact):
-                    # A REMINDER THE PRODUCT KEEPS IS NOT A FACT ABOUT HIM
-                    # (main 12-19). Even with the ask itself skipped, the
-                    # extractor can word one as a fact ("daily reminder at
-                    # 12:30 am to check the box"); stored, it is a promise
-                    # nothing fires, and read back it sounds live.
-                    self.trace("auto_remember_schedule_like_rejected",
-                               text=fact[:60])
-                    continue
-                if _day_fact_duplicate(self.store, fact):
-                    self.trace("auto_remember_day_dup", text=fact[:60])
-                    continue
-                if kind == "preference" and _day_only_preference(fact):
-                    self.trace("auto_remember_day_pref_rejected",
-                               text=fact[:60])
-                    continue
-                fact = _keep_owner_currency(fact, text)
-                # REG-625: the cue is not the fact, two dated facts are two
-                # rows, and a row about him is never in the third person
-                fact = _first_person_fact(_strip_imperative(fact))
-                if len(fact.split()) < 3 and not re.search(r"\d", fact):
-                    # a bare word is not a fact (dogfood: junk row "surat")
-                    self.trace("auto_remember_rejected", text=fact[:60])
-                    continue
-                if not tools.grounded_in(fact, text):
-                    self.trace("auto_remember_rejected", text=fact[:60])
-                    continue
-                for _one in _split_two_facts(fact):
-                    _one = _first_person_fact(_strip_imperative(_one))
-                    # a dated statement is composed by the same code the
-                    # turn uses, so the row carries the year it resolved and
-                    # the same shape whichever path wrote it. The extractor
-                    # writes "pune flight is on friday 18 dec", which is
-                    # less resolved than the row the composer writes for the
-                    # same fact, and the quality rule then treats a good row
-                    # as a lesser one (main 12-11).
-                    # THE EXTRACTOR'S PARAPHRASE CAN DROP THE QUALIFIER TOO
-                    # (12-19): it answers "the dinner is on saturday" for a
-                    # sentence that also carried a condition, so the test is
-                    # on HIS sentence, not on the line the extractor wrote.
-                    # The extraction still decided this is worth keeping; the
-                    # row is his words.
-                    if _QUALIFIER.search(text or ""):
-                        if self._verbatim_fact(text, msg_id,
-                                               why="qualified"):
-                            stored_any = True
-                        continue
-                    if self._day_fact(_one, msg_id):
-                        # the composer wrote the row: count it, or the
-                        # self-fallback below writes his raw sentence again
-                        # as a second row for the same fact (live 12-11:
-                        # "the also remember my pune flight ..." beside the
-                        # composed row)
-                        stored_any = True
-                        continue
-                    new_id = self.store.remember(
-                        kind, _one, source="chat", log_action=False,
-                        source_message_id=msg_id)
-                    self.trace("auto_remember", kind=kind, text=_one[:60])
-                    await self._supersede_check(kind, _one, new_id)
-                    if new_id:
-                        stored_any = True
+            for line, _his in lines:
+                if await self._offer_fact_line(line, text, msg_id,
+                                               seen_sets, his_words=_his):
+                    stored_any = True
             if not stored_any:
                 # REG-612: a first-person fact that is not a dated plan
                 # had no path into memory when the extractor answered
                 # NOTHING, and nothing in the run noticed the empty
                 # store. His own sentence is grounded by definition.
-                _self_line = _self_fact_sentence(q) or \
+                # THE SAME DOOR AS THE FLOOR ABOVE (12-19). This block used
+                # to write his raw sentence straight to the store, skipping
+                # the already-held check the floor applies, so a sentence the
+                # composer had already stored for the same message became a
+                # second row beside it: "my passport expires on 4 march" left
+                # the composed row and his raw sentence live together.
+                _self_line = _self_fact_sentence(q, held_only=True) or \
                     _held_fact_sentence(q)
-                if _self_line:
-                    # REG-625 regression: his own sentence can hold two
-                    # dated facts, and one row for both is the row that
-                    # cannot be corrected. Split before the write.
-                    for _one in _split_two_facts(_self_line):
-                        _self_id = self.store.remember(
-                            "fact", _one, source="chat",
-                            log_action=False, source_message_id=msg_id)
-                        if _self_id:
-                            self.trace("auto_remember_self_fallback",
-                                       text=_one[:60])
-                            await self._supersede_check(
-                                "fact", _one, _self_id)
+                if _self_line and await self._offer_fact_line(
+                        f"fact: {_self_line}", text, msg_id, seen_sets,
+                        his_words=True):
+                    self.trace("auto_remember_self_fallback",
+                               text=_self_line[:60])
         except Exception as e:
             self.trace("auto_remember_error", error=str(e)[:120])
             # the drain has to know this item did not land: without the flag
@@ -14455,6 +14368,127 @@ class Solus:
                 except Exception:
                     pass
         self._fact_drop_check(text, msg_id)
+
+    async def _offer_fact_line(self, line: str, text: str, msg_id,
+                               seen_sets: list, his_words: bool) -> bool:
+        """Offer one candidate fact to memory, through the one door every
+        candidate passes - the extractor's line and the floor's line alike.
+
+        Returns True when the fact is in memory afterwards: written here, or
+        already held by a live row. That is what the caller needs to know - a
+        fact the store already holds was not dropped, and it is not a reason
+        to write his sentence again beside it.
+
+        THE ALREADY-HELD CHECK LIVES HERE AND NOWHERE ELSE (12-19). It used to
+        sit in the floor's candidate list while the self-fallback beside it
+        wrote his raw sentence without it, so "my passport expires on 4 march"
+        left the composer's row and his own sentence live together: one fact,
+        two rows. Two copies of one rule is how one door ends up without it,
+        so the floor no longer filters and every candidate is tested here.
+
+        `his_words` says whose sentence the line is. His own words are tested
+        against the live rows first, because his raw sentence beside a row
+        composed from the same sentence is the duplicate. An extractor line is
+        a paraphrase the store's own merge and confirm rules have to see, so
+        it goes to them unfiltered.
+        """
+        kind, _, fact = line.partition(":")
+        kind = kind.strip().lower()
+        fact = fact.strip()
+        if kind not in ("fact", "preference", "project") or not fact:
+            return False
+        # one message, one fact: the extractor sometimes words the same fact
+        # two ways in its own batch (run10 K3) - a line whose tokens sit
+        # inside an earlier line's adds nothing
+        from .store import _fact_key as _fk
+        toks = set(_fk(fact).split())
+        if toks and any(toks <= s or s <= toks for s in seen_sets):
+            self.trace("auto_remember_batch_dup", text=fact[:60])
+            return True
+        seen_sets.append(toks)
+        # the model only extracts; code checks every line again: no secrets,
+        # and the words must come from his own message (idea: Mika's
+        # MemoryExtractor re-validation)
+        if tools.looks_secret(fact):
+            # refusal is scoped to the secret-shaped sentence: an address next
+            # to a wifi hint still lands
+            kept = " ".join(
+                p for p in re.split(r"(?<=[.!?])\s+", fact)
+                if not tools.looks_secret(p)).strip()
+            if len(kept) >= 8 and tools.grounded_in(kept, text):
+                fact = kept
+            else:
+                self.trace("auto_remember_rejected", text=fact[:60])
+                return False
+        if _schedule_like_fact(fact):
+            # A REMINDER THE PRODUCT KEEPS IS NOT A FACT ABOUT HIM (main
+            # 12-19). Even with the ask itself skipped, the extractor can word
+            # one as a fact ("daily reminder at 12:30 am to check the box");
+            # stored, it is a promise nothing fires, and read back it sounds
+            # live.
+            self.trace("auto_remember_schedule_like_rejected",
+                       text=fact[:60])
+            return False
+        if _day_fact_duplicate(self.store, fact):
+            self.trace("auto_remember_day_dup", text=fact[:60])
+            return False
+        if kind == "preference" and _day_only_preference(fact):
+            self.trace("auto_remember_day_pref_rejected", text=fact[:60])
+            return False
+        fact = _keep_owner_currency(fact, text)
+        # REG-625: the cue is not the fact, two dated facts are two rows, and
+        # a row about him is never in the third person
+        fact = _first_person_fact(_strip_imperative(fact))
+        if len(fact.split()) < 3 and not re.search(r"\d", fact):
+            # a bare word is not a fact (dogfood: junk row "surat")
+            self.trace("auto_remember_rejected", text=fact[:60])
+            return False
+        if not tools.grounded_in(fact, text):
+            self.trace("auto_remember_rejected", text=fact[:60])
+            return False
+        ok = False
+        for _one in _split_two_facts(fact):
+            _one = _first_person_fact(_strip_imperative(_one))
+            # THE STATEMENT IS ALREADY IN MEMORY (12-19): the composer wrote
+            # the row for this same message before this step ran ("my passport
+            # expires on Thursday 4 Mar 2027" for "my passport expires on 4
+            # march"), and the raw sentence beside it is the same fact twice.
+            # Held is not dropped.
+            if his_words and _row_holds_fact(self.store, _one):
+                self.trace("auto_remember_held", text=_one[:60])
+                ok = True
+                continue
+            # a dated statement is composed by the same code the turn uses, so
+            # the row carries the year it resolved and the same shape
+            # whichever path wrote it. The extractor writes "pune flight is on
+            # friday 18 dec", which is less resolved than the row the composer
+            # writes for the same fact, and the quality rule then treats a
+            # good row as a lesser one (main 12-11).
+            # THE EXTRACTOR'S PARAPHRASE CAN DROP THE QUALIFIER TOO (12-19):
+            # it answers "the dinner is on saturday" for a sentence that also
+            # carried a condition, so the test is on HIS sentence, not on the
+            # line the extractor wrote. The extraction still decided this is
+            # worth keeping; the row is his words.
+            if _QUALIFIER.search(text or ""):
+                if self._verbatim_fact(text, msg_id, why="qualified"):
+                    ok = True
+                continue
+            if self._day_fact(_one, msg_id):
+                # the composer wrote the row: count it, or the self-fallback
+                # writes his raw sentence again as a second row for the same
+                # fact (live 12-11: "the also remember my pune flight ..."
+                # beside the composed row)
+                ok = True
+                continue
+            new_id = self.store.remember(
+                kind, _one, source="chat", log_action=False,
+                source_message_id=msg_id)
+            self.trace("auto_remember", kind=kind, text=_one[:60])
+            await self._supersede_check(kind, _one, new_id)
+            if new_id:
+                ok = True
+        return ok
+
 
     _DROP_TOKEN_RES = (
         re.compile(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", re.I),
@@ -46916,7 +46950,7 @@ _SELF_CUE = re.compile(
     r"my|mine|we|we're|our)\b")
 
 
-def _self_fact_sentence(text: str) -> str:
+def _self_fact_sentence(text: str, held_only: bool = False) -> str:
     """His own sentence about himself, kept as he wrote it. A first-person
     fact that is not a dated plan had no deterministic path into memory:
     the extractor answered NOTHING, the row never existed, and the reply
@@ -46933,7 +46967,16 @@ def _self_fact_sentence(text: str) -> str:
     correction swap has just corrected - storing that would undo the
     correction he asked for, so the extractor is skipped for that message
     (REG-623). Written here so it is a decision, not a hole someone finds
-    later (main 12-11)."""
+    later (main 12-11).
+
+    `held_only` applies the line the held-sentence floor already draws one
+    step out: a sentence carrying nothing he holds - no when, no amount, no
+    quantity, no relationship, no place - is an opinion or a mood, and the
+    extractor decides it ("we should grab lunch sometime" is not a fact about
+    his life; "my sister is called Meera" is). The floor applied that test and
+    the self-fallback did not, so the same kind of vague sentence was kept or
+    dropped depending on which door of the memory step saw it (12-19). One
+    flag, so both doors ask the one function and cannot disagree."""
     for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
         sent = sent.strip()
         if not sent or sent.endswith("?") or len(sent) > 200:
@@ -46945,6 +46988,11 @@ def _self_fact_sentence(text: str) -> str:
         if _HYPOTHETICAL_CUE.search(sent):
             # the floor is for statements about him, not for a mood
             # (main 12-11: nothing hypothetical is a fact)
+            continue
+        if held_only and not _holds_something(sent):
+            # NOTHING HE HOLDS IN IT, SO IT IS THE EXTRACTOR'S CALL (12-19):
+            # the next sentence may still carry one, so this skips rather than
+            # stopping the search
             continue
         if len(sent.split()) < 3 and not re.search(r"\d", sent):
             continue
