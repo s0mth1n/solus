@@ -1066,6 +1066,12 @@ class _GuardedDB:
         return False
 
 
+# a ref the FTS5 tokenizer turns into at least one token: unicode61 splits on
+# everything that is not a letter or a number, the underscore included, so a
+# ref without one of those has nothing a MATCH can find (12-19)
+_FTS_WORD = re.compile(r"[^\W_]")
+
+
 _FACT_FILLER = frozenset(
     "is are was were be been my his her its their our your the a an that "
     "this it to of please remember rememberer note so just".split())
@@ -2500,6 +2506,31 @@ class Store:
         self._vec_checked = False
         self._purge_trash()             # startup: expired undo data goes
         self.db.commit()
+        # A DELETED ROW TAKES ITS INDEX ENTRY WITH IT (12-19). add_message,
+        # /compress and a resume keep vault_fts in step by hand; the budget's
+        # message cut and memory compaction, clear_session, the app's clear,
+        # a side thread's delete and group_forget_all did not, so the index
+        # grew without bound between boots, orphaned hits took search slots
+        # from live ones, every boot after a prune rebuilt the whole index,
+        # and a forgotten group's words stayed in it on disk. A trigger covers
+        # every path that deletes, agent.py's and budget.py's included. The
+        # MATCH finds the entry through the full-text index (a plain `ref=?`
+        # on FTS5 reads every row); the equality keeps it exact. Created here
+        # rather than in SCHEMA, whose tables migrations parse by regex.
+        # (tests/test_vault_unindex_on_delete.py)
+        for _src, _tbl in (("message", "messages"), ("memory", "memory")):
+            try:
+                self.db.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {_tbl}_vault_unindex"
+                    f" AFTER DELETE ON {_tbl} BEGIN"
+                    " DELETE FROM vault_fts WHERE vault_fts MATCH"
+                    " 'ref : \"' || old.id || '\"'"
+                    f" AND source='{_src}' AND ref=CAST(old.id AS TEXT);"
+                    " END")
+                self.db.commit()
+            except sqlite3.Error as e:
+                self._log_line("vault_trigger_failed", table=_tbl,
+                               err=str(e)[:160])
         # the search index is derived: an empty one (fresh install, an
         # upgrade, a deleted db) re-derives from its sources once here
         try:
@@ -3302,6 +3333,28 @@ class Store:
         except sqlite3.Error as e:
             self._log_line("schema_index_failed", index="idx_messages_msg",
                            err=str(e)[:160])
+        # THE LOOKUPS EVERY TURN MAKES HAVE AN INDEX (12-19). turns gets a
+        # row per inbound message and tasks one per job, nothing deletes
+        # either, and every turn asks both by columns that had no index:
+        # turn_seen_answered and turns_open on turns, last_delivered_task,
+        # running_tasks and open_tasks_of on tasks. Each was a scan of the
+        # whole table, a cost that grows for as long as the box runs (4.4 and
+        # 5.5 ms a call at 50,000 turns, measured). Built here, after the
+        # adopt step, for the reason idx_messages_msg is: a store old enough
+        # to lack a column must not have its open fail on the index. How the
+        # rows are written and swept is unchanged; only how they are found
+        # (tests/test_hot_turn_indexes.py).
+        for _name, _ddl in (
+                ("idx_turns_stage", "turns(stage)"),
+                ("idx_turns_msg", "turns(msg_id, chat)"),
+                ("idx_tasks_status", "tasks(status, finished)"),
+                ("idx_tasks_origin", "tasks(origin_msg)")):
+            try:
+                self.db.execute(f"CREATE INDEX IF NOT EXISTS {_name} ON {_ddl}")
+                self.db.commit()
+            except sqlite3.Error as e:
+                self._log_line("schema_index_failed", index=_name,
+                               err=str(e)[:160])
         # and the store is then asked whether it can be read at all: a
         # column that is still missing is a store this build cannot run, and
         # it says so here, once, with the column named.
@@ -3528,8 +3581,7 @@ class Store:
         except (TypeError, ValueError):
             return False
         cur = self.db.execute("DELETE FROM messages WHERE id=?", (rid,))
-        self.db.execute("DELETE FROM vault_fts WHERE source='message'"
-                        " AND ref=?", (str(rid),))
+        self._vault_unindex("message", rid)
         self.db.commit()
         return bool(cur.rowcount)
 
@@ -3621,9 +3673,7 @@ class Store:
                 (session,)).fetchall()]
             self.db.execute("DELETE FROM messages WHERE session=?", (session,))
             for _i in _gone:
-                self.db.execute(
-                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
-                    (_i,))
+                self._vault_unindex("message", _i)
             for m in msgs:
                 # REDACT FIRST, THEN INDEX WHAT WAS REDACTED (live 12-16):
                 # a rewritten history is still a message row, and this is
@@ -4058,9 +4108,7 @@ class Store:
             # transaction, raw SQL, because vault_fts_add/del commit and
             # would end the atomic move this function is built around.
             for _c in current:
-                self.db.execute(
-                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
-                    (str(_c[0]),))
+                self._vault_unindex("message", _c[0])
             self.db.execute("DELETE FROM messages WHERE session=?", (live,))
             restored_ids = []
             for r in rows:
@@ -5346,17 +5394,40 @@ class Store:
         t = " ".join(str(text or "").split())[:2000]
         if not t:
             return
-        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
-                        (source, str(ref)))
+        self._vault_unindex(source, ref)
         self.db.execute(
             "INSERT INTO vault_fts(source, ref, text) VALUES (?,?,?)",
             (source, str(ref), t))
         self.db.commit()
 
     def vault_fts_del(self, source: str, ref: str) -> None:
-        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
-                        (source, str(ref)))
+        self._vault_unindex(source, ref)
         self.db.commit()
+
+    def _vault_unindex(self, source: str, ref) -> None:
+        """Take one document out of the vault index, without committing.
+
+        ASK THE FULL-TEXT INDEX WHERE THE ROW IS (12-19). vault_fts is FTS5,
+        and FTS5 keeps no index on its plain columns: `WHERE source=? AND
+        ref=?` alone reads every row of the index, text and all, to find one.
+        This ran on every add_message and memory write, so each message
+        written cost a pass over the whole index (3.8 ms at 5,000 rows, 10.7
+        ms at 20,000, under the store's one lock), and /compress and a resume,
+        which unindex once per message, were quadratic. A phrase match on the
+        ref column finds the candidates through the index; the equality on
+        both columns stays, so a ref that only contains this one as a phrase
+        ("people/ravi-kumar" for "people/ravi") is never taken with it. A ref
+        with no letter or digit has no token to match, and only that case
+        still scans (tests/test_vault_fts_delete_cost.py)."""
+        ref = str(ref)
+        if _FTS_WORD.search(ref):
+            self.db.execute(
+                "DELETE FROM vault_fts WHERE vault_fts MATCH ?"
+                " AND source=? AND ref=?",
+                ('ref : "' + ref.replace('"', '""') + '"', source, ref))
+        else:
+            self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
+                            (source, ref))
 
     def vault_fts_search(self, query: str, limit: int = 12) -> list:
         words = [w for w in re.findall(r"\w+", query or "")
