@@ -25776,7 +25776,7 @@ class Solus:
             if failed and (not reply or not _FAIL_WORDS.search(reply)):
                 _f = _owner_safe_failure(failed)
                 if _f:
-                    note = f"One thing did not go through: {_f}."
+                    note = _failure_note(_f)
                     reply = f"{reply}\n\n{note}" if reply else note
             delegated = getattr(self, "_delegated_this_turn", False)
             if not delegated and isinstance(text, str) and not photo_id \
@@ -46821,6 +46821,22 @@ def _owner_safe_failure(failed: str) -> str:
     if m:
         t = t[:m.start()].rstrip(" ,-;:")
     return t.strip().rstrip(".")
+
+
+# an end mark, maybe inside a closing quote or bracket: "...be?" and
+# "...the 31st?)" already end their sentence
+_ENDS_SENTENCE = re.compile(r"[.?!\u2026][\"'\u201d\u2019)\]]*$")
+
+
+def _failure_note(reason: str) -> str:
+    """The forced note for a failure he must hear. The reason keeps its own
+    end mark and gets a full stop only when it has none (12-19: the
+    month-end refusal ends in a question and was printed "...which day
+    should it be?.")."""
+    r = (reason or "").strip()
+    if not _ENDS_SENTENCE.search(r):
+        r += "."
+    return f"One thing did not go through: {r}"
 
 
 _DAY_QUESTION = re.compile(
