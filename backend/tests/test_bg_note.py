@@ -197,3 +197,25 @@ def test_every_clause_that_admits_the_unknown_stands_alone():
              if "nothing is known" in clause
              and kind not in bgjob._STANDS_ALONE]
     assert wrong == [], wrong
+
+
+def test_a_job_the_landlock_wall_held_says_inside_and_never_my_access():
+    """WHY (main 12-19): with no bubblewrap the ladder holds a job in the
+    landlock wall and the row says so ("confinement": "landlock",
+    "landlocked": True), but render read only "sandboxed" (bwrap) and told
+    him the job "had my own access". A lower rung is still the sandbox."""
+    note = _note(sandboxed=False, sandbox_reason="launcher_missing",
+                 confinement="landlock", landlocked=True)
+    assert "Ran inside the sandbox" in note, note
+    assert "landlock" in note, note
+    assert "my own access" not in note and "without the sandbox" not in note
+    note = _note(sandboxed=False, sandbox_reason="launcher_missing",
+                 confinement="firejail", landlocked=False)
+    assert "Ran inside the sandbox" in note and "firejail" in note, note
+    # the honest last rung still says nothing held it, and a landlock rung
+    # whose wall never went up is not called confined
+    for row in ({"confinement": "unconfined", "landlocked": False},
+                {"confinement": "landlock", "landlocked": False}):
+        note = _note(sandboxed=False, sandbox_reason="launcher_missing", **row)
+        assert "Ran inside the sandbox" not in note, (row, note)
+        assert "without the sandbox" in note, (row, note)
