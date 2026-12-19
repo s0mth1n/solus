@@ -1435,12 +1435,128 @@ def test_roundup_figures_get_an_unverified_note_and_block_note_is_never_sent():
     assert not _internal_artifact("/data/out/w1/3-best-free-apis.txt", True)
 
 
+# how long the worker's first model response is held in the test below that
+# measures the start line against it: long enough that a line sent after that
+# response cannot be mistaken for a line sent beside it
+_MODEL_HELD_S = 2.0
+
+
+def _start_line_timing(monkeypatch, tmp_path):
+    """Ask a research question and time the start line against the model.
+
+    Returns (line_at, first_response_at): the seconds from the ask to the
+    first text the channel sent, and to the worker's first model response
+    returning. The clock is the loop's own monotonic one, so the two numbers
+    are comparable; the worker's calls are recognised the way the mock
+    recognises its lanes, by the worker prompt in the system message.
+    """
+    import time as _time
+    from search_fake import install_fake_search
+    app, srv = make_app(tmp_path, {"worker": [
+        {"tool_calls": [("web_search", {"query": "free llm apis"})],
+         "delay": _MODEL_HELD_S},
+        {"content": "done"}] * 3})
+    install_fake_search(monkeypatch, app.cfg, results=[
+        "OpenRouter free models - https://openrouter.ai/docs"])
+
+    lines, replies = [], []
+    t0 = [_time.monotonic()]
+
+    def _t():
+        return _time.monotonic() - t0[0]
+
+    send = app.tg.send
+
+    async def _send(text, *a, **k):
+        lines.append((_t(), text))
+        return await send(text, *a, **k)
+
+    app.tg.send = _send
+    post = app.llm._client.post
+
+    async def _post(url, **kw):
+        body = kw.get("json") or {}
+        sysmsg = str((body.get("messages") or [{}])[0].get("content", ""))
+        try:
+            return await post(url, **kw)
+        finally:
+            if "background worker" in sysmsg:
+                replies.append(_t())
+
+    app.llm._client.post = _post
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            t0[0] = _time.monotonic()
+            await app.delegate("research free llm apis",
+                               "research the 3 best free hosted llm apis",
+                               origin=5)
+            for _ in range(600):
+                if lines:
+                    break
+                await asyncio.sleep(0.01)
+            # the model response has to RETURN, not be cancelled with the
+            # loop: a cancelled call would record its own cancellation time
+            # and read as a response that came back early
+            for _ in range(1500):
+                if replies:
+                    return
+                await asyncio.sleep(0.01)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    assert lines, f"no start line at all: {app.tg.sent}"
+    assert replies, "the worker never reached the model"
+    return lines[0][0], replies[0]
+
+
+def test_the_start_line_does_not_wait_for_the_workers_first_model_turn(
+        tmp_path, monkeypatch):
+    """THE START LINE IS ON ITS OWN TIMER, NOT ON THE MODEL (12-19).
+
+    THE SENTENCE IS NOT THE CONTRACT. This line's wording has changed three
+    times in ten days - "<name>, researching", then "Researching that now.
+    I'll send you the result when it's done.", then, at the owner's ruling of
+    12-19 that an ack promises attention and not a result, "Researching that
+    now." A test that pins the sentence reds every time he rewrites it, and
+    did: test_research_ask_shows_its_milestone_before_the_first_model_turn
+    failed alone at 973f876a and afbdc503 with nothing wrong in the product.
+
+    WHAT DOES NOT CHANGE is the property the 12-09 latency row is about: he
+    is not left waiting on the model. The line is armed on cfg.ack_delay_s
+    (main 12-17) and the worker's first turn runs beside it, so the model
+    being slow cannot delay the line and the model hanging cannot withhold
+    it.
+
+    Measured, not inferred: the worker's first response is held for
+    _MODEL_HELD_S and the line must land in the first half of that hold, well
+    before the response it would otherwise be waiting on. A product that
+    sends the line after the first tool round trip - the shape 73d093a6
+    fixed on 12-09, when the line waited for the first web_search result -
+    sends it at the response, not at the timer, and this fails by the whole
+    hold.
+    """
+    line_at, response_at = _start_line_timing(monkeypatch, tmp_path)
+    assert line_at < _MODEL_HELD_S / 2, (
+        f"the start line took {line_at:.3f}s while cfg.ack_delay_s is the "
+        f"only thing it may wait on")
+    assert line_at < response_at - _MODEL_HELD_S / 2, (
+        f"the start line waited on the worker's first model turn: line at "
+        f"{line_at:.3f}s, that turn returned at {response_at:.3f}s")
+
+
 def test_research_ack_names_the_work_without_promising_a_result(tmp_path,
                                                                  monkeypatch):
     """The ack names active research without promising its outcome.
 
-    The user-visible ack and the worker's first model request can race, so
-    this test covers wording only. Their ordering is a separate finding.
+    THE LINE IS CHECKED FOR WHAT IT MUST BE, NOT FOR ITS SENTENCE (12-19).
+    The owner ruled that an ack promises attention, not a result (29019ba5),
+    and that is the part a test can hold: no future-result promise, the work
+    named, his own sentence not handed back, and one line rather than two.
+    Which words carry those is his to change.
     """
     import re
     from search_fake import install_fake_search
@@ -1467,8 +1583,15 @@ def test_research_ack_names_the_work_without_promising_a_result(tmp_path,
 
     run(asyncio.wait_for(go(), timeout=60))
     srv.stop()
-    ack = _texts(app)[0]
-    assert ack == "Researching that now.", app.tg.sent
+    ack = _texts(app)[0].strip()
+    assert ack, app.tg.sent
+    # the work is named, in the app's own words: his ask is not handed back
+    assert ack != "research the 3 best free hosted llm apis", ack
+    assert "research" in ack.lower(), ack
+    # never a bare acknowledgement (the owner's 12-16 rule)
+    assert ack.lower().rstrip(".") not in (
+        "on it", "ok", "okay", "sure", "done", "working"), ack
+    # and never a promise of a result it has not got (his 12-19 rule)
     assert not re.search(
         r"\b(?:i['’]?ll|i will|we['’]?ll|we will)\b"
         r"[^.!?]{0,100}\b(?:result|answer)\b", ack, re.I), ack
