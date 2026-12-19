@@ -5106,13 +5106,26 @@ def test_a_slow_task_gets_a_receipt_then_its_answer(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, script)
     _drive(app, text="what is two plus two slowly")
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
-    # the receipt is the app's own words now (solus/never-silent, 12-16):
-    # "I'll send you the result when it's done", not a ", researching" tail
-    receipts = [t for t in texts if "send you the result" in t]
-    assert len(receipts) == 1, texts
+    # THE ANNOUNCEMENT, NOT ITS SENTENCE (12-19). This filtered the texts for
+    # "send you the result", the promise 29019ba5 removed from every ack at
+    # the owner's 12-19 ruling, so it found no receipt in a run that sent
+    # one: the texts were ['Looking at that now.', 'Plain answer: four.'] and
+    # the count was 0 against 1. (Not 6e52cb59: the same two texts and the
+    # same failure at af6c0c33, the commit before it.) What the test is for is
+    # that a slow task announces itself ONCE, in the app's own words rather
+    # than his sentence handed back, and that the announcement is not edited
+    # into a state word when the answer lands. That is what it asks now.
+    # (in this harness the line that arrives is delegate()'s ack, armed on
+    # the same task and on the same rule: something is said while the work
+    # runs, and the answer is not preceded by a state word)
+    assert len(texts) == 2, texts
+    receipt, answer = texts
+    assert receipt.strip(), texts
+    assert "four" not in receipt.lower(), texts      # the receipt, not the answer
+    assert receipt.strip() != "what is two plus two slowly", texts
     # the worker's own milestone line is a separate message and is checked
     # by test_the_front_does_not_say_the_workers_researching_line; what
-    # matters here is that the RECEIPT is the app's words and appears once
+    # matters here is that the RECEIPT appears once and the answer once
     assert sum(1 for t in texts if "four" in t) == 1, texts
     # and it is still not edited to a state word when the answer lands: the
     # answer is what resolves it
