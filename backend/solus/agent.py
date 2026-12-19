@@ -6377,8 +6377,12 @@ class Solus:
         await self._cap_blind_check()
         prev_exit = ("first" if not last else
                      "clean" if clean else "killed")
+        # THE PID SAYS WHICH BOOT THIS IS (B12, 12-19): two boots 22s apart
+        # on the phone were either the app's own restart (same process) or a
+        # new process after Android killed the old one, and the line could not
+        # tell them apart.
         self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
-                   prev_exit=prev_exit,
+                   prev_exit=prev_exit, pid=os.getpid(),
                    down_s=(round(time.time() - last) if last else None))
         await self._say_why_it_restarted(prev_exit, last)
         for t in lost:

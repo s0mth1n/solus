@@ -39,7 +39,13 @@ async def _run(cfg_path: str, ready: threading.Event) -> None:
                            "allowed_users, or turn on services.app_api")
     if not cfg.any_usable():
         raise RuntimeError("no provider has an API key yet")
-    lock_fd = acquire_lock(cfg.data_dir)
+    # THE CLAIM IS A TOKEN, NOT AN FD (B12, 12-19): acquire_lock returns the
+    # dirlock token since the claim moved to the Store, and this still called
+    # os.close() on it. Every clean stop on the phone ended in a TypeError as
+    # the run's error, and the claim was never released, so the data dir read
+    # "held" with no agent in it. release() is the matching call.
+    from . import dirlock
+    lock = acquire_lock(cfg.data_dir)
     store = Store(cfg.data_dir)
     llm = LLM(cfg)
     if cfg.telegram_enabled:
@@ -72,8 +78,7 @@ async def _run(cfg_path: str, ready: threading.Event) -> None:
         await llm.close()
         await tg.close()
         store.close()
-        if lock_fd is not None:
-            os.close(lock_fd)
+        dirlock.release(lock)
 
 
 def start(config_path: str, wait: float = 20.0) -> dict:
