@@ -179,6 +179,33 @@ def named_documents(store, question: str) -> list:
     return [n for _at, n in found]
 
 
+def passages_in(store, names: list, want: set, limit: int = 3) -> list:
+    """The passages of these documents, ranked by how much of the question
+    they carry.
+
+    THE NAMED FILE GETS ITS OWN LOOK (12-19): prefer_named only reorders what
+    retrieval already returned, so a file that ranked out was called silent
+    without being read. This reads it, whatever the search said."""
+    if not names:
+        return []
+    marks = ",".join("?" for _ in names)
+    try:
+        rows = store.db.execute(
+            "SELECT id AS chunk_id, document, path, page, idx, text "
+            "FROM document_chunks WHERE document IN (" + marks + ") "
+            "ORDER BY document, idx", tuple(names)).fetchall()
+    except Exception:      # noqa: BLE001 - no index, nothing to read
+        return []
+    scored = []
+    for r in rows:
+        hit = dict(r)
+        overlap = len(want & {w for w in str(hit.get("text") or "")
+                              .lower().split()}) if want else 0
+        scored.append((overlap, hit))
+    scored.sort(key=lambda pair: -pair[0])
+    return [h for _n, h in scored[:limit]]
+
+
 def prefer_named(store, question: str, rows: list) -> list:
     """The rows for a question that names a file: that file's first.
 

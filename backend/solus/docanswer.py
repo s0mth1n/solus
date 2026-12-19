@@ -254,6 +254,19 @@ def answer(store, question: str, claims: list | None = None,
             asked = words(question)
             for n in named:
                 asked -= words(n)
+            # THE NAMED FILE GETS ITS OWN LOOK BEFORE IT IS CALLED SILENT
+            # (12-19): prefer_named only reorders what retrieval returned, so
+            # a file that ranked out was reported as saying nothing about a
+            # question it in fact answers.
+            extra = _docindex.passages_in(store, named, asked)
+            if extra:
+                got = extra + [p for p in got
+                               if p.get("document") not in named]
+                for p in got:
+                    p.pop("other_file", None)
+                    if p.get("document") not in named:
+                        p["other_file"] = True
+                out["passages"] = got
             named_hits = [p for p in got if p.get("document") in named]
             other_hits = [p for p in got if p.get("document") not in named]
             mine, theirs = set(), set()
