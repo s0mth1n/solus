@@ -767,6 +767,40 @@ def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
     assert tracked.read_text() == "", tracked.read_text()
 
 
+def test_a_torn_file_that_is_also_assume_unchanged_is_restored(tmp_path):
+    """The same torn file, flagged assume-unchanged as well as skip-worktree.
+    `git ls-files -v` tags that file with a lowercase `s`, not `S` (lowercase
+    is how it marks assume-unchanged on top of any tag), so a heal that only
+    cleared the `S` lines left this one hidden from checkout-index and it stayed
+    torn after "restored:". Review of PR #48 (12-19)."""
+    env, prefix = _installed_root(tmp_path)
+    tracked = prefix / "backend/solus/__init__.py"
+    name = "backend/solus/__init__.py"
+    for flag in ("--skip-worktree", "--assume-unchanged"):
+        subprocess.run(["git", "-C", str(prefix), "update-index", flag, name],
+                       check=True)
+    tags = subprocess.run(["git", "-C", str(prefix), "ls-files", "-v", name],
+                          capture_output=True, text=True, check=True).stdout
+    assert tags.startswith("s "), tags        # the lowercase tag the heal must read
+    tracked.write_text("# half of a checkout that was killed\n")
+    whole = subprocess.run(["git", "-C", str(prefix), "show", f"HEAD:{name}"],
+                           capture_output=True, text=True).stdout
+    assert tracked.read_text() != whole, whole        # it starts torn, not whole
+    status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
+                             "--untracked-files=no"], capture_output=True, text=True)
+    assert status.stdout.strip() == "", status.stdout        # status cannot see it
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "restored:" in out, out
+    assert tracked.read_text() == whole, tracked.read_text()
+
+
 def test_the_heal_clears_the_skip_worktree_bit(tmp_path):
     """The heal leaves no file hidden from the next checkout.
 
