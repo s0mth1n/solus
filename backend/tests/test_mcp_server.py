@@ -27,6 +27,13 @@ from solus.config import Provider
 from test_core import make_app, make_cfg, run
 
 
+@pytest.fixture(autouse=True)
+def _provider_keys(monkeypatch):
+    """The provider key this file names is set here, not inherited from
+    the shell (tests/test_test_env_hygiene.py, 12-19)."""
+    monkeypatch.setenv("K1", "x")
+
+
 def _cfg(tmp_path, **kw):
     return make_cfg(tmp_path, [Provider(name="p1",
                                         base_url="http://127.0.0.1:1/v1",

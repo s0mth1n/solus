@@ -113,8 +113,29 @@ def _stub_attrs(cls):
     return out
 
 
+def _module_functions():
+    """module name -> its top-level function names.
+
+    A MODULE FUNCTION IS NOT A METHOD (12-19): vault.search(store, query)
+    takes a store stub as its first argument, and the walk below matched the
+    name "search" to mail's, search's and appapi's search METHODS and asked
+    the stub for an IMAP connection. A call spelled module.fn(...) where that
+    module defines fn at the top level stands in for no method at all.
+    """
+    out = {}
+    for path in sorted(SRC.glob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        out[path.stem] = {n.name for n in tree.body if isinstance(
+            n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return out
+
+
 def _gaps():
     real = _real_methods()
+    modfns = _module_functions()
     gaps = []
     for path in sorted(TESTS.glob("*.py")):
         if path.name == pathlib.Path(__file__).name:
@@ -154,6 +175,11 @@ def _gaps():
                         continue
                     callee = ast.unparse(n.func).split(".")[-1]
                     if callee not in real:
+                        continue
+                    f = n.func
+                    if (isinstance(f, ast.Attribute)
+                            and isinstance(f.value, ast.Name)
+                            and callee in modfns.get(f.value.id, ())):
                         continue
                     missing = sorted(_needed(real, callee, attrs) - attrs)
                     if missing:

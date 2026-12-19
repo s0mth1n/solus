@@ -21,6 +21,13 @@ from solus.tools import front_call_allowed, run_tool, tool_allowed
 
 
 @pytest.fixture(autouse=True)
+def _provider_keys(monkeypatch):
+    """The provider key this file names is set here, not inherited from
+    the shell (tests/test_test_env_hygiene.py, 12-19)."""
+    monkeypatch.setenv("K1", "x")
+
+
+@pytest.fixture(autouse=True)
 def _clear_policy():
     tools.set_deny_policy([])
     yield
