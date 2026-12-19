@@ -73,7 +73,7 @@ unit caps the agent at 350 MB of memory and 256 tasks so a spike cannot
 take the box down with it. No hosted sandbox and no free tier to keep
 alive. This is the deployment that exists; the runbook is
 docs/DEPLOY-VPS.md. <!--claim: hosted_on_his_own_vps | file=deploy/solus.service -->
-<!--claim: host_swap | code=deploy/install.sh::fallocate -l 1G -->
+<!--claim: host_swap | code=deploy/install.sh::elif [ "${mem_mb:-0}" -lt 1500 ]; then -->
 <!--claim: deploy_runbook | file=docs/DEPLOY-VPS.md -->
 - Interfaces, as built: Telegram, and WhatsApp when configured. No app, no
 web UI, no local console.
