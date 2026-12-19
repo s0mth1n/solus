@@ -22,6 +22,7 @@ or comes back to the owner.
 Instinct doesn't wait for issues. **It takes the top unclaimed item in [BACKLOG.md](BACKLOG.md)**, claims it, builds it, opens a PR, and takes the next one.
 
 - **Claim:** if the item has an issue, comment "on it" and add the `in-progress` label. If not, open one titled as the item, labelled `in-progress`, and put its number on the backlog line in the PR.
+  - **A claim comment without the label is still a claim.** The label is bookkeeping and it catches up on the integration lane's next pass, so a missing label never means an issue is unclaimed. Read the comments, not the label, before deciding something is free to take. If you can add the label, add it; if you cannot, the comment is enough and nobody should read the gap as permission to start the same work.
 - **Epics** (an issue with a plan file under docs/plans/) can be split into as many PRs as you like, with your own helpers. Each PR names the epic.
 - **CI** runs on every push and PR (.github/workflows/ci.yml). A PR is ready for review when CI is green.
 - **Claude** ranks the backlog, reviews, and merges. Anything off-limits below, or anything that needs the owner, comes back as a comment on the issue.
