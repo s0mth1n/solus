@@ -18591,7 +18591,8 @@ class Solus:
                 and len(self.store.running_tasks()) == 1 \
                 and not (_STOP_PLAIN.match(text) or _PAUSE_PLAIN.match(text)
                          or _RESUME_PLAIN.match(text) or _CLOCK_Q.match(text)
-                         or _STATUS_PLAIN.match(text)):
+                         or _STATUS_PLAIN.match(text)
+                         or reacts.is_thanks_only(text)):
             # THE STEER IS ASKED BEFORE A COMMAND PATH CLAIMS THE MESSAGE
             # (12-19, #57). The gate below this one runs after _plain_command,
             # so a message a command path claims - a pending pick, a verbosity
@@ -18599,7 +18600,12 @@ class Solus:
             # all, and the work it started answered him in the wrong words.
             # The four instant reads stay where they are: stop, pause, resume,
             # the clock and status are deterministic and must not wait on a
-            # model call, which is the rule they exist for. One running task
+            # model call, which is the rule they exist for. A bare thanks is
+            # the same shape and was missed: its whole reply is a reaction
+            # (thanks_only, below), so asking the judge first turned an instant
+            # reaction into a 26-second wait and reddened
+            # test_dg1_thanks_during_a_turn_gets_an_instant_reaction on main
+            # (12-19, found by Claude on this PR). One running task
             # only: with two, the "which task is that for?" question and the
             # answer that follows it belong to the existing gate, and asking
             # here would route the same note twice.

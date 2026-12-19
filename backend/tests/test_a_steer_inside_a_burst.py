@@ -92,3 +92,64 @@ def test_the_live_burst_shape_holds(tmp_path):
     assert AMENDMENT in told, told
     assert FRAGMENT in told, told
     assert any("Sichuan" in t for t in _texts(app)), _texts(app)
+
+
+
+def test_the_judge_is_asked_before_a_command_path_claims_the_message(tmp_path):
+    """THE GATE ABOVE THE COMMAND PATH (12-19, #57).
+
+    The steer check ran only after _plain_command, so a message a command path
+    claims - a pending pick, a verbosity word, a fragment of a burst - was
+    never offered to the judge at all, and the work it amended answered him in
+    the wrong words. This pins the order rather than one regex: a command path
+    that claims everything is installed while one task runs, and the message
+    must reach the judge and the task without ever reaching that path.
+    """
+    app, srv = make_app(tmp_path, {
+        "front": [{"tool_calls": [("delegate_task", {"title": "standing desks",
+                                                     "brief": TASK_ASK})]},
+                  {"content": "On it."}],
+        "worker": [{"delay": 5.0,
+                    "tool_calls": [("write_file", {"path": "w.txt",
+                                                   "content": "step one"})]},
+                   {"delay": 0.2, "content": "done\nSTATUS: DONE"}]})
+    app.cfg.burst_debounce = 0.5
+    app.cfg.chain_hold = 0.5
+    app.cfg.chain_max_hold = 4.0
+
+    async def judge(text, task):
+        return text == AMENDMENT
+
+    app._is_steer = judge
+    claimed = []
+
+    async def claiming_command(text, item):
+        claimed.append(text)
+        return True                     # a path that claims every message
+
+    async def go():
+        turn = asyncio.create_task(app.handle(
+            {"text": TASK_ASK, "message_id": 1}))
+        assert await _wait_for(
+            lambda: any(r["status"] == "running" for r in app.store.tasks()))
+        app._plain_command = claiming_command
+        await app._route({"text": AMENDMENT, "message_id": 2})
+        await asyncio.sleep(1.5)
+        await asyncio.wait_for(turn, timeout=30)
+        await _wait_for(
+            lambda: all(r["status"] != "running" for r in app.store.tasks()))
+        await asyncio.sleep(0.5)
+
+    try:
+        asyncio.run(asyncio.wait_for(go(), timeout=60))
+    finally:
+        srv.stop()
+
+    assert claimed == [], (
+        "a command path claimed the message before the judge saw it: "
+        + repr(claimed))
+    told = " ".join(
+        " ".join(str(m.get("content", "")) for m in (r.get("messages") or []))
+        for r in srv.requests if "Update from the owner" in
+        " ".join(str(m.get("content", "")) for m in (r.get("messages") or [])))
+    assert AMENDMENT in told, told
