@@ -477,10 +477,19 @@ def old_rev_needs(src: str | None = None) -> list:
     out = []
     r = subprocess.run(["git", "-C", src, "cat-file", "-e",
                         OLD_REV + "^{commit}"], capture_output=True)
+    shallow = subprocess.run(["git", "-C", src, "rev-parse",
+                              "--is-shallow-repository"],
+                             capture_output=True, text=True).stdout.strip()
+    # IN A SHALLOW CLONE THE OBJECT CAN BE HERE AND STILL NOT TRAVEL (12-19).
+    # A deepen or a fetch by sha leaves OLD_REV in the object store behind the
+    # shallow boundary; cat-file finds it, but `git clone --bare` of this repo
+    # copies only what HEAD's cut history reaches, so _fixture_origin then
+    # failed at "not a valid branch point". Bubblewrap's skip used to hide
+    # this. In a shallow clone the revision counts only when HEAD reaches it.
+    if r.returncode == 0 and shallow == "true":
+        r = subprocess.run(["git", "-C", src, "merge-base", "--is-ancestor",
+                            OLD_REV, "HEAD"], capture_output=True)
     if r.returncode != 0:
-        shallow = subprocess.run(["git", "-C", src, "rev-parse",
-                                  "--is-shallow-repository"],
-                                 capture_output=True, text=True).stdout.strip()
         out.append(f"the revision {OLD_REV} is not in {src}"
                    + (" (a shallow clone: `git fetch --unshallow` brings it)"
                       if shallow == "true" else ""))
