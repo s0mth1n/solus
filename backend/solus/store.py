@@ -1122,6 +1122,13 @@ def _fact_norm(text: str) -> str:
     t = t.replace("\u20b9", " rupees ").replace("\u20ac", " rupees ")
     t = re.sub(r"(\d)\s*(am|pm)\b", r"\1\2", t)      # 2 pm -> 2pm
     t = re.sub(r"\brs\.?\b|\binr\b", "rupees", t)
+    # A GROUPING COMMA IS PART OF HOW A NUMBER IS WRITTEN (12-19, row 15):
+    # "25,000" fell apart into "25 000" at the punctuation strip below, so it
+    # never met "25k" or "25000" and his repeat retired his own row as if the
+    # amount had changed. Only well-formed groupings are joined - western
+    # threes or the Indian lakh shape - so a list like "12,13" is left alone.
+    t = re.sub(r"\b\d{1,3}(?:,\d{3})+\b|\b\d{1,2}(?:,\d{2})+,\d{3}\b",
+               lambda m: m.group(0).replace(",", ""), t)
 
     def _scale(m):
         try:
@@ -1172,7 +1179,24 @@ def _key_token(w: str) -> str:
         return _MONTHS[w]
     if w in _CURRENCY:
         return "rupees"
-    return w
+    return _SPELLING.get(w, w)
+
+
+# ONE WORD, TWO SPELLINGS (12-19, row 15): "my favourite colour is blue" and
+# "my favorite color is blue" were two live rows, and so were "25000 a month"
+# and "monthly rent ... 25000" - the period said as an adjective. Both are how
+# a word is written, not what is said. Kept to words a fact actually carries;
+# grow it from real misses, never wholesale.
+_SPELLING = {
+    "favourite": "favorite", "favourites": "favorites", "colour": "color",
+    "colours": "colors", "centre": "center", "theatre": "theater",
+    "neighbour": "neighbor", "neighbours": "neighbors", "flavour": "flavor",
+    "programme": "program", "licence": "license", "grey": "gray",
+    "jewellery": "jewelry", "cheque": "check", "organisation":
+    "organization", "apologise": "apologize", "realise": "realize",
+    "monthly": "month", "yearly": "year", "annual": "year",
+    "annually": "year", "annum": "year", "weekly": "week",
+}
 
 
 _IMPERATIVE_CUE_S = re.compile(
@@ -1263,7 +1287,21 @@ def _fact_key(text: str) -> str:
                 out.append(_key_token(w))
             continue
         out.append(_key_token(w))
-    return " ".join(out)
+    # A NAME IS SAID THREE WAYS (12-19, row 15): "my wife's name is Meera",
+    # "my wife is called Meera" and "my dog is named Bruno" are one fact each
+    # way round, and the possessive form kept a lone "s name" the other two
+    # lack, so his repeat landed as a second live row. All three key as
+    # "<who> called <name>"; the row he reads back keeps his words.
+    j, named = 0, []
+    while j < len(out):
+        if out[j] == "s" and j + 1 < len(out) and out[j + 1] == "name" \
+                and j > 0:
+            named.append("called")
+            j += 2
+            continue
+        named.append("called" if out[j] == "named" else out[j])
+        j += 1
+    return " ".join(named)
 
 
 # a comparable VALUE is a bare scalar, time, amount or date - never an
@@ -1523,6 +1561,53 @@ def _value_change(new_words: list, old_words: list) -> bool:
     r_rest = rset - nset - rnums - _CHANGE_WORDS - _CUE_WORDS - _TIME_CUES
     return bool(nset & rset) and nnums != rnums and bool(nnums or rnums) \
         and (not n_rest or not r_rest)
+
+
+# HIS "NOW" ON A NEW WORD IS A CHANGE HE IS TELLING US ABOUT (12-19, row 16).
+# "I live in Pune" then "I live in Bangalore now" stayed two live rows unless
+# the light model was reachable and agreed, because every write-side rule here
+# is about numbers, times and dates. The peer (zeroclaw conflict.rs) marks a
+# text conflict superseded with no model call; this is the narrow version of
+# that: his own words, an explicit present-tense cue, one subject, and only
+# the LAST word different - the value slot, after a copula or a preposition.
+# Without the cue nothing changes here: "a flat in Pune" and "a flat in Goa"
+# can both be true, and the model still decides those.
+_NOW_CUES = frozenset({"now", "nowadays", "currently", "instead",
+                       "switched", "changed"})
+_ADDITIVE = frozenset({"also", "too", "another", "second", "both", "and",
+                       "plus", "additionally", "extra"})
+_SLOT_LEAD = frozenset({"is", "was", "are", "were", "be", "been", "being",
+                        "becomes", "became", "equals", "in", "at", "for",
+                        "with", "to", "from", "as", "called", "named", "by"})
+
+
+def _slot_word(text: str, tok: str) -> bool:
+    """Whether `tok` is said once and is led by a copula or a preposition,
+    a cue word between them ("is now X") not counting."""
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    if words.count(tok) != 1:
+        return False
+    i = words.index(tok) - 1
+    while i >= 0 and (words[i] in _NOW_CUES or words[i] in _CUE_WORDS):
+        i -= 1
+    return i >= 0 and words[i] in _SLOT_LEAD
+
+
+def _cued_word_change(new_text: str, old_text: str) -> bool:
+    """Whether `new_text` is his statement that the word value of
+    `old_text` has changed: "I work at Infosys" -> "I work at TCS now"."""
+    nraw = set(re.findall(r"[a-z0-9']+", (new_text or "").lower()))
+    if not (nraw & _NOW_CUES) or (nraw & _ADDITIVE):
+        return False
+    ka, kb = _pair_key(old_text), _pair_key(new_text)
+    if len(ka) < 2 or len(ka) != len(kb) or ka[:-1] != kb[:-1]:
+        return False
+    a, b = ka[-1], kb[-1]
+    if a == b or any(c.isdigit() for c in a + b):
+        return False        # numbers have their own rules above
+    if not [w for w in ka[:-1] if w not in _SUBJECT_STOP]:
+        return False        # a subject is needed, not just "i in"
+    return _slot_word(old_text, a) and _slot_word(new_text, b)
 
 
 def event_same(a: list, b: list) -> bool:
@@ -4630,7 +4715,8 @@ class Store:
                 # conversation, not for a fact from months ago
                 if time.time() - float(r["ts"] or 0) > 48 * 3600 \
                         and not _value_change(_value_words(text),
-                                             _value_words(r["text"])):
+                                             _value_words(r["text"])) \
+                        and not _cued_word_change(text, r["text"]):
                     continue
                 if (source_message_id and r["source_message_id"]
                         and int(source_message_id)
@@ -4667,6 +4753,13 @@ class Store:
                         if rr:
                             return rr
                         return None
+                if rt and source in ("app", "chat") \
+                        and r["trust"] != "web" \
+                        and _cued_word_change(text, r["text"]):
+                    # his "now" on a new word value (row 16, 12-19): the old
+                    # row is retired with valid_to, never deleted
+                    supersede_old = r["id"]
+                    break
                 if rt and event_same(nt.split(), rt.split()) and \
                         set(nt.split()) != set(rt.split()):
                     # same thing, same date, other phrasing (K3): one row.
