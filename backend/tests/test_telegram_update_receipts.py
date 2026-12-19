@@ -115,10 +115,16 @@ def test_interrupted_batch_replays_unfinished_updates_in_order(tmp_path,
         async def exercise():
             task = asyncio.create_task(app._poll_supervisor())
             await asyncio.wait_for(second_done.wait(), timeout=2)
-            for _ in range(100):
-                if app.store.kv_get("tg_offset") == "83":
+            # THE RECEIPT LANDS AFTER THE ROUTE RETURNS, and the offset is
+            # committed after the whole batch, so waiting on the offset alone
+            # could cancel the task in the window between the two and fail on
+            # a receipt that was never going to be written yet. Wait for the
+            # receipt itself: that is what this test is about.
+            for _ in range(200):
+                if (app.store.kv_get("tg_offset") == "83"
+                        and app.store.telegram_update_handled(82)):
                     break
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.01)
             task.cancel()
             try:
                 await task
