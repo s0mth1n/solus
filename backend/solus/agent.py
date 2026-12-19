@@ -6088,6 +6088,24 @@ class Solus:
             _sweep = {"seen": 0, "requeued": 0, "empty": 0}
             for row in self.store.tasks_undelivered(time.time()):
                 _sweep["seen"] += 1
+                # A ROW SET ASIDE IS NOT RE-QUEUED BY A RESTART (main 12-19).
+                # The bound its sibling keeps - "a restart is not a fresh
+                # start for a delivery that has already been tried five
+                # times" - was not kept here, so a boot put a set-aside result
+                # back through the normal path and he heard it again hours
+                # after being told it was set aside. The send marker is the
+                # same rule from the other side: a send that began with no
+                # recorded outcome may already have landed, and the delivery
+                # sweep's one uncertain notice is the whole of what that row
+                # is owed.
+                try:
+                    if (self.store.kv_get(f"dead_letter:{row['id']}")
+                            or self.store.kv_get(
+                                f"deliver_started:{row['id']}")):
+                        _sweep["set_aside"] = _sweep.get("set_aside", 0) + 1
+                        continue
+                except Exception:       # noqa: BLE001 - the file is the record
+                    pass
                 files = []
                 try:
                     files = json.loads(row["files"] or "[]")

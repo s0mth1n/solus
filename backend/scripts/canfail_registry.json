@@ -364,6 +364,13 @@
     "test": "tests/test_delivery_note.py::test_a_report_with_nothing_to_attach_says_so_in_its_own_words"
   },
   {
+    "name": "a restart re-queues a result that was already set aside",
+    "file": "backend/solus/agent.py",
+    "find": "                try:\n                    if (self.store.kv_get(f\"dead_letter:{row['id']}\")\n                            or self.store.kv_get(\n                                f\"deliver_started:{row['id']}\")):",
+    "replace": "                try:\n                    if False and (self.store.kv_get(f\"dead_letter:{row['id']}\")\n                            or self.store.kv_get(\n                                f\"deliver_started:{row['id']}\")):",
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_a_restart_does_not_say_a_set_aside_result_again"
+  },
+  {
     "name": "a retry after a doubt goes out with no marker",
     "file": "backend/solus/telegram.py",
     "find": "                    body[key] = f\"{cls.DUP_MARK}\\n{body[key]}\"",

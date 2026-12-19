@@ -260,3 +260,22 @@ def test_a_failure_is_set_aside_once_however_often_it_is_asked(tmp_path):
         assert len(_dead_letters(app)) == 1, _dead_letters(app)
     finally:
         srv.stop()
+
+def test_a_restart_does_not_say_a_set_aside_result_again(tmp_path):
+    """THE OTHER RESUME PATH. The boot recovery re-queues finished rows that
+    were never delivered, and it did not know about the set-aside record, so a
+    restart was a fresh start for a delivery that had already had its one
+    notice. The live two bursts were five and a half hours apart."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tid = _app_origin_task(app)
+        app.store.kv_set(f"deliver_started:{tid}", str(time.time()))
+        run(app._delivery_sweep())          # set aside, one notice
+        said = [t for t in _texts(app) if APOLOGY in t]
+        assert len(said) == 1, said
+        before = len(_texts(app))
+        run(app._boot_recovery())
+        assert len(_texts(app)) == before, _texts(app)[before:]
+        assert len(_dead_letters(app)) == 1, _dead_letters(app)
+    finally:
+        srv.stop()
