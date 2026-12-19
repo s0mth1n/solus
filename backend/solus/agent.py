@@ -11601,6 +11601,12 @@ class Solus:
             if _routed != res["text"]:
                 self.trace("grant_route_named", id=tid)
                 res = dict(res, text=_routed)
+            # a refusal whose tool result carried a link sends the link
+            # (issue #54): the page that lets him through is not a detail
+            _linked = self._with_run_denial_link(tid, res["text"])
+            if _linked != res["text"]:
+                self.trace("denial_link_included", id=tid)
+                res = dict(res, text=_linked)
         if tid and isinstance(res.get("text"), str):
             # the done line cites the check that was run (row 36): what he
             # reads is "Checked: `pytest -q` passed.", not "Done."
@@ -33536,6 +33542,28 @@ class Solus:
             useful.append("I wasn't allowed to write to that file from this task.")
         return " ".join(useful)
 
+    def _with_run_denial_link(self, task_id: int, text: str) -> str:
+        """A refusal that carried a link puts the link in the line he reads.
+
+        Issue #54: a delete was refused with the page that sets up the code,
+        the link stayed in the worker's tool result, and the chat said "That
+        one failed: no file was produced" - a dead end, because the only way
+        through was that link. The task's own event log holds the tool result,
+        so the line can be added however the run's text was composed.
+        """
+        if not isinstance(text, str) or _ANY_URL.search(text):
+            return text
+        try:
+            self._flush_task_events()
+            rows = self.store.task_events(task_id)
+        except Exception:                  # noqa: BLE001 - a note, not a gate
+            return text
+        for row in reversed(rows):
+            line = _denial_link_line(row["detail"] or "")
+            if line:
+                return (text.rstrip() + "\n" + line) if text.strip() else line
+        return text
+
     def _task_last_outcome(self, task_id: int, plain: bool = True) -> str:
         """The last thing a task's tools actually said, for a failed job
         whose final text came back empty or generic (D902: a MemoryError
@@ -45781,6 +45809,28 @@ def _keep_required_lines(stored: str, sent: str) -> str:
         return sent
     out = (sent.rstrip() + "\n\n" + " ".join(add)) if sent else " ".join(add)
     return out
+
+
+_DENIED_LINE = re.compile(r"(?i)^\s*denied:")
+_ANY_URL = re.compile(r"https?://[^\s)\]>\"'<]+")
+
+
+def _denial_link_line(text) -> str:
+    """The line of a refusal that carries a link, or "".
+
+    A delete that cannot be undone is refused with the page that lets him set
+    up the code, and that page's link is the only way through. The refusal
+    already says what the link is for, so the line is carried as written
+    rather than re-worded here (issue #54).
+    """
+    body = str(text or "")
+    if not _DENIED_LINE.match(body):
+        return ""
+    for line in body.splitlines():
+        for sentence in re.split(r"(?<=[.!?])\s+", line.strip()):
+            if _ANY_URL.search(sentence):
+                return sentence.strip()
+    return ""
 
 
 def _name_the_grant_route(text: str) -> str:
