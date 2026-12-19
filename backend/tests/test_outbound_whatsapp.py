@@ -50,10 +50,10 @@ class _WA:
 def test_a_person_with_a_number_is_reachable_on_whatsapp(tmp_path):
     app, _srv = make_app(tmp_path, [{"content": "ok"}])
     pid = people.ensure(app.store, "Suresh")
-    app.store.people_set_phone(pid, "REDACTED")
+    app.store.people_set_phone(pid, "+91 90000 00001")
     row = app.store.db.execute("SELECT * FROM people WHERE id=?", (pid,)).fetchone()
     key, address, name = outbound.channel_for(row)   # a Row, not a dict
-    assert (key, address, name) == ("whatsapp", "REDACTED", "WhatsApp"), (
+    assert (key, address, name) == ("whatsapp", "919000000001", "WhatsApp"), (
         key, address, name)
 
 
@@ -62,7 +62,7 @@ def test_a_person_with_both_still_goes_to_telegram(tmp_path):
     channel is named on the card, and which one a person gets is a decision."""
     app, _srv = make_app(tmp_path, [{"content": "ok"}])
     pid = people.ensure(app.store, "Suresh")
-    app.store.people_set_phone(pid, "REDACTED")
+    app.store.people_set_phone(pid, "919000000001")
     app.store.db.execute("UPDATE people SET tg_chat_id=77 WHERE id=?", (pid,))
     app.store.db.commit()
     row = app.store.db.execute("SELECT * FROM people WHERE id=?", (pid,)).fetchone()
@@ -84,9 +84,9 @@ def test_the_words_go_to_that_number_and_the_context_is_restored(tmp_path):
     from solus.whatsapp import WA_TO
     before = WA_TO.get(None)
 
-    mid = _run(outbound.deliver(app, "whatsapp", "REDACTED", "running late"))
+    mid = _run(outbound.deliver(app, "whatsapp", "919000000001", "running late"))
     assert mid == 4242
-    assert app.wa.sent == [("REDACTED", "running late")], app.wa.sent
+    assert app.wa.sent == [("919000000001", "running late")], app.wa.sent
     # the owner's own chat is exactly where it was
     assert WA_TO.get(None) == before
 
@@ -94,7 +94,7 @@ def test_the_words_go_to_that_number_and_the_context_is_restored(tmp_path):
 def test_no_transport_is_a_sentence_not_a_traceback(tmp_path):
     app, _srv = make_app(tmp_path, [{"content": "ok"}])
     try:
-        _run(outbound.deliver(app, "whatsapp", "REDACTED", "hi"))
+        _run(outbound.deliver(app, "whatsapp", "919000000001", "hi"))
     except RuntimeError as e:
         assert "not set up on this box" in str(e), e
     else:
@@ -105,18 +105,18 @@ def test_the_number_is_stored_as_digits_and_a_short_one_is_refused(tmp_path):
     app, _srv = make_app(tmp_path, [{"content": "ok"}])
     ctx = types.SimpleNamespace(is_worker=False)
     said = _run(tools._person({"op": "phone", "name": "Suresh",
-                               "phone": "REDACTED"}, ctx, app))
+                               "phone": "+91 90000 00001"}, ctx, app))
     assert "Noted" in said, said
     row = app.store.db.execute(
         "SELECT wa_phone FROM people WHERE name='Suresh'").fetchone()
-    assert row["wa_phone"] == "REDACTED", row["wa_phone"]
+    assert row["wa_phone"] == "919000000001", row["wa_phone"]
 
     said = _run(tools._person({"op": "phone", "name": "Suresh",
                                "phone": "12345"}, ctx, app))
     assert "7 to 15" in said, said
     row = app.store.db.execute(
         "SELECT wa_phone FROM people WHERE name='Suresh'").fetchone()
-    assert row["wa_phone"] == "REDACTED", "a refused number overwrote one"
+    assert row["wa_phone"] == "919000000001", "a refused number overwrote one"
 
 
 def test_the_store_strips_a_number_for_any_caller_not_just_the_tool(tmp_path):
@@ -126,7 +126,7 @@ def test_the_store_strips_a_number_for_any_caller_not_just_the_tool(tmp_path):
     cleaned it - the defence in depth was there and unpinned."""
     app, _srv = make_app(tmp_path, [{"content": "ok"}])
     pid = people.ensure(app.store, "Suresh")
-    app.store.people_set_phone(pid, "REDACTED")
+    app.store.people_set_phone(pid, "+91 90000 00001")
     row = app.store.db.execute(
         "SELECT wa_phone FROM people WHERE id=?", (pid,)).fetchone()
-    assert row["wa_phone"] == "REDACTED", row["wa_phone"]
+    assert row["wa_phone"] == "919000000001", row["wa_phone"]

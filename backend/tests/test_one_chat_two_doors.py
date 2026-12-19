@@ -134,7 +134,7 @@ def test_the_app_installs_the_door_wrapper_when_whatsapp_is_on(tmp_path,
     os.environ["K1"] = "test"
     cfg = make_cfg(tmp_path, provs)
     cfg.whatsapp_on = True
-    cfg.whatsapp_allowed = ["REDACTED"]
+    cfg.whatsapp_allowed = ["919000000001"]
     monkeypatch.setenv("SOLUS_WA_PHONE_NUMBER_ID", "1029384756")
     monkeypatch.setenv("SOLUS_WA_ACCESS_TOKEN", "EAAG-test-token")
     monkeypatch.setenv("SOLUS_WA_APP_SECRET", "app-secret-for-tests")
@@ -150,7 +150,7 @@ def test_the_app_installs_the_door_wrapper_when_whatsapp_is_on(tmp_path,
             bodies.append(payload.get("text", {}).get("body", ""))
             return {"messages": [{"id": "1"}]}
         monkeypatch.setattr(app.wa, "_post", post)
-        app.wa.to = "REDACTED"
+        app.wa.to = "919000000001"
         asyncio.run(app._say("The result, where you are."))
         assert bodies == ["The result, where you are."], bodies
         assert app.tg._real.sent == [], app.tg._real.sent

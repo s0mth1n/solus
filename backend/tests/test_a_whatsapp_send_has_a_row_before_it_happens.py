@@ -17,7 +17,7 @@ from test_core import make_app
 from test_whatsapp import creds
 from solus import whatsapp as W
 
-OWNER = "REDACTED"
+OWNER = "919000000001"
 
 
 def _ch(tmp_path):

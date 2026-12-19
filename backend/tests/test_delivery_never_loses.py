@@ -61,7 +61,7 @@ def test_a_failed_telegram_send_is_kept_and_then_reported(monkeypatch):
 
 def test_a_whatsapp_send_that_fails_is_kept_and_then_reported(monkeypatch):
     ch = W.WhatsApp(creds())
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
     state = {"fail": True, "sent": []}
 
     async def post(payload):
@@ -155,7 +155,7 @@ def test_a_kept_whatsapp_message_survives_a_restart(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {})
     try:
         first = W.WhatsApp(creds(), store=app.store)
-        first.to = "REDACTED"
+        first.to = "919000000001"
 
         async def down(payload):
             raise RuntimeError("graph 500")
@@ -165,7 +165,7 @@ def test_a_kept_whatsapp_message_survives_a_restart(tmp_path, monkeypatch):
         assert first.undelivered() == 1
 
         second = W.WhatsApp(creds(), store=app.store)
-        second.to = "REDACTED"
+        second.to = "919000000001"
         assert second.undelivered() == 1, "the restart lost the queue"
         sent = []
 
@@ -234,7 +234,7 @@ def test_a_whatsapp_document_keeps_its_name_across_the_retry(tmp_path,
         pdf = tmp_path / "tmp7a2f.pdf"
         pdf.write_bytes(PDF)
         ch = W.WhatsApp(creds(), store=app.store)
-        ch.to = "REDACTED"
+        ch.to = "919000000001"
 
         async def down(payload):
             raise RuntimeError("graph 500")
@@ -247,7 +247,7 @@ def test_a_whatsapp_document_keeps_its_name_across_the_retry(tmp_path,
 
         bodies = []
         second = W.WhatsApp(creds(), store=app.store)
-        second.to = "REDACTED"
+        second.to = "919000000001"
 
         async def up(payload):
             bodies.append(payload)

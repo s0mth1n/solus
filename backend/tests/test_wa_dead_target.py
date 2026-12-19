@@ -15,7 +15,7 @@ import pytest
 from solus import whatsapp as wa
 from solus.store import Store
 
-OWNER = "REDACTED"
+OWNER = "919000000001"
 DEAD = "graph 400: [131026] Message Undeliverable"
 RATE = "graph 400: [130429] Rate limit hit"
 

@@ -144,7 +144,7 @@ def test_two_outward_taps_are_each_asked():
 # ---- numbers: own number vs other numbers
 
 OTHER = "+91 98765 43210"
-OWN = "REDACTED"
+OWN = "+91 90000 00001"
 
 
 @pytest.mark.parametrize("name", ["send_sms", "make_call", "dial_number",

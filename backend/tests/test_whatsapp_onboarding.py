@@ -51,10 +51,10 @@ def test_the_phone_number_is_refused_where_the_id_is_asked_for(tmp_path):
     try:
         st = _to_whatsapp(app)
         assert st["channel"] == "whatsapp"
-        st = _ask(app, "REDACTED", 5)
+        st = _ask(app, "+91 90000 00001", 5)
         assert not st.get("wa_phone_number_id"), st
         assert "numeric" in said[-1], said[-1]
-        st = _ask(app, "REDACTED", 6)
+        st = _ask(app, "919000000001", 6)
         assert not st.get("wa_phone_number_id"), st
         assert "phone number itself" in said[-1], said[-1]
         st = _ask(app, GOOD_ID, 7)
@@ -103,8 +103,8 @@ def test_the_numbers_lose_their_plus_and_the_channel_turns_on(tmp_path):
         _ask(app, GOOD_ID, 5)
         _ask(app, GOOD_TOKEN, 6)
         _ask(app, GOOD_SECRET, 7)
-        st = _ask(app, "REDACTED, +1 55501099999", 8)
-        assert st["wa_numbers"] == "REDACTED,155501099999", st
+        st = _ask(app, "+91 90000-00001, +1 55501099999", 8)
+        assert st["wa_numbers"] == "919000000001,155501099999", st
         assert st["wa_done"] is True
         # the verify token is generated, shown once, and stored
         tok = st["wa_verify_token"]
@@ -114,13 +114,13 @@ def test_the_numbers_lose_their_plus_and_the_channel_turns_on(tmp_path):
         cfg = open(cfg_path).read()
         assert GOOD_TOKEN not in cfg and GOOD_SECRET not in cfg, cfg
         assert "enabled: true" in cfg
-        assert "REDACTED" in cfg
+        assert "919000000001" in cfg
         from solus.messaging import Messaging
         saved = Messaging(app.cfg.data_dir).values("whatsapp")
         assert saved["access_token"] == GOOD_TOKEN
         assert saved["app_secret"] == GOOD_SECRET
         assert saved["phone_number_id"] == GOOD_ID
-        assert saved["allowed_numbers"] == "REDACTED,155501099999"
+        assert saved["allowed_numbers"] == "919000000001,155501099999"
         assert saved["verify_token"] == tok
     finally:
         srv.stop()
@@ -145,7 +145,7 @@ def test_the_checks_are_the_peers_shape_not_ours(tmp_path):
     """The bite, without the app: each validator refuses exactly the shapes
     the peer refuses, and accepts what it accepts."""
     assert waonboard.validate_phone_number_id(GOOD_ID)[0]
-    assert not waonboard.validate_phone_number_id("REDACTED")[0]
+    assert not waonboard.validate_phone_number_id("919000000001")[0]
     assert not waonboard.validate_phone_number_id("+917794189252778687")[0]
     assert waonboard.validate_access_token(GOOD_TOKEN)[0]
     assert not waonboard.validate_access_token("sk-" + "x" * 120)[0]
@@ -155,4 +155,4 @@ def test_the_checks_are_the_peers_shape_not_ours(tmp_path):
     assert waonboard.validate_app_secret("A" * 32)[0]
     assert not waonboard.validate_app_secret("g" * 32)[0]
     assert not waonboard.validate_app_secret("a" * 33)[0]
-    assert waonboard.normalise_numbers("REDACTED") == "REDACTED"
+    assert waonboard.normalise_numbers("+91 90000-00001") == "919000000001"

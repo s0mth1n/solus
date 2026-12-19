@@ -104,8 +104,8 @@ WA_TO: contextvars.ContextVar = contextvars.ContextVar(
 
 
 def digits(number) -> str:
-    """A phone number as comparable digits: 'REDACTED' and
-    'REDACTED' are the same person."""
+    """A phone number as comparable digits: '+91 90000 00001' and
+    '919000000001' are the same person."""
     return re.sub(r"\D+", "", str(number or ""))
 
 

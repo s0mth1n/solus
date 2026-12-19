@@ -22,7 +22,7 @@ from solus.store import Store
 SECRET = "app-secret-for-tests"
 TOKEN = "EAAG-test-token-never-real"
 PNID = "1029384756"
-OWNER = "REDACTED"
+OWNER = "919000000001"
 STRANGER = "15550001111"
 
 
@@ -447,11 +447,11 @@ def test_credentials_come_from_the_secret_store(tmp_path, monkeypatch):
     store.update("whatsapp", True,
                  {"phone_number_id": PNID, "access_token": TOKEN,
                   "app_secret": SECRET, "verify_token": "vt",
-                  "allowed_numbers": "REDACTED"}, None)
+                  "allowed_numbers": "+91 90000 00001"}, None)
     cfg = SimpleNamespace(data_dir=str(tmp_path), whatsapp_allowed=[])
     got = wa.load_credentials(cfg)
     assert got.ready and got.verify_token == "vt"
-    assert got.allowed == [OWNER]          # 'REDACTED' as digits
+    assert got.allowed == [OWNER]          # '+91 90000 00001' as digits
     # the env file is the first source, as for the Telegram token
     monkeypatch.setenv("SOLUS_WA_ACCESS_TOKEN", "from-env")
     assert wa.load_credentials(cfg).access_token == "from-env"
@@ -461,7 +461,7 @@ def test_register_builds_the_channel_when_it_is_ready(tmp_path, monkeypatch):
     for k, v in (("phone_number_id", PNID), ("access_token", TOKEN),
                  ("app_secret", SECRET), ("verify_token", "vt")):
         monkeypatch.setenv(wa.ENV_KEYS[k], v)
-    monkeypatch.setenv("SOLUS_WA_ALLOWED_NUMBERS", "REDACTED")
+    monkeypatch.setenv("SOLUS_WA_ALLOWED_NUMBERS", "+91 90000 00001")
     cfg = SimpleNamespace(whatsapp_on=True, data_dir=str(tmp_path),
                           whatsapp_allowed=[], whatsapp_host="127.0.0.1",
                           whatsapp_port=0, whatsapp_path="/webhook")
@@ -495,12 +495,12 @@ def test_config_turns_the_channel_on_and_keeps_it_on_loopback(tmp_path):
     p = tmp_path / "config.yaml"
     p.write_text(
         "paths:\n  data: %s\n"
-        "whatsapp:\n  enabled: true\n  allowed_numbers: ['REDACTED']\n"
+        "whatsapp:\n  enabled: true\n  allowed_numbers: ['+91 90000 00001']\n"
         "providers:\n  - name: nim\n    base_url: http://x/v1\n"
         "    api_key_env: NIM_KEY\n    model: m\n" % tmp_path)
     cfg = C.load(str(p))
     assert cfg.whatsapp_on
-    assert cfg.whatsapp_allowed == ["REDACTED"]
+    assert cfg.whatsapp_allowed == ["+91 90000 00001"]
     assert cfg.whatsapp_host == "127.0.0.1" and cfg.whatsapp_port == 8790
     # a public bind is refused: the webhook is published by a TLS proxy
     cfg.whatsapp_host = "0.0.0.0"

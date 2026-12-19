@@ -134,7 +134,7 @@ def test_the_dedupe_guards_hold_edge_by_edge(tmp_path):
 
     # an ask that acts on the world means do it again
     app, srv = make_app(tmp_path / "world", {"front": [], "worker": []})
-    act = "send a text to REDACTED saying the pallava note is ready"
+    act = "send a text to +919000000001 saying the pallava note is ready"
     _done(app, act)
     assert app._pre_dup(act, 99) is None
     srv.stop()

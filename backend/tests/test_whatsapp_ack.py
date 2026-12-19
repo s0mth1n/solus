@@ -23,7 +23,7 @@ from solus.store import Store
 
 def _ch(tmp_path, response):
     ch = W.WhatsApp({"phone_id": "p", "token": "t"}, Store(str(tmp_path)))
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
 
     async def post(payload):
         if isinstance(response, Exception):
@@ -59,7 +59,7 @@ def test_an_error_body_at_200_is_a_failure(tmp_path):
     # no fake _post here: this test drives the real one
     from test_whatsapp import creds
     ch = W.WhatsApp(creds(), Store(str(tmp_path)))
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
 
     class R:
         status_code = 200

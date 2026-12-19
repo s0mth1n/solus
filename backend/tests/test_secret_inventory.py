@@ -12,7 +12,7 @@ from solus.store import Store
 
 CARD = "4111 1111 1111 1111"          # Luhn-valid test number
 NOT_A_CARD = "4111 1111 1111 1112"    # same shape, fails Luhn
-PHONE = "REDACTED"
+PHONE = "+91 90000 00001"
 KEY = "sk-ant-api03-" + "A" * 24
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123DEFghi"
 SSN = "123-45-6789"

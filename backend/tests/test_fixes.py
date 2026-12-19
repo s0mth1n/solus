@@ -8723,7 +8723,7 @@ def test_looks_secret_catches_phrased_and_grouped_secrets():
     assert tools.looks_secret("card 4111 1111 1111 1111 exp 12/29")
     assert tools.looks_secret("aadhaar 1234 5678 9012")
     assert not tools.looks_secret("I live in Pune and use an A34")
-    assert not tools.looks_secret("call me at REDACTED")
+    assert not tools.looks_secret("call me at 9000000001")
     assert not tools.looks_secret("order 4111 1111 11 was late")
 
 
@@ -9367,7 +9367,7 @@ def test_file_task_reply_is_the_workers_report(tmp_path):
 
 def test_plus91_phone_number_is_not_an_aadhaar():
     from solus import tools as T
-    assert not T.looks_secret("Phone number format is REDACTED for contacts")
+    assert not T.looks_secret("Phone number format is +91 90000 00001 for contacts")
     assert T.looks_secret("my aadhaar is 2345 6789 0123")
 
 
@@ -10692,7 +10692,7 @@ def test_summary_rows_hold_no_secret_shapes(tmp_path):
 def test_redact_widened_keeps_plain_prose_readable():
     from solus.redact import redact
     safe = ["the pin is important", "meet at 2026-12-08",
-            "call REDACTED", "error code is 500",
+            "call +919000000001", "error code is 500",
             "standup moved to 7pm", "order 1042 shipped",
             "the code is open source"]
     for t in safe:

@@ -290,8 +290,8 @@ def test_status_reports_the_account(rec, tmp_path):
     for name in gauth.NAMES:
         secrets.save(name, "fixture-not-a-real-credential",
                      ["oauth2.googleapis.com"])
-    rec([{"emailAddress": "REDACTED", "messagesTotal": 1200}])
-    assert "REDACTED" in run(gmail.status())
+    rec([{"emailAddress": "owner@example.invalid", "messagesTotal": 1200}])
+    assert "owner@example.invalid" in run(gmail.status())
 
 
 # ---------- draft, then send the draft, then verify ----------

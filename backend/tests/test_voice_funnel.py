@@ -178,7 +178,7 @@ def test_the_whatsapp_door_speaks_guarded_words(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {"front": [{"content": RAW}] * 6,
                                   "worker": [{"content": "done"}] * 4})
     wa = W.WhatsApp({"phone_id": "p", "token": "t"}, app.store)
-    wa.to = "REDACTED"
+    wa.to = "919000000001"
     posted = []
 
     async def upload(audio, mime, name):

@@ -90,7 +90,7 @@ def _luhn(digits: str) -> bool:
 def _is_phone(text: str, start: int, digits: str) -> bool:
     """A number he typed as a DESTINATION, not a credential.
 
-    A destination is not a secret: "send the text to REDACTED" is him
+    A destination is not a secret: "send the text to +919000000001" is him
     telling the agent where to send something, and refusing the turn means the
     one message phone control exists for never reaches the model (12-17).
 

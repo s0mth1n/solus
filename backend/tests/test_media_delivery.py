@@ -103,7 +103,7 @@ def test_a_whatsapp_voice_note_that_fails_to_upload_is_queued_too(
     app, srv = make_app(tmp_path, {})
     try:
         ch = W.WhatsApp(creds(), app.store)
-        ch.to = "REDACTED"
+        ch.to = "919000000001"
 
         async def down(payload):
             raise RuntimeError("graph 500")
@@ -145,7 +145,7 @@ def test_a_document_over_the_whatsapp_cap_is_refused_before_the_upload(
         with open(big, "wb") as fh:
             fh.truncate(101 * 1024 * 1024)      # sparse: no disk cost
         ch = W.WhatsApp(creds(), app.store)
-        ch.to = "REDACTED"
+        ch.to = "919000000001"
         uploaded = []
 
         async def upload(data, mime, name):
@@ -164,7 +164,7 @@ def test_the_agent_asks_the_cap_of_the_door_in_play(tmp_path, monkeypatch):
     try:
         tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
         ch = W.WhatsApp(creds(), app.store)
-        ch.to = "REDACTED"
+        ch.to = "919000000001"
         app.tg = W.ChannelTG(tg, ch, default="telegram",
                              default_of=lambda: "whatsapp")
         assert app._file_limit() == 100 * 1024 * 1024, app._file_limit()

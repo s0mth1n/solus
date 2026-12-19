@@ -29,7 +29,7 @@ class RecordingTG(Telegram):
 
 def _wa(app, monkeypatch):
     ch = wa.WhatsApp(creds(), app.store)
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
     bodies = []
 
     async def post(payload):

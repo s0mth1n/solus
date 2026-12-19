@@ -13,7 +13,7 @@ from solus.store import Store
 
 def _ch(tmp_path, response):
     ch = W.WhatsApp(creds(), Store(str(tmp_path)))
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
     sent = []
 
     async def post(payload):
@@ -51,7 +51,7 @@ def test_his_reaction_on_our_message_is_not_a_turn_but_is_not_lost(tmp_path):
     surface it."""
     ch, _sent = _ch(tmp_path, {"messages": [{"id": "wamid.X"}]})
     payload = {"entry": [{"changes": [{"value": {"messages": [
-        {"from": "REDACTED", "id": "wamid.1", "type": "reaction",
+        {"from": "919000000001", "id": "wamid.1", "type": "reaction",
          "reaction": {"message_id": "wamid.OURS", "emoji": "❤️"}}]}}]}]}
     assert ch.inbound(payload) == []
 

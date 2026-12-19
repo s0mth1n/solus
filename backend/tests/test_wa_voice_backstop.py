@@ -27,7 +27,7 @@ def _drive(tmp_path, monkeypatch, front_text):
     app, srv = make_app(tmp_path, {"front": [{"content": front_text}] * 6,
                                   "worker": [{"content": "done"}] * 4})
     wa = W.WhatsApp({"phone_id": "p", "token": "t"}, app.store)
-    wa.to = "REDACTED"
+    wa.to = "919000000001"
     spoken, posts = [], []
 
     async def upload(audio, mime, name):

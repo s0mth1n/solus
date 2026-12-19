@@ -146,7 +146,7 @@ def test_benign_notes_are_not_refused_as_secrets():
         "Wi-Fi plan is 100 Mbps from Airtel",
         "Prefers the telegram bot over the app",
         "Order total was 12999 rupees",
-        "Phone number format is REDACTED for contacts",
+        "Phone number format is +91 90000 00001 for contacts",
         "Keeps a secret santa list every December",
         "Typical bedtime is 11:30, wakes at 7:00",
         "Uses password manager Bitwarden",

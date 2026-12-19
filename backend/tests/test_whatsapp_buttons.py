@@ -20,7 +20,7 @@ from solus.store import Store
 
 def _ch(tmp_path, response):
     ch = W.WhatsApp(creds(), Store(str(tmp_path)))
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
     sent = []
 
     async def post(payload):
@@ -61,7 +61,7 @@ def test_a_tapped_button_comes_back_as_the_decision(tmp_path):
     """The answer routes on the same callback path a Telegram tap takes."""
     ch, _sent = _ch(tmp_path, {"messages": [{"id": "wamid.X"}]})
     payload = {"entry": [{"changes": [{"value": {"messages": [
-        {"from": "REDACTED", "id": "wamid.1", "type": "interactive",
+        {"from": "919000000001", "id": "wamid.1", "type": "interactive",
          "interactive": {"type": "button_reply",
                          "button_reply": {"id": "yes", "title": "Yes"}}}]}}]}]}
     items = ch.inbound(payload)

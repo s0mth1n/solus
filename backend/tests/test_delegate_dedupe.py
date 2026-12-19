@@ -2190,9 +2190,9 @@ def test_an_invented_contact_detail_never_reaches_the_owner():
         "The cafe's number is 01896 208735.", ev2, "")
     assert cut2 == 0 and "01896 208735" in out2
     # his own number and address are never stripped
-    own = "call me on REDACTED, i am at 12 Koregaon Park Road"
+    own = "call me on +91 90000 00001, i am at 12 Koregaon Park Road"
     out3, cut3 = _cut_unbacked_contacts(
-        "I will call REDACTED and send it to 12 Koregaon Park Road.",
+        "I will call +91 90000 00001 and send it to 12 Koregaon Park Road.",
         "", own)
     assert cut3 == 0, out3
     # a date is not a phone number

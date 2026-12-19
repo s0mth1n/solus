@@ -116,7 +116,7 @@ def test_phone_tools_offered_to_front_when_phone_on(tmp_path):
     app.cfg.phone_enabled = True
     phone.register(app)
     run(asyncio.wait_for(app.handle({
-        "text": "Open Messages and send the text test to REDACTED",
+        "text": "Open Messages and send the text test to +919000000001",
         "message_id": 1}), 30))
     srv.stop()
     front = [r for r in srv.requests if r.get("tools")]

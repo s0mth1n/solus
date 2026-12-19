@@ -113,7 +113,7 @@ def test_whatsapp_measures_the_same_way(tmp_path, monkeypatch, clock):
     app, srv = make_app(tmp_path, {})
     try:
         ch = W.WhatsApp({"phone_id": "p", "token": "t"}, app.store)
-        ch.to = "REDACTED"
+        ch.to = "919000000001"
         sent = []
 
         async def post(payload):

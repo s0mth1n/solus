@@ -16,7 +16,7 @@ from solus.store import Store
 
 def _channel(tmp_path, behaviour):
     ch = W.WhatsApp(creds(), Store(str(tmp_path)))
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
     calls = []
 
     async def post(payload):
@@ -59,7 +59,7 @@ def test_a_receipt_with_no_candidate_changes_nothing(tmp_path):
     receipt = {"object": "whatsapp_business_account", "entry": [{"changes": [
         {"field": "messages", "value": {"statuses": [
             {"id": "wamid.UNKNOWN", "status": "delivered",
-             "recipient_id": "REDACTED"}]}}]}]}
+             "recipient_id": "919000000001"}]}}]}]}
     ch.unconfirmed.clear()            # nothing left to match against
     ch.inbound(receipt)
     assert ch.deliveries()[0]["state"] == "unconfirmed"
@@ -69,7 +69,7 @@ def _receipt(status="delivered"):
     return {"object": "whatsapp_business_account", "entry": [{"changes": [
         {"field": "messages", "value": {"statuses": [
             {"id": "wamid.X", "status": status,
-             "recipient_id": "REDACTED"}]}}]}]}
+             "recipient_id": "919000000001"}]}}]}]}
 
 
 def test_one_candidate_is_resolved_by_a_receipt(tmp_path):

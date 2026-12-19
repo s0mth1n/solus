@@ -142,7 +142,7 @@ def test_a_pdf_leaves_as_a_pdf_on_both_doors(tmp_path, monkeypatch):
             graph = await FakeGraphHTTP().start()
             monkeypatch.setattr(wa, "GRAPH", f"http://127.0.0.1:{graph.port}")
             ch = wa.WhatsApp(creds(), app.store)
-            ch.to = "REDACTED"
+            ch.to = "919000000001"
             ok = await ch.send_document(str(pdf), caption="Your quote",
                                         name="quote-2026-12-16.pdf")
             await ch.close()

@@ -142,7 +142,7 @@ def _wa(app, monkeypatch, script):
     from test_whatsapp import creds
     from solus import whatsapp as W
     ch = W.WhatsApp(creds(), app.store)
-    ch.to = "REDACTED"
+    ch.to = "919000000001"
     state = {"calls": 0, "sent": []}
 
     async def post(payload):

@@ -1,7 +1,7 @@
 """A number he typed as a destination is not a credential.
 
 Measured on main 2cd39db0: "Open Messages and send the text test to
-REDACTED" was refused before the model, in 17ms, by the day-fact memory
++919000000001" was refused before the model, in 17ms, by the day-fact memory
 guard's secret check (agent._day_fact -> tools.looks_secret), because a
 twelve-digit run without spaces matched the flat card-ish pattern. Phone control
 by number was unusable for the one message shape it exists for.
@@ -41,8 +41,8 @@ def _turn(tmp_path, text):
 # ---- destinations get through ---------------------------------------------
 
 @pytest.mark.parametrize("text", [
-    "Open Messages and send the text test to REDACTED",
-    "text REDACTED that I am running late",
+    "Open Messages and send the text test to +919000000001",
+    "text +919000000001 that I am running late",
     "text +447911123456 saying I am late",
     "send it to +49 30 12345678",
 ])

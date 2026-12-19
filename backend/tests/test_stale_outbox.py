@@ -140,7 +140,7 @@ def test_whatsapp_keeps_the_same_rule(tmp_path, monkeypatch, clock):
     app, srv = make_app(tmp_path, {})
     try:
         ch = W.WhatsApp(creds(), app.store)
-        ch.to = "REDACTED"
+        ch.to = "919000000001"
         state = {"down": True, "sent": []}
 
         async def post(payload):
