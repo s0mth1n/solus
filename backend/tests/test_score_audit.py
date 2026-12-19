@@ -1119,3 +1119,77 @@ def test_a_marker_kind_the_prover_does_not_know_is_refused():
     rec = A.prove_row(marks, {})
     assert rec["result"] == "unproven", rec
     assert "freeze" in rec["detail"] and "frozen" in rec["detail"], rec
+
+
+def _anchor_tree(tmp_path, monkeypatch):
+    """A one-file tree the resolver reads instead of the repo."""
+    (tmp_path / "solus").mkdir()
+    (tmp_path / "solus" / "m.py").write_text(
+        "CAP = 5\n"
+        "\n"
+        "\n"
+        "class Pool:\n"
+        "    async def compact(self, msgs: list, win: int,\n"
+        "                      *, capped: bool = False) -> list:\n"
+        "        return msgs\n", encoding="utf-8")
+    monkeypatch.setattr(A, "REPO", str(tmp_path))
+    monkeypatch.setattr(A, "BACKEND", str(tmp_path / "backend"))
+
+
+def test_a_moved_anchor_reads_changed_and_a_gone_one_missing(
+        tmp_path, monkeypatch):
+    """Row 135: a literal that grew a tail is not a vanished thing (12-19).
+
+    Row 2's marker held the full signature of compact_midturn; a patch added a
+    keyword-only parameter and the audit said the file did not contain it,
+    while the function stood in the file. A reader must tell "signature
+    changed" from "gone" without opening the file, so a miss whose symbol is
+    still there says CHANGED with what was expected and what is there, and
+    only a symbol that is really gone says MISSING. Both still fail: the
+    marker no longer names what is in the file.
+    """
+    _anchor_tree(tmp_path, monkeypatch)
+    for kind in ("code", "stub", "frozen"):
+        moved = {kind: ["solus/m.py::async def compact(self, msgs: list, "
+                        "win: int) -> list:"]}
+        bad, closed, _ = A.resolve_marker(moved, {}, False)
+        assert len(bad) == 1 and not closed, (kind, bad)
+        assert "CHANGED" in bad[0] and "MISSING" not in bad[0], bad[0]
+        assert "win: int) -> list:" in bad[0], bad[0]           # expected
+        assert "capped: bool = False" in bad[0], bad[0]         # found
+
+        gone = {kind: ["solus/m.py::def vanished(self, x):"]}
+        bad, _, _ = A.resolve_marker(gone, {}, False)
+        assert len(bad) == 1, (kind, bad)
+        assert "MISSING" in bad[0] and "CHANGED" not in bad[0], bad[0]
+        assert "def vanished(self, x):" in bad[0], bad[0]
+
+    # a statement anchors on the name it assigns: a moved value is CHANGED
+    bad, _, _ = A.resolve_marker({"code": ["solus/m.py::CAP = 3"]}, {}, False)
+    assert "CHANGED" in bad[0] and "CAP = 5" in bad[0], bad[0]
+    # a sentence has no symbol apart from itself: a miss on it is MISSING
+    bad, _, _ = A.resolve_marker(
+        {"code": ["solus/m.py::the pool was compacted"]}, {}, False)
+    assert "MISSING" in bad[0] and "CHANGED" not in bad[0], bad[0]
+    # and a literal that is there is still no complaint at all
+    bad, _, _ = A.resolve_marker(
+        {"code": ["solus/m.py::async def compact("]}, {}, False)
+    assert bad == []
+
+
+def test_the_companion_count_finds_literals_anchored_to_text():
+    """Row 135's companion measure: how many literals carry a parameter list
+    or a whole statement, so break on a signature change while the symbol
+    stands. `def name(` is anchored to the symbol; anything past it is text.
+    """
+    assert not A.text_anchored("def compact(")
+    assert not A.text_anchored("async def compact")
+    assert not A.text_anchored("superseded_by")
+    assert A.text_anchored("async def compact(self, msgs: list) -> list:")
+    assert A.text_anchored("CAP = 3")
+    line = ("| 7 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D "
+            "<!--claim: row_7 \\| code=solus/m.py::def a( "
+            "\\| stub=solus/m.py::def b(self, x: int) -> int: "
+            "\\| test=tests/t.py::test_a --> |")
+    n, total, rows = A.anchor_counts(line)
+    assert (n, total, rows) == (1, 2, ["7"])
