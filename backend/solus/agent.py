@@ -6255,6 +6255,12 @@ class Solus:
             self.trace("redeliver_sweep", **_sweep)
         except Exception as e:
             self.trace("redeliver_sweep_error", error=str(e)[:120])
+        # HIS WORDS THAT THE LAST PROCESS WAS STILL WRITING (12-19): the intake
+        # row is written before the extraction and deleted only when it lands,
+        # so a turn cut mid-extraction leaves one behind. Nothing swept it at
+        # boot and nothing re-ran it - the live box had a row pending for
+        # seventeen hours with no trace line - so boot is where it comes back.
+        await self._intake_sweep()
         try:
             refired = self.store.schedule_refire_pending(time.time())
             if refired:
@@ -14255,6 +14261,72 @@ class Solus:
                      "passing and were left alone.")
         return line
 
+    #: how many attempts an intake row gets before it is called failed
+    INTAKE_GIVE_UP_AFTER = 3
+    #: a row younger than this may still be in flight in another task
+    INTAKE_RETRY_AFTER_S = 90
+
+    def _intake_stuck(self, limit: int = 5) -> list:
+        """Pending intake rows old enough that no task can still be writing
+        them."""
+        out = []
+        try:
+            for r in self.store.intake_rows("pending", limit):
+                ts = float(r.get("ts") or 0)
+                if ts > 0 and time.time() - ts >= self.INTAKE_RETRY_AFTER_S:
+                    out.append(r)
+        except Exception:                          # noqa: BLE001
+            return []
+        return out
+
+    async def _intake_retry(self, rows: list) -> None:
+        """Re-run the extractions a cut turn left behind.
+
+        THE INTAKE ROW IS THE WRITE-AHEAD RECORD, AND NOTHING CAME BACK FOR IT
+        (12-19). A row is written before the extraction and deleted only when
+        it lands, so a turn cut mid-extraction leaves a 'pending' row. Only
+        'failed' rows were ever reported, nothing re-ran either state, and
+        there was no boot sweep: on the live box one row had been pending for
+        seventeen hours, never touched, with no trace line anywhere. Each row
+        is re-run through the same door here, and after INTAKE_GIVE_UP_AFTER
+        attempts it is marked failed - a state the heartbeat reports - instead
+        of waiting silently for ever.
+        """
+        for r in rows:
+            self._ar_failed = False
+            why = ""
+            try:
+                await self._auto_remember(r.get("text", ""), r.get("msg_id"))
+            except Exception as e:                 # noqa: BLE001
+                why = type(e).__name__
+            else:
+                if getattr(self, "_ar_failed", False):
+                    why = "reported"
+            if not why:
+                try:
+                    self.store.intake_done(r["id"])
+                except Exception:                  # noqa: BLE001
+                    pass
+                self.trace("memory_intake_retry_stored", id=r["id"])
+                continue
+            try:
+                state = self.store.intake_attempt(
+                    r["id"], why,
+                    give_up_after=self.INTAKE_GIVE_UP_AFTER)
+            except Exception:                      # noqa: BLE001
+                state = "pending"
+            self.trace("memory_intake_retry_failed", id=r["id"], why=why,
+                       state=state)
+
+    async def _intake_sweep(self) -> None:
+        """The boot pass: whatever the last process was writing comes back."""
+        try:
+            rows = self._intake_stuck()
+            if rows:
+                await self._intake_retry(rows)
+        except Exception as e:                     # noqa: BLE001
+            self.trace("memory_intake_sweep_failed", err=type(e).__name__)
+
     async def _drain_pending(self) -> None:
         """Retry the extractions that were abandoned. One at a time, and the
         queue only loses an item once its extraction has landed: emptying it
@@ -14264,10 +14336,22 @@ class Solus:
                 "auto_remember_pending", "[]") or "[]")
         except ValueError:
             pend = []
-        if not pend or getattr(self, "_ar_draining", False):
+        if getattr(self, "_ar_draining", False):
+            return
+        # THE INTAKE ROW IS THE WRITE-AHEAD RECORD, AND NOTHING CAME BACK FOR
+        # IT (12-19). A row is written before the extraction and deleted only
+        # when it lands, so a turn cut mid-extraction leaves a 'pending' row -
+        # and only 'failed' rows were ever reported, nothing re-ran either
+        # state. On the live box one message sat in the intake while the
+        # heartbeat counted it ("1 turn waiting to be written") for good. A row
+        # that is old enough to be abandoned is re-run here through the same
+        # door, and deleted when it lands.
+        stuck = self._intake_stuck()
+        if not pend and not stuck:
             return
         self._ar_draining = True
         try:
+            await self._intake_retry(stuck)
             for p in pend[-20:]:
                 self._ar_failed = False
                 try:

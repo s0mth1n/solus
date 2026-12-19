@@ -5091,6 +5091,31 @@ class Store:
             (str(why)[:200], now, int(rid)))
         self.db.commit()
 
+    def intake_attempt(self, rid: int, why: str = "", give_up_after: int = 3,
+                       now: float | None = None) -> str:
+        """One failed attempt at a row that is still pending.
+
+        Returns the state it is in afterwards: 'pending' while it is worth
+        trying again, 'failed' once it has had its attempts - a terminal state
+        the heartbeat reports, rather than a row that sits silent for ever.
+        """
+        now = time.time() if now is None else now
+        self.db.execute(
+            "UPDATE memory_intake SET attempts=attempts+1, last_error=?, "
+            "updated=? WHERE id=?", (str(why)[:200], now, int(rid)))
+        self.db.commit()
+        row = self.db.execute(
+            "SELECT attempts FROM memory_intake WHERE id=?",
+            (int(rid),)).fetchone()
+        tries = int((row["attempts"] if row else 0) or 0)
+        state = "failed" if tries >= int(give_up_after) else "pending"
+        if state == "failed":
+            self.db.execute(
+                "UPDATE memory_intake SET state='failed', updated=? "
+                "WHERE id=?", (now, int(rid)))
+            self.db.commit()
+        return state
+
     def intake_rows(self, state: str = "failed", limit: int = 20) -> list:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM memory_intake WHERE state=? ORDER BY id DESC "
