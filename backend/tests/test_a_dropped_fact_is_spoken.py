@@ -29,10 +29,24 @@ K2 = ("mom's flight lands 6pm sunday. my sister is called Meera")
 
 
 def _drive(tmp_path):
-    # the memory lane keeps nothing, so both stated values are missing
+    # A WRITE THAT DOES NOT LAND (12-19). This used to be produced by the
+    # product itself: the memory lane kept the sister and the flight was
+    # dropped, which is the loss this file was written about. The flight now
+    # lands (row 17's floor runs per sentence), so the lost write is made
+    # here instead - the store refuses the row - because what this file pins
+    # is the LAST link: when a stated value does not land, he is told. Delete
+    # the refusal and both tests red, which is the link failing, not the
+    # fixture.
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
                                    "memory": [{"content": "fact: my sister is called Meera"}] * 4,
                                    "quick": [{"content": "ok"}] * 4})
+    _remember = app.store.remember
+
+    def _refuse_the_flight(*a, **kw):
+        if "flight" in str(a[1] if len(a) > 1 else "").lower():
+            return None
+        return _remember(*a, **kw)
+    app.store.remember = _refuse_the_flight
     sent = []
     orig = app.tg.send
 

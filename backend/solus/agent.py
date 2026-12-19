@@ -14224,14 +14224,40 @@ class Solus:
                     await asyncio.sleep(finite_wait(
                         min(float(e.retry_after) + 1, 25)))
             body = (out.get("content") or "").strip()
-            lines = body.splitlines()[:3]
-            if not body or body.upper().startswith("NOTHING"):
-                # the extractor calls dated plans "not durable" (dogfood
-                # K2: mom's flight, gone): a sentence that carries an
-                # event cue and a time, date or code is kept as written
-                lines = [f"fact: {x}" for x in _event_sentences(q)[:2]]
-                if lines:
-                    self.trace("auto_remember_event_fallback", n=len(lines))
+            lines = ([] if not body or body.upper().startswith("NOTHING")
+                     else body.splitlines()[:3])
+            # THE FLOOR IS NOT ALL OR NOTHING (COMPARISON row 17, PARITY K2).
+            # It ran only when the extractor answered NOTHING for the whole
+            # message, so a message carrying two facts kept the one the
+            # extractor named and dropped the other with no trace but a
+            # fact_dropped line: "mom's flight lands 6pm sunday. my sister is
+            # called Meera" stored the sister and lost the flight. A dated
+            # plan, and a sentence about a person, place or amount he holds,
+            # is kept whether or not the extractor also answered. Each
+            # candidate is offered only when no live row already says it, so
+            # a restatement is not a second row.
+            _floor = [x.strip().rstrip(".,;") for x in _event_sentences(q)[:2]
+                      if not _row_holds_fact(self.store, x)]
+            for _h in _held_fact_sentences(q)[:2]:
+                _h = _h.strip().rstrip(".,;")
+                if _h and _h not in _floor \
+                        and not _row_holds_fact(self.store, _h):
+                    _floor.append(_h)
+            # his own sentence, when it carries something he holds ("my
+            # sister is called Meera", "my passport expires on 4 march"):
+            # the same floor, and the same reason - it was dropped whenever
+            # the extractor kept the other half of the message. A mood
+            # ("i'm heading out now") carries nothing he holds and stays the
+            # extractor's call, which is the line this floor does not cross.
+            _mine = _self_fact_sentence(q)
+            if _mine and _holds_something(_mine):
+                _mine = _mine.strip().rstrip(".,;")
+                if _mine not in _floor \
+                        and not _row_holds_fact(self.store, _mine):
+                    _floor.append(_mine)
+            if _floor and not lines:
+                self.trace("auto_remember_event_fallback", n=len(_floor))
+            lines = lines + [f"fact: {x}" for x in _floor]
             seen_sets = []
             stored_any = False
             for line in lines:
@@ -45565,16 +45591,25 @@ _EXPLICIT_DAY = (r"(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:"
 _DAY_PHRASE = (r"(" + _REL_DAY + r"|(?:(?:next|this|coming)\s+)?(?:"
                + _DAY_RE + r")(?:\s+" + _EXPLICIT_DAY + r")?|"
                + _EXPLICIT_DAY + r")")
+# A CLOCK IN THE SUBJECT IS STILL THE SUBJECT (row 17, 12-19). The subject
+# group could not hold a colon, so "my flight lands at 9:40pm on friday"
+# matched from INSIDE the clock - subject "40pm" - and composed "my 40pm is
+# on Friday 25 Dec 2026 at 9:40pm": the word "flight" left the row, which is
+# both a wrong fact and one recall can never find. A colon is allowed only
+# when a digit follows it, so a clock reads as one word and a label
+# ("note: the shoot is on friday") is still not a subject.
+_CLOCK_COLON = r"(?:[\w' -]|:(?=\d))"
 _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
     # A PRONOUN IS A SUBJECT HERE (12-19): "move it to monday" is the shape he
     # uses most, and "it" is two characters, so the three-character subject
     # group never matched and the sentence never reached the composer at all.
     # The pronoun is bound later, or asked about.
-    r"((?:it|that|this|them)|[a-z0-9][\w' -]{2,40}?)\s+"
+    r"((?:it|that|this|them)|[a-z0-9]" + _CLOCK_COLON + r"{2,40}?)\s+"
     r"(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
 _DAY_STATEMENT = re.compile(
-    r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
+    r"(?i)\b(?:the\s+|my\s+)?([a-z0-9]" + _CLOCK_COLON + r"{2,40}?)\s+"
+    r"(?:is|are|was|"
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
     r"(?:due\s+|set\s+)?(?:at\s+\S+\s+(?:on\s+)?)?"
     + _DAY_PHRASE)
@@ -45633,7 +45668,7 @@ _CLOCK_TAIL = re.compile(
 _FINITE_VERB = re.compile(
     r"(?i)\b(?:is|are|was|were|am)\s+\w+ing\b|"
     r"\b(?:comes?|arrives?|leaves?|flies|flying|lands?|starts?|begins?|"
-    r"opens?|closes?|ends?)\b")
+    r"expires?|opens?|closes?|ends?)\b")
 _TIME_ONLY = re.compile(
     r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+|your\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+"
@@ -46795,9 +46830,53 @@ _PLACE = re.compile(
     r"(?i)\b(?:is|are|was|were)\s+(?:on|in|at|inside|under|behind|near|"
     r"next to)\s+(?:the\s+|a\s+|an\s+|my\s+)?[a-z]")
 
-def _held_fact_sentence(text: str) -> str:
-    """A sentence about someone or something else that carries something he
-    holds: his words, whole, when the extractor answered NOTHING.
+def _row_holds_fact(store, fact: str) -> bool:
+    """True when a live row already says this fact, in these words or a
+    fuller wording of them.
+
+    The memory floor runs on every message now (COMPARISON row 17), so the
+    same sentence said twice must not become a second row, and a sentence the
+    extractor already kept must not be stored again beside it. The test is the
+    one the batch dedupe uses: every token of the sentence sits in the row's
+    own key - so "mom's flight lands 6pm sunday" is held by a row that
+    resolved the day ("... on Sunday 20 Dec 2026 at 6pm"), and is not held by
+    an unrelated row that happens to share a word.
+    """
+    from .store import _fact_key as _fk
+    toks = set(_fk(fact or "").split())
+    if not toks:
+        return True
+    try:
+        rows = store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL"
+            " ORDER BY id DESC LIMIT 200").fetchall()
+    except Exception:                              # noqa: BLE001
+        return False
+    for r in rows:
+        rt = set(_fk(r["text"] or "").split())
+        if rt and toks <= rt:
+            return True
+    return False
+
+
+def _holds_something(sent: str) -> bool:
+    """Whether a sentence carries something he holds - a when, an amount or a
+    quantity, a relationship, or a thing of his. The one line between a fact
+    about his life and an opinion or a mood, used by both floors so they
+    cannot disagree about which sentences are facts (row 17)."""
+    t = sent or ""
+    return bool(_HELD_SIGNAL.search(t) or _RELATION.search(t)
+                or _PLACE.search(t))
+
+
+def _held_fact_sentences(text: str, limit: int = 2) -> list:
+    """Every sentence about someone or something else that carries something
+    he holds: his words, whole.
+
+    A LIST, not the first one (COMPARISON row 17): a message that names two
+    things he holds - the flight and the sister - lost whichever one the
+    extractor did not pick, and returning only the first sentence would have
+    kept that loss for the other half.
 
     Same floor as _self_fact_sentence, one step out. The difference is the
     signal: his own sentence needs only the first person, while a sentence
@@ -46806,6 +46885,7 @@ def _held_fact_sentence(text: str) -> str:
     a correction, a hypothetical and a secret are refused exactly as they are
     there.
     """
+    out = []
     for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
         sent = sent.strip()
         if not sent or sent.endswith("?") or len(sent) > 200:
@@ -46833,15 +46913,22 @@ def _held_fact_sentence(text: str) -> str:
             continue
         if _WORLD_STATE.match(sent):
             continue                    # the world's state, not his
-        if not (_HELD_SIGNAL.search(sent) or _RELATION.search(sent)
-                or _PLACE.search(sent)):
+        if not _holds_something(sent):
             continue                    # no when, no amount, no thing: an opinion
         if len(sent.split()) < 3:
             continue
         if tools.looks_secret(sent):
             continue
-        return sent
-    return ""
+        out.append(sent)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _held_fact_sentence(text: str) -> str:
+    """The first held sentence, for the caller that keeps one."""
+    got = _held_fact_sentences(text, 1)
+    return got[0] if got else ""
 
 
 _STOP_CUE = re.compile(
