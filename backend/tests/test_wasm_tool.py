@@ -63,3 +63,33 @@ def test_a_box_with_no_runtime_says_which_it_is(tmp_path, monkeypatch):
 
 def test_the_tool_is_reachable():
     assert "wasm_tool" in tools._grouped()
+
+
+def test_the_runtimes_own_prefix_is_in_the_floors_wall(tmp_path):
+    """WHY (main 12-19): with no bubblewrap the landlock wall is the floor,
+    and it names /usr, /bin and /lib. A node reached through a /usr/local/bin
+    symlink into /opt (or ~/.nvm) was refused at exec, and every module "did
+    not run (exit 126)". The runner allows the real binary's prefix - and
+    never one that would cover the app's own data folder."""
+    real = tmp_path / "opt" / "node9" / "bin"
+    real.mkdir(parents=True)
+    (real / "node").write_text("#!/bin/sh\n")
+    links = tmp_path / "usrlocal" / "bin"
+    links.mkdir(parents=True)
+    (links / "node").symlink_to(real / "node")
+    here = tmp_path / "here"
+    here.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    assert wasm.runtime_tree(str(links / "node")) == str(tmp_path / "opt" /
+                                                         "node9")
+    wall = wasm.runtime_wall(str(links / "node"), str(here), str(data))
+    got = {(r["path"], r["access"]) for r in wall}
+    assert (str(tmp_path / "opt" / "node9"), "exec") in got, sorted(got)
+    # the scratch folder is still the one writable place, and first
+    assert wall[0]["path"] == str(here) and wall[0]["access"] == "rw"
+    # a prefix that would put the store inside the wall is left out
+    inside = tmp_path / "opt" / "node9" / "data"
+    inside.mkdir()
+    wall = wasm.runtime_wall(str(links / "node"), str(here), str(inside))
+    assert str(tmp_path / "opt" / "node9") not in {r["path"] for r in wall}
