@@ -138,6 +138,9 @@ def test_measured_as_the_user_the_shell_runs_as_is_named(monkeypatch):
     import pwd
     from solus import sandbox as sb
     me = pwd.getpwuid(doctor.os.geteuid()).pw_name
+    # every fact is stubbed, the launcher too: a box with no bubblewrap must
+    # not answer for the launcher before the user is ever named
+    _launcher_ok(monkeypatch)
     monkeypatch.setattr(doctor, "_target_user",
                         lambda *a, **k: (me, "the data folder"))
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: ("unreadable", ""))
@@ -211,6 +214,9 @@ def test_a_check_that_raised_is_unknown_and_never_confined(monkeypatch):
     "There is no env file on this box to read" - false, the file was there and
     the check failed. A check nobody could take is a red."""
     from solus import sandbox as sb
+    # "the other facts true" includes the launcher, or a box with no
+    # bubblewrap answers launcher_missing and never reaches the env check
+    _launcher_ok(monkeypatch)
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
     monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
     monkeypatch.setattr(
@@ -228,6 +234,7 @@ def test_absent_is_only_said_when_the_filesystem_said_so(monkeypatch):
     """Absent and unknown are different answers, and only one of them is
     established by os.path.exists()."""
     from solus import sandbox as sb
+    _launcher_ok(monkeypatch)
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
     monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
     monkeypatch.setattr(doctor, "_env_unreadable_inside",
