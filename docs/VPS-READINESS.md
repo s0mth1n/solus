@@ -8,7 +8,7 @@ mistaking the box for the code. How to install is in [DEPLOY.md](../DEPLOY.md)
 and [DEPLOY-VPS.md](DEPLOY-VPS.md); where those and the installer disagree with
 this page, the installer wins.
 
-Written 2026-12-19 against main at 477fced.
+Written 2026-12-19 against main at b707d2b.
 
 ## What the box needs
 
@@ -90,8 +90,10 @@ these classes:
   as a normal user, and for the shell user.
 - **process-sensing tests.** Tests that read process or host state:
   `test_alive_age_is_this_process.py` depended on the xdist worker's age (fix in
-  PR #113, open); the install and rehearsal tests red on a shallow clone or a
-  box with a `systemd-run` binary but no running systemd (fix in PR #48, open).
+  PR #113, open). The install and rehearsal tests reded on a shallow clone or
+  a box with a `systemd-run` binary but no running systemd. PR #48 (merged)
+  makes the upgrade and rollback rehearsal tests skip naming what the box lacks
+  (the old revision, bubblewrap) and shims `systemd-run` in the step-9 tests.
 - **UTC clock vs Asia/Kolkata.** The config's zone defaults to Asia/Calcutta.
   Six tests that read times back on the box's clock reded on a UTC box and are
   fixed (PR #41). Any other time-of-day test that reds only on a UTC box should
@@ -133,9 +135,10 @@ is `solus.rehearsal`; `from tests import rehearsal` is an ImportError.
 
 - Healthy is a last line `rehearsal passed: N/M checks` and exit 0. The count
   is printed, not fixed (32 on 12-19): compare a run with its own last line.
-- `fast_venv` builds no venv, and its transcript says `venv: system python3`,
-  so the system python3 must already import `backend/requirements.txt`. On
-  12-19 a run without them failed 23 of 32 on `No module named 'httpx'`. If you
-  cannot put them there, drop `fast_venv`: the full run builds its own venv
+- `fast_venv` builds no venv and runs no pip: the installed agent runs on the
+  interpreter that runs the rehearsal (its `venv:` line names it, since PR #48).
+  So run it with the test venv above active, which has `requirements.txt`. On
+  12-19, before #48, a run whose interpreter lacked them failed 23 of 32 on
+  `No module named 'httpx'`. Without `fast_venv` the run builds its own venv
   (and needs PyPI).
 - It rehearses the committed tree: commit first.
