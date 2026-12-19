@@ -153,6 +153,25 @@ def test_the_unit_restarts_on_failure_starts_on_boot_and_is_not_root():
     assert _directive(unit, "ReadWritePaths") == ["/var/lib/solus"]
 
 
+def test_a_broken_config_stops_at_the_preflight_instead_of_looping():
+    """Row 106: the unit checks the config before every start.
+
+    The preflight has to run the same interpreter on the same config file
+    the service starts with, or it checks something other than what is about
+    to run. And a start that cannot recover has to stop: Restart=always with
+    no start limit would flap for ever.
+    """
+    unit = open(os.path.join(os.path.dirname(SCRIPT), "solus.service")).read()
+    start = _directive(unit, "ExecStart")
+    pre = _directive(unit, "ExecStartPre")
+    assert len(start) == 1 and len(pre) == 1, (start, pre)
+    python, *_, config = start[0].split()
+    assert pre[0].split() == [python, "-m", "solus", "--check", config], pre
+    assert _directive(unit, "Type") == ["simple"]
+    assert _directive(unit, "StartLimitIntervalSec") \
+        and _directive(unit, "StartLimitBurst"), unit
+
+
 def test_logs_have_a_rotation_rule_that_bounds_them():
     rule = open(os.path.join(os.path.dirname(SCRIPT),
                              "solus.logrotate")).read()
