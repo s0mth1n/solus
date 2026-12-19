@@ -103,6 +103,55 @@ def _drop_restated_opening(text: str, user_text: str) -> str:
 
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 
+# MACHINERY VOCABULARY (12-19, backlog "Never narrates its own machinery").
+# Words that name how the product works rather than what he asked for: a reply
+# that says "the worker is running" tells him about our plumbing. The guard is
+# deliberately narrow in where it fires (see narrates_machinery): the words
+# alone are not enough, because "the workers at the site" and "the app" are
+# ordinary sentences and dropping them would be the worse failure.
+_MACHINERY = re.compile(
+    r"(?i)\b(?:sub-?agents?|agents?|workers?|tool[ -]?calls?|mcp\b|"
+    r"context window|prompts?|llms?|toolset|tool call|tool-use)\b")
+_SELF_REFERENCE = re.compile(r"(?i)\b(?:i|i'm|i'll|i've|my|me|we|we're|"
+                             r"we'll|our)\b")
+#: A machinery word plus one of these is a progress report about our own work
+#: even without a first person: "the worker is running" narrates, "the workers
+#: at the site are on strike" does not.
+_PROGRESS = re.compile(
+    r"(?i)\b(?:is|are|was|were|has|have|had)\s+(?:now\s+)?(?:running|"
+    r"started|finished|queued|retrying|failed|working|spinning)\b|"
+    r"\bspin(?:ning)? up\b|\bqueued\b|\bretrying\b")
+#: "Step 1: ...", "Step two: ..." - a step label at the start of a line is
+#: narration by construction; a numbered list ("1. the cheap fare") is not.
+_STEP_LABEL = re.compile(r"(?i)^\s*step\s*(?:\d+|one|two|three|four|five)\b"
+                         r"\s*[:.)-]?")
+
+
+def narrates_machinery(text: str) -> str:
+    """The fragment that narrates our machinery, or "" when there is none.
+
+    Two shapes count, and only two:
+
+    * a line that opens with a step label - "Step 1: search the fares";
+    * a sentence that names a machinery word AND either refers to us doing it
+      or reports our progress - "I'll spin up a worker", "my tool call
+      failed", "the worker is running". That second half is what separates it
+      from an ordinary sentence that happens to use the word: "the workers at
+      the site are on strike", "the app is open", "I'll check the fares" all
+      stay.
+
+    Returns the fragment rather than a bool so a caller can say what it
+    caught, and so a test can assert which part fired."""
+    for line in str(text or "").split("\n"):
+        if _STEP_LABEL.match(line):
+            return line.strip()[:120]
+    for sentence in re.split(r"(?<=[.!?])\s+", str(text or "")):
+        if _MACHINERY.search(sentence) and (
+                _SELF_REFERENCE.search(sentence)
+                or _PROGRESS.search(sentence)):
+            return sentence.strip()[:120]
+    return ""
+
 
 def clean_reply(reply: str, user_text: str = "") -> str:
     from .msgshape import map_outside_fences
