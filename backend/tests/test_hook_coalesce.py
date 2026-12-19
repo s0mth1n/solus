@@ -72,6 +72,8 @@ async def _post(port, path, body: bytes, headers=None):
 def _env(monkeypatch, **kw):
     monkeypatch.setenv("SOLUS_HOOK_SECRET", SECRET)
     monkeypatch.setenv("SOLUS_HOOK_NAMES", "github")
+    # Any free port, so the tests can run side by side under -n 4.
+    monkeypatch.setenv("SOLUS_HOOK_PORT", "0")
     for k, v in kw.items():
         monkeypatch.setenv(k, str(v))
 
