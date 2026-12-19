@@ -56,9 +56,18 @@ def _dead_pid():
 def test_a_second_audit_refuses_and_writes_nothing(tmp_path, other_process):
     _write_lock(tmp_path, other_process)
     target = tmp_path / "score-audit.pickle"
-    r = subprocess.run([sys.executable, SCRIPT, "--resolve", str(target)],
-                       cwd=BACKEND, capture_output=True, text=True,
-                       timeout=120)
+    # A SUITE TIMEOUT IS THE WORST FAILURE SHAPE (review, 12-19): without the
+    # lock the script does not refuse, it starts a real pass and sits there,
+    # so the suite hangs instead of redding and says nothing about which test
+    # did it. The cap turns that into a sentence in a second or two.
+    try:
+        r = subprocess.run([sys.executable, SCRIPT, "--resolve", str(target)],
+                           cwd=BACKEND, capture_output=True, text=True,
+                           timeout=20)
+    except subprocess.TimeoutExpired:
+        raise AssertionError(
+            "the second audit ran: it did not refuse, it started a pass - "
+            "which is what this test exists to stop")
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert f"an audit is already running (pid {other_process})" in r.stderr
     assert not target.exists(), "the refused pass wrote the artifact anyway"
