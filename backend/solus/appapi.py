@@ -2811,3 +2811,28 @@ def register(app) -> AppAPI:
                          if getattr(p, "api_key_env", "")}
     app.appapi = api
     return api
+
+
+def mcp_server(app):
+    """MCP server mode (row 64), wired to the agent's own hooks, or None.
+
+    OFF IS NOTHING: with cfg.mcp_server false (the default) this returns None
+    before solus.mcp_server is even imported, so no server object exists and
+    no port is bound. On, the server gets two of the agent's paths and no
+    other: tools.run_tool for the call, judged on the chat turn's context it
+    is handed, and the agent's request card (_ask_request, which is
+    _ask_approval) for approving a client. A worker child never serves."""
+    cfg = app.cfg
+    if not getattr(cfg, "mcp_server", False) \
+            or getattr(app, "_worker_child", False):
+        return None
+    from . import mcp_server as _mcp_srv
+    from . import tools as _tools
+
+    async def run(name, args, ctx):
+        return await _tools.run_tool(name, args, ctx, app=app, origin="model")
+
+    async def ask(summary):
+        return await app._ask_request(summary)
+
+    return _mcp_srv.McpServer(cfg, app.store, run, ask)

@@ -2625,6 +2625,9 @@ class Solus:
                                      self._loop_stall_watch()))
         if self.appapi is not None:
             loops.append(self._hold_task("loop:appapi", self.appapi.serve()))
+        if getattr(self, "mcp_server", None) is not None:
+            loops.append(self._hold_task("loop:mcp_server",
+                                         self.mcp_server.serve()))
         if getattr(self, "gateway", None) is not None:
             # guarded: an enabled gateway that cannot start says so once and
             # leaves the turn path alone (the gateway is an extension)
@@ -3776,6 +3779,8 @@ class Solus:
                 self, "_worker_child", False):
             from . import gateway as gateway_mod
             self.gateway = gateway_mod.register(self)
+        # MCP server mode (row 64): None unless mcp_server is on
+        self.mcp_server = appapi.mcp_server(self)
         if cfg.browser_enabled:
             browser.register(self)
             self._extra_tools += self.browser_tools
