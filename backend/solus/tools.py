@@ -1179,6 +1179,23 @@ WORKER_TOOLS = [
                                   "there now is kept first, so this can be "
                                   "undone too."}},
         ["path"]),
+    _fn("task_changes",
+        "Undo what a task changed in files. Every file a task writes, edits, "
+        "creates or deletes is recorded with its content from before the "
+        "task. action list (the default) shows the changes; action undo puts "
+        "them all back, or only path. It refuses, with the reason, a file "
+        "with no copy kept or one that changed since the task left it (force "
+        "puts that back anyway, keeping what it replaces). Use it when he "
+        "says undo what the last task did.",
+        {"action": {"type": "string",
+                    "description": "list (default) or undo."},
+         "task": {"type": "string",
+                  "description": "last (default), or the task's number."},
+         "path": {"type": "string",
+                  "description": "Only this file, e.g. out/report.md."},
+         "force": {"type": "boolean",
+                   "description": "Put back even a file changed since."}},
+        []),
 ]
 
 
@@ -1190,7 +1207,8 @@ REDUCED_NOTE = ("Runs unattended with reduced tools: no shell, phone, "
                 "files and fetch web pages, and write files under out/ only.")
 
 REDUCED_BLOCKED = {"shell", "execute_code", "remember", "forget",
-                   "memory_update", "skill_save", "skill_manage"}
+                   "memory_update", "skill_save", "skill_manage",
+                   "task_changes"}
 
 # fact_history IS A FRONT TOOL (12-18). It was taken off the front schema on
 # 12-17 as a byte move and left in FRONT_ADMIN, which saved nothing (it was
@@ -1564,7 +1582,7 @@ TOOLSETS = {
               "write_file",
               "list_files", "search_files", "documents", "project_map",
               "pdf", "spreadsheet", "slides", "edit_document",
-              "image_generate", "restore_file",
+              "image_generate", "restore_file", "task_changes",
               "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command", "worktree",
@@ -2449,6 +2467,7 @@ GROUP_GUEST_BLOCKED = {
     "watch", "set_reminder", "request_secret", "forget", "use_toolsets",
     "browser", "device_status", "group_state",
     "home_turn_on", "home_turn_off", "home_set_temperature",
+    "task_changes",
 }
 
 
@@ -2648,6 +2667,11 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
         _watch = _watch_state(ctx)
     if ctx is not None and name in _MUTATING:
         _cp_note = _checkpoint_before_mutation(ctx)
+    # THE TASK'S CHECKPOINT (row 76, 12-19): the bytes every file had before
+    # this task first changed it, taken here so a new writing tool inherits it
+    _tcp = None
+    if ctx is not None and name in _TASK_CP_TOOLS:
+        _tcp = _task_cp_before(ctx, name, args, _watch)
     try:
         out = fn(args, ctx, app)
         if asyncio.iscoroutine(out):
@@ -2656,6 +2680,9 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
         _watch_note = _record_writes(ctx, _watch)
         if _watch_note:
             out += _watch_note
+        _tcp_note = _task_cp_after(ctx, _tcp)
+        if _tcp_note:
+            out += _tcp_note
         if ctx is not None and not name.startswith("recipe_"):
             # THE TURN'S OWN STEPS, kept for "save that as <name>". Captured
             # here because this is the one point every tool call passes
@@ -9065,6 +9092,351 @@ def _checkpoint_before_mutation(ctx) -> str:
     return ""
 
 
+# TASK CHECKPOINTS (row 76, 12-19). restore_file puts back ONE file in out/
+# from the copy of the turn's start; nothing answered "undo what the last task
+# changed". Every call that can write a file now goes through
+# checkpoints.task_prepare (the bytes of each file, once per task, before the
+# call) and checkpoints.task_record (what the call created, edited or
+# deleted), keyed by the task, so task_changes can list a task's changes and
+# put all of them - or one - back. The folders are the ones a task can write:
+# the data folder, the worker's scratch, and his workspace (walked with a
+# bound, because it is his whole folder).
+_TASK_CP_TOOLS = _MUTATING | {"pdf", "spreadsheet", "slides",
+                              "edit_document", "image_generate"}
+# the workspace walk is only for the tools that can reach it: the file tools
+# write inside the data folder or the scratch, never in his folder
+_TASK_CP_WS_TOOLS = {"shell", "execute_code", "apply_patch"}
+# files the app itself rewrites in the data root (the memory mirror and the
+# persona): a task's undo must never put the app's own state back
+_TASK_CP_APP_FILES = {"soul.md", "user.md", "memory.md", "notes.md",
+                      "people.md", "projects.md"}
+_TASK_CP_WS_SKIP = _WATCH_SKIP_DIRS | {"node_modules", ".venv", "venv",
+                                      "target", "dist", "build", ".cache",
+                                      ".tox", ".mypy_cache"}
+#: The workspace walk stops here: it is his whole folder, and a stat walk
+#: that grows with it would become the reason a command is slow.
+_TASK_CP_WS_MAX = 20000
+
+
+def _task_cp_key(ctx) -> str:
+    """The checkpoint a call belongs to: its task, or the chat turn."""
+    tid = getattr(ctx, "task_id", None)
+    if tid not in (None, ""):
+        try:
+            return "task-%d" % int(tid)
+        except (TypeError, ValueError):
+            return ""
+    key = getattr(ctx, "_cp_turn_key", "")
+    if not key:
+        key = "turn-%d" % time.time_ns()
+        try:
+            ctx._cp_turn_key = key
+        except Exception:                 # noqa: BLE001
+            return ""
+    return key
+
+
+def _task_cp_label(key: str) -> str:
+    if key.startswith("task-"):
+        return "task " + key[5:]
+    try:
+        return "the chat turn at " + _when(int(key[5:]) // 10**9)
+    except (TypeError, ValueError):
+        return key
+
+
+def _task_cp_ws(ctx) -> tuple:
+    """(workspace root, folders inside it that are not walked) or ("", ())."""
+    try:
+        from . import shellrun as _sr
+        if not _sr.workspace_root_ok():
+            return "", ()
+        root = os.path.realpath(_sr.workspace_root())
+        if not os.path.isdir(root):
+            return "", ()
+        data = os.path.realpath(ctx.data_path("."))
+        if data == root or data.startswith(root + os.sep) \
+                or root.startswith(data + os.sep):
+            return "", ()
+        # every worker's scratch is skipped: this task's own is walked as a
+        # root of its own, and another task's is not this task's change
+        return root, (os.path.realpath(_sr.scratch_root()),)
+    except Exception:                     # noqa: BLE001
+        return "", ()
+
+
+def _task_cp_allowed(ctx) -> list:
+    """The roots a put-back may write into, judged at undo time."""
+    got = list(_watch_roots(ctx))
+    try:
+        from . import shellrun as _sr
+        got.append(_sr.scratch_root())
+        if _sr.workspace_root_ok():
+            got.append(_sr.workspace_root())
+    except Exception:                     # noqa: BLE001
+        pass
+    return [os.path.realpath(r) for r in got if r]
+
+
+def _task_cp_excluded(ctx, path: str) -> bool:
+    from . import deny as _deny, protect
+    try:
+        data = os.path.realpath(ctx.data_path("."))
+        real = os.path.realpath(path)
+        if os.path.dirname(real) == data and \
+                os.path.basename(real).lower() in _TASK_CP_APP_FILES:
+            return True
+        if protect.is_protected_path(real):
+            return True
+        return bool(_deny.refuse(real, getattr(ctx, "cfg", None),
+                                 data_root=data))
+    except Exception:                     # noqa: BLE001 - unjudged: leave out
+        return True
+
+
+def _task_cp_ws_state(ctx) -> dict:
+    root, skip = _task_cp_ws(ctx)
+    got = {}
+    if not root:
+        return got
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in _TASK_CP_WS_SKIP
+                  and os.path.join(dp, d) not in skip]
+        for fn in fns:
+            if len(got) >= _TASK_CP_WS_MAX:
+                try:
+                    ctx.trace("task_checkpoint_walk_capped",
+                              n=_TASK_CP_WS_MAX)
+                except Exception:         # noqa: BLE001
+                    pass
+                return got
+            p = os.path.join(dp, fn)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                got[p] = (st.st_size, st.st_mtime_ns)
+    return got
+
+
+def _task_cp_named(ctx, args, ws: dict) -> dict:
+    """The workspace files a command names. His folder is too big to copy
+    whole before every command, so the copy is taken of what the command
+    line points at (a file, or the files under a folder it names); a file it
+    changes without naming is recorded with no copy, and says so."""
+    if not ws:
+        return {}
+    cwd = _scratch(ctx) or ctx.data_path("out")
+    cwd = str(args.get("cwd") or cwd)
+    from . import deny as _deny
+    got = {}
+    for tok in _deny._TOKENS.split(str(args.get("command") or "")):
+        tok = tok.strip()
+        if not tok or tok.startswith("-"):
+            continue
+        p = os.path.abspath(os.path.join(cwd, os.path.expanduser(tok)))
+        if p in ws:
+            got[p] = ws[p]
+            continue
+        pre = p.rstrip(os.sep) + os.sep
+        for q, sig in ws.items():
+            if q.startswith(pre):
+                got[q] = sig
+    return got
+
+
+def _task_cp_root_of(ctx, path: str) -> str:
+    real = os.path.realpath(path)
+    best = ""
+    roots = list(_watch_roots(ctx))
+    ws, _skip = _task_cp_ws(ctx)
+    if ws:
+        roots.append(ws)
+    for r in roots:
+        r = os.path.realpath(r)
+        if (real == r or real.startswith(r + os.sep)) and len(r) > len(best):
+            best = r
+    return best or os.path.realpath(ctx.data_path("."))
+
+
+def _task_cp_before(ctx, name, args, small) -> tuple | None:
+    """Take the task's copies before a writing call. Returns what the call's
+    record needs afterwards, or None: a checkpoint that could not be taken
+    must never be the reason a command did not run."""
+    try:
+        from . import checkpoints as _cp
+        key = _task_cp_key(ctx)
+        if not key:
+            return None
+        small = {p: s for p, s in (small or {}).items()
+                 if not _task_cp_excluded(ctx, p)}
+        ws = _task_cp_ws_state(ctx) if name in _TASK_CP_WS_TOOLS else {}
+        copy = dict(small)
+        if name == "shell":
+            copy.update(_task_cp_named(ctx, args, ws))
+        _cp.task_prepare(ctx.data_path("."), key, copy,
+                         label=_task_cp_label(key))
+        before = dict(small)
+        before.update(ws)
+        return key, before, bool(ws) or name in _TASK_CP_WS_TOOLS
+    except Exception as e:                # noqa: BLE001
+        try:
+            ctx.trace("task_checkpoint_failed", err=type(e).__name__)
+        except Exception:                 # noqa: BLE001
+            pass
+        return None
+
+
+def _task_cp_after(ctx, got) -> str:
+    """Record what the call changed; the undo hint goes back with the FIRST
+    change of a task, once, so the worker can carry it into its report."""
+    if ctx is None or not got:
+        return ""
+    key, before, with_ws = got
+    try:
+        from . import checkpoints as _cp
+        after = {p: s for p, s in _watch_state(ctx).items()
+                 if not _task_cp_excluded(ctx, p)}
+        if with_ws:
+            after.update(_task_cp_ws_state(ctx))
+        data = ctx.data_path(".")
+        new = _cp.task_record(data, key, before, after,
+                              lambda p: _task_cp_root_of(ctx, p),
+                              label=_task_cp_label(key))
+        if not new:
+            return ""
+        man = _cp.read_task(data, key) or {}
+        if man.get("hinted"):
+            return ""
+        man["hinted"] = True
+        _cp._write_task(data, man)
+        return " note: " + _cp.undo_hint(data, key)
+    except Exception as e:                # noqa: BLE001 - never break a call
+        try:
+            ctx.trace("task_checkpoint_failed", err=type(e).__name__)
+        except Exception:                 # noqa: BLE001
+            pass
+        return ""
+
+
+def _task_cp_pick(ctx, which: str):
+    """(manifest, why) for the task he named: "last", a number, or a key."""
+    from . import checkpoints as _cp
+    data = ctx.data_path(".")
+    which = str(which or "last").strip().lower()
+    if which in ("", "last", "latest", "previous"):
+        mine = _task_cp_key(ctx)
+        for man in _cp.list_tasks(data):
+            if man.get("key") != mine and man.get("changes"):
+                return man, ""
+        return None, ("No task has changed a file that I kept a record of, "
+                      "so there is nothing to undo.")
+    which = re.sub(r"^(task\s*#?\s*)", "", which)
+    key = ("task-" + which) if which.isdigit() else which
+    if not _cp.task_key_ok(key):
+        return None, ("error: name the task as last or by its number, "
+                      "for example 12.")
+    man = _cp.read_task(data, key)
+    if not man or not man.get("changes"):
+        return None, (f"I have no record of {_task_cp_label(key)} changing "
+                      "a file, so there is nothing to undo.")
+    return man, ""
+
+
+def _task_cp_show(ctx, row) -> str:
+    from . import shellrun as _sr
+    real = os.path.join(str(row.get("root") or ""), str(row.get("rel") or ""))
+    try:
+        data = os.path.realpath(ctx.data_path("."))
+        if real.startswith(data + os.sep):
+            return os.path.relpath(real, data)
+        if _sr.workspace_root_ok():
+            ws = os.path.realpath(_sr.workspace_root())
+            if real.startswith(ws + os.sep):
+                return os.path.relpath(real, ws)
+    except Exception:                     # noqa: BLE001
+        pass
+    return str(row.get("rel") or real)
+
+
+def _task_changes(args, ctx, app):
+    """List what a task changed in files, and put it back (row 76, 12-19)."""
+    from . import checkpoints as _cp, deny as _deny
+    man, why = _task_cp_pick(ctx, args.get("task"))
+    if man is None:
+        return why
+    data = ctx.data_path(".")
+    label = _task_cp_label(str(man.get("key")))
+    rows = man.get("changes") or {}
+    action = str(args.get("action") or "list").strip().lower()
+    one = str(args.get("path") or "").strip()
+    if one:
+        hits = [p for p, r in rows.items()
+                if one in (p, _task_cp_show(ctx, r), str(r.get("rel")))
+                or _task_cp_show(ctx, r).endswith("/" + one.lstrip("/"))]
+        if len(hits) != 1:
+            return (f"{label} did not change a file named {one}. "
+                    + ("It changed: " + ", ".join(sorted(
+                        _task_cp_show(ctx, r) for r in rows.values()))
+                       + "." if rows else ""))
+        rows = {hits[0]: rows[hits[0]]}
+    allowed = _task_cp_allowed(ctx)
+    if action != "undo":
+        lines = [f"{label} changed {len(rows)} file"
+                 + ("" if len(rows) == 1 else "s") + ":"]
+        for p, r in sorted(rows.items(), key=lambda kv: _task_cp_show(
+                ctx, kv[1])):
+            kind = str(r.get("kind") or "edited")
+            if r.get("undone"):
+                tail = "already put back"
+            elif r.get("before") is None:
+                tail = "cannot be put back: " + str(r.get("why") or
+                                                    _cp.WHY_UNSEEN)
+            elif _cp.task_target(r, allowed)[1]:
+                tail = "cannot be put back: " + _cp.task_target(r, allowed)[1]
+            elif kind == "created":
+                tail = "undo deletes it"
+            else:
+                tail = "can be put back"
+            lines.append(f"- {_task_cp_show(ctx, r)}: {kind}, {tail}")
+        if int(man.get("untracked") or 0):
+            lines.append(f"- and {int(man['untracked'])} more change(s) "
+                         f"past the {_cp.TASK_FILES_MAX}-file record, which "
+                         "cannot be put back")
+        lines.append("Say undo to put them back, or name one file.")
+        return "\n".join(lines)
+    force = bool(args.get("force"))
+
+    def _refuse(target):
+        return _deny.refuse(target, getattr(ctx, "cfg", None),
+                            data_root=data)
+
+    done, refused = [], []
+    for p in sorted(rows, key=lambda q: _task_cp_show(ctx, rows[q])):
+        got = _cp.task_undo_one(data, str(man["key"]), p, allowed,
+                                force=force, refuse=_refuse)
+        shown = _task_cp_show(ctx, rows[p])
+        if got.get("ok"):
+            if got.get("did") != "already":
+                done.append(f"{shown} ({'deleted, it was new' if got['did'] == 'removed' else 'put back'})")
+                try:
+                    _cp.record_write(data, got["path"],
+                                     root=_task_cp_root_of(ctx, got["path"]))
+                except Exception:         # noqa: BLE001
+                    pass
+        else:
+            refused.append(f"{shown}: {got.get('why')}")
+    parts = []
+    if done:
+        parts.append(f"Undid {label}: " + "; ".join(done) + ".")
+    if refused:
+        parts.append("Left alone: " + "; ".join(refused) + ".")
+    if not parts:
+        parts.append(f"Everything {label} changed was already put back.")
+    return " ".join(parts)
+
+
 def _slides(args, ctx, app):
     """A local .pptx: the deck path with nothing connected."""
     from . import docread, slidewrite
@@ -13346,6 +13718,7 @@ _IMPLS = {
     "slides": _slides,
     "edit_document": _edit_document,
     "restore_file": _restore_file,
+    "task_changes": _task_changes,
     "file_done": _file_done,
     "wasm_tool": _wasm_tool,
     "send_download": _send_download,

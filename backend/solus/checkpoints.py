@@ -128,8 +128,11 @@ def prune(data_dir: str, budget: int | None = None) -> dict:
         except OSError:
             return 0
 
-    # 1. blobs no row names: unreachable the moment the index drops a row
-    live = _referenced(index)
+    # 1. blobs no row names: unreachable the moment the index drops a row.
+    # A task manifest's copies are names too (row 76, 12-19), or the next
+    # snapshot would delete the way back from what a task changed.
+    tasks = _task_refs(data_dir)
+    live = _referenced(index) | tasks
     try:
         names = os.listdir(objects)
     except OSError:
@@ -143,7 +146,7 @@ def prune(data_dir: str, budget: int | None = None) -> dict:
         except OSError:
             pass
 
-    total = sum(_size(r) for r in _referenced(index))
+    total = sum(_size(r) for r in (_referenced(index) | tasks))
     dropped = 0
     if total > budget:
         # oldest first, by the time the copy was taken
@@ -168,7 +171,7 @@ def prune(data_dir: str, budget: int | None = None) -> dict:
         _write_index(data_dir, index)
         # a version given back takes its bytes with it, unless another row
         # still names the same content
-        still = _referenced(index)
+        still = _referenced(index) | tasks
         for ref in given_back:
             if ref in still:
                 continue
@@ -178,6 +181,9 @@ def prune(data_dir: str, budget: int | None = None) -> dict:
             except OSError:
                 pass
         total = sum(_size(r) for r in still)
+    if total > budget and tasks:
+        total, n = _give_back_task_copies(data_dir, index, budget, _size)
+        dropped += n
 
     ok = total <= budget
     return {"ok": ok, "freed_bytes": freed, "left_bytes": total,
@@ -187,6 +193,38 @@ def prune(data_dir: str, budget: int | None = None) -> dict:
              "and every copy left is the newest of its file, so none can be "
              "given back without losing the way back to a file"
              % (total // (1024 * 1024), budget // (1024 * 1024)))}
+
+
+def _give_back_task_copies(data_dir: str, index: dict, budget: int,
+                           _size) -> tuple:
+    """Over budget with every versions row already the newest of its file:
+    give back the copies of the OLDEST tasks, never the newest task's. The
+    manifest keeps the row and says why its copy went, so the list tells him
+    rather than offering a put-back that would fail (docs/BUDGET.md: nothing
+    goes without a record of it). Returns (bytes left, rows given back)."""
+    mans = list_tasks(data_dir)
+    n = 0
+    for man in reversed(mans[1:]):            # oldest first, newest kept
+        live = _referenced(index) | _task_refs(data_dir)
+        if sum(_size(r) for r in live) <= budget:
+            break
+        man["pending"] = {}
+        man["pending_bytes"] = 0
+        for row in (man.get("changes") or {}).values():
+            if row.get("before"):
+                row["before"], row["why"] = None, WHY_GIVEN_BACK
+                n += 1
+        _write_task(data_dir, man)
+    live = _referenced(index) | _task_refs(data_dir)
+    objects = _objects(data_dir)
+    for name in os.listdir(objects) if os.path.isdir(objects) else ():
+        if name.endswith(".tmp") or name in live:
+            continue
+        try:
+            os.unlink(os.path.join(objects, name))
+        except OSError:
+            pass
+    return sum(_size(r) for r in live), n
 
 
 def _objects(data_dir: str) -> str:
@@ -396,3 +434,363 @@ def undo(data_dir: str, ref: str, rel: str, root: str = "") -> dict:
         f.write(body)
     os.replace(tmp, target)
     return {"ok": True, "path": target, "ref": ref, "bytes": len(body)}
+
+
+# TASK CHECKPOINTS (row 76, 12-19). The versions index answers "what was this
+# one file before a write"; nothing answered "what did that task change, and
+# put all of it back". Hermes keeps a checkpoint base per project and prints
+# an undo hint after a change; ours is per TASK, because a task is the unit
+# he asks about ("undo what the last task did"). Each task gets one manifest:
+# every file it wrote, edited, created or deleted, with the bytes the file had
+# BEFORE the task first touched it - taken once per task, so a file the task
+# edits five times goes back to how he had it, not to the task's fourth draft.
+#
+# The bounds are said here rather than only enforced, the same as the store's
+# (docs/BUDGET.md): a copy over the per-file cap, or past the task's byte or
+# file budget, is not taken, and the manifest SAYS it was not, so the list
+# never offers a way back that does not exist.
+TASK_FILE_MAX_BYTES = 8 * 1024 * 1024     # one file's copy
+TASK_BYTES_MAX = 32 * 1024 * 1024         # all copies one task keeps
+TASK_FILES_MAX = 300                      # changes one task records
+TASKS_KEPT = 20                           # task manifests kept, newest
+_TASK_KEY_RE = re.compile(r"^(task|turn)-[0-9]{1,24}$")
+
+WHY_TOO_BIG = "it was over the %d MB a single copy may take" % (
+    TASK_FILE_MAX_BYTES // (1024 * 1024))
+WHY_BUDGET = "the task had used its %d MB of copies" % (
+    TASK_BYTES_MAX // (1024 * 1024))
+WHY_UNSEEN = "no copy was taken before it changed"
+WHY_GIVEN_BACK = ("its copy was given back to keep the checkpoint store "
+                  "under its budget")
+
+
+def task_key_ok(key: str) -> bool:
+    """A manifest name is a task key and nothing else: it becomes a file
+    name, so a key that could climb out of the folder is refused here."""
+    return bool(_TASK_KEY_RE.match(str(key or "")))
+
+
+def _tasks_dir(data_dir: str) -> str:
+    return os.path.join(str(data_dir), "checkpoints", "tasks")
+
+
+def read_task(data_dir: str, key: str) -> dict | None:
+    if not task_key_ok(key):
+        return None
+    try:
+        with open(os.path.join(_tasks_dir(data_dir), key + ".json"),
+                  "r", encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_task(data_dir: str, man: dict) -> None:
+    key = str(man.get("key") or "")
+    if not task_key_ok(key):
+        return
+    os.makedirs(_tasks_dir(data_dir), exist_ok=True)
+    _atomic_write(os.path.join(_tasks_dir(data_dir), key + ".json"),
+                  json.dumps(man).encode("utf-8"))
+
+
+def list_tasks(data_dir: str) -> list:
+    """Every task manifest kept, newest change first."""
+    got = []
+    try:
+        names = os.listdir(_tasks_dir(data_dir))
+    except OSError:
+        return []
+    for n in names:
+        if n.endswith(".json") and task_key_ok(n[:-5]):
+            man = read_task(data_dir, n[:-5])
+            if man:
+                got.append(man)
+    # nanoseconds break the tie two tasks in the same second would have, so
+    # "the newest task" (the one prune never gives back) is never a coin flip
+    got.sort(key=lambda m: (int(m.get("updated_ns") or 0),
+                            int(m.get("updated") or 0)), reverse=True)
+    return got
+
+
+def _task_refs(data_dir: str) -> set:
+    """Every blob a task manifest still names: a copy taken for a task is as
+    live as a versions row, or prune would delete it as unreferenced."""
+    got = set()
+    for man in list_tasks(data_dir):
+        for row in (man.get("pending") or {}).values():
+            if (row or {}).get("ref"):
+                got.add(str(row["ref"]))
+        for row in (man.get("changes") or {}).values():
+            if (row or {}).get("before"):
+                got.add(str(row["before"]))
+    return got
+
+
+def _new_task(key: str, label: str) -> dict:
+    now = int(time.time())
+    return {"key": key, "label": label or key, "started": now,
+            "updated": now, "updated_ns": time.time_ns(),
+            "pending": {}, "pending_bytes": 0,
+            "changes": {}, "untracked": 0}
+
+
+def _rotate(data_dir: str, keep_key: str) -> None:
+    """Keep the newest TASKS_KEPT manifests; the rest go, with their copies
+    (prune drops the blobs nothing names any more)."""
+    mans = list_tasks(data_dir)
+    for man in mans[TASKS_KEPT:]:
+        if man.get("key") == keep_key:
+            continue
+        try:
+            os.unlink(os.path.join(_tasks_dir(data_dir),
+                                   str(man["key"]) + ".json"))
+        except OSError:
+            pass
+
+
+def task_prepare(data_dir: str, key: str, files: dict, label: str = "",
+                 read_ok=None) -> dict:
+    """Copy, ONCE per task, the bytes of the files a call might change.
+
+    `files` is {abs_path: (size, mtime_ns)} - the state just before the
+    call. A file already in this task's changes keeps its first copy; a file
+    whose (size, mtime) still matches the copy taken earlier in the task is
+    not read again, so after the first call this costs a stat walk.
+    Returns the manifest.
+    """
+    if not task_key_ok(key):
+        return {}
+    man = read_task(data_dir, key)
+    fresh = man is None
+    if fresh:
+        man = _new_task(key, label)
+    pending = man.setdefault("pending", {})
+    changes = man.setdefault("changes", {})
+    used = int(man.get("pending_bytes") or 0)
+    dirty = fresh
+    objects = _objects(data_dir)
+    for path, sig in sorted(files.items()):
+        if path in changes:
+            continue
+        sig = [int(sig[0]), int(sig[1])]
+        row = pending.get(path)
+        if row and row.get("sig") == sig and os.path.exists(
+                os.path.join(objects, str(row.get("ref") or "x"))):
+            continue
+        if sig[0] > TASK_FILE_MAX_BYTES:
+            pending[path] = {"sig": sig, "ref": "", "why": WHY_TOO_BIG}
+            dirty = True
+            continue
+        if used + sig[0] > TASK_BYTES_MAX:
+            pending[path] = {"sig": sig, "ref": "", "why": WHY_BUDGET}
+            dirty = True
+            continue
+        if read_ok is not None and not read_ok(path):
+            continue
+        try:
+            with open(path, "rb") as f:
+                body = f.read(TASK_FILE_MAX_BYTES + 1)
+        except OSError:
+            continue
+        ref = hashlib.sha256(body).hexdigest()
+        os.makedirs(objects, exist_ok=True)
+        blob = os.path.join(objects, ref)
+        if not os.path.exists(blob):
+            _atomic_write(blob, body)
+        pending[path] = {"sig": sig, "ref": ref}
+        used += len(body)
+        dirty = True
+    man["pending_bytes"] = used
+    if dirty:
+        _write_task(data_dir, man)
+        if fresh:
+            _rotate(data_dir, key)
+            try:
+                prune(data_dir)       # the rotated tasks' copies go now
+            except Exception:         # noqa: BLE001 - a copy that was kept
+                pass
+    return man
+
+
+def task_record(data_dir: str, key: str, before: dict, after: dict,
+                root_of, label: str = "") -> list:
+    """Record what one call changed, from the state before and after it.
+
+    `root_of(path)` gives the allowed root a path belongs to. A path the task
+    already changed keeps its first "before" and only moves its "after", so
+    the way back is always to how the file was before the task. Returns the
+    newly recorded changes as [(path, kind)], kind in created / edited /
+    deleted.
+    """
+    if not task_key_ok(key):
+        return []
+    changed = [p for p, sig in after.items() if before.get(p) != sig]
+    gone = [p for p in before if p not in after]
+    if not changed and not gone:
+        return []
+    man = read_task(data_dir, key) or _new_task(key, label)
+    changes = man.setdefault("changes", {})
+    pending = man.setdefault("pending", {})
+    objects = _objects(data_dir)
+    now = int(time.time())
+    new = []
+    for path in sorted(changed + gone):
+        now_ref = file_ref(path) if path in after else ""
+        row = changes.get(path)
+        if row is not None:
+            row["after"] = now_ref
+            row["at"] = now
+            row.pop("undone", None)
+            continue
+        if len(changes) >= TASK_FILES_MAX:
+            man["untracked"] = int(man.get("untracked") or 0) + 1
+            continue
+        root = os.path.realpath(str(root_of(path)))
+        rel = os.path.relpath(os.path.realpath(path), root)
+        if path not in before:
+            kind, ref, why = "created", "", ""
+        else:
+            kind = "deleted" if path in gone else "edited"
+            got = pending.get(path) or {}
+            sig = [int(before[path][0]), int(before[path][1])]
+            ref = str(got.get("ref") or "")
+            why = ""
+            if not ref or got.get("sig") != sig or not os.path.exists(
+                    os.path.join(objects, ref)):
+                ref, why = None, str(got.get("why") or WHY_UNSEEN)
+        changes[path] = {"root": root, "rel": rel, "kind": kind,
+                         "before": ref, "why": why, "after": now_ref,
+                         "at": now}
+        pending.pop(path, None)
+        new.append((path, kind))
+    man["updated"] = now
+    man["updated_ns"] = time.time_ns()
+    _write_task(data_dir, man)
+    return new
+
+
+def undo_hint(data_dir: str, key: str) -> str:
+    """One sentence for the end of a task that changed files (Hermes prints
+    the same after a change): how many, and how to put them back."""
+    man = read_task(data_dir, key) or {}
+    rows = [r for r in (man.get("changes") or {}).values()
+            if not r.get("undone")]
+    if not rows:
+        return ""
+    back = sum(1 for r in rows if r.get("before") is not None)
+    n = len(rows)
+    line = ("This task changed %d file%s; task_changes with action undo "
+            "puts %s back as %s before the task" % (
+                n, "" if n == 1 else "s",
+                "it" if n == 1 else ("all %d" % back if back == n
+                                     else "%d of them" % back),
+                "it was" if n == 1 else "they were"))
+    if back < n and n > 1:
+        line += " (%d had no copy kept)" % (n - back)
+    elif back < n:
+        line = ("This task changed 1 file, and no copy of it was kept, so "
+                "it cannot be put back")
+    return line + "."
+
+
+def _inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def task_target(row: dict, allowed_roots) -> tuple:
+    """(target, why). The file a change row names, if it may be touched.
+
+    Three refusals, each with its reason: the row's root is not one of the
+    folders a task may write (a manifest edited by hand, or a root that has
+    since been moved), the relative name climbs out of its root, or a link
+    sits anywhere on the way - a symlink planted after the task would turn
+    "put it back" into a write somewhere else.
+    """
+    root = os.path.realpath(str(row.get("root") or ""))
+    allowed = [os.path.realpath(str(r)) for r in allowed_roots if r]
+    if not row.get("root") or not any(_inside(root, a) for a in allowed):
+        return "", "it is outside the folders a task may change"
+    if not os.path.isdir(root):
+        # a worker's scratch goes when its task ends: recreating the folder
+        # to put a file back into it would restore something nobody reads
+        return "", "the folder it was in is gone (a task's scratch folder " \
+                   "goes when the task ends)"
+    rel = str(row.get("rel") or "")
+    ok, why = validate_rel_path(rel, root)
+    if not ok:
+        return "", why
+    target = os.path.normpath(os.path.join(root, rel))
+    if os.path.realpath(target) != target or os.path.islink(target):
+        return "", "a link now sits on the way to it, so I will not follow it"
+    return target, ""
+
+
+def task_undo_one(data_dir: str, key: str, path: str, allowed_roots,
+                  force: bool = False, refuse=None) -> dict:
+    """Put one changed file back as it was before the task.
+
+    {"ok", "path", "why", "did"} - did is restored / removed. Refuses with a
+    reason when the copy was not kept, the path is not one a task may touch,
+    the deny rules refuse it, or the file changed since the task left it
+    (force puts it back anyway, after keeping what it replaces).
+    """
+    man = read_task(data_dir, key)
+    row = ((man or {}).get("changes") or {}).get(path)
+    if row is None:
+        return {"ok": False, "path": path, "why": "the task did not change it"}
+    if row.get("undone"):
+        return {"ok": True, "path": path, "did": "already", "why": ""}
+    target, why = task_target(row, allowed_roots)
+    if not target:
+        return {"ok": False, "path": path, "why": why}
+    if refuse is not None:
+        hit = refuse(target)
+        if hit:
+            return {"ok": False, "path": target, "why": hit}
+    before = row.get("before")
+    if before is None:
+        return {"ok": False, "path": target,
+                "why": "no copy was kept, because "
+                       + str(row.get("why") or WHY_UNSEEN)}
+    if before:
+        ok, why = validate_ref(before)
+        if not ok:
+            return {"ok": False, "path": target, "why": why}
+        blob = os.path.join(_objects(data_dir), str(before).lower())
+        if not os.path.exists(blob):
+            return {"ok": False, "path": target, "why": WHY_GIVEN_BACK}
+    now_ref = file_ref(target)
+    if now_ref != str(row.get("after") or "") and not force:
+        return {"ok": False, "path": target, "changed": True,
+                "why": "it changed since the task left it, so I left it "
+                       "alone (say force to put it back anyway)"}
+    if force and now_ref:
+        # the escape hatch keeps what it replaces, so force is undoable too
+        try:
+            snapshot(data_dir, target, root=str(row.get("root") or ""))
+        except Exception:                 # noqa: BLE001 - never block it
+            pass
+    if before:
+        with open(os.path.join(_objects(data_dir), str(before).lower()),
+                  "rb") as f:
+            body = f.read()
+        parent = os.path.dirname(target)
+        os.makedirs(parent, exist_ok=True)
+        if os.path.realpath(parent) != parent:
+            return {"ok": False, "path": target,
+                    "why": "a link now sits on the way to it, so I will "
+                           "not follow it"}
+        _atomic_write(target, body)
+        did = "restored"
+    else:
+        try:
+            os.unlink(target)
+        except FileNotFoundError:
+            pass
+        did = "removed"
+    man = read_task(data_dir, key) or man
+    man["changes"][path]["undone"] = int(time.time())
+    _write_task(data_dir, man)
+    return {"ok": True, "path": target, "did": did, "why": ""}
