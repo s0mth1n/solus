@@ -790,13 +790,60 @@ def first_threat_message(content: str, scope: str = "strict"):
 # to the reporter the agent installs; with none installed they are dropped,
 # because a scanner that keeps its own global list is a leak nobody drains.
 _REPORTER = None
+_REPORTER_EXCERPT = False
 _LAST: list = []
+#: how much of a page a report may carry: enough to see what matched
+EXCERPT_CHARS = 100
 
 
-def install_reporter(fn) -> None:
-    """Set the callable that receives (source, findings) for wrapped content."""
-    global _REPORTER
+def install_reporter(fn, excerpt: bool = False) -> None:
+    """Set the callable that receives (source, findings) for wrapped content.
+
+    With excerpt=True it is called as fn(source, findings, excerpt=...), the
+    excerpt being a short, redacted look at where the first row matched. The
+    two-argument form stays for a caller that only wants the ids."""
+    global _REPORTER, _REPORTER_EXCERPT
     _REPORTER = fn
+    _REPORTER_EXCERPT = bool(excerpt) and fn is not None
+
+
+_UNPRINTABLE = re.compile(r"[^\S ]+|[\x00-\x1f\x7f]")
+
+
+def excerpt(content: str, findings) -> str:
+    """A short look at where the first table row matched, for a log line.
+
+    THE LOG GETS A GLIMPSE, NOT THE PAGE (12-19): the finding is reported so
+    he can see that a page tried something, and a log that copied the page
+    would hold whatever else the page held - a pasted key, his own mail. So
+    this is the matched words with a little either side, read off the copy
+    the rows match (invisibles out, lookalikes folded, which is the text the
+    scanner judged), at most EXCERPT_CHARS, scrubbed of credential shapes.
+    An invisible codepoint or a decoded wrapper has no words to show here:
+    the id says what it was, and the excerpt is empty."""
+    if not content:
+        return ""
+    rows = {pid: c for c, pid in _COMPILED["context"]}
+    text = None
+    for f in findings or ():
+        c = rows.get(str(f))
+        if c is None:
+            continue
+        if text is None:
+            text = _WS_RUN.sub(_collapse_ws, _match_copy(content))
+        m = c.search(text)
+        if m is None:
+            continue
+        lo = max(0, m.start() - 20)
+        hi = min(len(text), max(m.end() + 20, lo + 40))
+        out = " ".join(_UNPRINTABLE.sub(" ", text[lo:hi]).split())
+        try:
+            from . import redact as _r
+            out = _r.redact(out)
+        except Exception:      # noqa: BLE001 - no excerpt rather than a raw one
+            return ""
+        return out[:EXCERPT_CHARS]
+    return ""
 
 
 def note(content: str, source: str = "") -> list:
@@ -808,7 +855,11 @@ def note(content: str, source: str = "") -> list:
     del _LAST[:-50]
     if _REPORTER is not None:
         try:
-            _REPORTER(source, findings)
+            if _REPORTER_EXCERPT:
+                _REPORTER(source, findings,
+                          excerpt=excerpt(content, findings))
+            else:
+                _REPORTER(source, findings)
         except Exception:       # noqa: BLE001 - a report never blocks a wrap
             pass
     return findings

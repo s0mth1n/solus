@@ -1857,6 +1857,13 @@ class Solus:
         self._worker_started: set[int] = set()  # tasks past their first step
         self._pending_steer: dict | None = None  # "which task?" outstanding
         self._log_path = os.path.join(cfg.data_dir, "log.jsonl")
+        # INJECTION FINDINGS GO TO THE LOG (rows 51/116 follow-up, 12-19):
+        # threatscan.note() scans every block the untrusted wrapper builds and
+        # reports to the reporter installed here; nothing was installed, so a
+        # page that matched the injection table left no trace a reader, /why
+        # or the rollup could see. Installed at startup, by weak reference so
+        # a test's dead agent is never written through.
+        self._install_threat_reporter()
         # THE FOLDER IS HIS AND NOBODY ELSE'S (main 12-16): the store, the log
         # and the memory files were 0644 on a box installed before this, so
         # anyone who could reach the folder could read them. Asserted at boot,
@@ -2228,6 +2235,46 @@ class Solus:
         d = self.__dict__
         return (d.setdefault("_turn_tasks", {}),
                 d.setdefault("_turn_text", {}))
+
+    def _install_threat_reporter(self) -> None:
+        import weakref
+        try:
+            from . import threatscan as _ts
+            ref = weakref.WeakMethod(self._threat_report)
+
+            def _report(source, findings, excerpt=""):
+                fn = ref()
+                if fn is not None:
+                    fn(source, findings, excerpt)
+            _ts.install_reporter(_report, excerpt=True)
+        except Exception:
+            pass        # the scan stays advisory: no reporter, no log line
+
+    def _threat_report(self, source, findings, excerpt="") -> None:
+        """One log line per finding: the source, the pattern ids and a short
+        redacted excerpt (threatscan.excerpt), never the untrusted text.
+
+        ONCE PER FINDING, NOT PER WRAP (12-19): the same block can pass the
+        wrapper more than once - a tool result, then the worker brief or the
+        history row that carries it - and each pass is the same page with the
+        same injection in it. A log that said so three times would read as
+        three pages. Keyed on the source, the ids and the excerpt, in a
+        bounded memory, so a different page with the same words is still its
+        own finding."""
+        import hashlib
+        ids = [str(f) for f in (findings or [])][:20]
+        src = " ".join(str(source or "").split())[:200]
+        key = hashlib.sha256(
+            "\x00".join([src, ",".join(ids), str(excerpt or "")])
+            .encode("utf-8", "replace")).hexdigest()[:24]
+        seen = self.__dict__.setdefault("_threat_seen", {})
+        if key in seen:
+            return
+        seen[key] = None
+        while len(seen) > 512:
+            seen.pop(next(iter(seen)))
+        self.trace("injection_flagged", source=src, patterns=ids,
+                   excerpt=str(excerpt or "")[:120])
 
     def trace(self, event: str, **fields) -> None:
         try:
