@@ -123,14 +123,14 @@ it on in the config; the key is named.
 | photos | reads photos he sends and keeps them for a second look | `<!-- check: solus.vision -->` `<!-- check: solus.photocache -->` |
 | photo-to-file | photos of pages become one PDF, or an editable document | `<!-- check: solus.photo_pdf -->` `<!-- check: solus.photo_doc -->` |
 | receipts | reads the numbers off a receipt or bill, and builds an expense sheet | `<!-- check: solus.receipt -->` `<!-- check: solus.tools:_expense_sheet -->` |
-| images | generates an image from a description | `<!-- check: solus.tools:_image_generate -->` |
+| images | generates an image from a description, from a keyless provider | `<!-- check: solus.tools:_image_generate -->` |
 
 ## His accounts and devices
 
 | id | what it does | backed by |
 | --- | --- | --- |
 | calendar | reads and writes his Google Calendar | `<!-- check: solus.gcal -->` |
-| mail | reads and searches his Gmail | `<!-- check: solus.gmail -->` |
+| mail | searches, reads, drafts and sends his Gmail | `<!-- check: solus.gmail -->` |
 | imap-mail | any mailbox over IMAP and SMTP: search, read, send | `<!-- check: solus.mail -->` |
 | drive | reads and writes Google Drive files | `<!-- check: solus.gdrive -->` |
 | google-docs | reads a Google Doc's text and structure; creates Sheets that read back | `<!-- check: solus.gdocs -->` `<!-- check: solus.gsheets -->` `<!-- check: solus.gauth -->` |
