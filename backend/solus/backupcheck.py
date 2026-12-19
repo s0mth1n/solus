@@ -73,10 +73,15 @@ def restore_points(data_dir: str) -> list[dict]:
     migration is what went wrong, and the moment he needs it is the moment
     this used to say nothing had been taken (12-16)."""
     d = os.path.join(data_dir, "backups")
+    from .unreadable import Unreadable
     try:
         names = os.listdir(d)
-    except OSError:
-        return []
+    except FileNotFoundError:
+        return []                     # no backups folder: none taken yet
+    except OSError as e:
+        # THE MOMENT HE NEEDS A RESTORE POINT IS THE MOMENT THIS MUST NOT SAY
+        # NONE WAS TAKEN (issue #180): an unreadable folder is not an empty one.
+        raise Unreadable("the backups folder", e) from e
     out = []
     for n in names:
         c = _classify(n)
@@ -135,16 +140,33 @@ def _counts(db_path: str) -> dict:
         con.close()
 
 
+def _count(data_dir: str) -> int:
+    """How many copies there are, or 0 when the folder cannot be read: verify()
+    reports the reason in its own error field rather than raising into a
+    restore check."""
+    try:
+        return len(restore_points(data_dir))
+    except Exception:                              # noqa: BLE001
+        return 0
+
+
 def verify(data_dir: str, snapshot: str = "") -> dict:
     """Restore the newest snapshot (or the one named) into a temp dir and open
     it. Returns {ok, snapshot, age_days, size_mb, rows, memory_files, error}."""
-    snap = snapshot or newest(data_dir)
+    from .unreadable import Unreadable
+    try:
+        snap = snapshot or newest(data_dir)
+    except Unreadable as e:
+        return {"ok": False, "snapshot": "", "kind": "", "tag": "",
+                "age_days": None, "size_mb": None, "rows": {},
+                "memory_files": 0, "error": f"{e.what} could not be read, so "
+                "there is nothing to check", "count": 0}
     kind = _classify(os.path.basename(snap)) if snap else None
     out = {"ok": False, "snapshot": os.path.basename(snap) if snap else "",
            "kind": (kind or {}).get("kind", ""),
            "tag": (kind or {}).get("tag", ""),
            "age_days": None, "size_mb": None, "rows": {}, "memory_files": 0,
-           "error": "", "count": len(restore_points(data_dir))}
+           "error": "", "count": _count(data_dir)}
     if not snap or not os.path.exists(snap):
         out["error"] = ("no backup has been taken yet" if not snap
                         else f"the newest snapshot {snap} is gone")

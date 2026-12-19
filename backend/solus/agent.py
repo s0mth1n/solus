@@ -28769,8 +28769,16 @@ class Solus:
         anything, so he can still pick one - and a copy that will not open is
         listed as one that does not restore, never hidden."""
         from . import backupcheck
+        from .unreadable import Unreadable
         data = str(self.cfg.data_dir)
-        points = backupcheck.restore_points(data)
+        try:
+            points = backupcheck.restore_points(data)
+        except Unreadable as e:
+            # AN UNREADABLE FOLDER IS NOT AN EMPTY ONE (issue #180): this is
+            # the moment he needs a restore point, so it must not claim none
+            # was taken.
+            return (f"I could not read {e.what}, so I cannot tell you what "
+                    "copies there are. Nothing has been restored.")
         if not points:
             return ("There is no copy to go back to yet. The weekly job makes "
                     "the first one, and a data migration takes one before it "
@@ -28816,8 +28824,13 @@ class Solus:
         it picks exactly one copy, and when it picks several he is shown them
         instead of a guess."""
         from . import backupcheck
+        from .unreadable import Unreadable
         data = str(self.cfg.data_dir)
-        points = backupcheck.restore_points(data)
+        try:
+            points = backupcheck.restore_points(data)
+        except Unreadable as e:
+            return (f"I could not read {e.what}, so I cannot tell you what "
+                    "there is to restore from. Nothing has been restored.")
         if not points:
             return "There is nothing to restore from yet."
         wanted = (arg or "").strip()
