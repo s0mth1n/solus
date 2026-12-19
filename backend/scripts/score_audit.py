@@ -32,6 +32,7 @@ import os
 import pickle
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -330,6 +331,22 @@ def _counts_of(stdout: str) -> dict:
 CANNOT_RUN = "could not run:"
 
 
+def _kill_group(proc) -> None:
+    """Kill a test run and everything it started.
+
+    The group, not the pid: pytest's own children (a worker, a shell, a sleep)
+    are in the group it opened, and killing only the parent is what left them
+    behind.
+    """
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.kill()
+        except Exception:                # noqa: BLE001
+            pass
+
+
 def run_test_file(rel: str, cache: dict, root: str | None = None,
                   disk: bool = True, counts: dict | None = None):
     """(ok, why). One file, serially: this box is shared.
@@ -381,13 +398,28 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
     # ends, which reads as a stall; one flushed line per file makes it observable
     print(f"running {rel_path}", flush=True)
     try:
-        got = subprocess.run(
+        # ITS OWN PROCESS GROUP, AND THE GROUP IS WHAT GETS KILLED (12-19).
+        # subprocess.run's timeout kills the pytest process it started and
+        # leaves everything pytest started - a worker, a sleep - holding the
+        # box. A suite run was found with a score_audit --resolve, the pytest
+        # it started and a sleep 31337 still alive after it exited, and none of
+        # them was the process the timeout knew about.
+        proc = subprocess.Popen(
             [sys.executable, "-m", "pytest", rel_path, "-q", "-p",
              "no:cacheprovider", "--timeout=180"],
-            cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
-    except subprocess.TimeoutExpired:
-        cache[key] = (False, f"{rel} timed out")
-        return cache[key]
+            cwd=cwd, env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        try:
+            out, _ = proc.communicate(timeout=600)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            try:
+                proc.communicate(timeout=30)
+            except Exception:            # noqa: BLE001
+                pass
+            cache[key] = (False, f"{rel} timed out")
+            return cache[key]
+        got = subprocess.CompletedProcess(proc.args, proc.returncode, out, "")
     except Exception as e:
         cache[key] = (False, f"{rel} could not run ({type(e).__name__})")
         return cache[key]

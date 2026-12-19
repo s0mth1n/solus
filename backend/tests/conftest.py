@@ -31,6 +31,38 @@ def _ctxvars():
     return _CTXVARS
 
 
+@_pytest.fixture(autouse=True, scope="session")
+def _suite_workspace_root(tmp_path_factory):
+    """The suite never uses the host's real workspace folder.
+
+    shellrun.workspace_root() defaults to /var/lib/solus-work, and on the
+    deployed box that is the LIVE shell workspace: a test run there creates it,
+    starts jobs whose output lands in it and leaves the box's real folder
+    changed (12-19). The root is pinned here to a path that cannot exist - its
+    parent is a regular file, so makedirs fails on any box, root or not - which
+    is the state the test box already had by accident (it cannot create
+    /var/lib/solus-work either).
+
+    Not a temp folder that DOES exist: a writable root changes where a job's
+    output goes (the workspace's .solus-out rather than the data folder's out/),
+    and seven worker-process tests assert the data-folder shape. The point of
+    this fixture is that a run touches no real folder, not that it supplies one.
+    A test that needs a real workspace sets its own, as tests/test_workspace_root
+    does when it clears the variable.
+    """
+    if os.environ.get("SOLUS_WORKSPACE_ROOT"):
+        yield os.environ["SOLUS_WORKSPACE_ROOT"]
+        return
+    blocker = tmp_path_factory.mktemp("no-live-workspace") / "blocker"
+    blocker.write_text("a file, so nothing can create a folder under it\n")
+    root = str(blocker / "solus-work")
+    os.environ["SOLUS_WORKSPACE_ROOT"] = root
+    try:
+        yield root
+    finally:
+        os.environ.pop("SOLUS_WORKSPACE_ROOT", None)
+
+
 @_pytest.fixture(autouse=True)
 def _no_inherited_context():
     """No test inherits another test's ambient context.

@@ -100,18 +100,29 @@ def test_worker_subprocess_timeout_kills_the_group(tmp_path):
                                timeout=5)
 
     try:
-        run(go())
-        raised = False
-    except (TimeoutError, asyncio.TimeoutError):
-        raised = True
-    assert raised
-    # no orphaned child or grandchild: the pgroup kill got the sleep too
-    out = subprocess.run(["pgrep", "-f", "sleep 31337"],
-                         capture_output=True, text=True)
-    alive = [p for p in out.stdout.split()
-             if p.strip() and int(p) != os.getpid()]
-    assert not alive, f"stray processes: {alive}"
-    srv.stop()
+        try:
+            run(go())
+            raised = False
+        except (TimeoutError, asyncio.TimeoutError):
+            raised = True
+        assert raised
+        # no orphaned child or grandchild: the pgroup kill got the sleep too
+        out = subprocess.run(["pgrep", "-f", "^sleep 31337$"],
+                             capture_output=True, text=True)
+        alive = [p for p in out.stdout.split()
+                 if p.strip() and int(p) != os.getpid()]
+        assert not alive, f"stray processes: {alive}"
+    finally:
+        # A FAILED OR INTERRUPTED RUN MUST NOT LEAVE THE SLEEP BEHIND (12-19):
+        # the check above reports a stray, and a run that is killed never
+        # reaches it at all - the suite was found holding a sleep 31337 after
+        # it exited. Clean up whatever is still there, so the check cannot
+        # become the leak it exists to catch.
+        # anchored: an unanchored pattern also matches any process whose
+        # command line merely mentions the sleep, this test's own runner
+        # included
+        subprocess.run(["pkill", "-f", "^sleep 31337$"], capture_output=True)
+        srv.stop()
 
 
 def test_worker_process_mode_auto_derivation(tmp_path, monkeypatch):
