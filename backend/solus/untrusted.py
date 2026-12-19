@@ -236,14 +236,19 @@ except BaseException as e:
 # every good document come back as "unreadable" - it did, for two rounds,
 # before the seam was read. docread._extract returns None on success and one
 # plain sentence on a refusal, and nothing else is success.
-def extract(path: str, timeout: float = TIMEOUT_S) -> tuple[str, str]:
+def extract(path: str, timeout: float = TIMEOUT_S,
+            max_chars: int = MAX_CHARS) -> tuple[str, str]:
     """(text, refusal). The parse runs in a child with the limits above; a
-    crash, a hang or a bomb in there cannot reach the agent."""
+    crash, a hang or a bomb in there cannot reach the agent.
+
+    `max_chars` is how much text the caller wants back: the reader's default
+    is one read's worth, and a continuation of a long document asks for more
+    (docread.read_document, 12-19)."""
     why = refuse_reason(path)
     if why:
         return "", why
     cmd = [sys.executable, "-I", "-c", _CHILD, str(path), BACKEND,
-           str(MAX_PAGES), str(MAX_DEPTH), str(MAX_CHARS)]
+           str(MAX_PAGES), str(MAX_DEPTH), str(int(max_chars or MAX_CHARS))]
     iso = isolation()
     if iso.startswith("network namespace (unshare"):
         cmd = ["unshare", "-n"] + cmd

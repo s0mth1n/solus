@@ -363,8 +363,15 @@ def _text_of(raw: bytes, mime: str, name: str) -> tuple:
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(raw)
-            return docread.extract_text(path), \
-                f"(read from the {suffix} file itself)"
+            text = docread.extract_text(path)
+            why = docread.unreadable_reason(text)
+            if why:
+                # A REFUSAL IS NOT THE FILE'S TEXT (12-19): the note the
+                # reader writes for a file it will not open went back as the
+                # document's contents, so a read that got nothing answered
+                # about it.
+                return "", f"(I could not read this file: {why})"
+            return text, f"(read from the {suffix} file itself)"
         finally:
             try:
                 os.unlink(path)

@@ -11,6 +11,9 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 MAX_CHARS = 20000
+#: how much of a document one continuation read may pull, so "the next part"
+#: on a long .docx really is the next part of its text (12-19)
+MAX_READ = 400000
 
 TEXT_EXTS = {".txt", ".md", ".csv", ".tsv", ".json", ".py", ".js", ".html",
              ".css", ".log", ".yaml", ".yml", ".toml", ".ini", ".sh", ".xml"}
@@ -100,6 +103,16 @@ def _zip_member_text(path: str, members) -> str:
 # reader's own words: a length rule on bracketed text called a short real
 # document "(notes)" unreadable, and any rule that guessed would be wrong in
 # one direction or the other (main 12-16).
+# THE CHILD'S REFUSALS ARE REFUSALS (main 12-19). Since the parse moved into
+# its own process (solus/untrusted.py) the note extract_text writes for a
+# refused file is one plain sentence - "(refused: part.xyz is a malformed
+# archive ...)". That shape was not in the list below, so every refusal - a
+# malformed archive, a file past the size limit, a macro, a format nothing
+# reads - read as content: the turn was asked about a file nothing had opened
+# and answered from a guess. The prefix alone decides, whatever the sentence
+# after it says, so no future refusal can fall through the same hole.
+_REFUSED = "(refused:"
+
 _UNREADABLE_NOTES = (
     ("(unsupported file type)", "unsupported file type"),
     ("(PDF text extraction needs pypdf", "needs pypdf"),
@@ -116,6 +129,13 @@ def unreadable_reason(extracted: str) -> str:
     s = (extracted or "").strip()
     if not s:
         return "it came through empty"
+    if s.startswith(_REFUSED):
+        # the reader's own sentence, without the bracket and the prefix: it
+        # names the file and the reason, and it is never content
+        inner = s[len(_REFUSED):].strip()
+        if inner.endswith(")"):
+            inner = inner[:-1].rstrip()
+        return inner or "it could not be read"
     for marker, reason in _UNREADABLE_NOTES:
         if s.startswith(marker):
             if reason == "could not read":
@@ -145,6 +165,17 @@ def read_document(path: str, start: int = 0, pages: tuple | None = None):
     except OSError:
         size = 0
     if ext == ".pdf":
+        # THE SAME GATE THE OTHER FORMATS GO THROUGH (main 12-19). This
+        # branch parsed the PDF here, in the agent's own process, so on the
+        # inbound path a PDF he sent skipped the size limit, the launch and
+        # JavaScript check and the page cap that every other shape gets: a
+        # 41 MB PDF, or one that runs something, was opened anyway. The
+        # refusal is the reader's own sentence, and it is a note like any
+        # other - never content.
+        from . import untrusted as _untrusted
+        why = _untrusted.refuse_reason(path)
+        if why:
+            return (f"({why})", {})
         try:
             from pypdf import PdfReader
         except ImportError:
@@ -154,6 +185,10 @@ def read_document(path: str, start: int = 0, pages: tuple | None = None):
         except Exception as e:      # noqa: BLE001 - a broken file is a note
             return (f"(could not read: {type(e).__name__})", {})
         total = len(reader.pages)
+        if total > _untrusted.MAX_PAGES:
+            return (f"(refused: {os.path.basename(path)}: has {total} pages "
+                    f"(limit {_untrusted.MAX_PAGES}). Nothing was "
+                    "extracted.)", {})
         if pages:
             first = max(1, int(pages[0]))
             last = min(total, int(pages[1]))
@@ -171,10 +206,19 @@ def read_document(path: str, start: int = 0, pages: tuple | None = None):
                     "pages instead)", {})
         return (text, {"kind": "pages", "from": first, "to": last,
                        "total": total, "more": last < total, "size": size})
-    text = extract_text(path)
-    read = len(text)
-    meta = {"kind": "chars", "from": 0, "to": read, "total": read,
-            "more": size > read * 2, "size": size}
+    # A DOCUMENT IS NOT ITS OWN BYTES (12-19). "More" used to mean "the file
+    # on disk is bigger than the text it gave", which is true of every .docx
+    # and .xlsx and false about their contents: a short Word document was
+    # offered a "next part" that read the zip as text. It means the reader
+    # stopped at its cap, which is the only way there is more text to give.
+    cap = MAX_CHARS if not start else min(int(start) + MAX_CHARS, MAX_READ)
+    text = extract_text(path, cap=cap)
+    if start:
+        text = text[int(start):]
+    read = int(start) + len(text)
+    truncated = (int(start) + len(text)) >= cap and cap < MAX_READ
+    meta = {"kind": "chars", "from": int(start), "to": read, "total": read,
+            "more": truncated, "size": size}
     if ext in (".csv", ".tsv", ".txt") and read:
         rows = text.count("\n")
         if size and read:
@@ -183,7 +227,7 @@ def read_document(path: str, start: int = 0, pages: tuple | None = None):
     return (text, meta)
 
 
-def _read(path: str) -> str:
+def _read(path: str, cap: int = MAX_CHARS) -> str:
     """The readers themselves, exactly as they were: a note in brackets when
     there is no content, and the text otherwise."""
 
@@ -192,13 +236,13 @@ def _read(path: str) -> str:
     try:
         if ext in TEXT_EXTS:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
-                return f.read(MAX_CHARS)
+                return f.read(cap)
         if ext == ".docx":
-            return _zip_member_text(path, [r"word/document\.xml"])[:MAX_CHARS]
+            return _zip_member_text(path, [r"word/document\.xml"])[:cap]
         if ext == ".pptx":
-            return _zip_member_text(path, [r"ppt/slides/slide\d+\.xml"])[:MAX_CHARS]
+            return _zip_member_text(path, [r"ppt/slides/slide\d+\.xml"])[:cap]
         if ext == ".xlsx":
-            return _xlsx_text(path)[:MAX_CHARS]
+            return _xlsx_text(path)[:cap]
         if ext == ".pdf":
             try:
                 from pypdf import PdfReader
@@ -211,9 +255,9 @@ def _read(path: str) -> str:
             for page in reader.pages[:30]:
                 out.append(page.extract_text() or "")
                 pages += 1
-                if sum(len(t) for t in out) > MAX_CHARS:
+                if sum(len(t) for t in out) > cap:
                     break
-            text = "\n".join(out)[:MAX_CHARS]
+            text = "\n".join(out)[:cap]
             # survey 9: a photo of a page is not text - say so instead of
             # handing the model a near-empty read it would hallucinate over
             if pages and len(text.strip()) / pages < 10:
@@ -281,15 +325,16 @@ def _extract(path: str, max_pages: int = 300, max_depth: int = 12,
                 return "", f"has {n} pages (limit {int(max_pages)})"
     except Exception:                  # noqa: BLE001 - the reader says why
         pass
-    text = _read(path)
+    text = _read(path, int(max_chars or MAX_CHARS))
     why = unreadable_reason(text)
     if why:
         return "", why
     return (text or "")[:int(max_chars or MAX_CHARS)], None
 
 
-def extract_text(path: str) -> str:
-    """Best-effort text extraction, capped at MAX_CHARS, in a child process.
+def extract_text(path: str, cap: int = MAX_CHARS) -> str:
+    """Best-effort text extraction, capped at MAX_CHARS (or `cap`), in a
+    child process.
 
     A DOCUMENT HE SENT IS PARSED IN A CHILD (review of
     solus/code-exec-loop-order, 12-19). The readers in _extract ran inside the
@@ -302,7 +347,7 @@ def extract_text(path: str) -> str:
     shape, and it is not retried: a bomb is not a transient failure.
     """
     from . import untrusted
-    text, why = untrusted.extract(path)
+    text, why = untrusted.extract(path, max_chars=int(cap or MAX_CHARS))
     if why:
         return f"({why})"
-    return (text or "")[:MAX_CHARS]
+    return (text or "")[:int(cap or MAX_CHARS)]

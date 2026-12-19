@@ -987,6 +987,45 @@ _UNREADABLE_HINTS = (
     ("looks scanned",
      "it is a scan with no text in it. Photograph the pages, or send the "
      "text"),
+    # THE READER'S OWN REFUSALS (main 12-19). Each one names a shape the
+    # reader will not open, in its own words; each gets the one sentence he
+    # can act on. Anything not named here still falls through to the plain
+    # line below, which is true of every refusal - what must never happen is
+    # the note reaching the model as the file's contents.
+    ("the limit for a file I read",
+     "it is bigger than the files I open (40 MB). Send a smaller copy, or "
+     "just the pages you need"),
+    ("does not match its name",
+     "its name and its contents disagree, so I have not opened it. Send it "
+     "with the right name"),
+    ("carries a macro",
+     "it carries a macro, so I will not open it. Send it as a PDF"),
+    ("has an executable inside",
+     "it has a program inside it, so I will not open it"),
+    ("launch or JavaScript",
+     "it is a PDF with something that runs in it, so I will not open it"),
+    ("which is not a document",
+     "it is an archive of thousands of parts, not a document"),
+    ("zip bomb",
+     "it unpacks to far more than it should, so I stopped before opening "
+     "it"),
+    ("is a malformed archive",
+     "the archive inside it is damaged, so nothing in it could be read"),
+    ("took longer than",
+     "reading it took too long, so I stopped. Send a smaller part of it"),
+    ("could not be read safely",
+     "the reader stopped before it gave me anything"),
+    ("nothing a reader could trust",
+     "the reader gave back nothing I could use"),
+    ("nested more than",
+     "it is nested far deeper than a document ever is, so I did not read "
+     "it"),
+    ("pages (limit",
+     "it has more pages than I read at once. Send the pages you need"),
+    ("out of memory",
+     "it was too much to read at once"),
+    ("came through empty",
+     "there was nothing in it to read"),
 )
 
 
@@ -27921,6 +27960,14 @@ class Solus:
         if meta.get("kind") == "pages" or want:
             text_out, new_meta = docread.read_document(path,
                                                        pages=want or (1, 30))
+        elif os.path.splitext(path)[1].lower() not in docread.TEXT_EXTS:
+            # A DOCUMENT IS NOT ITS OWN BYTES (12-19). The next part of a
+            # .docx or .xlsx used to be read by seeking into the file and
+            # decoding it as text, so the turn answered over "PK.." and
+            # "word/document.xml" - the archive, not the document. The
+            # reader gives the next characters of the text it extracted.
+            text_out, new_meta = docread.read_document(
+                path, start=int(meta.get("to") or 0))
         else:
             start = int(meta.get("to") or 0)
             try:
@@ -27941,15 +27988,56 @@ class Solus:
             new_meta = {"kind": "chars", "from": start,
                         "to": start + len(chunk), "size": size,
                         "more": size > (start + len(chunk)) * 2}
-        if not str(text_out or "").strip():
-            self._read_more = None
-            if os.path.isfile(path):
+        why_next = docread.unreadable_reason(text_out)
+        if not str(text_out or "").strip() or why_next:
+            if not os.path.isfile(path):
+                self._read_more = None
+                await self._say(self._document_gone_line(name, path),
+                                reply_to=item.get("message_id"))
+                return True
+            if meta.get("kind") == "pages" or want:
+                # PAGES WITH NO TEXT ARE NOT THE END OF THE DOCUMENT (12-19).
+                # "You have the whole thing now" was false when the range he
+                # asked for is a scan: those pages carry no text, and the
+                # pages after them may. The line says what is true of the
+                # range, and the next range stays there to ask for.
+                _a = int((want or (1, 1))[0])
+                _b = int((want or (1, 1))[1])
+                _total = int(meta.get("total") or _b)
+                if _a > _total:
+                    # PAST THE END IS THE END, NOT A BLANK RANGE (12-19): a
+                    # range beyond the last page keeps the plain answer.
+                    self._read_more = None
+                    await self._say(
+                        f"There is no more of {name} past that point - you "
+                        "have the whole thing now.",
+                        reply_to=item.get("message_id"))
+                    return True
+                _b = min(_b, _total)
+                _why = ("it reads as a scan, with no text layer"
+                        if why_next == "looks scanned"
+                        else (why_next or "they read as blank pages"))
+                if _b >= _total:
+                    self._read_more = None
+                    _tail = " That was the last of it."
+                else:
+                    self._read_more = {
+                        "path": path, "name": name,
+                        "meta": {"kind": "pages", "from": _a, "to": _b,
+                                 "total": _total, "more": True,
+                                 "size": meta.get("size")},
+                        "reply_to": item.get("message_id"),
+                        "at": time.time()}
+                    _tail = (" Say the page range you want and I will try "
+                             "that.")
+                await self._say(
+                    f"Pages {_a}-{_b} of {name} have no text in them - "
+                    f"{_why}.{_tail}", reply_to=item.get("message_id"))
+            else:
+                self._read_more = None
                 await self._say(
                     f"There is no more of {name} past that point - you have "
                     "the whole thing now.", reply_to=item.get("message_id"))
-            else:
-                await self._say(self._document_gone_line(name, path),
-                                reply_to=item.get("message_id"))
             return True
         self._read_more = {"path": path, "name": name, "meta": new_meta,
                            "reply_to": item.get("message_id"),

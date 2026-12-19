@@ -4610,6 +4610,14 @@ def _read_document(args, ctx, app):
     if deny:
         return deny
     out = docread.extract_text(p)
+    why = docread.unreadable_reason(out)
+    if why:
+        # A NOTE IS NOT A DOCUMENT (12-19). The reader's refusal used to be
+        # returned here as the file's contents, wrapped as untrusted text, so
+        # a tool that had read nothing answered as though it had: the same
+        # hole as the inbound lane, on the path a worker uses.
+        from .agent import _inbound_unreadable_line
+        return _inbound_unreadable_line(os.path.basename(p), why)
     if not str(out).startswith("error"):
         _note(ctx, "note_read", p)
         # A DOCUMENT'S WORDS ARE THE WORLD'S (12-17): a pdf or a docx is
