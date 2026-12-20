@@ -76,5 +76,7 @@ def test_a_one_shot_acknowledgement_is_unchanged(tmp_path):
                 + due.strftime("%-I:%M %p") + ": " + rows[0]["text"])
     acks = [s for s in said if "Reminder set for" in s]
     assert len(acks) == 1, said
-    assert acks[0].startswith(expected[:40]), (expected, acks[0])
+    # the whole sentence, not a prefix: a prefix assertion on a line we
+    # promised word for word passes while the sentence drifts (review, #287)
+    assert acks[0].splitlines()[0] == expected, (expected, acks[0])
     assert "every day" not in acks[0].lower(), acks[0]
