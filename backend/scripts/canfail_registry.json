@@ -322,6 +322,13 @@
   "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_named_and_the_turn_goes_on"
  },
  {
+  "name": "a message to himself raises a consent card again",
+  "file": "backend/solus/tools.py",
+  "find": "    if _ob.is_him(app, key, person):",
+  "replace": "    if False:  # mutation: his own name goes back to a card",
+  "test": "tests/test_a_message_to_himself_is_a_reply.py::test_his_own_name_is_said_here_and_never_put_on_a_card"
+ },
+ {
   "name": "a message too long for one card is refused instead of excerpted",
   "file": "backend/solus/agent.py",
   "find": "            if (kind or \"\").lower() != \"send\":",
@@ -390,6 +397,13 @@
   "find": "NEVER_HELD = frozenset({\"reminder\", \"answer\"})",
   "replace": "NEVER_HELD = frozenset()",
   "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
+ },
+ {
+  "name": "a reply that echoes his words gets them appended a second time",
+  "file": "backend/solus/outgoing.py",
+  "find": "        elif words and words in str(text or \"\"):",
+  "replace": "        elif False:",
+  "test": "tests/test_a_message_to_himself_is_a_reply.py::test_a_reply_that_echoes_the_words_does_not_get_a_second_copy"
  },
  {
   "name": "a report whose origin cannot be replied to is not replied to",
@@ -733,6 +747,13 @@
   "find": "            if tid and self._went_ok(_went):\n                # the message went out, so the row is delivered: without\n                # this the silence sweep spoke for the same task again\n                # twenty seconds later with a different cause (REG-265)\n                self._mark_delivered(tid, [])",
   "replace": "            if False:\n                self._mark_delivered(tid, [])",
   "test": "tests/test_a_delivery_line_that_speaks_once.py::test_the_empty_delivery_line_speaks_once_and_closes_the_task"
+ },
+ {
+  "name": "the failure line for his own words drops them again",
+  "file": "backend/solus/outgoing.py",
+  "find": "    if words:\n        # THE WORDS GO WITH THE FAILURE (#356 review).",
+  "replace": "    if False:\n        # THE WORDS GO WITH THE FAILURE (#356 review).",
+  "test": "tests/test_a_message_to_himself_is_a_reply.py::test_when_the_say_fails_the_words_still_reach_him"
  },
  {
   "name": "the failure streak is lost, so the ladder restarts at its first rung",

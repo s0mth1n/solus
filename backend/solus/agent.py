@@ -2102,14 +2102,15 @@ class Solus:
         except Exception:           # noqa: BLE001 - never break a tool result
             return 0
 
-    def _note_tool_failure(self, tool: str, why: str, who: str = "") -> None:
+    def _note_tool_failure(self, tool: str, why: str, who: str = "",
+                           words: str = "") -> None:
         """A tool that could not do the thing, held for the reply path.
 
         Not every failed tool belongs here: a search that found nothing is not
         a failure. This is for the ones whose silence changes what he believes
         happened - a message he thinks was sent (main 12-16)."""
         self.__dict__.setdefault("_tool_failures", {})[tool] = {
-            "why": why, "who": who, "turn": self._turn_key()}
+            "why": why, "who": who, "words": words, "turn": self._turn_key()}
 
     def _take_tool_failures(self, same_turn: bool) -> dict:
         """Pop the records, keeping or saying them according to whose turn they
@@ -6709,11 +6710,28 @@ class Solus:
         dropped = self._pending("get")
         _pend_seen = list(dropped.values())     # before the clear below
         self._pending("clear")
+        # A NUMBERED QUESTION DOES NOT SURVIVE THE RESTART EITHER (12-20):
+        # the numbering is handed out over the cards that were open, and
+        # every card is closed as interrupted below. Left standing, it let a
+        # number from a card that is gone be read as a pick - the same
+        # defect as the card itself outliving the process, one layer down.
+        # The rule in handle() that a number is not the word that re-runs a
+        # turn depends on this: with no numbering standing there is nothing
+        # a number can answer. Cleared before the block below so a failure
+        # in it cannot leave the numbering alive.
+        try:
+            if self._stored_ask():
+                self.store.kv_set("waiting_ask", "null")
+                self.trace("numbered_question_cleared_at_boot")
+        except Exception as e:
+            self.trace("line_unsaid", where="_boot_recovery",
+                       what="numbered_question", err=type(e).__name__)
         try:
             # cards whose waiter died with the last process: resolve them
             # as interrupted so a replaying app closes them instead of
             # leaving a tappable card that 404s
             open_cards = {}
+            open_names = {}
             for r in self.store.db.execute(
                     "SELECT type, payload FROM app_outbox WHERE type IN"
                     " ('approval','approval_resolved')"):
@@ -6726,13 +6744,46 @@ class Solus:
                     continue
                 if r["type"] == "approval":
                     open_cards[cid] = True
+                    _nm = " ".join(str(a.get("summary")
+                                        or a.get("title")
+                                        or a.get("label") or "").split())
+                    if _nm:
+                        open_names[cid] = _nm[:60]
                 else:
                     open_cards.pop(cid, None)
+                    open_names.pop(cid, None)
             for cid in open_cards:
                 self._emit_app("approval_resolved",
                                approval={"id": cid, "status": "interrupted"})
             if open_cards:
                 self.trace("approvals_closed_at_boot", n=len(open_cards))
+                # A CARD THAT DID NOT SURVIVE SAYS SO (12-20, #278): the
+                # card was closed as interrupted and nothing in the chat
+                # mentioned it, so the number he was holding read as an
+                # answer to whatever the restart offered next. The card's
+                # own words are what he can recognise.
+                _names = [open_names[c] for c in open_cards
+                          if c in open_names]
+                try:
+                    if _names:
+                        _what = (f'The card about "{_names[0]}"'
+                                 if len(_names) == 1 else
+                                 f'The {len(_names)} cards, including '
+                                 f'"{_names[0]}",')
+                        await self._say(
+                            f"{_what} is not open any more. The app "
+                            "restarted, and a card cannot be tapped once "
+                            "the process that put it up is gone. Ask me "
+                            "again and I'll put a fresh one up. Nothing "
+                            "was sent.")
+                    else:
+                        await self._say(
+                            "The card you were looking at is not open any "
+                            "more - the app restarted. Ask me again and "
+                            "I'll put a fresh one up. Nothing was sent.")
+                except Exception as e:
+                    self.trace("line_unsaid", where="_boot_recovery",
+                               what="card_closed", err=type(e).__name__)
         except Exception as e:
             self.trace("line_unsaid", where="_boot_recovery", what="_emit_app", err=type(e).__name__)
         try:
@@ -9478,20 +9529,24 @@ class Solus:
         his.
 
         Nothing in the code can know his zone. First run writes the BOX's zone
-        into the config (firstrun._host_timezone, the box's /etc/timezone), and
-        a UTC box is a valid IANA zone, so doctor's only timezone warning never
-        fires for it. So when the configured zone is missing, unreadable, or the
-        box's own, the prompt says so and tells the model to ask before relying
-        on a date or time, rather than answering off the box's clock (nod,
-        src/runtime/time-context.ts: "User time zone: unknown, so ask before
-        relying on local time")."""
+        into the config (firstrun._host_timezone: the box's /etc/timezone, or
+        the owner's zone when the box states none, which he confirms in
+        setup), and a UTC box is a valid IANA zone, so doctor's only timezone
+        warning never fires for it. So when the configured zone is missing,
+        unreadable, or the box's own, the prompt says so and tells the model to
+        ask before relying on a date or time, rather than answering off the
+        box's clock (nod, src/runtime/time-context.ts: "User time zone:
+        unknown, so ask before relying on local time")."""
         cfg_zone = str(getattr(self.cfg, "timezone", "") or "").strip()
         host = _host_zone()
         key = _zone_key(cfg_zone)
         if not key:
-            shown = host or "the box's zone"
-            return (f"{shown} (inferred from the box, none configured: say you "
-                    "are assuming it and ask him which zone he is in)")
+            if host:
+                return (f"{host} (inferred from the box, none configured: say "
+                        "you are assuming it and ask him which zone he is in)")
+            return ("an unknown zone (none configured, and this box does not "
+                    "state one: say you are assuming a zone and ask him which "
+                    "one he is in)")
         if host and key == _zone_key(host):
             return (f"{cfg_zone} (inferred from the box: say you are assuming "
                     "it and ask him which zone he is in)")
@@ -18564,7 +18619,13 @@ class Solus:
         # only to the app, so a turn that ended here left no turn_end in
         # log.jsonl at all - and every test counted the app emit, so the suite
         # was green while acceptance, which reads the log, saw nothing.
-        self.trace("turn_end", deferred=False, turn_ms=int((t1 - t0) * 1000))
+        # WHICH TURN ENDED (12-20). turn_path carries mid and turn_end did
+        # not, so nothing could pair an end with its opening: a deferred end
+        # for one message's delegated task closed whichever turn a reader was
+        # holding, including a different message's turn that was still
+        # running. The key is the same origin key both sides already use.
+        self.trace("turn_end", deferred=False, mid=key,
+                   turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
         # THE TURN IS OVER, SO THE SECOND LOOK GOES NOW (COMPARISON row 17):
@@ -18671,7 +18732,8 @@ class Solus:
             pass
         self._open_turns.pop(key, None)
         t1 = time.time()
-        self.trace("turn_end", deferred=True, turn_ms=int((t1 - t0) * 1000))
+        self.trace("turn_end", deferred=True, mid=key,
+                   turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
@@ -21631,11 +21693,27 @@ class Solus:
             if targets:
                 from . import shellrun as _sr_scope
                 try:
-                    _killed = await asyncio.to_thread(
-                        _sr_scope.kill_scopes,
+                    _rep = await asyncio.to_thread(
+                        _sr_scope.kill_scopes_detail,
                         [f"task:{t['id']}" for t in targets])
-                    if _killed:
-                        self.trace("plain_stop_commands", n=_killed)
+                    _killed = int(_rep.get("n") or 0)
+                    _aimed = list(_rep.get("pids") or [])
+                    # THE COUNT AND THE PROCESS FACTS GO TOGETHER (12-20).
+                    # n is what the registry says stopped; on the runner one
+                    # stop said n=1 while a bwrap and its `sleep 30` were
+                    # still alive a second later, and nothing in the trace
+                    # could show it. The pids the stop was aimed at, the
+                    # cmdline /proc had for each, and whether /proc still had
+                    # it afterwards are written here, so the next occurrence
+                    # explains itself.
+                    if _killed or _aimed:
+                        self.trace(
+                            "plain_stop_commands", n=_killed,
+                            pids=[f"{d['pid']} {d['cmdline']}".strip()
+                                  for d in _aimed],
+                            alive_after=[f"{d['pid']} {d['state_after']}"
+                                         for d in _aimed
+                                         if d.get("alive_after")])
                 except Exception as e:      # noqa: BLE001 - never block a stop
                     self.trace("plain_stop_commands_failed", err=str(e)[:120])
             for t in targets:
@@ -23798,6 +23876,107 @@ class Solus:
         await self._ask_again(ask, mid)
         return True
 
+    @staticmethod
+    def _numbered_answer(text):
+        """The number in a card-style answer ("yes 2", "no 1"), or None.
+
+        A plain "1" is a pick from a numbered list and is not this: this is
+        the shape a card's own buttons and questions teach him to type."""
+        m = _CARD_ANSWER.match(" ".join(str(text or "").split()))
+        return m.group(2) if m else None
+
+    def _number_names_something(self, text: str, offer_live: bool) -> bool:
+        """Whether the number in a card-style answer names something that is
+        still waiting: a live card, or the offer the question put last.
+
+        THE BOUNDARY IS THE THING NAMED, NOT THE QUESTION'S AGE (12-20): a
+        numbered question stands for ten minutes and outlives the cards it
+        numbered - a card answered by a tap never clears the numbering, and
+        a card that expired is gone while the ask is still fresh. So the
+        number is matched against the numbering that was handed out: the id
+        it named then has to be a card that is still waiting now. Where no
+        ids were recorded the numbering was positional, so a card slot is
+        real only while a card is still waiting in it; the last slot is the
+        job. _anything_waiting() is not this test: it is true whenever the
+        offer is live, which is exactly the case the number has to survive."""
+        ask = self._live_ask()
+        if not ask:
+            return False
+        try:
+            n = int(self._numbered_answer(text) or 0)
+        except (TypeError, ValueError):
+            return False
+        if n < 1:
+            return False
+        live = [str(tid) for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)]
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        if ids:
+            if n <= len(ids):
+                return ids[n - 1] in live
+            return (ask.get("kind") == "card_offer"
+                    and n == len(ids) + 1 and offer_live)
+        cards, job = _ask_slots(ask)
+        if n <= cards:
+            return n <= len(live)
+        if job and n == job:
+            return offer_live
+        return False
+
+    def _refusal_line(self, which: str) -> str:
+        """What to say when the number names nothing that is waiting.
+
+        A REFUSAL NAMES WHAT IS AVAILABLE TOO (12-20): "there is nothing
+        numbered to answer" is false the moment one card is waiting at 1, and
+        the next thing he does is look for the number that works. The numbers
+        named are the ones the question handed out - a card keeps the number
+        it was given, the job keeps its own - so nothing is renumbered under
+        him and the number he typed is not claimed for something else."""
+        ask = self._live_ask()
+        if not ask:
+            # no numbering was ever handed out: nothing is "no longer
+            # waiting", and the offer's own word is the route
+            return ("There is nothing numbered to answer, and I have not "
+                    "re-run anything. If you want the interrupted turn "
+                    "re-run, say yes on its own.")
+        live = {str(tid): p for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)}
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        slots = ids if ids else list(live)
+        _cards, _job = _ask_slots(ask)
+        parts = []
+        for i, tid in enumerate(slots, 1):
+            if tid in live:
+                parts.append(f"{i}) {self._card_name(live[tid]) or 'card'}")
+        offer_kind = self._pending_offer()
+        if _job and offer_kind in ("rerun", "fresh", "text"):
+            parts.append(f"{_job}) {self._offer_phrase(offer_kind)}")
+        try:
+            _n = int(which)
+        except (TypeError, ValueError):
+            _n = 0
+        _what = (f"Card {which}" if 1 <= _n <= _cards
+                 else "That number")
+        if not parts:
+            return (f"{_what} is not waiting any more, and nothing else is "
+                    "waiting. Nothing was re-run. If you want the "
+                    "interrupted turn re-run, say yes on its own.")
+        _nums = [part.split(")")[0] for part in parts]
+        if len(_nums) == 1:
+            _tail = f"Say 'yes {_nums[0]}' or 'no {_nums[0]}'."
+        else:
+            # THE NUMBER GOES IN THE SENTENCE (12-20): "say 'yes ' and one of
+            # 1, 3" told him to type an empty number. Every number it names
+            # is spelled out, so what it says is what he can type.
+            _tail = ("Say " + " or ".join(f"'yes {n}'" for n in _nums)
+                     + " to approve a card or run the job, or "
+                     + " or ".join(f"'no {n}'" for n in _nums)
+                     + " to decline it.")
+        return (f"{_what} is not waiting any more. Nothing was re-run. "
+                "Still waiting: " + "; ".join(parts) + ". " + _tail)
+
     def _card_by_number(self, which, live):
         """Which card the number names, from the numbering that was handed
         out - or _NUMBER_ANSWERED when it named a card that is no longer
@@ -23923,13 +24102,14 @@ class Solus:
             return True
         if which:
             idx = int(which) - 1
+            _ask_now = self._live_ask()
+            _job = _ask_slots(_ask_now)[1] if _ask_now else 0
+            # THE NUMBER THE APP GAVE HIM (12-20, #277): a number that named
+            # a card which has since been answered answers nothing, and one
+            # that still names a waiting card is that card - by id, not by
+            # the position it happens to hold now.
             _named = self._card_by_number(which, live)
             if _named == _NUMBER_ANSWERED:
-                # THE NUMBER THE APP GAVE HIM (12-20, #277): it named a card
-                # that has since been answered, so it is not an answer to
-                # anything now. Saying only how many are open leaves him
-                # holding a number the app handed him, so this re-asks with
-                # the numbering that is true now.
                 await self._say(self._renumber_line(which, live),
                                 reply_to=mid)
                 if live:
@@ -23952,14 +24132,26 @@ class Solus:
                 else:
                     self.store.kv_set("waiting_ask", "null")
                 return True
-            if _offer_live and idx == len(live):
+            # the job keeps the number the question gave it, so "yes 3" runs
+            # it even when a card above it has been answered (12-20)
+            if _offer_live and ((_job and idx + 1 == _job)
+                                or (not _job and idx == len(live))):
                 # he picked the job by its number: the turn goes on and the
                 # offer branch runs it
                 return False
             if not (0 <= idx < len(live)):
-                await self._say(
-                    "There is only 1 card open." if len(live) == 1 else
-                    f"There are only {len(live)} cards open.", reply_to=mid)
+                # ONE SENTENCE FOR A NUMBER THAT NAMES NOTHING (12-20): the
+                # card path and the refusal in handle() answer the same
+                # state, so they say the same thing - and it names the
+                # numbers that are waiting, so following it cannot loop.
+                if _ask_now:
+                    await self._say(self._refusal_line(which), reply_to=mid)
+                else:
+                    await self._say(
+                        "There is only 1 card open." if len(live) == 1 else
+                        f"There are only {len(live)} cards open.",
+                        reply_to=mid)
+
                 return True
             tid, _ = live[idx]
         elif _offer_live:
@@ -26232,6 +26424,40 @@ class Solus:
                                     reply_to=self._current_msg_id)
                 self._dup_silence = True
                 self._delegated_this_turn = True
+                return
+            if isinstance(text, str) and (offer or fresh) \
+                    and self._numbered_answer(text) \
+                    and not self._number_names_something(
+                        text, self._pending_offer() in
+                        ("rerun", "fresh", "text")):
+                # A NUMBER IS ONLY EVER AN ANSWER TO A CARD (12-20, #278):
+                # "yes 1" answers a card the app put up. With nothing
+                # numbered standing it is not "the word" that re-runs the
+                # interrupted turn. The number he was holding was never an
+                # answer to anything, and spending it as consent to replay
+                # is consent he never gave.
+                #
+                # THE NUMBERED QUESTION THAT IS STANDING IS STILL AN ANSWER
+                # (12-20): "Two things are waiting: 1) the card ...; 2)
+                # rerunning ..." is asked in words, not by a card, and the
+                # number it handed him is the answer it asked for. Without
+                # this check the refusal took that number and the job it
+                # named never ran (test_two_pending's picking test, red on
+                # both heads of #313 and green on #312's branch alone).
+                #
+                # BUT STANDING IS NOT "ASKED RECENTLY": a fresh ask whose
+                # numbers name cards that are gone answers nothing, and
+                # spending "yes 2" on the offer because the ask is young is
+                # #278 one layer down. The number has to name a card that is
+                # still waiting, or the job the question put last.
+                await self._say(
+                    self._refusal_line(self._numbered_answer(text)),
+                    reply_to=self._current_msg_id)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                       msg_id=reply_to)
+                self._dup_silence = True
+                self._delegated_this_turn = True
+                self.trace("numbered_answer_with_no_card", text=text[:40])
                 return
             if fresh and isinstance(text, str) and (
                     self._is_yes(text) or _FRESH_YES.match(text)
@@ -48927,11 +49153,18 @@ def _zone_key(name: str) -> str:
 
 
 def _host_zone() -> str:
-    """The zone the box is in, from the one place that already answers it:
-    first-run infers the same value and writes it to the config."""
+    """The zone the box states, or "" when it does not state one.
+
+    THE READING, NOT FIRST-RUN'S GUESS (main 12-20): _host_timezone falls
+    back to Asia/Calcutta on a box that cannot say its zone, and comparing a
+    configured zone against that fallback is how a zone he set came to be
+    described to the model as "inferred from the box". _zone_for_prompt may
+    only say a zone was inferred when the box actually said it, so it asks
+    for the reading.
+    """
     try:
-        from .firstrun import _host_timezone
-        return str(_host_timezone() or "")
+        from .firstrun import _box_timezone
+        return str(_box_timezone() or "")
     except Exception:                 # noqa: BLE001 - a note, not state
         return ""
 
@@ -49288,6 +49521,21 @@ _CORRECTIONS_ASK = re.compile(
 # the number named a card that was handed out under it and has since been
 # answered: an answer to nothing, and not the same as an out-of-range number
 _NUMBER_ANSWERED = object()
+
+
+def _ask_slots(ask: dict):
+    """The numbering the question handed out: (card slots, job slot).
+
+    THE QUESTION IS THE SOURCE OF TRUTH (12-20): a card keeps the number it
+    was given and the job keeps its own, so a number means the same thing in
+    the guard, in the sentence and in the card path. Numbering from what is
+    live now renumbers the job under him - with two cards asked and one still
+    waiting, the sentence offered 2 for the job while the guard and the
+    question called the job 3, and following the sentence looped."""
+    total = int((ask or {}).get("n") or 0)
+    if (ask or {}).get("kind") == "card_offer":
+        return int((ask or {}).get("cards") or max(total - 1, 0)), total
+    return total, 0
 
 
 def _pin_topic(text: str) -> str:
