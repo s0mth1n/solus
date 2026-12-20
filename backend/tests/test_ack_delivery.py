@@ -30,6 +30,18 @@ async def _with_app(fn):
             pass
 
 
+def _is_ack(text) -> bool:
+    """Whether a line is a schedule acknowledgement (#287, 12-21).
+
+    A one-shot still says "Reminder set for ...", and a repeating job now says
+    "Schedule #N set - every day, next ...". These tests are about whether an
+    ack that was refused is recorded as delivered, not about which words the
+    ack uses, so they recognise both forms rather than pinning one.
+    """
+    t = str(text)
+    return t.startswith("Reminder set for") or t.startswith("Schedule #")
+
+
 def _drive(monkeypatch, refuse: bool):
     async def go():
         async def inner(env, app):
@@ -40,7 +52,7 @@ def _drive(monkeypatch, refuse: bool):
 
             async def maybe_refusing(text, *a, **k):
                 sent.append(str(text))
-                if refuse and str(text).startswith("Reminder set for"):
+                if refuse and _is_ack(text):
                     return 0                  # the transport refused it
                 return await orig(text, *a, **k)
 
@@ -63,7 +75,7 @@ def test_a_refused_ack_is_not_recorded_as_delivered(monkeypatch):
     out, mids, notes, sent, rows = _drive(monkeypatch, refuse=True)
     assert rows == ["summarize the news"], rows
     assert "scheduled" in str(out), out
-    assert any(s.startswith("Reminder set for") for s in sent), sent
+    assert any(_is_ack(s) for s in sent), sent
     assert mids == set(), (
         "a refused ack was recorded as delivered, so the reply path will drop "
         "the model's answer as a repeat of something he never got: %r" % (mids,))
@@ -81,6 +93,6 @@ def test_an_ack_that_lands_is_still_recorded_and_still_silences(monkeypatch):
     out, mids, notes, sent, rows = _drive(monkeypatch, refuse=False)
     assert rows == ["summarize the news"], rows
     assert "scheduled" in str(out), out
-    assert any(s.startswith("Reminder set for") for s in sent), sent
+    assert any(_is_ack(s) for s in sent), sent
     assert mids, "a delivered ack was not recorded"
     assert any("NOTHING" in n for n in notes), notes
