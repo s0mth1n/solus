@@ -35,8 +35,8 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 
 ## 4. Grounding
 - **Never states a current fact from memory alone.** Built (lookup routing, rule 2).
-- **Says where a fact came from, and what it verified versus believes.** Partly. Done when: a reply with a live value names its source and time, with a test.
-- **An honest "no" says where it looked.** Open. Done when: "nothing found" answers name the places searched and anything it couldn't open.
+- **Says where a fact came from, and what it verified versus believes.** Built for the pages it read (#260): the Sources footer names each page and the hour its text arrived, in his zone rather than the box's, and a value with no page behind it still carries its unconfirmed marker.
+- **An honest "no" says where it looked.** Partly (#260 web, #68 mailbox): the web no names the queries it searched and the pages it could not open, with a test; the mailbox share is #68 and the history search is #78.
 - **Re-check before repeating.** Open. Done when: a reminder or brief re-reads its source right before it fires and says what changed. A stored time, place or amount is never sent unchecked.
 - **Look for newer before "where does X stand".** Open. Done when: the answer carries the date of the newest item seen, and a later message that reverses an earlier one wins.
 - **Self-check before sending.** Partly (check before done). Done when: an answer he would doubt gets one more check first.

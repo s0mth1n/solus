@@ -24,10 +24,18 @@ URLs in it narrow the list, so a turn that read four pages and used one cites
 one. A URL it names that the turn never read is dropped, and a turn that read
 nothing gets no footer at all - a footer on every answer is a footer he learns
 to skip.
+
+WHEN, NOT ONLY WHERE (backlog block 4, "grounding he can see"). A URL on its
+own dates nothing: the same page can say one price this morning and another
+this evening, and a footer that names the page without the hour leaves him to
+guess which reading he is looking at. So each entry carries the instant its
+text reached the turn, and the footer prints it in the owner's zone - the box
+is often UTC and he is not, and a time in the wrong zone is worse than none.
 """
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 
 # A footer longer than this stops being a receipt and becomes a wall of
@@ -37,10 +45,11 @@ MAX_LINES = 8
 
 @dataclass
 class Entry:
-    """One page this turn read, and what it gave."""
+    """One page this turn read, what it gave, and when it gave it."""
     url: str
     title: str = ""
     route: str = ""          # fetch | research | browser
+    at: float = 0.0          # when the page's text reached this turn
 
 
 def _key(url: str) -> str:
@@ -70,8 +79,9 @@ def ledger(ctx) -> list:
     return got
 
 
-def note(ctx, url: str, title: str = "", route: str = "") -> None:
-    """Record one page whose text reached this turn.
+def note(ctx, url: str, title: str = "", route: str = "",
+         at: float = 0.0) -> None:
+    """Record one page whose text reached this turn, and when.
 
     Never raises: a turn whose ledger cannot be written still answers, it just
     answers without a receipt (and the call site traces nothing, because a
@@ -80,15 +90,18 @@ def note(ctx, url: str, title: str = "", route: str = "") -> None:
     if ctx is None or not url:
         return
     try:
+        when = float(at or time.time())
         pages = ledger(ctx)
         k = _key(url)
         for e in pages:
             if _key(e.url) == k:
                 if title and not e.title:
                     e.title = str(title)[:200]
+                if not getattr(e, "at", 0.0):
+                    e.at = when
                 return
         pages.append(Entry(url=url, title=str(title or "")[:200],
-                           route=str(route or "")))
+                           route=str(route or ""), at=when))
     except Exception:                                     # noqa: BLE001
         return
 
@@ -160,7 +173,39 @@ def split(text: str) -> tuple:
     return out, named
 
 
-def footer(pages) -> str:
+def _clock(at: float, zone: str = "") -> str:
+    """The wall-clock time a page was read, in the owner's zone.
+
+    A footer time in the box's zone is worse than no time at all: a VPS in
+    UTC would date a page he watched being read at 21:14 as 15:44, and the
+    one thing a receipt cannot be is confidently wrong. An unknown or absent
+    zone falls back to the machine's, which is what the rest of the app does.
+    """
+    if not at:
+        return ""
+    tz = None
+    if zone:
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(str(zone))
+        except Exception:                                 # noqa: BLE001
+            tz = None
+    try:
+        from datetime import datetime
+        return datetime.fromtimestamp(float(at), tz).strftime("%H:%M")
+    except Exception:                                     # noqa: BLE001
+        return ""
+
+
+def _zone(ctx) -> str:
+    """The zone the reply is written for, from the config the turn carries."""
+    try:
+        return str(getattr(getattr(ctx, "cfg", None), "timezone", "") or "")
+    except Exception:                                     # noqa: BLE001
+        return ""
+
+
+def footer(pages, zone: str = "") -> str:
     """The block itself, or "" when there is nothing to cite."""
     seen, lines = set(), []
     for e in pages or []:
@@ -168,7 +213,8 @@ def footer(pages) -> str:
         if not k or k in seen:
             continue
         seen.add(k)
-        lines.append(f"- {e.url}")
+        when = _clock(getattr(e, "at", 0.0), zone)
+        lines.append(f"- {e.url}" + (f" (read {when})" if when else ""))
     if not lines:
         return ""
     out = ["Sources:"] + lines[:MAX_LINES]
@@ -197,7 +243,7 @@ def apply(answer: str, ctx) -> str:
         # nothing the model named is a page this turn read: cite what was
         # read rather than what was claimed
         keep = pages
-    block = footer(keep)
+    block = footer(keep, _zone(ctx))
     if not block:
         return body if body.strip() else text
     head = body.rstrip()

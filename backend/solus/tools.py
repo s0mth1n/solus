@@ -6182,13 +6182,58 @@ def weak_only(ctx) -> bool:
 
 NOT_FOUND = "I couldn't find a reliable answer"
 
+# what a fetch's own record calls the failure, said the way he would read it
+_WHY_PLAIN = {"empty": "no readable text",
+              "wall": "a challenge or consent wall"}
+
+
+def _unopened(ctx) -> list:
+    """The pages this run tried to read and could not: (url, plain reason).
+
+    The record is the fetch's own (`_mark_unusable`), so a page named here is
+    one this run actually opened and got nothing usable from - never a page
+    it did not try, and never a page that answered. An honest "no" that names
+    only its queries leaves out the half he can act on: the site that refused
+    to load is usually the site he meant."""
+    out = []
+    try:
+        from . import runstate
+        rows = runstate.items(ctx, "unusable_pages") or []
+    except Exception:                                     # noqa: BLE001
+        return []
+    for u in rows:
+        if not isinstance(u, dict):
+            continue
+        url = str(u.get("url") or "").strip()
+        if not url or any(url == seen for seen, _ in out):
+            continue
+        why = _WHY_PLAIN.get(str(u.get("why") or ""), "nothing usable")
+        out.append((url, why))
+    return out
+
 
 def not_found_text(ctx) -> str:
+    """A no that says where it looked and what it could not open.
+
+    Two facts, and both were missing before: which queries went to the search
+    engine, and which pages this run opened and got nothing from. Without the
+    second, a challenge wall on the one site he meant reads exactly like a
+    world in which the thing does not exist."""
     tried = list(dict.fromkeys(getattr(ctx, "search_tried", None) or []))
-    return (NOT_FOUND + " for "
-            + "; ".join(f'"{q}"' for q in tried[:3])
-            + ", none of the results matched so I won't guess. A more "
-            "specific query or a site to check would help.")
+    out = NOT_FOUND + "."
+    if tried:
+        out += (" I searched the web for "
+                + "; ".join(f'"{q}"' for q in tried[:3])
+                + " and none of the results matched, so I won't guess.")
+    else:
+        out += " I won't guess."
+    opened = _unopened(ctx)
+    if opened:
+        named = ", ".join(f"{u} ({why})" for u, why in opened[:2])
+        more = len(opened) - 2
+        out += (f" Couldn't open {named}"
+                + (f" and {more} more" if more > 0 else "") + ".")
+    return out + " A more specific query or a site to check would help."
 
 
 _BARE_URL = re.compile(r"^\s*(?:(?:open|visit|read|fetch|go to|check)\s+)?"

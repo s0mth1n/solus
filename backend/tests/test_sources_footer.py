@@ -39,7 +39,11 @@ def test_a_page_the_turn_read_is_in_the_footer():
     sources.note(ctx, "https://a.test/prices", title="Prices", route="fetch")
     out = sources.apply("It costs 100 rupees a month.", ctx)
     assert out.startswith("It costs 100 rupees a month.")
-    assert out.rstrip().endswith("- https://a.test/prices"), out
+    # the line names the page and the hour it was read (backlog 4): a URL on
+    # its own dates nothing, and the same page can say another price later
+    tail = out.rstrip().splitlines()[-1]
+    assert tail.startswith("- https://a.test/prices (read "), out
+    assert tail.endswith(")"), out
     assert "Sources:" in out
 
 
@@ -140,7 +144,8 @@ def test_the_chain_ends_the_turn_s_answer_with_the_footer(tmp_path):
         out = app._evidence_chain("It costs 100 rupees a month.", "the price",
                                   urls=[], searched=False,
                                   work_went_to_a_task=False, where="front")
-        assert out.rstrip().endswith("- https://a.test/prices"), out
+        tail = out.rstrip().splitlines()[-1]
+        assert tail.startswith("- https://a.test/prices (read "), out
     finally:
         srv.stop()
 

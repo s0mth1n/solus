@@ -1006,5 +1006,19 @@
     "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
     "replace": "        if False:  # mutation: a slow front call runs inline again",
     "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
+  },
+  {
+    "name": "the footer dates a page by the box's clock instead of his zone",
+    "file": "backend/solus/sources.py",
+    "find": "        when = _clock(getattr(e, \"at\", 0.0), zone)",
+    "replace": "        when = _clock(getattr(e, \"at\", 0.0), \"\")",
+    "test": "tests/test_grounding_he_can_see.py::test_the_read_time_is_his_clock_and_not_the_box_s"
+  },
+  {
+    "name": "an honest no drops the pages it could not open",
+    "file": "backend/solus/tools.py",
+    "find": "    opened = _unopened(ctx)\n    if opened:",
+    "replace": "    opened = _unopened(ctx)\n    if False:",
+    "test": "tests/test_grounding_he_can_see.py::test_an_honest_no_names_the_pages_it_could_not_open"
   }
 ]
