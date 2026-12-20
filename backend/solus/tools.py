@@ -1380,10 +1380,15 @@ CAL_TOOLS = [
         "2026-12-17T15:00, his own zone unless timezone says otherwise) and "
         "the calendars to check (default primary; email addresses work for "
         "people who shared their calendar). Returns the busy blocks in the "
-        "window per calendar and whether everybody is free.",
+        "window per calendar and whether everybody is free. Add duration, a "
+        "number of minutes, to get the stretches that long or longer which "
+        "are free on every calendar read - that is the answer to \"find us "
+        "a slot\", and a calendar that could not be read is said out loud "
+        "rather than counted as free.",
         {"time_min": {"type": "string"},
          "time_max": {"type": "string"},
          "calendars": {"type": "array", "items": {"type": "string"}},
+         "duration": {"type": "integer"},
          "timezone": {"type": "string"}},
         []),
     _fn("calendar_list",
