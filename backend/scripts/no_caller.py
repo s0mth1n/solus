@@ -11,7 +11,9 @@ test that reached it would be the caller.
     python3 scripts/no_caller.py backend/solus
 
 Exit 0 when every function and method has a caller, 1 when one does not, 2
-when the allowlist itself is malformed.
+when there is no Python under the path to read or the allowlist itself is
+malformed. A path that was never read is not a tree where everything is
+called.
 
 WHAT COUNTS AS A CALL. A name is referenced when it appears anywhere in
 `backend/` - not only in the module that defines it - as a bare name, as an
@@ -43,6 +45,10 @@ import sys
 
 ALLOWLIST = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "no_caller_allowlist.txt")
+
+#: the third outcome, shared by every check in this tree: not 0 (nothing to
+#: report) and not 1 (a finding), but "I could not look".
+COULD_NOT_CHECK = 2
 
 
 def _files(root: str) -> list:
@@ -162,6 +168,15 @@ def load_allowlist(path: str = None) -> dict:
 def main(argv: list) -> int:
     root = argv[0] if argv else "backend/solus"
     allow_path = argv[1] if len(argv) > 1 else None
+    # A CHECK THAT WALKED NOTHING IS NOT A CLEAN TREE (12-20). The definitions
+    # come only from files under `root`, so a path that is not there yields no
+    # definitions, no finds and exit 0 - "every function has a caller" about a
+    # tree the check never opened.
+    if not _files(root):
+        print(f"could not check {root}: no Python file under it, so nothing "
+              "was read and 'every function has a caller' is not an answer",
+              file=sys.stderr)
+        return COULD_NOT_CHECK
     try:
         allow = load_allowlist(allow_path)
     except ValueError as exc:
