@@ -1043,11 +1043,11 @@
     "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_the_store_hook_says_it_once_on_the_orphaned_path"
   },
   {
-    "name": "the tool's name backs a mail claim again",
+    "name": "the tool's name is back in the send acts",
     "file": "backend/solus/verify.py",
     "find": "SEND_ACTS = frozenset({\"send_confirmed\", \"send_accepted\"})",
     "replace": "SEND_ACTS = frozenset({\"mail_send\", \"send_confirmed\", \"send_accepted\"})",
-    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_tool_name_alone_never_backs_a_mail_claim"
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_dead_transport_names_are_gone"
   },
   {
     "name": "the tree after a step's tool results is never checkpointed",
