@@ -134,7 +134,13 @@ def test_no_card_form_reaches_the_log(tmp_path, form):
     app, srv = _app(tmp_path)
     try:
         app.trace("probe", missing=form)
-        body = _log(app)
+        # THE LINE THAT CARRIED IT, NOT THE WHOLE FILE (12-20): the other
+        # lines are the boot's own and cannot hold the number, and their
+        # timestamps do - a 4-digit group turned up inside "1797745131.5841112"
+        # in run 50585791255's window, which is the clock, not the card.
+        body = "\n".join(ln for ln in _log(app).splitlines()
+                         if '"event": "probe"' in ln)
+        assert body, "the probe line stopped being written"
         for group in _groups(form):
             assert group not in body, f"{group} survived from {form!r}"
     finally:

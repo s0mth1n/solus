@@ -120,6 +120,34 @@ def test_a_number_that_names_a_card_that_is_gone_is_not_an_answer(tmp_path):
         srv.stop()
 
 
+def test_the_refusal_names_a_number_that_works(tmp_path):
+    """Following the refusal's own advice has to work.
+
+    The question said 1) card 2) card 3) the job. One card is still waiting,
+    so the number it was given is gone: the refusal must name the numbers
+    that are waiting, and saying the one it offers for the job must run the
+    job. Numbering from what is live instead of from the question put the
+    job at 2 in the sentence and at 3 in the guard, and "yes 2" was refused
+    with the same sentence - a loop."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app.store.kv_set("rerun_offer", json.dumps([4242]))
+        app.store.kv_set("rerun_offer_ts", str(time.time()))
+        app.store.kv_set("waiting_ask", json.dumps({
+            "kind": "card_offer", "n": 3, "cards": 2, "ts": time.time()}))
+        app.pending_approvals["ap-1000000031"] = {"summary": "cmd-0"}
+        run(app.handle({"text": "yes 2", "message_id": 11}))
+        said = _texts(app)
+        assert "Card 2 is not waiting any more" in said, said
+        assert "3) rerunning" in said, said
+        assert "1) cmd-0" in said, said
+        run(app.handle({"text": "yes 3", "message_id": 12}))
+        assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [], \
+            "the number the refusal offered did not run the job"
+    finally:
+        srv.stop()
+
+
 def test_the_number_that_names_the_job_still_runs_it(tmp_path):
     """The other side of the same boundary: the question put the job last,
     the job is still waiting, so its number is the answer it asked for."""

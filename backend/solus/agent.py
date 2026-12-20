@@ -23823,14 +23823,27 @@ class Solus:
                 return ids[n - 1] in live
             return (ask.get("kind") == "card_offer"
                     and n == len(ids) + 1 and offer_live)
-        total = int(ask.get("n") or 0)
-        cards = total if ask.get("kind") != "card_offer" \
-            else int(ask.get("cards") or max(total - 1, 0))
-        if n > total:
-            return False
+        cards, job = self._ask_slots(ask)
         if n <= cards:
             return n <= len(live)
-        return offer_live
+        if job and n == job:
+            return offer_live
+        return False
+
+    def _ask_slots(self, ask: dict):
+        """The numbering the question handed out: (card slots, job slot).
+
+        THE QUESTION IS THE SOURCE OF TRUTH (12-20): a card keeps the number
+        it was given and the job keeps its own, so a number means the same
+        thing in the guard, in the sentence and in the card path. Numbering
+        from what is live now renumbers the job under him - with two cards
+        asked and one still waiting, the sentence offered 2 for the job while
+        the guard and the question called the job 3, and following the
+        sentence looped."""
+        total = int(ask.get("n") or 0)
+        if ask.get("kind") == "card_offer":
+            return int(ask.get("cards") or max(total - 1, 0)), total
+        return total, 0
 
     def _refusal_line(self, which: str) -> str:
         """What to say when the number names nothing that is waiting.
@@ -23853,19 +23866,19 @@ class Solus:
                 and not self._approval_expired(p)}
         ids = [str(x) for x in (ask.get("ids") or [])]
         slots = ids if ids else list(live)
+        _cards, _job = self._ask_slots(ask)
         parts = []
         for i, tid in enumerate(slots, 1):
             if tid in live:
                 parts.append(f"{i}) {self._card_name(live[tid]) or 'card'}")
         offer_kind = self._pending_offer()
-        if offer_kind in ("rerun", "fresh", "text") \
-                and ask.get("kind") == "card_offer":
-            parts.append(f"{len(slots) + 1}) {self._offer_phrase(offer_kind)}")
+        if _job and offer_kind in ("rerun", "fresh", "text"):
+            parts.append(f"{_job}) {self._offer_phrase(offer_kind)}")
         try:
             _n = int(which)
         except (TypeError, ValueError):
             _n = 0
-        _what = (f"Card {which}" if 1 <= _n <= len(slots)
+        _what = (f"Card {which}" if 1 <= _n <= _cards
                  else "That number")
         if not parts:
             return (f"{_what} is not waiting any more, and nothing else is "
@@ -23966,14 +23979,24 @@ class Solus:
             return True
         if which:
             idx = int(which) - 1
-            if _offer_live and idx == len(live):
+            _ask_now = self._live_ask()
+            _job = self._ask_slots(_ask_now)[1] if _ask_now else 0
+            if _offer_live and ((_job and idx + 1 == _job)
+                                or (not _job and idx == len(live))):
                 # he picked the job by its number: the turn goes on and the
                 # offer branch runs it
                 return False
             if not (0 <= idx < len(live)):
-                await self._say(f"There are only {len(live)} card"
-                                f"{'' if len(live) == 1 else 's'} open.",
-                                reply_to=mid)
+                # ONE SENTENCE FOR A NUMBER THAT NAMES NOTHING (12-20): the
+                # card path and the refusal in handle() answer the same
+                # state, so they say the same thing - and it names the
+                # numbers that are waiting, so following it cannot loop.
+                if _ask_now:
+                    await self._say(self._refusal_line(which), reply_to=mid)
+                else:
+                    await self._say(f"There are only {len(live)} card"
+                                    f"{'' if len(live) == 1 else 's'} open.",
+                                    reply_to=mid)
                 return True
             tid, _ = live[idx]
         elif _offer_live:
