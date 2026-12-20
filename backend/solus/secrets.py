@@ -296,13 +296,22 @@ def kind_of(name: str) -> str:
 
 
 def scrub(text: str) -> str:
-    """Remove any stored secret value from text."""
+    """Remove any stored secret value from text.
+
+    The token is [redacted], the same one redact.py, audit.py and the trace
+    sites write (12-20). It used to be [secret], which made the product's
+    promise unverifiable from outside: a grep or a check for [redacted] could
+    not see anything this path masked, and a reader could not tell the
+    product's masking from a literal the model wrote. A mask that names what
+    it took out keeps its kind inside the same token - export.py writes
+    [redacted credential] - so every mask still starts with [redacted.
+    """
     if not isinstance(text, str):
         return text
     for ent in _load().values():
         v = str(ent.get("value", "")) if isinstance(ent, dict) else ""
         if len(v) >= SCRUB_MIN and v in text:
-            text = text.replace(v, "[secret]")
+            text = text.replace(v, "[redacted]")
     return text
 
 
