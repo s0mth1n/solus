@@ -11465,6 +11465,42 @@ async def _group_digest(args, ctx, app):
     return _wrap_group(text, f"group digest: {d.get('title') or chat_id}")
 
 
+def _recipient_now(store, person):
+    """The person the record holds NOW for the name the card was built from.
+
+    (person or None, why). None means the recipient no longer resolves and
+    nothing may be sent: the row is gone, the name no longer names one person,
+    or the row that remains has no way to reach them. The reason is written
+    for him to read, because it is what the card closes with.
+
+    Resolved by name, not by id: a merge is the case where the id survives and
+    the identity does not, and the name is what the card showed him.
+    """
+    from . import people as _ppl
+    name = " ".join(str((person or {}).get("name") or "").split())
+    if not name:
+        return None, "the person on the card is no longer named"
+    exact, others = _ppl.find(store, name)
+    if not exact and len(others) > 1:
+        return None, (f"{name} now names more than one person ("
+                      + ", ".join(r["name"] for r in others) + ")")
+    if not exact and len(others) == 1:
+        exact = others
+    if not exact:
+        return None, f"{name} is no longer in your people"
+    row = exact[0]
+    try:
+        gone = int(row["id"]) != int(person["id"])
+    except (KeyError, TypeError, ValueError):
+        gone = False
+    if gone:
+        # a different row answers to the same name: the card named a person,
+        # and this is not that person
+        return None, (f"{name} is now a different person on your record, so "
+                      "nothing was sent")
+    return row, ""
+
+
 async def _send_person(args, ctx, app):
     """His words to another person: a card, his tap, then the send.
 
@@ -11543,12 +11579,14 @@ async def _send_person(args, ctx, app):
                 "send him the file, or cut the message down and try again.")
     added = " ".join(str(args.get("added") or "").split())
     head = _ob.card_head(person["name"], channel_name, added)
+    asked = {}
+    from .agent import ApprovalTooLong
     try:
         ok = await app._ask_approval(
             app._new_request_id(), words, "", kind="send",
             label=f"message to {person['name']}", wants=head,
             needs=("target",), target=person["name"], park_front=True,
-            sends_as=as_messages)
+            outcome=asked, sends_as=as_messages)
     except ApprovalTooLong as e:
         # a message too long for even an excerpted card: the sentence already
         # names the limit and the way out, and wrapping it in brackets would
@@ -11562,6 +11600,55 @@ async def _send_person(args, ctx, app):
                        address=address)
         return (f"Not sent: he said no to the card, so nothing went to "
                 f"{person['name']}.")
+    # THE CARD IS NOT THE RECORD (issue 280). The card pins the handle it was
+    # built from, and the refusals above run at ask time only - so a handle
+    # corrected while the card was open still sent to the old one, and a
+    # person deleted while it was open still received at their last known
+    # handle, both with "Sent to X" as the answer. A tap approves words to the
+    # person he was shown, so the recipient is resolved again here, at the
+    # only moment it matters:
+    #   * gone -> nothing is sent, and the card is closed with the reason;
+    #   * a different handle -> the tap was for a different person, so it is
+    #     asked again naming the new one, and nothing goes until that tap.
+    again, why = _recipient_now(store, person)
+    if again is None:
+        _ob.ledger_add(store, person, key, words, "failed", added=added,
+                       error=why, address=address)
+        mid = (asked.get("pend") or {}).get("mid")
+        if mid:
+            try:
+                await app._card_say(mid, f"Not sent: {why}.")
+            except Exception:         # noqa: BLE001 - the sentence below stands
+                pass
+        return (f"Not sent: {why}. Nothing went to the handle on the card.")
+    key_now, address_now, channel_now = _ob.channel_for(again)
+    if not key_now:
+        _ob.ledger_add(store, person, key, words, "failed", added=added,
+                       error=address_now, address=address)
+        return (f"Not sent: {again['name']} can no longer be reached "
+                f"({address_now}). Nothing went to the handle on the card.")
+    if (key_now, address_now) != (key, address):
+        # A DIFFERENT PERSON IS A DIFFERENT DECISION. The second card names
+        # the handle that changed, so he approves the words to the person the
+        # record now holds rather than to the one the first card showed.
+        head2 = _ob.card_head(again["name"], channel_now, added)
+        head2 = (f"{again['name']}'s {channel_now} is now {address_now}, not "
+                 f"the one on the first card. {head2}")
+        try:
+            ok2 = await app._ask_approval(
+                app._new_request_id(), words, "", kind="send",
+                label=f"message to {again['name']}", wants=head2,
+                needs=("target",), target=again["name"], park_front=True)
+        except Exception as e:        # noqa: BLE001 - say why, send nothing
+            return (f"error: the second card could not be shown "
+                    "(" + _words(e) + "), so nothing was sent.")
+        if not ok2:
+            _ob.ledger_add(store, again, key_now, words, "denied",
+                           added=added, address=address_now)
+            return (f"Not sent: he said no to the second card, so nothing "
+                    f"went to {again['name']}.")
+        person, key, address, channel_name = again, key_now, address_now, \
+            channel_now
     try:
         mid = await _ob.deliver(app, key, address, words)
     except Exception as e:            # noqa: BLE001 - the reason is the answer
