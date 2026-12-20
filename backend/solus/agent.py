@@ -3136,6 +3136,10 @@ class Solus:
         # two can never be read as the same thing again.
         _flush = getattr(self.tg, "_flush_outbox", None)
         if callable(_flush):
+            # A CHANGE BACK IS A CHANGE (#312 review): the name is cleared
+            # here, or a round trip NullTG -> Telegram -> NullTG writes nothing
+            # on the return and a reader cannot tell app-only mode resumed.
+            self._flush_skipped_for = None
             try:
                 await _flush()
             except Exception as e:  # noqa: BLE001 - the sweep never dies on this

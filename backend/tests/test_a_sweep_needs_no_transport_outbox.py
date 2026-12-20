@@ -168,3 +168,36 @@ def test_a_real_flush_failure_is_still_traced(tmp_path):
         assert _texts(app), "the sweep stopped at the flush failure"
     finally:
         srv.stop()
+
+
+def test_a_change_back_to_a_no_outbox_adapter_traces_again(tmp_path):
+    """The round trip NullTG -> Telegram -> NullTG is two facts, not one.
+
+    The name is compared against the last skipped adapter, so without clearing
+    it on the outbox path the return wrote nothing and a reader could not tell
+    app-only mode had resumed.
+    """
+    from solus.telegram import NullTG, Telegram
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.cfg.quiet_start = app.cfg.quiet_end = app._local_now().hour
+    try:
+        app.tg = NullTG()
+        run(asyncio.wait_for(app._delivery_sweep(), 30))
+        assert len(_traced(app, "outbox_flush_skipped")) == 1
+        tg = Telegram("tok", [1], store=app.store)
+        tg.chat_id = 1
+
+        async def post(method, json=None, **kw):
+            return {"message_id": 1, "ok": True}
+        tg._post = post
+        tg._threaded = lambda payload: payload
+        app.tg = tg
+        run(asyncio.wait_for(app._delivery_sweep(), 30))
+        assert len(_traced(app, "outbox_flush_skipped")) == 1, (
+            "an adapter that owns an outbox must not record a skip")
+        app.tg = NullTG()
+        run(asyncio.wait_for(app._delivery_sweep(), 30))
+        assert len(_traced(app, "outbox_flush_skipped")) == 2, (
+            "the return to a no-outbox adapter traced nothing")
+    finally:
+        srv.stop()
