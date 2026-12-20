@@ -78,7 +78,12 @@ def test_stop_all_cancels_the_row_of_a_detached_job_with_no_worker(tmp_path):
 
         stopped = run(app.stop_all())
         assert stopped >= 1, stopped
-        assert bgjob.status(rec["id"], data_dir=d)["status"] == "stopped"
+        # WAIT FOR THE STATE THIS ASSERTS (12-20, #272). With a third state, a
+        # stop whose sandbox is still carrying the token reads "stopping" for
+        # a moment; asking the instant after stop_all is the shape #253 fixed
+        # in the other stop tests.
+        st = _wait_status(rec["id"], d, "stopped")
+        assert st["status"] == "stopped", st
         row = _row(app, tid)
         assert row["status"] == "cancelled", row
         assert "stopped" in (row["result"] or "").lower(), row
