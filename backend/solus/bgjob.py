@@ -1162,8 +1162,15 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             # TRY FIRST, THEN SAY BOTH FACTS (12-20, review of #326). The
             # signals below still run for this job; what failed is the
             # verification, not the attempt, and the sentence says so.
+            # THE SENTENCE FOLLOWS THE BEHAVIOUR (12-20, review of #326). It
+            # used to say "signalled it" for every unverified job, including
+            # ones whose pid was already dead and which had nothing left to
+            # signal - a report of an action not taken. It says what happened:
+            # signalled, or nothing left to signal.
             failed[j] = ("signalled it, and could not verify the sandbox is "
-                         "gone")
+                         "gone" if j in touched else
+                         "nothing was left to signal, and could not verify "
+                         "the sandbox is gone")
             continue
         alive_now = _alive(p, t)
         carriers = 0 if alive_now else len(carried.get(t) or [])
