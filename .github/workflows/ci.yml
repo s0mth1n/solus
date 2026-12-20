@@ -21,6 +21,24 @@ jobs:
       - name: every marked claim in the docs holds
         run: backend/scripts/docs-check.sh
 
+  body:
+    # A PR body that names an issue says whether it closes it: GitHub closes
+    # from the body, so a "Closes #N" that lives in a comment leaves the issue
+    # open behind a merged fix, which happened four times in one night (12-19).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: the body says what it closes
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > /tmp/body.txt
+          python backend/scripts/pr_body_check.py /tmp/body.txt
+
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 90
