@@ -5713,7 +5713,24 @@ class Store:
             "JOIN document_chunks c ON c.id = f.rowid "
             "WHERE document_fts MATCH ? ORDER BY score, c.id LIMIT ?",
             (q, int(limit))).fetchall()
-        return [dict(r) for r in rows]
+        out = [dict(r) for r in rows]
+        # A SUPERSEDED COPY IS MARKED, AND RANKED AFTER THE ONE THAT REPLACED
+        # IT (12-19): the correction he sent as a second file is the answer,
+        # and a citation on the version he replaced is the most convincing way
+        # to quote a figure he has already changed. Stable sort, so the score
+        # order inside each group is untouched.
+        try:
+            from . import docindex as _docindex
+            sup = _docindex.superseded_map(self)
+        except Exception:      # noqa: BLE001 - an index that cannot answer
+            sup = {}
+        if sup:
+            for r in out:
+                older = sup.get(r.get("document"))
+                if older:
+                    r["superseded_by"] = older
+            out.sort(key=lambda r: bool(r.get("superseded_by")))
+        return out
 
     def _close_fts_check(self) -> None:
         """An FTS5 integrity-check is an INSERT, so it opens a write
