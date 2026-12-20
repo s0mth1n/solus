@@ -53,7 +53,7 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 - **Remembers rules, preferences, people and projects, and searches before asking.** Built (rows 16-20, recall rule 4).
 - **Labels its source: told, inferred or read.** Partly. Done when: every memory row carries one of the three, rules come only from his own words, and a test shows a mail can't create a rule.
 - **Superseded facts answer with the new value, and the old one keeps its source.** Built (row 16).
-- **"Forget X" deletes it.** Built (forget tool). Verify that it reaches every store.
+- **"Forget X" deletes it.** Built and verified 12-19 (#234): it reaches every store a fact lives in - memory rows, chat history and search, summaries and their versions, the memory files, the memory-history folder, and the same after a restart - while a kept fact stays and is named in the reply. tests/test_forget_real.py, test_forget_scrub.py, test_forget_silence.py, test_keep_forget.py, 29 passed.
 - **No judgements about him, his health, or other people's private lives.** Open as a check.
 
 ## 7. Doing
