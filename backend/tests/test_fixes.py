@@ -3,6 +3,7 @@ import os
 
 import asyncio
 import json
+import pathlib
 import re
 import time
 
@@ -18,6 +19,13 @@ from solus.store import Store
 from solus.telegram import _plain
 from solus.visible import scrub_ids
 from test_core import FakeTG, MockLLMServer, make_app, make_cfg, run, turns_called
+
+# THE SOURCE IS READ FROM BESIDE THIS FILE (#332). `open("solus/agent.py")`
+# resolved only when the runner's working directory was backend/, so the three
+# tests that read the source failed with a FileNotFoundError from anywhere else
+# - an error in an otherwise clean run, which reads as intermittent and gets
+# re-run instead of read. The path is the file's own, not the runner's.
+AGENT_SRC = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
 
 
 @pytest.fixture(autouse=True)
@@ -2436,7 +2444,7 @@ def test_galaxy_not_matched_by_appended_correction_text(tmp_path):
 
 def test_revision_path_unique_and_no_false_match(tmp_path):
     import re as _re
-    src = open("solus/agent.py").read()
+    src = AGENT_SRC.read_text()
     assert len(_re.findall(r'trace\("task_revision"', src)) == 1
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
                                    "worker": [{"content": "x"}]})
@@ -2535,7 +2543,7 @@ def test_delivery_line_uses_title_if_only_narration_and_file_attached():
 
 
 def test_dup_reply_has_no_time_claim(tmp_path):
-    src = open("solus/agent.py").read()
+    src = AGENT_SRC.read_text()
     assert "a minute ago" not in src
 
 
@@ -2885,7 +2893,7 @@ def test_newer_dedupe_offer_replaces_boot_offer(tmp_path):
 
 
 def test_boot_notice_says_it_for_one_task():
-    src = open("solus/agent.py").read()
+    src = AGENT_SRC.read_text()
     assert "rerun it" in src and "rerun them" in src
 
 
