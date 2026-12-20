@@ -759,7 +759,36 @@ _CARD_ANSWER = re.compile(
 
 
 class ApprovalTooLong(Exception):
-    """The command is too long to show in one approval message."""
+    """The action is too long to show in one approval card.
+
+    The sentence is what a person reads, so it names the thing, the limit and
+    the way out. It used to be a bare character count - "the card could not
+    be shown (3925)" - which told him nothing he could act on (#331, 12-20).
+    """
+
+    def __init__(self, length: int, limit: int = 0, kind: str = "command"):
+        self.length = int(length or 0)
+        self.limit = int(limit or 0)
+        self.kind = (kind or "command").lower()
+        super().__init__(self.sentence)
+
+    @property
+    def sentence(self) -> str:
+        what = {"send": "that message", "code": "that code"}.get(
+            self.kind, "that command")
+        held = (f"{self.limit:,} characters" if self.limit
+                else "one message's worth")
+        # short enough for the 200-character relay of a tool result, and
+        # every branch names the limit and what to do instead
+        if self.kind == "send":
+            return (f"too long to approve in one card: {what} is "
+                    f"{self.length:,} characters and a card holds {held}. "
+                    "Nothing was sent. Send it as a file, or split it into "
+                    "shorter messages.")
+        return (f"too long to approve in one card: {what} is "
+                f"{self.length:,} characters and a card holds {held}. "
+                "Nothing was run. Put it in a file and run that, or split "
+                "it into smaller steps.")
 
 
 class ApprovalIncomplete(Exception):
@@ -2073,14 +2102,15 @@ class Solus:
         except Exception:           # noqa: BLE001 - never break a tool result
             return 0
 
-    def _note_tool_failure(self, tool: str, why: str, who: str = "") -> None:
+    def _note_tool_failure(self, tool: str, why: str, who: str = "",
+                           words: str = "") -> None:
         """A tool that could not do the thing, held for the reply path.
 
         Not every failed tool belongs here: a search that found nothing is not
         a failure. This is for the ones whose silence changes what he believes
         happened - a message he thinks was sent (main 12-16)."""
         self.__dict__.setdefault("_tool_failures", {})[tool] = {
-            "why": why, "who": who, "turn": self._turn_key()}
+            "why": why, "who": who, "words": words, "turn": self._turn_key()}
 
     def _take_tool_failures(self, same_turn: bool) -> dict:
         """Pop the records, keeping or saying them according to whose turn they
@@ -3064,10 +3094,36 @@ class Solus:
             # where the claim's own close is the honest one: the line may have
             # gone, nothing says it landed, and the row is closed so no later
             # pass speaks for it again.
-            if self.store.kv_get(f"delivery_sending:{row['id']}"):
-                self._delivery_close_unconfirmed(
-                    row["id"], text,
-                    "the pass that spoke for it did not come back")
+            #
+            # A CLAIM THAT CANNOT BE READ IS NOT AN UNCLAIMED ROW (main
+            # 12-20). This read was bare while the marker's read below was
+            # guarded, and it is now the first read on every row: a store that
+            # raised on it took the WHOLE sweep down, every row behind it
+            # included, and the failure arrived as "the sweep did nothing"
+            # rather than "one row could not be read". Unknown is not a retry
+            # here either - an unreadable claim counts as a claim, the row is
+            # closed unconfirmed with the doubt named in the record, and the
+            # sweep carries on to the next row.
+            try:
+                _claimed = bool(self.store.kv_get(
+                    f"delivery_sending:{row['id']}"))
+                _why = "the pass that spoke for it did not come back"
+            except Exception as e:      # noqa: BLE001 - unknown is not a retry
+                _claimed = True
+                _why = ("the record of whether a send began could not be "
+                        "read")
+                self.trace("delivery_claim_unreadable", id=row["id"],
+                           err=type(e).__name__)
+            if _claimed:
+                # the close is the row's own set-aside, and it is the one
+                # thing between this row and the next: a store that refuses
+                # its writes as well must not turn one unreadable row back
+                # into a sweep that stops
+                try:
+                    self._delivery_close_unconfirmed(row["id"], text, _why)
+                except Exception as e:  # noqa: BLE001 - one row, not the sweep
+                    self.trace("delivery_claim_close_failed", id=row["id"],
+                               err=type(e).__name__)
                 continue
             # A SEND WHOSE OUTCOME WAS NEVER RECORDED IS NOT RETRIED
             # (main 12-19). The marker is written before the send and cleared
@@ -6654,11 +6710,28 @@ class Solus:
         dropped = self._pending("get")
         _pend_seen = list(dropped.values())     # before the clear below
         self._pending("clear")
+        # A NUMBERED QUESTION DOES NOT SURVIVE THE RESTART EITHER (12-20):
+        # the numbering is handed out over the cards that were open, and
+        # every card is closed as interrupted below. Left standing, it let a
+        # number from a card that is gone be read as a pick - the same
+        # defect as the card itself outliving the process, one layer down.
+        # The rule in handle() that a number is not the word that re-runs a
+        # turn depends on this: with no numbering standing there is nothing
+        # a number can answer. Cleared before the block below so a failure
+        # in it cannot leave the numbering alive.
+        try:
+            if self._stored_ask():
+                self.store.kv_set("waiting_ask", "null")
+                self.trace("numbered_question_cleared_at_boot")
+        except Exception as e:
+            self.trace("line_unsaid", where="_boot_recovery",
+                       what="numbered_question", err=type(e).__name__)
         try:
             # cards whose waiter died with the last process: resolve them
             # as interrupted so a replaying app closes them instead of
             # leaving a tappable card that 404s
             open_cards = {}
+            open_names = {}
             for r in self.store.db.execute(
                     "SELECT type, payload FROM app_outbox WHERE type IN"
                     " ('approval','approval_resolved')"):
@@ -6671,13 +6744,46 @@ class Solus:
                     continue
                 if r["type"] == "approval":
                     open_cards[cid] = True
+                    _nm = " ".join(str(a.get("summary")
+                                        or a.get("title")
+                                        or a.get("label") or "").split())
+                    if _nm:
+                        open_names[cid] = _nm[:60]
                 else:
                     open_cards.pop(cid, None)
+                    open_names.pop(cid, None)
             for cid in open_cards:
                 self._emit_app("approval_resolved",
                                approval={"id": cid, "status": "interrupted"})
             if open_cards:
                 self.trace("approvals_closed_at_boot", n=len(open_cards))
+                # A CARD THAT DID NOT SURVIVE SAYS SO (12-20, #278): the
+                # card was closed as interrupted and nothing in the chat
+                # mentioned it, so the number he was holding read as an
+                # answer to whatever the restart offered next. The card's
+                # own words are what he can recognise.
+                _names = [open_names[c] for c in open_cards
+                          if c in open_names]
+                try:
+                    if _names:
+                        _what = (f'The card about "{_names[0]}"'
+                                 if len(_names) == 1 else
+                                 f'The {len(_names)} cards, including '
+                                 f'"{_names[0]}",')
+                        await self._say(
+                            f"{_what} is not open any more. The app "
+                            "restarted, and a card cannot be tapped once "
+                            "the process that put it up is gone. Ask me "
+                            "again and I'll put a fresh one up. Nothing "
+                            "was sent.")
+                    else:
+                        await self._say(
+                            "The card you were looking at is not open any "
+                            "more - the app restarted. Ask me again and "
+                            "I'll put a fresh one up. Nothing was sent.")
+                except Exception as e:
+                    self.trace("line_unsaid", where="_boot_recovery",
+                               what="card_closed", err=type(e).__name__)
         except Exception as e:
             self.trace("line_unsaid", where="_boot_recovery", what="_emit_app", err=type(e).__name__)
         try:
@@ -9423,20 +9529,24 @@ class Solus:
         his.
 
         Nothing in the code can know his zone. First run writes the BOX's zone
-        into the config (firstrun._host_timezone, the box's /etc/timezone), and
-        a UTC box is a valid IANA zone, so doctor's only timezone warning never
-        fires for it. So when the configured zone is missing, unreadable, or the
-        box's own, the prompt says so and tells the model to ask before relying
-        on a date or time, rather than answering off the box's clock (nod,
-        src/runtime/time-context.ts: "User time zone: unknown, so ask before
-        relying on local time")."""
+        into the config (firstrun._host_timezone: the box's /etc/timezone, or
+        the owner's zone when the box states none, which he confirms in
+        setup), and a UTC box is a valid IANA zone, so doctor's only timezone
+        warning never fires for it. So when the configured zone is missing,
+        unreadable, or the box's own, the prompt says so and tells the model to
+        ask before relying on a date or time, rather than answering off the
+        box's clock (nod, src/runtime/time-context.ts: "User time zone:
+        unknown, so ask before relying on local time")."""
         cfg_zone = str(getattr(self.cfg, "timezone", "") or "").strip()
         host = _host_zone()
         key = _zone_key(cfg_zone)
         if not key:
-            shown = host or "the box's zone"
-            return (f"{shown} (inferred from the box, none configured: say you "
-                    "are assuming it and ask him which zone he is in)")
+            if host:
+                return (f"{host} (inferred from the box, none configured: say "
+                        "you are assuming it and ask him which zone he is in)")
+            return ("an unknown zone (none configured, and this box does not "
+                    "state one: say you are assuming a zone and ask him which "
+                    "one he is in)")
         if host and key == _zone_key(host):
             return (f"{cfg_zone} (inferred from the box: say you are assuming "
                     "it and ask him which zone he is in)")
@@ -13671,7 +13781,8 @@ class Solus:
                         "is not on your side yet. Ask me again and I'll send "
                         "the missing part.", reply_to=reply_to)
                 if _all_sent:
-                    self._record_file_sent(name, path, reply_to)
+                    self._record_file_sent(name, path, reply_to,
+                                           task_id=task_id)
                     # THE PARTS ARE SCRATCH, NOT A SECOND COPY (12-16). They
                     # exist to get the file through the channel and the
                     # channel has it now; leaving them means a 51MB file
@@ -13719,7 +13830,8 @@ class Solus:
                     except Exception as e:      # noqa: BLE001
                         self.trace("line_unsaid", where="_deliver_files", what="_say", err=type(e).__name__)
                     sent.append(path)
-                    self._record_file_sent(name, path, reply_to)
+                    self._record_file_sent(name, path, reply_to,
+                                           task_id=task_id)
                     self.trace("deliver_step", step="attached",
                                name=name[:40])
             except FileNotFoundError:
@@ -18507,7 +18619,13 @@ class Solus:
         # only to the app, so a turn that ended here left no turn_end in
         # log.jsonl at all - and every test counted the app emit, so the suite
         # was green while acceptance, which reads the log, saw nothing.
-        self.trace("turn_end", deferred=False, turn_ms=int((t1 - t0) * 1000))
+        # WHICH TURN ENDED (12-20). turn_path carries mid and turn_end did
+        # not, so nothing could pair an end with its opening: a deferred end
+        # for one message's delegated task closed whichever turn a reader was
+        # holding, including a different message's turn that was still
+        # running. The key is the same origin key both sides already use.
+        self.trace("turn_end", deferred=False, mid=key,
+                   turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
         # THE TURN IS OVER, SO THE SECOND LOOK GOES NOW (COMPARISON row 17):
@@ -18614,7 +18732,8 @@ class Solus:
             pass
         self._open_turns.pop(key, None)
         t1 = time.time()
-        self.trace("turn_end", deferred=True, turn_ms=int((t1 - t0) * 1000))
+        self.trace("turn_end", deferred=True, mid=key,
+                   turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
@@ -21574,11 +21693,27 @@ class Solus:
             if targets:
                 from . import shellrun as _sr_scope
                 try:
-                    _killed = await asyncio.to_thread(
-                        _sr_scope.kill_scopes,
+                    _rep = await asyncio.to_thread(
+                        _sr_scope.kill_scopes_detail,
                         [f"task:{t['id']}" for t in targets])
-                    if _killed:
-                        self.trace("plain_stop_commands", n=_killed)
+                    _killed = int(_rep.get("n") or 0)
+                    _aimed = list(_rep.get("pids") or [])
+                    # THE COUNT AND THE PROCESS FACTS GO TOGETHER (12-20).
+                    # n is what the registry says stopped; on the runner one
+                    # stop said n=1 while a bwrap and its `sleep 30` were
+                    # still alive a second later, and nothing in the trace
+                    # could show it. The pids the stop was aimed at, the
+                    # cmdline /proc had for each, and whether /proc still had
+                    # it afterwards are written here, so the next occurrence
+                    # explains itself.
+                    if _killed or _aimed:
+                        self.trace(
+                            "plain_stop_commands", n=_killed,
+                            pids=[f"{d['pid']} {d['cmdline']}".strip()
+                                  for d in _aimed],
+                            alive_after=[f"{d['pid']} {d['state_after']}"
+                                         for d in _aimed
+                                         if d.get("alive_after")])
                 except Exception as e:      # noqa: BLE001 - never block a stop
                     self.trace("plain_stop_commands_failed", err=str(e)[:120])
             for t in targets:
@@ -23572,11 +23707,20 @@ class Solus:
             return True
         return not last.rstrip().endswith("?")
 
-    def _remember_ask(self, kind: str, n: int, cards: int = 0) -> None:
+    def _remember_ask(self, kind: str, n: int, cards: int = 0,
+                      ids=None) -> None:
         """Remember the numbered question, so a plain answer can pick from
-        it. Cleared whenever the answer lands."""
+        it. Cleared whenever the answer lands.
+
+        THE IDS GO WITH THE NUMBERS (12-20, #277): the numbering is handed
+        out over the cards that were live at that moment, so a number is only
+        an answer if it still names the card it named then. Rebuilding the
+        list at answer time made "yes 1" mean whichever card had moved into
+        first place, and made "yes 2" name nothing once one card was
+        answered."""
         self.store.kv_set("waiting_ask", json.dumps(
-            {"kind": kind, "n": n, "cards": cards, "ts": time.time()}))
+            {"kind": kind, "n": n, "cards": cards, "ts": time.time(),
+             "ids": [str(x) for x in (ids or [])]}))
 
     def _stored_ask(self) -> dict:
         """The last numbered question, however old."""
@@ -23732,6 +23876,145 @@ class Solus:
         await self._ask_again(ask, mid)
         return True
 
+    @staticmethod
+    def _numbered_answer(text):
+        """The number in a card-style answer ("yes 2", "no 1"), or None.
+
+        A plain "1" is a pick from a numbered list and is not this: this is
+        the shape a card's own buttons and questions teach him to type."""
+        m = _CARD_ANSWER.match(" ".join(str(text or "").split()))
+        return m.group(2) if m else None
+
+    def _number_names_something(self, text: str, offer_live: bool) -> bool:
+        """Whether the number in a card-style answer names something that is
+        still waiting: a live card, or the offer the question put last.
+
+        THE BOUNDARY IS THE THING NAMED, NOT THE QUESTION'S AGE (12-20): a
+        numbered question stands for ten minutes and outlives the cards it
+        numbered - a card answered by a tap never clears the numbering, and
+        a card that expired is gone while the ask is still fresh. So the
+        number is matched against the numbering that was handed out: the id
+        it named then has to be a card that is still waiting now. Where no
+        ids were recorded the numbering was positional, so a card slot is
+        real only while a card is still waiting in it; the last slot is the
+        job. _anything_waiting() is not this test: it is true whenever the
+        offer is live, which is exactly the case the number has to survive."""
+        ask = self._live_ask()
+        if not ask:
+            return False
+        try:
+            n = int(self._numbered_answer(text) or 0)
+        except (TypeError, ValueError):
+            return False
+        if n < 1:
+            return False
+        live = [str(tid) for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)]
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        if ids:
+            if n <= len(ids):
+                return ids[n - 1] in live
+            return (ask.get("kind") == "card_offer"
+                    and n == len(ids) + 1 and offer_live)
+        cards, job = _ask_slots(ask)
+        if n <= cards:
+            return n <= len(live)
+        if job and n == job:
+            return offer_live
+        return False
+
+    def _refusal_line(self, which: str) -> str:
+        """What to say when the number names nothing that is waiting.
+
+        A REFUSAL NAMES WHAT IS AVAILABLE TOO (12-20): "there is nothing
+        numbered to answer" is false the moment one card is waiting at 1, and
+        the next thing he does is look for the number that works. The numbers
+        named are the ones the question handed out - a card keeps the number
+        it was given, the job keeps its own - so nothing is renumbered under
+        him and the number he typed is not claimed for something else."""
+        ask = self._live_ask()
+        if not ask:
+            # no numbering was ever handed out: nothing is "no longer
+            # waiting", and the offer's own word is the route
+            return ("There is nothing numbered to answer, and I have not "
+                    "re-run anything. If you want the interrupted turn "
+                    "re-run, say yes on its own.")
+        live = {str(tid): p for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)}
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        slots = ids if ids else list(live)
+        _cards, _job = _ask_slots(ask)
+        parts = []
+        for i, tid in enumerate(slots, 1):
+            if tid in live:
+                parts.append(f"{i}) {self._card_name(live[tid]) or 'card'}")
+        offer_kind = self._pending_offer()
+        if _job and offer_kind in ("rerun", "fresh", "text"):
+            parts.append(f"{_job}) {self._offer_phrase(offer_kind)}")
+        try:
+            _n = int(which)
+        except (TypeError, ValueError):
+            _n = 0
+        _what = (f"Card {which}" if 1 <= _n <= _cards
+                 else "That number")
+        if not parts:
+            return (f"{_what} is not waiting any more, and nothing else is "
+                    "waiting. Nothing was re-run. If you want the "
+                    "interrupted turn re-run, say yes on its own.")
+        _nums = [part.split(")")[0] for part in parts]
+        if len(_nums) == 1:
+            _tail = f"Say 'yes {_nums[0]}' or 'no {_nums[0]}'."
+        else:
+            # THE NUMBER GOES IN THE SENTENCE (12-20): "say 'yes ' and one of
+            # 1, 3" told him to type an empty number. Every number it names
+            # is spelled out, so what it says is what he can type.
+            _tail = ("Say " + " or ".join(f"'yes {n}'" for n in _nums)
+                     + " to approve a card or run the job, or "
+                     + " or ".join(f"'no {n}'" for n in _nums)
+                     + " to decline it.")
+        return (f"{_what} is not waiting any more. Nothing was re-run. "
+                "Still waiting: " + "; ".join(parts) + ". " + _tail)
+
+    def _card_by_number(self, which, live):
+        """Which card the number names, from the numbering that was handed
+        out - or _NUMBER_ANSWERED when it named a card that is no longer
+        waiting.
+
+        A number is an answer to the question that gave it, not to whatever
+        is in that position now (12-20, #277). With no remembered numbering
+        the position is all there is, which is what it was before this."""
+        try:
+            n = int(which)
+        except (TypeError, ValueError):
+            return None
+        ask = self._live_ask()
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        if not ids or not (1 <= n <= len(ids)):
+            return None
+        want = ids[n - 1]
+        for tid, _p in live:
+            if str(tid) == want:
+                return tid
+        return _NUMBER_ANSWERED
+
+    def _renumber_line(self, which, live) -> str:
+        """What to say when the number named a card that is already
+        answered: which one that was, and the numbering that is true now."""
+        if not live:
+            return (f"Card {which} is already answered, and nothing else is "
+                    "waiting. Nothing was sent.")
+        lines = [f"{i}) {self._card_name(p) or 'card'}"
+                 for i, (_, p) in enumerate(live, 1)]
+        if len(live) == 1:
+            tail = ". Say 'yes 1' to approve it or 'no 1' to decline it."
+        else:
+            tail = (f". Say 'yes 1' to 'yes {len(live)}', or 'no 1' to "
+                    f"'no {len(live)}'.")
+        return (f"Card {which} is already answered. Still waiting: "
+                + "; ".join(lines) + tail)
+
     async def _ask_again(self, ask: dict, mid) -> None:
         """The question again, saying what the answer was missing."""
         n = int(ask.get("n") or 0)
@@ -23813,32 +24096,78 @@ class Solus:
         if not which and len(live) > 1 and not verdict:
             # a bare no with two cards open does not say which: ask again in
             # a form that says what is missing (12-16)
-            self._remember_ask("cards", len(live))
+            self._remember_ask("cards", len(live),
+                               ids=[tid for tid, _ in live])
             await self._ask_again({"kind": "cards", "n": len(live)}, mid)
             return True
         if which:
             idx = int(which) - 1
-            if _offer_live and idx == len(live):
+            _ask_now = self._live_ask()
+            _job = _ask_slots(_ask_now)[1] if _ask_now else 0
+            # THE NUMBER THE APP GAVE HIM (12-20, #277): a number that named
+            # a card which has since been answered answers nothing, and one
+            # that still names a waiting card is that card - by id, not by
+            # the position it happens to hold now.
+            _named = self._card_by_number(which, live)
+            if _named == _NUMBER_ANSWERED:
+                await self._say(self._renumber_line(which, live),
+                                reply_to=mid)
+                if live:
+                    self._remember_ask("cards", len(live),
+                                       ids=[t for t, _ in live])
+                else:
+                    self.store.kv_set("waiting_ask", "null")
+                return True
+            if _named is not None:
+                tid = _named
+                _ask = self._live_ask()
+                await self._resolve_card(tid, verdict, mid, via="typed")
+                _rest = [(t, p) for t, p in live if str(t) != str(tid)]
+                if _rest and _ask.get("ids"):
+                    # THE NUMBERING OUTLIVES ONE ANSWER (12-20, #277): the
+                    # numbers for the cards still waiting were given in the
+                    # same question, so they keep meaning what it said.
+                    self._remember_ask("cards", len(_ask["ids"]),
+                                       ids=_ask["ids"])
+                else:
+                    self.store.kv_set("waiting_ask", "null")
+                return True
+            # the job keeps the number the question gave it, so "yes 3" runs
+            # it even when a card above it has been answered (12-20)
+            if _offer_live and ((_job and idx + 1 == _job)
+                                or (not _job and idx == len(live))):
                 # he picked the job by its number: the turn goes on and the
                 # offer branch runs it
                 return False
             if not (0 <= idx < len(live)):
-                await self._say(f"There are only {len(live)} card"
-                                f"{'' if len(live) == 1 else 's'} open.",
-                                reply_to=mid)
+                # ONE SENTENCE FOR A NUMBER THAT NAMES NOTHING (12-20): the
+                # card path and the refusal in handle() answer the same
+                # state, so they say the same thing - and it names the
+                # numbers that are waiting, so following it cannot loop.
+                if _ask_now:
+                    await self._say(self._refusal_line(which), reply_to=mid)
+                else:
+                    await self._say(
+                        "There is only 1 card open." if len(live) == 1 else
+                        f"There are only {len(live)} cards open.",
+                        reply_to=mid)
+
                 return True
             tid, _ = live[idx]
         elif _offer_live:
-            self._remember_ask("card_offer", len(live) + 1, len(live))
+            self._remember_ask("card_offer", len(live) + 1, len(live),
+                               ids=[tid for tid, _ in live])
             await self._say(self._two_waiting_line(live, _kind),
                             reply_to=mid)
             return True
         elif len(live) > 1:
             lines = [f"{i}) {self._card_name(p) or 'card'}"
                      for i, (_, p) in enumerate(live, 1)]
-            self._remember_ask("cards", len(live))
+            self._remember_ask("cards", len(live),
+                               ids=[tid for tid, _ in live])
             await self._say("Which one? " + "; ".join(lines)
-                            + ". Say 'yes 1' or 'no 2'.", reply_to=mid)
+                            + ". Say 'yes 1' to approve one or 'no 1' to "
+                            "decline it.", reply_to=mid)
             return True
         else:
             tid, _ = live[0]
@@ -24133,6 +24462,54 @@ class Solus:
             return shown + f"\n\u27e8+{rest} characters not shown\u27e9"
         return shown
 
+    EXCERPT_MAX = 1500       # characters of a long message shown on its card
+    EXCERPT_MIN = 200        # below this the card shows too little to judge
+
+    def _message_card(self, head: str, command: str, sends_as: int,
+                      note: str) -> tuple[str, str]:
+        """The card for a message too long to quote in full, and its excerpt.
+
+        THE WHOLE MESSAGE IS STILL WHAT HE APPROVES (#331, 12-20). The words
+        go to the transport in chunks and the ledger writes one row for all of
+        them, so the card does not have to hold every character - but it has
+        to say that it is showing the start, how big the message is and how
+        many messages it arrives as, or a tap would approve words he cannot
+        see and does not know are missing. Returns (card text, the quoted
+        excerpt): `verbatim` covers exactly what is on the card, and what is
+        sent stays the caller's `command`, untouched.
+        """
+        from .carddisplay import sanitize_command_for_display as _display
+        shown = _display(str(command or ""))
+        total = len(shown)
+        size = (f"sent as {sends_as} messages" if sends_as > 1
+                else "sent as one message")
+        tail = (f"\n\nThat is the start of it: {total:,} characters in all, "
+                f"{size}. Approving sends all of it, not only the part "
+                "shown.")
+        head_line = "exact words (the start of them):"
+        room = (self.APPROVAL_MAX - len(head) - len(head_line)
+                - len(tail) - len(note) - 3)
+        cut = max(0, min(total, self.EXCERPT_MAX, room))
+        while True:
+            body = shown[:cut]
+            if 0 < cut < total:
+                # cut between words, never inside one
+                space = body.rfind(" ")
+                if space >= cut - 120:
+                    body = body[:space]
+            quoted = "\n".join("> " + ln for ln in body.split("\n"))
+            text = f"{head}\n{head_line}\n{quoted}{tail}{note}"
+            if len(text) <= self.APPROVAL_MAX \
+                    and len(body) >= self.EXCERPT_MIN:
+                return text, quoted
+            if cut <= self.EXCERPT_MIN:
+                break
+            # shrink by exactly the overflow: a newline in the cut adds its
+            # own "> " prefix, so the card is re-measured every time
+            cut = max(self.EXCERPT_MIN,
+                      cut - (len(text) - self.APPROVAL_MAX) - 8)
+        raise ApprovalTooLong(total, self.APPROVAL_MAX, "send")
+
     async def _ask_approval(self, task_id: int, command: str,
                             action_key: str, limit: int = 3900,
                             label: str = "Task", kind: str = "command",
@@ -24144,7 +24521,8 @@ class Solus:
                             needs: tuple = (),
                             no_remember: str = "",
                             outcome: dict | None = None,
-                            needs_factor: bool = False) -> bool:
+                            needs_factor: bool = False,
+                            sends_as: int = 0) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -24225,20 +24603,31 @@ class Solus:
             # supplies the specific reason (network, protected, always
             # asked); this is the plain one for the rest.
             no_remember = "there is no exact key for it"
-        text = f"{head}\n{quoted_head}\n{quoted}"
+        note = ""
         if no_remember and not action_key:
             # A CARD THAT CANNOT BE REMEMBERED SAYS SO (12-16): he asked for
             # "always" on a card with no standing option and read "Approved.",
             # so his intent was swallowed without a word. The card now says it
             # asks every time, and why, before he answers.
-            text += ("\n\nI ask about this one every time: "
-                     f"{no_remember}.")
+            note = ("\n\nI ask about this one every time: "
+                    f"{no_remember}.")
+        text = f"{head}\n{quoted_head}\n{quoted}{note}"
         if len(text) > self.APPROVAL_MAX:
-            # an approval must fit one message. This is not a denial by
-            # the owner (see ApprovalTooLong).
-            self.trace("approval_refused_too_long", task=task_id,
-                       chars=len(text))
-            raise ApprovalTooLong(len(command))
+            if (kind or "").lower() != "send":
+                # an approval must fit one message. This is not a denial by
+                # the owner (see ApprovalTooLong).
+                self.trace("approval_refused_too_long", task=task_id,
+                           chars=len(text))
+                raise ApprovalTooLong(len(command), self.APPROVAL_MAX, kind)
+            # A MESSAGE THE TRANSPORT CAN CARRY IS NOT REFUSED BECAUSE THE
+            # CARD CANNOT QUOTE IT (#331, 12-20): send_to splits a long
+            # message and the ledger writes one row for the whole of it, so
+            # the card quotes a bounded excerpt and says what the message is.
+            # `command` is not touched: the excerpt is display only.
+            text, quoted = self._message_card(head, command, sends_as, note)
+            self.trace("approval_card_excerpt", task=task_id,
+                       chars=len(command), shown=len(quoted),
+                       messages=sends_as)
         owner = task_id
         # A CARD'S IDENTITY IS ALLOCATED AT CREATION AND NEVER REUSED. It used
         # to be the task id, with a fresh one only when that key happened to
@@ -26035,6 +26424,40 @@ class Solus:
                                     reply_to=self._current_msg_id)
                 self._dup_silence = True
                 self._delegated_this_turn = True
+                return
+            if isinstance(text, str) and (offer or fresh) \
+                    and self._numbered_answer(text) \
+                    and not self._number_names_something(
+                        text, self._pending_offer() in
+                        ("rerun", "fresh", "text")):
+                # A NUMBER IS ONLY EVER AN ANSWER TO A CARD (12-20, #278):
+                # "yes 1" answers a card the app put up. With nothing
+                # numbered standing it is not "the word" that re-runs the
+                # interrupted turn. The number he was holding was never an
+                # answer to anything, and spending it as consent to replay
+                # is consent he never gave.
+                #
+                # THE NUMBERED QUESTION THAT IS STANDING IS STILL AN ANSWER
+                # (12-20): "Two things are waiting: 1) the card ...; 2)
+                # rerunning ..." is asked in words, not by a card, and the
+                # number it handed him is the answer it asked for. Without
+                # this check the refusal took that number and the job it
+                # named never ran (test_two_pending's picking test, red on
+                # both heads of #313 and green on #312's branch alone).
+                #
+                # BUT STANDING IS NOT "ASKED RECENTLY": a fresh ask whose
+                # numbers name cards that are gone answers nothing, and
+                # spending "yes 2" on the offer because the ask is young is
+                # #278 one layer down. The number has to name a card that is
+                # still waiting, or the job the question put last.
+                await self._say(
+                    self._refusal_line(self._numbered_answer(text)),
+                    reply_to=self._current_msg_id)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                       msg_id=reply_to)
+                self._dup_silence = True
+                self._delegated_this_turn = True
+                self.trace("numbered_answer_with_no_card", text=text[:40])
                 return
             if fresh and isinstance(text, str) and (
                     self._is_yes(text) or _FRESH_YES.match(text)
@@ -28355,11 +28778,28 @@ class Solus:
                     tag = (" (waiting to start)"
                            if t["id"] in self._waiting else "")
                     lines.append(f"- #{t['id']} {t['title']}{tag}")
-                system += ("\nRunning tasks right now (the only ones "
-                           "running, queued ones marked):\n"
-                           + "\n".join(lines) + "\n")
+                _task_block = ("\nRunning tasks right now (the only ones "
+                               "running, queued ones marked):\n"
+                               + "\n".join(lines) + "\n")
             else:
-                system += "\nRunning tasks right now: none.\n"
+                _task_block = "\nRunning tasks right now: none.\n"
+            # A STOP IS TOLD, ONCE (#215, 12-20). The row said cancelled and
+            # delivered nothing, and the model was never told which task, so
+            # asked afterwards it could only answer "something was stopped".
+            # The line belongs in THIS block because that is where the app
+            # already tells the model what the task rows say, and because
+            # rule 6 sends every question about task state here. It is built
+            # into the same segment, so it lives and dies with the block.
+            # One turn only: store.task_stop_notice stamps what it returns,
+            # and an entry stamped with another turn is dropped unseen.
+            for _s in self.store.task_stop_notice(
+                    getattr(self, "_turn_row", None)):
+                _task_block += (
+                    f"\nStopped before it finished: #{_s['id']} "
+                    f"'{_clip(_s['title'], 80)}' - he stopped it"
+                    + (", and nothing from it was delivered"
+                       if not _s["delivered"] else "") + ".\n")
+            system += _task_block
         if summ is None:
             summ = st.chat_summary(sess or CHAT_SESSION)
         if summ.get("text"):
@@ -30100,6 +30540,22 @@ class Solus:
 
     async def _say_document(self, path, caption="", guard_key=None,
                             task_id=None, **kw):
+        # ONE FILE, ONE SEND, ONE ROW, WHICHEVER PATH RUNS FIRST (main 12-20).
+        # This relays a worker's own send_document; the delivery of the task's
+        # files sends the same file from the other side. The record is the
+        # arbiter for both, so a file already recorded for this task has
+        # reached him: it is not sent again and it leaves no second row. Path,
+        # never name, and only within the task, so asking for the same file
+        # again in a later turn still sends it.
+        try:
+            _already = bool(task_id) and self.store.file_was_sent(
+                str(path or ""), task_id)
+        except Exception:          # noqa: BLE001 - never block a send
+            _already = False
+        if _already:
+            self.trace("relay_already_sent", id=task_id,
+                       name=os.path.basename(str(path or ""))[:40])
+            return True
         # the file the caption rides on is the file the caption may name
         sent = await self.tg.send_document(
             path, caption=self._caption(caption, guard_key, files=(path,)), **kw)
@@ -37300,11 +37756,11 @@ class Solus:
                                else ((_CS_CARD + _cs + ". This answer is not "
                                       "remembered.") if _cs else "")),
                         no_remember=_nr)
-                except ApprovalTooLong:
+                except ApprovalTooLong as _too_long:
                     # not the owner's refusal: no strike toward the
-                    # three-denials stop
-                    return ("error: command too long to approve, shorten "
-                            "it (split it into smaller commands)")
+                    # three-denials stop. The sentence names the limit and
+                    # the way out rather than a bare count (#331).
+                    return "error: " + str(_too_long)
                 self.trace("approval_gate", task=task_id, granted=granted)
                 if not granted and _asked.get("status") in ("expired",
                                                             "timeout"):
@@ -37374,10 +37830,8 @@ class Solus:
                     granted = await self._ask_approval(
                         task_id, f"{_lang}:\n{_code}", "", tier=tier,
                         kind="code", outcome=_asked, needs_factor=_factor)
-                except ApprovalTooLong:
-                    return ("error: the code is too long to approve, so it "
-                            "was not run. Shorten it or split it into "
-                            "smaller pieces.")
+                except ApprovalTooLong as _too_long:
+                    return "error: " + str(_too_long)
                 self.trace("approval_gate", task=task_id, tool=name,
                            granted=granted)
                 if not granted and _asked.get("status") in ("expired",
@@ -48699,11 +49153,18 @@ def _zone_key(name: str) -> str:
 
 
 def _host_zone() -> str:
-    """The zone the box is in, from the one place that already answers it:
-    first-run infers the same value and writes it to the config."""
+    """The zone the box states, or "" when it does not state one.
+
+    THE READING, NOT FIRST-RUN'S GUESS (main 12-20): _host_timezone falls
+    back to Asia/Calcutta on a box that cannot say its zone, and comparing a
+    configured zone against that fallback is how a zone he set came to be
+    described to the model as "inferred from the box". _zone_for_prompt may
+    only say a zone was inferred when the box actually said it, so it asks
+    for the reading.
+    """
     try:
-        from .firstrun import _host_timezone
-        return str(_host_timezone() or "")
+        from .firstrun import _box_timezone
+        return str(_box_timezone() or "")
     except Exception:                 # noqa: BLE001 - a note, not state
         return ""
 
@@ -49055,6 +49516,26 @@ _CORRECTIONS_ASK = re.compile(
     r"(?:correct|corrected|change|changed)\b"
     r"|\bwhat\s+have\s+i\s+changed\s+my\s+mind\s+about\b"
     r"|\bwhere\s+have\s+you\s+had\s+to\s+correct\s+me\b")
+
+
+# the number named a card that was handed out under it and has since been
+# answered: an answer to nothing, and not the same as an out-of-range number
+_NUMBER_ANSWERED = object()
+
+
+def _ask_slots(ask: dict):
+    """The numbering the question handed out: (card slots, job slot).
+
+    THE QUESTION IS THE SOURCE OF TRUTH (12-20): a card keeps the number it
+    was given and the job keeps its own, so a number means the same thing in
+    the guard, in the sentence and in the card path. Numbering from what is
+    live now renumbers the job under him - with two cards asked and one still
+    waiting, the sentence offered 2 for the job while the guard and the
+    question called the job 3, and following the sentence looped."""
+    total = int((ask or {}).get("n") or 0)
+    if (ask or {}).get("kind") == "card_offer":
+        return int((ask or {}).get("cards") or max(total - 1, 0)), total
+    return total, 0
 
 
 def _pin_topic(text: str) -> str:

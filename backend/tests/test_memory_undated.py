@@ -73,15 +73,34 @@ def test_an_instruction_is_never_stored_as_a_fact():
     assert _kept("remind me at 6pm sunday to call the plumber") == []
 
 
-def test_small_talk_about_the_world_is_not_a_fact_about_him():
+def test_small_talk_about_the_world_is_not_a_fact_about_him(monkeypatch):
     """It passed the floor because it says "today" (12-19): the when has to
-    attach to something he holds, and a world-state subject is not his."""
+    attach to something he holds, and a world-state subject is not his.
+
+    THE CONTROL'S DATE IS DERIVED, NOT WRITTEN (main 12-20). It pinned the
+    calendar literal "Tuesday 2026-12-22", which was "in 3 days" on the day it
+    was written (12-19) and became the wrong day on the next one - the red on
+    main at d886fa70 was this test reading the real clock, not a date being
+    computed in two zones. The clock is pinned through clockpin and the
+    expectation is worked out from the pinned moment, which is the rule this
+    suite states in clockpin's own docstring: an expectation is derived, never
+    written as a calendar date.
+    """
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from clockpin import pin_clock
+    # 10:00 his time is the same calendar day in UTC, so the pin does not
+    # depend on which zone the box happens to run in.
+    when = datetime(2026, 12, 19, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    pin_clock(monkeypatch, when)
     assert _kept("the weather is nice today") == []
     assert _kept("the traffic was terrible this morning") == []
     # and the control: his own arrangement still stores
+    want = when.date() + timedelta(days=3)
     assert _kept("the parcel arrives in 3 days") == [
         "the parcel arrives in 3 days (resolved: in 3 days = "
-        "Tuesday 2026-12-22)"]
+        f"{want.strftime('%A %Y-%m-%d')})"]
 
 
 def test_a_relationship_is_kept():

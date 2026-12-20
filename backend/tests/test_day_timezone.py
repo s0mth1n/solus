@@ -77,10 +77,14 @@ def test_the_prompt_states_the_utc_instant_beside_his_time(tmp_path):
 
 
 def _system_of(tmp_path, zone, monkeypatch, host="Etc/UTC"):
-    """The system message a real front turn sends, with the box's zone fixed."""
+    """The system message a real front turn sends, with the box's zone fixed.
+
+    `host=None` leaves the real reading in place, for the tests that are about
+    what a box with no zone of its own does."""
     from test_core import run
     import solus.agent as _A
-    monkeypatch.setattr(_A, "_host_zone", lambda: host)
+    if host is not None:
+        monkeypatch.setattr(_A, "_host_zone", lambda: host)
     app, srv = _app(tmp_path, zone)
     # a message the model answers: "what's on today" is a local query now
     run(app.handle({"text": "tell me a joke", "message_id": 950}))
@@ -112,6 +116,27 @@ def test_a_missing_zone_names_the_boxs_and_says_so(tmp_path, monkeypatch):
     assert "Etc/UTC (inferred from the box, none configured" in system, \
         system[:600]
     assert "ask him which zone he is in" in system, system[:600]
+
+
+def test_a_box_that_states_no_zone_does_not_call_his_zone_inferred(
+        tmp_path, monkeypatch):
+    """A box that cannot say its zone is not a box in India (main 12-20).
+
+    firstrun._host_timezone falls back to Asia/Calcutta when /etc/timezone is
+    missing and TZ is unset - the CI runner, whose ubuntu image has no
+    /etc/timezone. Agent._host_zone read that fallback as the box's own
+    answer, so a configured Asia/Calcutta matched it and the prompt told the
+    model to ask him which zone he is in about the zone he had set: the
+    golden capture caught it and only on that box.
+    """
+    from solus import firstrun
+    monkeypatch.setattr(firstrun, "_ZONE_FILE", str(tmp_path / "no-timezone"))
+    monkeypatch.delenv("TZ", raising=False)
+    system = _system_of(tmp_path, "Asia/Calcutta", monkeypatch, host=None)
+    assert "Asia/Calcutta" in system, system[:600]
+    assert "inferred from the box" not in system, system[:600]
+
+
 # ---------- the clock answers are his clock too (03:00 IST) ----------
 # 03:00 IST is the hour the box and he are on different dates: 21:30 UTC the
 # day before. Every test run in the afternoon passes whatever the code does,

@@ -638,11 +638,20 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log1, "solus up", proc, time.time() + 90)
         rep.check("it came up on the installed config", up,
                   log1 if up else f"{log1}, exit {proc.poll()}")
+        # THE DIGEST IS TAKEN OUT OF THIS RUN BEFORE IT CAN LAND IN IT
+        # (12-20). It fires once a day on Sundays, so leaving it in makes the
+        # whole rehearsal depend on the weekday - it was the first message
+        # after a push, and it can add a row between the two counts the reboot
+        # check compares. A check rather than a silent write: a pin that fails
+        # has to be visible, or the day quietly matters again.
+        rep.check("the spend digest is pinned off for this run",
+                  _pin_weekly_digest(datadir))
         n_sent = len(tg.sent)          # the boot line is not an answer
         tg.push(smoke.STRANGER_ID, "hello")
         tg.push(OWNER_ID, "ping")
         reply = _wait_reply(tg, proc, deadline=time.time() + 120,
-                            after=n_sent, what="an answer to 'ping'")
+                            after=n_sent, what="an answer to 'ping'",
+                            expect=smoke.REPLY)
         rep.check("the owner's message got an answer",
                   reply is not None and smoke.REPLY.lower()[:20]
                   in (reply or "").lower(), (reply or "")[:120])
@@ -662,15 +671,20 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   age is not None and age <= POLL_AGE_LIMIT_S,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
-        waited = POLL_AGE_LIMIT_S / 2
-        rep.say(f"        waiting {waited:.0f}s for the next poll stamp")
-        time.sleep(waited)
-        stamp2 = _poll_stamp(datadir)
-        rep.check("a new poll round-trip is stamped while it runs",
-                  bool(stamp1 and stamp2 and stamp2 > stamp1),
-                  f"{stamp1} -> {stamp2}")
+        rep.say("        waiting for the next poll stamp")
+        stamp2, busy = _wait_stamp_or_turn(datadir, log1, stamp1)
+        fresh = bool(stamp1 and stamp2 and stamp2 > stamp1)
+        rep.check("a new poll round-trip is stamped when no turn is in flight",
+                  fresh or busy,
+                  f"{stamp1} -> {stamp2}"
+                  + ("" if fresh else
+                     (" (a turn was in flight: a quiet poller here is the "
+                      "turn, #196)" if busy else
+                      " (no stamp and no turn: the poller is wedged)")))
         rep.check("the poll age is still inside the limit",
-                  _poll_age_ok(datadir), f"{_poll_age(datadir)}")
+                  _poll_age_ok(datadir) or busy,
+                  f"{_poll_age(datadir)}"
+                  + (" (a turn was in flight)" if busy else ""))
 
         # ------------------------------------ 5. a hang, and the soak
         rep.step(5, 7, "a poll that never answers, and two minutes of uptime")
@@ -683,7 +697,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         reply = _wait_reply(tg, proc, deadline=time.time() + (hang or 0) + 150,
                             after=n_sent,
                             what="an answer to a message pushed while a poll "
-                                 "was hanging")
+                                 "was hanging",
+                            expect=smoke.REPLY)
         rep.check("a message pushed while a poll was hanging still gets an "
                   "answer",
                   reply is not None and smoke.REPLY.lower()[:20]
@@ -709,7 +724,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         n_sent = len(tg.sent)
         tg.push(OWNER_ID, "still up?")
         late = _wait_reply(tg, proc, deadline=time.time() + 120,
-                           after=n_sent, what="an answer after the soak")
+                           after=n_sent, what="an answer after the soak",
+                           expect=smoke.REPLY)
         rep.check(f"still answering after {soak:.0f}s up",
                   late is not None and smoke.REPLY.lower()[:20]
                   in (late or "").lower(), (late or "")[:80])
@@ -724,15 +740,20 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   age is not None and age <= POLL_AGE_LIMIT_S,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
-        waited = POLL_AGE_LIMIT_S / 2
-        rep.say(f"        waiting {waited:.0f}s for the next poll stamp")
-        time.sleep(waited)
-        stamp2 = _poll_stamp(datadir)
-        rep.check("a new poll round-trip is stamped while it runs",
-                  bool(stamp1 and stamp2 and stamp2 > stamp1),
-                  f"{stamp1} -> {stamp2}")
+        rep.say("        waiting for the next poll stamp")
+        stamp2, busy = _wait_stamp_or_turn(datadir, log1, stamp1)
+        fresh = bool(stamp1 and stamp2 and stamp2 > stamp1)
+        rep.check("a new poll round-trip is stamped when no turn is in flight",
+                  fresh or busy,
+                  f"{stamp1} -> {stamp2}"
+                  + ("" if fresh else
+                     (" (a turn was in flight: a quiet poller here is the "
+                      "turn, #196)" if busy else
+                      " (no stamp and no turn: the poller is wedged)")))
         rep.check("the poll age is still inside the limit",
-                  _poll_age_ok(datadir), f"{_poll_age(datadir)}")
+                  _poll_age_ok(datadir) or busy,
+                  f"{_poll_age(datadir)}"
+                  + (" (a turn was in flight)" if busy else ""))
         # the two messages above added rows, so the "nothing was lost" count
         # below has to start from here, not from the first exchange
         before = _messages(datadir)
@@ -762,6 +783,9 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         n_sent = len(tg.sent)
         n_model = model.requests
         tg.push(OWNER_ID, "ping again")
+        # THIS ONE KEEPS THE LOOSE READING ON PURPOSE (12-20, sweep): its
+        # check needs a new send AND a new model request, so a boot line on
+        # its own cannot pass it.
         second = _wait_reply(tg, proc, deadline=time.time() + 120,
                              after=n_sent,
                              what="an answer to the message after the reboot")
@@ -787,8 +811,23 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
 
 
 def _wait_reply(tg, proc, deadline: float, after: int = 0,
-                what: str = "an answer"):
+                what: str = "an answer", expect: str | None = None):
     """Wait for a reply, bounded, and leave a note saying what was missing.
+
+    THE ANSWER, NOT THE FIRST MESSAGE (12-20). This returned the first message
+    that arrived after the mark, so "did the message he pushed get an answer"
+    was really "was the next thing sent the answer". On a Sunday it is not: a
+    freshly booted app's nightly catch-up sends the weekly spend digest, which
+    is not a reply to anything, and it arrived 11s into the check while the
+    answer - a turn that has to wait for the hung poll's own read timeout -
+    came at 50s. The check read the digest and failed, and the answer it was
+    asking about had not even been sent yet.
+
+    `expect` is the text the caller is waiting for. When it is given, a
+    message that does not carry it is not the reply: the wait keeps looking,
+    and if the deadline passes the note names what did arrive, so an answer
+    that never came reads differently from one that came late behind
+    something else.
 
     A BOUNDED WAIT THAT SAYS WHAT IT WAITED FOR (main 12-18). This returned
     None at the deadline and every caller printed "(150s, '')" - the elapsed
@@ -798,19 +837,28 @@ def _wait_reply(tg, proc, deadline: float, after: int = 0,
     runs past its deadline.
     """
     started = time.time()
+    arrived: list[str] = []
     while time.time() < deadline:
         with tg._lock:
             sent = list(tg.sent)
-        if len(sent) > after:
-            return sent[-1][1]
+        for i, (_cid, text) in enumerate(sent[after:]):
+            if i >= len(arrived):
+                arrived.append(text)
+            if expect is None:
+                return text
+            if expect.lower()[:20] in (text or "").lower():
+                return text
         if proc.poll() is not None:
             tg.wait_note = (f"no {what}: the agent exited with "
                             f"{proc.returncode} after "
                             f"{time.time() - started:.0f}s")
             return None
         time.sleep(0.2)
+    instead = ("; it sent instead: "
+               + " | ".join((t or "")[:60] for t in arrived[-3:])
+               if arrived else "")
     tg.wait_note = (f"no {what} within {time.time() - started:.0f}s; "
-                    f"the agent was still running")
+                    f"the agent was still running{instead}")
     return None
 
 
@@ -888,6 +936,153 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 #: plus one poll - tight enough to catch a wedge, loose enough not to fire on
 #: a healthy quiet bot.
 POLL_AGE_LIMIT_S = 60.0
+#: How long the stamp check waits before it asks the log whether a turn
+#: explains the quiet.
+#:
+#: THE WAIT IS A CONVENIENCE AND NEVER THE THING THAT FAILS A POLLER (12-20,
+#: review). 45s is below one hung read - POLL_TOTAL_S 45 plus the client's 5s
+#: backoff - so on its own it would fail a healthy poller; what decides is the
+#: log question below. It is short because there is nothing to tune: the run
+#: continues either way and the next check asks the same question. It is also
+#: counted from the call and not from stamp1, so the accepted gap is however
+#: long the last stamp had already been idle plus this.
+POLL_STAMP_WAIT_S = 45.0
+
+#: How long an open front turn excuses a quiet poller: the product's own rule
+#: for "this turn is still work" - `front_timeout` (240 by default) plus
+#: `agent.Solus.REAPER_GRACE_S` (45), the same comparison the reaper and the
+#: compression hold use. Past that the turn is a corpse, and a quiet poller
+#: beside a corpse is the wedge this check exists for. The number is pinned to
+#: those two by test_the_turn_cap_is_the_products_own_rule, so it cannot drift
+#: away from the rule it copies.
+TURN_CAP_S = 285.0
+#: How far a timestamp may be ahead of now and still count as a live turn. A
+#: clock that steps back puts an open line in the future, and without this it
+#: would read as live for the size of the step plus the cap (12-20, review).
+TURN_SKEW_S = 5.0
+
+
+def _turn_in_flight(log_path: str, now: float | None = None) -> bool:
+    """Is a FRONT turn open right now, by the app's own log?
+
+    THE POLLER AND THE TURN ARE ONE LOOP (12-20, #196): agent._poll_loop
+    polls and handles in the same loop, so a quiet poller while a turn runs is
+    the turn and not a wedge. The log says which - `turn_path` opens a
+    message's turn and `turn_end` closes it.
+
+    A TURN ENDS THE TURN IT OPENED (12-20, review). turn_end carried no
+    identity, so any end closed whatever opening a reader was holding. A
+    deferred end is written when a background task finishes, and workers
+    finish while another message's turn is still running inline: A opens,
+    delegates, B opens and is still running, A's deferred end arrives, and a
+    single slot says "no turn" while B runs - a working poller then fails the
+    quiet check. Both traces carry the origin key now (turn_path's mid,
+    turn_end's mid, the same _origin_key), so the pairing is by id.
+
+    ONLY THE FRONT LANE OPENS A TURN (12-20, review). delegate writes
+    `turn_path` with lane "worker" and nothing closes it, so counting any
+    turn_path would leave the poller reading as busy for the rest of the run
+    after one delegated task.
+
+    A TURN CANNOT EXCUSE A QUIET FOR EVER, OR FROM THE FUTURE (12-20, review).
+    An open line is a live turn only inside TURN_CAP_S - past that it is a
+    corpse, and a stuck turn is one of the shapes the soak is for - and only
+    from a timestamp that is not ahead of now beyond a small skew, because a
+    clock that steps back would otherwise make one line live for the skew plus
+    the cap. A "solus up" line clears everything open before it: a boot means
+    no turn from before it is running now.
+    """
+    now = time.time() if now is None else now
+    opened: dict = {}
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "turn_path" in line:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("event") == "turn_path" \
+                            and ev.get("lane") == "front":
+                        opened[str(ev.get("mid"))] = ev.get("ts")
+                    continue
+                if "turn_end" in line:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("event") != "turn_end":
+                        continue
+                    mid = ev.get("mid")
+                    # an end with no id cannot be paired: it closes nothing,
+                    # and the cap closes whatever it would have (a line like
+                    # that only comes from a build older than this one)
+                    if mid is not None:
+                        opened.pop(str(mid), None)
+                    continue
+                if "solus up" in line:
+                    opened.clear()
+    except OSError:
+        return False
+    for ts in opened.values():
+        try:
+            age = now - float(ts)
+        except (TypeError, ValueError):
+            continue          # an open line that cannot be dated is no evidence
+        if -TURN_SKEW_S <= age <= TURN_CAP_S:
+            return True
+    return False
+
+
+def _wait_stamp_or_turn(datadir: str, log_path: str, old,
+                        seconds: float = POLL_STAMP_WAIT_S):
+    """(the newest stamp, whether a live front turn was open when it ended).
+
+    A WEDGED POLLER, NOT A SLOW TURN (12-20, review). This used to be a fixed
+    wait for a new stamp with a window that had to stay above the slowest turn
+    anyone had seen - 150s against a worst case of a 51s read timeout plus an
+    87s turn, twelve seconds of margin, and the same false red the first time
+    a turn ran a hundred seconds. A duration cannot test "the poller is
+    wedged"; it can only test "this turn was shorter than the number I picked".
+    So the wait is short and the log decides, inside the turn's own cap.
+    """
+    end = time.time() + seconds
+    while time.time() < end:
+        now = _poll_stamp(datadir)
+        if now and old and now > old:
+            return now, False
+        time.sleep(1.0)
+    return _poll_stamp(datadir), _turn_in_flight(log_path)
+
+
+def _pin_weekly_digest(datadir: str) -> bool:
+    """Mark today's spend digest as already sent, before the app sends it.
+
+    THE DAY IS NOT PART OF THIS REHEARSAL (12-20). `_weekly_digest` runs in
+    the nightly job on Sundays, once a day per store, so on a Sunday it lands
+    somewhere in the middle of the run: it was the first message after a push
+    (the check that waits for an answer read it instead), and it can land
+    between the row count taken before the reboot and the count after it,
+    which then differs by the row it wrote. Either way the result depends on
+    the weekday, and a test that depends on the day is not a flake to retry.
+    Pinning the marker takes the digest out of this run; the digest has its
+    own tests.
+    """
+    from . import usage as _usage
+    path = os.path.join(datadir, "solus.db")
+    if not os.path.exists(path):
+        return False
+    try:
+        conn = sqlite3.connect(path, timeout=10)
+        try:
+            conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?, ?)",
+                         ("weekly_digest", str(_usage.today())))
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    return True
 
 
 def _poll_stamp_from_copy(datadir: str):
@@ -1120,7 +1315,11 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log1, "solus up", proc, time.time() + 90)
         n_sent = len(tg.sent)
         tg.push(OWNER_ID, "remember this: the code word is otter")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        # a precondition, but its name still promises an answer: the model
+        # stub answers every turn with smoke.REPLY, so a real turn matches and
+        # only a non-answer (a boot line) fails (12-20, sweep)
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent,
+                            expect=smoke.REPLY)
         rep.check("the old revision answered, so there is data to lose",
                   up and reply is not None, (reply or "")[:80])
         # the pairing, made through the real code rather than written by hand
@@ -1213,7 +1412,22 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log2, "solus up", proc, time.time() + 90)
         n_sent = len(tg.sent)
         tg.push(OWNER_ID, "what was the code word?")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        # THE UPGRADED APP HAS TO ANSWER, NOT SAY SOMETHING (12-20, review).
+        # This check is named "it answers after the upgrade" and it took any
+        # message after the mark, so a boot line satisfied a check named "it
+        # answers" and an upgrade that came up mute would pass.
+        #
+        # IT STANDS ON THE CHECK'S SHAPE, NOT ON A NAMED LINE (12-20). The
+        # backup line cannot be the one here: backupcheck.boot_line says it
+        # once a day per store and the old revision (OLD_REV) already carries
+        # it and calls it at boot, so the earlier boot in the same data dir
+        # consumes it and the boot being timed says nothing. What could arrive
+        # there is any other boot line - disk_boot, a crash note, a recovery
+        # note - or the weekly digest on a Sunday where the earlier boot did
+        # not already send it. Nobody has to name which one to see the defect:
+        # the wait is asked "did it answer" and takes "did it say anything".
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent,
+                            expect=smoke.REPLY)
         rep.check("it answers after the upgrade", up and reply is not None,
                   (reply or "")[:80])
         rep.check("health ok after the upgrade",
@@ -1327,7 +1541,8 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log1, "solus up", proc, time.time() + 90)
         n = len(tg.sent)
         tg.push(OWNER_ID, "remember this: the code word is heron")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n)
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n,
+                            expect=smoke.REPLY)
         rep.check("it answered, so there is data to lose",
                   up and ok and reply is not None, (reply or "")[:60])
         _stop(proc)
@@ -1393,7 +1608,10 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.check("it came up on the older build", up, log2)
         n = len(tg.sent)
         tg.push(OWNER_ID, "what was the code word?")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n)
+        # same shape as the upgrade check: the name promises an answer, so a
+        # boot line is not one (12-20, review)
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n,
+                            expect=smoke.REPLY)
         rep.check("it answers after the rollback", reply is not None,
                   (reply or "")[:60])
 

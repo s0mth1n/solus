@@ -16,6 +16,8 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "scripts"))
 
@@ -269,12 +271,42 @@ def test_a_row_that_gains_a_test_moves_the_completion_count():
     assert sum(A.weight_of(r[A.FIT]) or 0 for r in rows) == 231
 
 
-def _completion_at(rev: str):
-    """The completion figures from the table as it stood at a commit."""
+def _git(*args: str):
     import subprocess
-    out = subprocess.run(["git", "-C", A.REPO, "show",
-                          f"{rev}:docs/COMPARISON.md"],
-                         capture_output=True, text=True)
+    return subprocess.run(["git", "-C", A.REPO, *args], capture_output=True,
+                          text=True)
+
+
+def _in_this_clone(rev: str) -> bool:
+    return _git("cat-file", "-e", f"{rev}^{{commit}}").returncode == 0
+
+
+def _shallow() -> bool:
+    return (_git("rev-parse", "--is-shallow-repository").stdout.strip()
+            == "true")
+
+
+def _completion_at(rev: str):
+    """The completion figures from the table as it stood at a commit.
+
+    A SHALLOW CLONE IS NOT A MISSING DOCUMENT (main 12-20). The checkout is
+    one commit deep by default, so `git show <sha>:docs/COMPARISON.md` exits
+    128 for a commit that is a real ancestor, and the failure said "no
+    docs/COMPARISON.md at c22426aad" - blaming the document for a fact about
+    the clone. The two are told apart here: a full clone that lacks the commit
+    is a red (the sentence names a commit the tree does not contain), and a
+    shallow clone skips with the reason, because nothing in it can answer.
+    The CI job checks out the history this test needs.
+    """
+    if not _in_this_clone(rev):
+        if _shallow():
+            pytest.skip(f"this clone does not carry {rev}: a shallow "
+                        "checkout cannot check the commit the sentence names, "
+                        "and the tests job fetches the history for it "
+                        "(fetch-depth: 0)")
+        raise AssertionError(f"the sentence names {rev}, which this tree does "
+                             "not contain")
+    out = _git("show", f"{rev}:docs/COMPARISON.md")
     assert out.returncode == 0, f"no docs/COMPARISON.md at {rev}"
     text = out.stdout
     raw = {}
@@ -308,10 +340,11 @@ def test_the_completion_sentence_names_the_head_it_was_computed_at():
         f"{there} while this tree counts {here}: regenerate it with "
         f"scripts/score_audit.py --completion")
     # and the head it names has to be a commit this tree still contains
-    import subprocess
-    anc = subprocess.run(["git", "-C", A.REPO, "merge-base", "--is-ancestor",
-                          at, "HEAD"], capture_output=True)
-    assert anc.returncode == 0, f"{at} is not an ancestor of HEAD"
+    anc = _git("merge-base", "--is-ancestor", at, "HEAD")
+    assert anc.returncode == 0, (
+        f"{at} is not an ancestor of HEAD"
+        + (" (this clone is shallow, so its ancestry is cut)" if _shallow()
+           else ""))
 
 
 def test_the_config_field_count_is_the_dataclass():
