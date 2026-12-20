@@ -130,16 +130,22 @@ def test_killed_boot_names_the_cause_the_record_gives(tmp_path, monkeypatch):
     assert "The operating system killed me with a crash, not you" in msgs[0]
 
 
-def test_killed_boot_with_no_readable_record_names_no_cause(tmp_path,
-                                                            monkeypatch):
+def test_killed_boot_with_no_readable_record_names_the_kill_it_knows(
+        tmp_path, monkeypatch):
+    # A MISSING SERVICE MANAGER IS NOT A MISSING ANSWER (issue #297): the
+    # boot record says the shutdown did not run, which is a kill from
+    # outside. The old line said it could not read why, which on Termux was
+    # every restart - and it still names no cause it has not got.
     from solus import unitrecord
     monkeypatch.setattr(unitrecord, "read", lambda *a, **k: {
         "ok": False, "result": "", "code": "", "status": None,
         "why": "systemctl is not on this box"})
     msgs = _boot(tmp_path, "killed")
     assert len(msgs) == 1
-    assert "could not read why I stopped" in msgs[0], msgs[0]
+    assert "killed from outside" in msgs[0], msgs[0]
+    assert "could not read why I stopped" not in msgs[0], msgs[0]
     assert "host" not in msgs[0], msgs[0]
+    assert "crashed" not in msgs[0], msgs[0]
 
 
 def test_clean_and_first_boot_have_no_host_line(tmp_path):

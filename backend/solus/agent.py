@@ -6862,11 +6862,15 @@ class Solus:
                 # record established, and "I could not read why" is a
                 # complete answer when it established nothing.
                 from . import unitrecord as _ur
-                # ITS OWN RECORD FIRST HERE TOO (issue #297): the fallback
-                # used to be the service manager alone, which on a phone is
-                # always unreadable and so always said "I could not read why"
-                _kind = getattr(self, "_restart_cause", "") or \
-                    _ur.own_cause(prev_exit)
+                # THE SERVICE MANAGER WHERE IT EXISTS, ITS OWN RECORD WHERE
+                # IT DOES NOT (issue #297): the fallback used to be the
+                # service manager alone, which on a phone is always
+                # unreadable, so the line always said "I could not read why"
+                # for a kill its own record had already established.
+                _rec = _ur.cause(_ur.read())
+                _kind = getattr(self, "_restart_cause", "") or (
+                    _rec["kind"] if _rec["kind"] != "unknown"
+                    else _ur.own_cause(prev_exit))
                 text += ("\n" + _ur.short_line(_kind) +
                          " anything cut off is listed above.")
             if last and (time.time() - last) >= 300:
