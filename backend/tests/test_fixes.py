@@ -3,6 +3,7 @@ import os
 
 import asyncio
 import json
+import pathlib
 import re
 import time
 
@@ -18,6 +19,13 @@ from solus.store import Store
 from solus.telegram import _plain
 from solus.visible import scrub_ids
 from test_core import FakeTG, MockLLMServer, make_app, make_cfg, run, turns_called
+
+# THE SOURCE IS READ FROM BESIDE THIS FILE (#332). `open("solus/agent.py")`
+# resolved only when the runner's working directory was backend/, so the three
+# tests that read the source failed with a FileNotFoundError from anywhere else
+# - an error in an otherwise clean run, which reads as intermittent and gets
+# re-run instead of read. The path is the file's own, not the runner's.
+AGENT_SRC = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
 
 
 @pytest.fixture(autouse=True)
@@ -2436,7 +2444,7 @@ def test_galaxy_not_matched_by_appended_correction_text(tmp_path):
 
 def test_revision_path_unique_and_no_false_match(tmp_path):
     import re as _re
-    src = open("solus/agent.py").read()
+    src = AGENT_SRC.read_text()
     assert len(_re.findall(r'trace\("task_revision"', src)) == 1
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
                                    "worker": [{"content": "x"}]})
@@ -2535,7 +2543,7 @@ def test_delivery_line_uses_title_if_only_narration_and_file_attached():
 
 
 def test_dup_reply_has_no_time_claim(tmp_path):
-    src = open("solus/agent.py").read()
+    src = AGENT_SRC.read_text()
     assert "a minute ago" not in src
 
 
@@ -2891,7 +2899,7 @@ def test_newer_dedupe_offer_replaces_boot_offer(tmp_path):
 
 
 def test_boot_notice_says_it_for_one_task():
-    src = open("solus/agent.py").read()
+    src = AGENT_SRC.read_text()
     assert "rerun it" in src and "rerun them" in src
 
 
@@ -6040,6 +6048,24 @@ def test_an_image_attachment_reaches_the_vision_lane(tmp_path):
     srv.stop()
 
 
+def test_a_context_with_no_store_does_not_share_the_process_state():
+    """A context with no app and no store is not every such context (12-20).
+
+    runstate keyed them on ("addr", id(None)) - one constant - so every front
+    turn's ctx and every bare ctx in a test shared one run state. A page
+    fetched by any earlier turn in the process then counted as this turn's
+    evidence: tools.weak_only saw a fetch that never happened here, and
+    test_front_answer_from_weak_search_is_replaced delivered a thin answer on
+    CI because a neighbour in the same worker had read a page.
+    """
+    import types
+    from solus import runstate
+    a, b = types.SimpleNamespace(), types.SimpleNamespace()
+    runstate.for_ctx(a).set("fetched_urls", ["https://example.invalid/x"])
+    assert runstate.for_ctx(b).get("fetched_urls", []) == [], (
+        "a second context with no store inherited the first one's fetches")
+
+
 def test_run_state_is_keyed_by_the_store_not_an_address(tmp_path):
     """THE FOURTH CARRIER'S SHAPE, in a module that was not swept (12-11):
     runstate._SHARED keyed the no-task-yet state by id(app) / id(store) - an
@@ -6747,6 +6773,21 @@ def _patched_engine(monkeypatch, lines):
     monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
     monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
     _lift_the_address_rule(monkeypatch)
+    # THE CONFIGURED CHAIN RUNS BEFORE THESE ENGINES, SO IT IS OFF HERE
+    # (main 12-20). _search_attempt asks the chain (ddgs / searxng) first and
+    # falls back to _ENGINES only when it raises SearchDown. On a box with a
+    # live provider the chain answered with real results, which for "solus
+    # agent android" are STRONG, so no weak note was written and the gate had
+    # nothing to act on: test_front_answer_from_weak_search_is_replaced got
+    # the model's own "Top result: Solus | Home" back and failed on CI while
+    # passing on a box whose ddgs was rate-limited. The fake engine is the
+    # source under test, so the chain is pinned to the state that makes it the
+    # only one.
+    from solus import search as _search
+
+    async def _chain_down(query, cfg):
+        raise _search.SearchDown("the fake engine is the only source here")
+    monkeypatch.setattr(_search, "chain_search", _chain_down)
     return srv
 
 
@@ -6855,6 +6896,8 @@ def test_front_answer_from_weak_search_is_replaced(tmp_path, monkeypatch):
     srv.stop()
     # the refusal itself was the bug: a weak note now hands the ask to a
     # worker, and says what is happening without promising the result
+    assert getattr(app._front_ctx, "search_marks", None) == ["weak"], \
+        getattr(app._front_ctx, "search_marks", None)
     assert out.startswith("Looking into "), out
     assert "couldn't find a reliable answer" not in out, out
     assert "Top result" not in out, out
