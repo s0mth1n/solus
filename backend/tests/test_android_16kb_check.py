@@ -96,3 +96,53 @@ def test_a_library_inside_a_chaquopy_archive_is_checked(tmp_path):
         "assets/chaquopy/requirements-common.imy": inner.read_bytes(),
     })
     assert check.main(["android_16kb_check.py", str(apk)]) == 1
+
+
+def _fake_zipalign(directory, exit_code, body="Verification succesful"):
+    """A zipalign stand-in that answers like build-tools at `exit_code`."""
+    path = directory / "zipalign"
+    path.write_text(f"#!/bin/sh\necho '{body}'\nexit {exit_code}\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_an_older_zipalign_is_not_read_as_a_failed_check(tmp_path, monkeypatch):
+    """build-tools 34 exits 2 on -P 16, and the old code called that FAILED.
+
+    The glob that found it returned whatever the filesystem kept first, so a
+    clean APK could be reported as badly zip-aligned on a box that also had
+    build-tools 35 installed. The newest capable tool has to be the one
+    asked.
+    """
+    old = tmp_path / "sdk" / "build-tools" / "34.0.0"
+    new = tmp_path / "sdk" / "build-tools" / "35.0.0"
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+    _fake_zipalign(old, 2, "zipalign: unknown option -P")
+    capable = _fake_zipalign(new, 0)
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "sdk"))
+    monkeypatch.setenv("PATH", str(tmp_path))     # no zipalign on PATH
+
+    verdict, tool = check.zipalign_check(str(tmp_path / "app-debug.apk"))
+
+    assert verdict is True
+    assert tool == str(capable)
+
+
+def test_no_capable_zipalign_is_said_in_words_not_failed(tmp_path, monkeypatch, capsys):
+    """A check that cannot run is not a check that failed."""
+    old = tmp_path / "sdk" / "build-tools" / "34.0.0"
+    old.mkdir(parents=True)
+    _fake_zipalign(old, 2, "zipalign: unknown option -P")
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "sdk"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert check.zipalign_check(str(tmp_path / "app-debug.apk")) == (None, None)
+
+    apk = make_apk(tmp_path / "app-debug.apk", {
+        "lib/arm64-v8a/libgood.so": make_elf([16384]),
+    })
+    assert check.main(["android_16kb_check.py", str(apk)]) == 0
+    out = capsys.readouterr().out
+    assert "not checked" in out
+    assert "FAILED" not in out
