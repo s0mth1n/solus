@@ -7658,7 +7658,15 @@ class Solus:
         # the flush carries it when the channel comes back.
         try:
             if getattr(self, "appapi", None) is not None:
-                self.appapi.emit("notice", text=line)
+                # "notice" IS NOT AN EVENT TYPE THE APP KNOWS (#295,
+                # 12-21): emit raises ValueError for an unknown type, so
+                # this leg - the one that exists to say something when the
+                # channel it is about is dead - delivered nothing and left
+                # {"event": "poll_notice_in_app_failed", "err": "ValueError"}
+                # in the log within minutes of every boot. "proactive" is the
+                # type the agent's own started lines already use (goals,
+                # heartbeat, watch), and it lands in the app's history.
+                self.appapi.emit("proactive", text=line)
                 self.trace("poll_notice_in_app", chars=len(line))
         except Exception as e:  # noqa: BLE001 - the app leg is best-effort
             self.trace("poll_notice_in_app_failed", err=type(e).__name__)
