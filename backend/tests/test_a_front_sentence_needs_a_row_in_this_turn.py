@@ -28,7 +28,8 @@ def _app(tmp_path):
         cfg=SimpleNamespace(data_dir=str(tmp_path)),
         trace=lambda *a, **k: None,
         _delivering_result=False,
-        _front_acts=lambda mid: Solus._front_acts(real, mid))
+        _front_acts=lambda mid: Solus._front_acts(real, mid),
+        _front_channels=lambda mid: Solus._front_channels(real, mid))
 
 
 def _say(app, text, mid=41):

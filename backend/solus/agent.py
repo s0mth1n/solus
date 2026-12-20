@@ -10694,6 +10694,63 @@ class Solus:
                 acts.add(str(r["action"]))
         return acts, True
 
+    def _front_channels(self, mid) -> set:
+        """The channels this turn's own send acts name (12-20).
+
+        The same rows _front_acts reads, for the part of the act that says
+        which channel it came from: a mailbox acceptance must not back a
+        sentence about WhatsApp.
+        """
+        if mid is None:
+            return set()
+        try:
+            rows = self.store.db.execute(
+                "SELECT detail FROM audit WHERE actor='front' AND"
+                " (detail=? OR detail LIKE ?)",
+                (f"msg={int(mid)}", f"msg={int(mid)} %")).fetchall()
+        except Exception:       # noqa: BLE001 - an unreadable record is no verdict
+            return set()
+        from . import verify as _vf
+        return _vf.channels_of([r["detail"] for r in rows])
+
+    def _worker_channels(self, task_id) -> set:
+        """The channels this run's own send acts name (12-20)."""
+        try:
+            rows = self.store.db.execute(
+                "SELECT detail FROM audit WHERE actor=? AND ok=1",
+                (f"worker#{task_id}",)).fetchall()
+        except Exception:  # noqa: BLE001 - an unreadable record is no verdict
+            return set()
+        from . import verify as _vf
+        return _vf.channels_of([r["detail"] for r in rows])
+
+    def _audit_channels(self, reply_to) -> set:
+        """The channels the rows behind this answer name (12-20).
+
+        The same two sources _audit_actions reads - this turn's front rows and
+        the run behind a delivered answer - selecting the detail, because the
+        channel is in the evidence and not in the action's name.
+        """
+        details = []
+        try:
+            wm = self._audit_wm_by_msg.get(reply_to)
+        except Exception:  # noqa: BLE001
+            wm = None
+        try:
+            if wm is not None:
+                details += [r["detail"] for r in self.store.db.execute(
+                    "SELECT detail FROM audit WHERE id>? AND actor='front'"
+                    " AND ok=1", (wm,)).fetchall()]
+            tid = (self._origin_task or {}).get(reply_to)
+            if tid is not None:
+                details += [r["detail"] for r in self.store.db.execute(
+                    "SELECT detail FROM audit WHERE actor=? AND ok=1",
+                    (f"worker#{tid}",)).fetchall()]
+        except Exception:  # noqa: BLE001 - an unreadable record is no verdict
+            return set()
+        from . import verify as _vf
+        return _vf.channels_of(details)
+
     def _verified_result(self, res: dict) -> dict:
         """The worker's result line, checked against the run's own record.
 
@@ -10729,7 +10786,7 @@ class Solus:
         out, dropped, emptied = _vf.worker_result(
             text, acts=acts, files=files,
             data_dir=str(getattr(self.cfg, "data_dir", "") or ""),
-            recorded=readable)
+            recorded=readable, channels=self._worker_channels(tid))
         self._shape("worker_result", text, out)
         if not dropped:
             return res
@@ -30841,6 +30898,7 @@ class Solus:
         # the classes it was written for; the job arm still runs.
         _no_record = wm is None and not acts and not has_files
         _since = self._turn_since(reply_to)
+        _chans = self._audit_channels(reply_to)
 
         def _judge(part: str) -> str:
             """The truth line that replaces this sentence, or "" to keep it."""
@@ -30863,7 +30921,7 @@ class Solus:
                 return _claim_truth("job")
             if _no_record:
                 return ""
-            if _claim_backed(kind, acts, has_files):
+            if _claim_backed(kind, acts, has_files, part, _chans):
                 return ""
             if kind == "reminder":
                 # the reminder class has its own guard, with the store's
@@ -39622,8 +39680,14 @@ def _claim_class(sentence: str) -> str:
     return ""
 
 
-def _claim_backed(kind: str, acts: set, has_files: bool) -> bool:
-    """Whether the app did the thing this class claims."""
+def _claim_backed(kind: str, acts: set, has_files: bool,
+                  sentence: str = "", channels=()) -> bool:
+    """Whether the app did the thing this class claims.
+
+    `sentence` and `channels` are for the message class: a sentence that names
+    a channel is backed only by an act whose evidence names the same one, the
+    same rule verify._backed applies to a worker's result line.
+    """
     if kind == "job":
         return bool(acts & {"start_command"})
     if kind == "link":
@@ -39631,13 +39695,16 @@ def _claim_backed(kind: str, acts: set, has_files: bool) -> bool:
     if kind == "file":
         return bool(has_files)
     if kind == "message":
-        # THE SECOND DOOR READS THE SAME ACT (12-20). This set held the tool
-        # name, so the row for a mail send Gmail never confirmed - ok for
-        # every result that is not an error prefix - backed "I emailed Ana"
-        # here as well as in verify.SEND_ACTS. What backs the sentence is the
-        # act the send writes for itself, at whichever floor the channel has.
-        return bool(acts & {"send_confirmed", "send_accepted", "message_send",
-                            "whatsapp_send", "reply_send"})
+        # THE SECOND DOOR READS THE SAME ACT (12-20). This set held tool names
+        # - `mail_send`, and three transport names that name nothing in this
+        # tree - so the row for a mail send Gmail never confirmed backed "I
+        # emailed Ana" here as well as in verify.SEND_ACTS. What backs the
+        # sentence is the act the send writes for itself, at whichever floor
+        # the channel has, and the channel it names.
+        from . import verify as _vf
+        if not (set(acts) & _vf.SEND_ACTS):
+            return False
+        return _vf.channel_backs(sentence, channels)
     if kind == "save":
         return bool(acts & {"write_file", "pdf", "remember", "memory_file",
                             "memory_update", "commitment", "constraint",

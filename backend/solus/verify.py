@@ -45,15 +45,63 @@ import re
 # the server took the message, so it writes `send_accepted`, whose evidence
 # is that acceptance and says in so many words that there is no id. Both back
 # "I emailed X"; neither claims more than the row behind it.
-SEND_ACTS = frozenset({
-    "send_confirmed", "send_accepted",
-    "message_send", "whatsapp_send", "reply_send",
-    "telegram_send", "sms_send", "phone_send", "share_send",
-})
+SEND_ACTS = frozenset({"send_confirmed", "send_accepted"})
 
 # the two acts a send writes for itself, and the floor each one stands on
 SEND_CONFIRMED = "send_confirmed"     # the channel gave back an id
 SEND_ACCEPTED = "send_accepted"       # it took the message and has no id
+
+# A SENTENCE THAT NAMES A CHANNEL IS BACKED ONLY BY THAT CHANNEL (12-20).
+# Two floors in one set is still one set: with `send_accepted` alone - an SMTP
+# acceptance and nothing else - "Sent it to Suresh on WhatsApp." was backed,
+# which is the same coarseness one level down. The act's evidence names the
+# channel it came from (`channel=gmail ...`, `channel=mailbox ...`), and a
+# sentence that names a channel needs that one in the record. A sentence that
+# names none is backed by any send act, which is the old rule where it is
+# still true.
+_CHANNEL_WORD = re.compile(
+    r"(?i)\b(whatsapp|telegram|gmail|e-?mail(?:ed|s)?|mail(?:ed|s)?|"
+    r"sms|text(?:ed|s)?)\b")
+
+_CHANNEL_FAMILY = {
+    "whatsapp": ("whatsapp",),
+    "telegram": ("telegram",),
+    "gmail": ("gmail",),
+    "email": ("gmail", "mailbox"),
+    "mail": ("gmail", "mailbox"),
+    "sms": ("sms",),
+    "text": ("sms",),
+}
+
+_CHANNEL_EVIDENCE = re.compile(r"\bchannel=([a-z][a-z0-9_-]*)")
+
+
+def channels_named(sentence: str) -> set:
+    """The channels a sentence names, as the names an act's evidence uses."""
+    out = set()
+    for m in _CHANNEL_WORD.finditer(str(sentence or "")):
+        word = m.group(1).lower().replace("-", "")
+        if word != "sms":
+            word = re.sub(r"(ed|s)$", "", word)
+        out.update(_CHANNEL_FAMILY.get(word, ()))
+    return out
+
+
+def channels_of(details) -> set:
+    """The channels a set of audit details records, from `channel=<name>`."""
+    out = set()
+    for d in details or ():
+        for m in _CHANNEL_EVIDENCE.finditer(str(d or "")):
+            out.add(m.group(1).lower())
+    return out
+
+
+def channel_backs(sentence: str, channels) -> bool:
+    """Whether the recorded channels can back what this sentence names."""
+    named = channels_named(sentence)
+    if not named:
+        return True
+    return bool(named & set(channels or ()))
 
 
 def record_send(store, action: str, evidence: str, *, task_id=None,
@@ -287,11 +335,13 @@ def _file_backed(sentence: str, files, data_dir: str) -> bool:
 
 
 def _backed(kind: str, sentence: str, acts: set, files,
-            data_dir: str) -> bool:
+            data_dir: str, channels=()) -> bool:
     if kind == "file":
         return _file_backed(sentence, files, data_dir)
     if kind == "send":
-        return bool(set(acts) & SEND_ACTS)
+        if not (set(acts) & SEND_ACTS):
+            return False
+        return channel_backs(sentence, channels)
     if kind == "store":
         return bool(set(acts) & STORE_ACTS)
     if kind == "verify":
@@ -338,7 +388,7 @@ def _drop_sentences(body: str, drop: set) -> str:
 
 
 def worker_result(text: str, *, acts, files=(), data_dir: str = "",
-                  recorded: bool = True, only=None) -> tuple:
+                  recorded: bool = True, only=None, channels=()) -> tuple:
     """(text, dropped_kinds, emptied) for a worker's result line.
 
     `acts` are the tool names the run's audit rows record as having
@@ -361,7 +411,8 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
             kinds = _claims_in(sentence)
             bad = [k for k in kinds
                    if (only is None or k in only)
-                   and not _backed(k, sentence, acts, files, data_dir)]
+                   and not _backed(k, sentence, acts, files, data_dir,
+                                   channels)]
             if not bad:
                 keep.append(sentence)
                 continue

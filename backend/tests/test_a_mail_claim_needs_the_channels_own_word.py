@@ -62,8 +62,11 @@ def _app(tmp_path, answers):
 
 
 def _acts(store):
-    """The turn's record, read the way the front reads it."""
-    return Solus._front_acts(SimpleNamespace(store=store), 41)
+    """The turn's record, read the way the front reads it: the acts, whether
+    the record could be read, and the channels their evidence names."""
+    real = SimpleNamespace(store=store)
+    acts, recorded = Solus._front_acts(real, 41)
+    return acts, recorded, Solus._front_channels(real, 41)
 
 
 def _rows(store, action):
@@ -101,11 +104,11 @@ def test_a_send_gmail_never_confirmed_writes_no_act(tmp_path, monkeypatch):
     monkeypatch.setattr(gmail.gauth, "call", google)
     out = asyncio.run(gmail.mail_send(dict(ARGS), ctx, app))
     assert out.startswith("Gmail accepted the request for ana@example.com"), out
-    acts, recorded = _acts(store)
+    acts, recorded, chans = _acts(store)
     assert recorded, "the turn's record could not be read"
     assert "send_confirmed" not in acts, acts
     got, dropped, _e = verify.worker_result(CLAIM, acts=acts, only=("send",),
-                                            recorded=True)
+                                            recorded=True, channels=chans)
     assert got == TRUTH and dropped == ["send"], (got, dropped)
 
 
@@ -118,7 +121,7 @@ def test_a_confirmed_gmail_send_writes_the_act_and_its_id(tmp_path,
     monkeypatch.setattr(gmail.gauth, "call", google)
     out = asyncio.run(gmail.mail_send(dict(ARGS), ctx, app))
     assert out.startswith("sent to ana@example.com"), out
-    acts, recorded = _acts(store)
+    acts, recorded, chans = _acts(store)
     assert recorded and "send_confirmed" in acts, acts
     rows = _rows(store, "send_confirmed")
     assert len(rows) == 1, rows
@@ -126,7 +129,7 @@ def test_a_confirmed_gmail_send_writes_the_act_and_its_id(tmp_path,
         "msg=41 "), dict(rows[0])
     assert "gmail=m9" in rows[0]["detail"], rows[0]["detail"]
     got, dropped, _e = verify.worker_result(CLAIM, acts=acts, only=("send",),
-                                            recorded=True)
+                                            recorded=True, channels=chans)
     assert got == CLAIM and dropped == [], (got, dropped)
 
 
@@ -139,7 +142,7 @@ def test_a_confirmed_send_of_a_saved_draft_writes_the_act(tmp_path,
     monkeypatch.setattr(gmail.gauth, "call", google)
     out = asyncio.run(gmail.mail_send({"draft_id": "d1"}, ctx, app))
     assert out.startswith("sent the saved draft"), out
-    acts, recorded = _acts(store)
+    acts, recorded, chans = _acts(store)
     assert recorded and "send_confirmed" in acts, acts
 
 
@@ -209,7 +212,7 @@ def test_a_mailbox_send_the_server_took_backs_the_claim(tmp_path,
     app, ctx, store = _mailbox(tmp_path, monkeypatch)
     out = asyncio.run(mail.mailbox_send(dict(MBOX), ctx, app))
     assert out.startswith("sent to her@example.com"), out
-    acts, recorded = _acts(store)
+    acts, recorded, chans = _acts(store)
     assert recorded, "the turn's record could not be read"
     assert "send_accepted" in acts and "send_confirmed" not in acts, acts
     rows = _rows(store, "send_accepted")
@@ -218,7 +221,7 @@ def test_a_mailbox_send_the_server_took_backs_the_claim(tmp_path,
     assert detail.startswith("msg=41 "), detail
     assert "smtp=250" in detail and "no-id" in detail, detail
     got, dropped, _e = verify.worker_result(CLAIM, acts=acts, only=("send",),
-                                            recorded=True)
+                                            recorded=True, channels=chans)
     assert got == CLAIM and dropped == [], (got, dropped)
 
 
@@ -230,8 +233,50 @@ def test_a_mailbox_send_the_server_refused_writes_no_act(tmp_path,
         tmp_path, monkeypatch, refused={"her@example.com": (550, b"no user")})
     out = asyncio.run(mail.mailbox_send(dict(MBOX), ctx, app))
     assert out.startswith("error:"), out
-    acts, recorded = _acts(store)
+    acts, recorded, chans = _acts(store)
     assert recorded and "send_accepted" not in acts, acts
     got, dropped, _e = verify.worker_result(CLAIM, acts=acts, only=("send",),
-                                            recorded=True)
+                                            recorded=True, channels=chans)
     assert got == TRUTH and dropped == ["send"], (got, dropped)
+
+
+# --------------------------------------- the channel the sentence names
+def test_an_acceptance_on_one_channel_cannot_back_another():
+    """#307's hold: with `send_accepted` alone - an SMTP acceptance and nothing
+    else - "Sent it to Suresh on WhatsApp." was backed. The act names its
+    channel in the evidence; a sentence that names one needs the same."""
+    claim = "I sent it to Suresh on WhatsApp."
+    out, dropped, _e = verify.worker_result(claim, acts={"send_accepted"},
+                                            recorded=True,
+                                            channels={"mailbox"})
+    assert out == TRUTH and dropped == ["send"], (out, dropped)
+    kept, _d, _e = verify.worker_result(claim, acts={"send_accepted"},
+                                        recorded=True,
+                                        channels={"whatsapp"})
+    assert kept == claim
+
+
+def test_a_sentence_that_names_no_channel_is_backed_by_any_send():
+    """The old rule where it is still true: no channel in the sentence, no
+    channel to match."""
+    text = "I emailed Ana the summary."
+    out, _d, _e = verify.worker_result(text, acts={"send_accepted"},
+                                       recorded=True, channels={"mailbox"})
+    assert out == text
+
+
+def test_the_dead_transport_names_are_gone():
+    """`message_send`, `whatsapp_send` and `reply_send` named nothing in this
+    tree - not a tool, not an audit action - and were the name-based backing
+    this branch exists to remove."""
+    assert verify.SEND_ACTS == frozenset({"send_confirmed", "send_accepted"})
+    out, dropped, _e = verify.worker_result(CLAIM, acts={"message_send"},
+                                            recorded=True)
+    assert out == TRUTH and dropped == ["send"], (out, dropped)
+
+
+def test_the_second_check_uses_the_channel_too():
+    assert not _claim_backed("message", {"send_accepted"}, False,
+                             "I sent it to Suresh on WhatsApp.", {"mailbox"})
+    assert _claim_backed("message", {"send_accepted"}, False,
+                         "I sent it to Suresh on WhatsApp.", {"whatsapp"})

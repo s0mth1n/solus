@@ -415,7 +415,8 @@ def _run_claims(text: str, ctx) -> str:
             else ("send", "store", "verify")
         out, dropped, _emptied = _vf.worker_result(
             text, acts=acts, files=_files, only=_only,
-            data_dir=getattr(app.cfg, "data_dir", ""), recorded=True)
+            data_dir=getattr(app.cfg, "data_dir", ""), recorded=True,
+            channels=app._front_channels(getattr(ctx, "reply_to", None)))
         if dropped:
             app.trace("front_claim_corrected", kinds=",".join(dropped))
         return out

@@ -317,8 +317,8 @@
   {
     "name": "a mail send's act names no id to check it with",
     "file": "backend/solus/gmail.py",
-    "find": "_vf.record_send(store, _vf.SEND_CONFIRMED, f\"gmail={mid}\",",
-    "replace": "_vf.record_send(store, _vf.SEND_CONFIRMED, \"sent\",",
+    "find": "_vf.record_send(store, _vf.SEND_CONFIRMED, f\"channel=gmail gmail={mid}\",",
+    "replace": "_vf.record_send(store, _vf.SEND_CONFIRMED, \"channel=gmail\",",
     "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_confirmed_gmail_send_writes_the_act_and_its_id"
   },
   {
@@ -331,8 +331,8 @@
   {
     "name": "a mailbox send's acceptance is not a send after all",
     "file": "backend/solus/verify.py",
-    "find": "    \"send_confirmed\", \"send_accepted\",\n    \"message_send\",",
-    "replace": "    \"send_confirmed\",\n    \"message_send\",",
+    "find": "SEND_ACTS = frozenset({\"send_confirmed\", \"send_accepted\"})",
+    "replace": "SEND_ACTS = frozenset({\"send_confirmed\"})",
     "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_mailbox_send_the_server_took_backs_the_claim"
   },
   {
@@ -553,6 +553,13 @@
     "test": "tests/test_core.py::test_bookkeeping_never_stands_in_for_the_answer"
   },
   {
+    "name": "an acceptance on one channel backs a claim about another",
+    "file": "backend/solus/verify.py",
+    "find": "        return channel_backs(sentence, channels)",
+    "replace": "        return True",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_an_acceptance_on_one_channel_cannot_back_another"
+  },
+  {
     "name": "an accepted send's evidence pretends it has no floor to name",
     "file": "backend/solus/mail.py",
     "find": "+ (\"rcpt=%d no-id\" % int(out.get(\"recipients\") or 0))",
@@ -733,6 +740,13 @@
     "find": "        if cmd in (\"/context\", \"/ctx\"):",
     "replace": "        if False:  # mutation: the command falls through to the model",
     "test": "tests/test_context_command.py::test_context_is_counted_here_with_no_model_call"
+  },
+  {
+    "name": "the dead transport names come back as evidence",
+    "file": "backend/solus/verify.py",
+    "find": "SEND_ACTS = frozenset({\"send_confirmed\", \"send_accepted\"})",
+    "replace": "SEND_ACTS = frozenset({\"send_confirmed\", \"send_accepted\", \"message_send\", \"whatsapp_send\", \"reply_send\"})",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_dead_transport_names_are_gone"
   },
   {
     "name": "the delivery count is read back from the store, so a restart keeps it",
@@ -931,10 +945,17 @@
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_dedupe_has_a_floor_that_does_not_need_the_row"
   },
   {
+    "name": "the second check forgets the channel",
+    "file": "backend/solus/agent.py",
+    "find": "        return _vf.channel_backs(sentence, channels)",
+    "replace": "        return True",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_second_check_uses_the_channel_too"
+  },
+  {
     "name": "the second claim check goes back to the tool's name",
     "file": "backend/solus/agent.py",
-    "find": "        return bool(acts & {\"send_confirmed\", \"send_accepted\", \"message_send\",",
-    "replace": "        return bool(acts & {\"mail_send\", \"send_confirmed\", \"send_accepted\", \"message_send\",",
+    "find": "        if not (set(acts) & _vf.SEND_ACTS):",
+    "replace": "        if False:  # mutation: the name list is not read",
     "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_second_claim_check_reads_the_act_too"
   },
   {
@@ -1024,8 +1045,8 @@
   {
     "name": "the tool's name backs a mail claim again",
     "file": "backend/solus/verify.py",
-    "find": "    \"send_confirmed\", \"send_accepted\",\n    \"message_send\",",
-    "replace": "    \"mail_send\", \"send_confirmed\", \"send_accepted\",\n    \"message_send\",",
+    "find": "SEND_ACTS = frozenset({\"send_confirmed\", \"send_accepted\"})",
+    "replace": "SEND_ACTS = frozenset({\"mail_send\", \"send_confirmed\", \"send_accepted\"})",
     "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_tool_name_alone_never_backs_a_mail_claim"
   },
   {

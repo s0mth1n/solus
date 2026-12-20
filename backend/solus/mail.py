@@ -518,7 +518,8 @@ def _record_accepted(ctx, app, out: dict) -> None:
     msg_id = None if task_id is not None \
         else getattr(app, "_current_msg_id", None)
     code = int(out.get("smtp_code") or 0)
-    evidence = (("smtp=%d " % code) if code else "smtp accepted ") \
+    evidence = "channel=mailbox " \
+        + (("smtp=%d " % code) if code else "smtp accepted ") \
         + ("rcpt=%d no-id" % int(out.get("recipients") or 0))
     _vf.record_send(store, _vf.SEND_ACCEPTED, evidence,
                     task_id=task_id, msg_id=msg_id)

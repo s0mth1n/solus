@@ -494,7 +494,7 @@ def _record_sent(ctx, app, mid: str) -> None:
     task_id = getattr(ctx, "task_id", None)
     msg_id = None if task_id is not None \
         else getattr(app, "_current_msg_id", None)
-    _vf.record_send(store, _vf.SEND_CONFIRMED, f"gmail={mid}",
+    _vf.record_send(store, _vf.SEND_CONFIRMED, f"channel=gmail gmail={mid}",
                     task_id=task_id, msg_id=msg_id)
 
 
