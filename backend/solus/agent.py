@@ -6814,9 +6814,9 @@ class Solus:
         _cut_state, _cut_did = "", ""
         if dropped and not lost:
             try:
+                _last_mid, _last_text = list(dropped.items())[-1]
                 _cut_state, _cut_did = self._cut_turn_state(
-                    list(dropped.values())[-1],
-                    list(open_ts.values()))
+                    _last_text, list(open_ts.values()), msg_id=_last_mid)
             except Exception as e:      # noqa: BLE001 - never block boot
                 _cut_state, _cut_did = "", ""
                 self.trace("cut_turn_state_failed", err=type(e).__name__)
@@ -16288,7 +16288,7 @@ class Solus:
             return "a rule was saved"
         return "something was done"
 
-    def _cut_turn_state(self, text: str, card_ts) -> tuple:
+    def _cut_turn_state(self, text: str, card_ts, msg_id=None) -> tuple:
         """What the turn behind a cut message had done: (state, phrase).
 
         "acted"  - an action-log row was written after the turn opened, so a
@@ -16301,11 +16301,27 @@ class Solus:
         Acted outranks asked: a turn that did both is the dangerous one, and
         the replay re-does the uncarded half whichever card it asks with.
         """
+        row = None
         try:
-            row = self.store.turn_newest_for_text(text)
+            # THE MESSAGE ID FIRST (12-20, #79 review): it is what the
+            # in-flight record is keyed by, and the same words sent twice are
+            # two messages with two turns. Looking up by text first handed a
+            # cut message the work of an older one that happened to say the
+            # same thing - the boot then named a reminder that was not this
+            # message's and withheld a rerun it owed him.
+            if msg_id not in (None, ""):
+                row = self.store.turn_for_msg(msg_id)
         except Exception as e:          # noqa: BLE001 - never block boot
             self.trace("cut_turn_lookup_failed", err=type(e).__name__)
             row = None
+        if not row:
+            # the fallback, for a record written before the id was carried:
+            # it runs only when the id found nothing, never in place of it.
+            try:
+                row = self.store.turn_newest_for_text(text, without_id=True)
+            except Exception as e:      # noqa: BLE001
+                self.trace("cut_turn_lookup_failed", err=type(e).__name__)
+                row = None
         if not row:
             return "never", ""
         began = float(row.get("ts") or 0)

@@ -162,3 +162,33 @@ def test_a_message_cut_before_its_turn_began_keeps_the_offer(tmp_path):
         assert _texts_after(app2, n).strip(), "the word started nothing"
     finally:
         srv2.stop()
+
+
+def test_the_same_words_twice_are_not_one_message(tmp_path):
+    """The turn is found by message id, not by the words.
+
+    He repeats himself constantly: the same sentence sent yesterday and again
+    today is two messages with two turns. A lookup by text hands the second
+    one the first one's work - the boot then names a reminder that is not this
+    message's and withholds the rerun it owes him. Here yesterday's message
+    set a reminder; today's was cut before its turn began, and it must be
+    offered its own rerun and told nothing about yesterday's reminder.
+    """
+    ask = "what's the weather"
+    app1, srv1 = make_app(tmp_path, [])
+    # yesterday: the same words, a turn that left a reminder behind
+    app1.store.turn_begin("tg:1", ask, 900)
+    app1.store.reminder_add(4102444800.0, "stretch my legs")
+    srv1.stop()
+    app2, srv2 = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app2._pending("add", 901, ask)     # today's, cut before it began
+        run(app2._boot_recovery())
+        said = _texts(app2)
+        assert "before I started" in said, said
+        assert "reminder" not in said.lower(), said
+        assert "stretch my legs" not in said, said
+        # and the offer is real: the word runs today's message, not nothing
+        assert json.loads(app2.store.kv_get("text_offer", "null")), said
+    finally:
+        srv2.stop()
