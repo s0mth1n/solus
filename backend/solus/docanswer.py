@@ -264,8 +264,15 @@ def ground(store, claim: str, question: str = "", limit: int = 8,
                 "document": best.get("document"), "page": best.get("page"),
                 "quote": " ".join(text.split())[:300],
                 "score": 1.0}
-    lacks = []
+    # ONE ENTRY PER MISSING FIGURE (12-19): the same figure written twice
+    # ("03/03" is two numbers before it is a date) was listed twice with the
+    # same hint, which reads as two separate misses.
+    lacks, seen = [], set()
     for f in gone:
+        key = (f.kind, str(f.value), f.unit, f.dates)
+        if key in seen:
+            continue
+        seen.add(key)
         near = _fig.nearest(f, _fig.figures(text))
         lacks.append(f"{f.text} (it says {near.text.rstrip('.,')})"
                      if near else f.text)
