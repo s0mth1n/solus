@@ -9960,8 +9960,14 @@ class Solus:
             t = self.store.task_get(int(tid))
             if not t or str(t["status"]) != "running":
                 return
-            self.store.task_finish(int(tid), "done", line, [])
-            self.trace("job_closed_task", id=tid)
+            # A JOB THAT LEFT NO STATUS DID NOT FINISH ITS TASK (#313). This
+            # closed every ended job as done, so a command whose output was
+            # lost read as a success: the row's status and its outcome
+            # disagreed. Done needs a status the record actually holds.
+            ended = ("done" if row.get("exit_code") is not None
+                     or row.get("status") == "finished" else "failed")
+            self.store.task_finish(int(tid), ended, line, [])
+            self.trace("job_closed_task", id=tid, status=ended)
         except Exception as e:          # noqa: BLE001 - never stop the loop
             self.trace("job_closed_task_error", id=tid, err=str(e)[:100])
 
