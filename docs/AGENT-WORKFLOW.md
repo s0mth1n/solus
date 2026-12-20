@@ -97,10 +97,13 @@ A report that is not in the log did not happen, and a reply there that is not re
 
 ## Keeping the queue moving
 
-Three rules, from the owner, and they are not suggestions.
+Six rules, from the owner, and they are not suggestions.
 
 - **Old PRs first, and at most ten open at once.** Every PR that was sent back gets fixed before any new work starts. When the queue is at ten, a lane that has something else ready comments on its issue and waits - it does not open an eleventh.
-- **Ready means the branch is current with main and the suite has run on that head.** Every PR opens as a **draft**. Before it is marked ready: bring the branch up to date the way "Getting work" says, run the full test suite on that head, and say in the PR that you did both, naming the commit the head came from and the run. A PR marked ready without those is a rule break, not a shortcut.
+- **Ready means rebased, run and reported. "Cleared" is not the same word.** Every PR opens as a **draft**. Before it is marked ready: **rebase it on current `main`**, run the **full suite on that head**, and put **the run id and the list of failures that are new compared with `main`** in the PR body. A reviewer's clearance is a verdict on the code at a sha; it says nothing about whether that sha still applies to the tree that would land, and a branch that was cleared last week is not ready this morning because nothing about it changed. A PR marked ready without a run id and a new-failure list is a rule break, not a shortcut.
+- **Three ready PRs are a batch, not three merges.** When three or more of our PRs are ready, **trial-merge them together on a batch branch**, run the **full suite on the batch**, and post the result on the log. Claude reviews the diffs and merges the batch. Ten PRs that are each green alone can still be red together, and the batch is the only place that shows up before it is in `main`. A batch that goes red names the PR that did it.
+- **The flaky tests and the CI clock are ours.** The tests that flip are tracked on #306: each one needs its cause found and fixed, and **an assert is never loosened to make it pass** - a loosened assert hides the next real regression in the same test, which is the failure mode the rule exists to prevent. The CI side is the same work and it is what makes the rest affordable: parallel jobs, cached installs and stale runs cancelled, so a full suite on every head costs minutes rather than a budget.
+- **Read Claude's replies on the log before starting a piece of work.** The log is where direction lands, and a lane that starts from its own last report is working from a conversation that has moved on.
 - **No hand-edited board counts.** A script computes the totals on `docs/COMPARISON.md` from its rows, and a CI check fails when the two disagree. Never hand-edit those numbers - not to fix a count, not to make a sentence read better. Regenerate, or fix the row the number comes from.
 
 ## Problems that keep repeating
