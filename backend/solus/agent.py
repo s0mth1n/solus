@@ -18327,30 +18327,63 @@ class Solus:
         return True
 
     async def _maybe_grant_resume(self, text, reply_to) -> bool:
-        """S3: the owner grants a missing access and the blocked task
-        resumes at once, announced, covering the WHOLE original task."""
+        """S3: the owner says the missing access is in place and the blocked
+        task resumes at once, announced, covering the WHOLE original task.
+
+        THE GRANT IS SAID IN HIS OWN WORDS (no-commands E, 12-21). The blocked
+        report used to ask for `granted <slug>`, a keyword he had to copy out
+        of a sentence; "it's in place, carry on" is the same answer, and it is
+        read here before the model, so the job starts again without a keyword
+        in the product. Three rules come with it:
+
+        - a refusal is never a grant: "no, don't bother" carries the same
+          words as a grant ("go ahead", "use it") and used to resume the job;
+        - a reply that names no job is not allowed to choose one: with more
+          than one job waiting, the turn asks which, rather than resuming the
+          newest and calling it his answer;
+        - one job resumes once, even when it is missing two things.
+        """
         t = (text or "").strip()
         if not t or len(t) > 300 or not _GRANT_CUE.search(t):
+            return False
+        if _GRANT_DECLINE.search(t):
             return False
         blocked = self.store.access_blocked_tasks()
         if not blocked:
             return False
-        lone = sum(1 for _, m in blocked for n in m["needs"]
-                   if n["status"] == "missing") == 1
-        picked = []
-        for r, man in blocked:
-            for n in man["needs"]:
-                if n["status"] != "missing":
-                    continue
-                if lone or n["label"].lower() in t.lower() \
-                        or (access_slug(n["label"])
-                            and access_slug(n["label"])
-                            in t.lower().split()):
-                    if self.store.access_grant(r["id"], n["label"]):
-                        picked.append((r, n))
-        if not picked:
+        needs = [(r, n) for r, man in blocked for n in man["needs"]
+                 if n["status"] == "missing"]
+        if not needs:
             return False
+        named = [(r, n) for r, n in needs if _names_need(t, r, n)]
+        if len(needs) == 1:
+            picked = needs
+        elif named:
+            picked = named
+        else:
+            # several jobs are waiting and the reply names none of them:
+            # ask, never resume one of them on a guess
+            jobs = []
+            for r, n in needs:
+                _lbl = (f"{_clip(str(r['title'] or ''), 50)} "
+                        f"({n['label']})")
+                if _lbl not in jobs:
+                    jobs.append(_lbl)
+            self.store.add_message(CHAT_SESSION, "user", t)
+            await self._send_and_record(
+                "More than one job is waiting on me: "
+                + "; ".join(jobs[:3]) + ". Which one is in place?",
+                reply_to=reply_to, path="grant_which")
+            self._react_pick(reply_to, reacts.UNCLEAR)
+            self.trace("access_grant_ambiguous", n=len(needs))
+            return True
+        picked_ids = set()
         for r, n in picked:
+            if r["id"] in picked_ids:
+                continue        # one resume per job, even with two needs
+            if not self.store.access_grant(r["id"], n["label"]):
+                continue
+            picked_ids.add(r["id"])
             # THE RESUME LINE IS THE PROMISE, AND IT SAYS MORE THAN THE ACK
             # CAN (main 12-17): the grant is the news. The ack that followed
             # four seconds later said only that work had started, which this
@@ -18371,7 +18404,7 @@ class Solus:
                 f"{r['title'][:50]} (resumed)", brief, origin=reply_to,
                 spoke=spoke, line=_resume_line, same_origin_ok=True)
             self.trace("access_resumed", id=r["id"], label=n["label"][:60])
-        return True
+        return bool(picked_ids)
 
     def _quick_now(self, t: str) -> bool:
         """A short question while a turn runs never waits in the burst
@@ -18714,6 +18747,21 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        # A PAIRING CODE NEVER LEAVES THE MESSAGE IT WAS TYPED IN (no-commands
+        # E, 12-21). The pairing module promises codes are never logged, and
+        # this door traces the first 60 characters of every message, hands the
+        # text to the model and stores the row - so a code typed in chat was in
+        # all three. It is replaced here, before any of them see it; the plain
+        # pairing path does not need it, because approving happens on the card.
+        if t and getattr(getattr(self, "tg", None), "pairing", None) is not None:
+            try:
+                from .pairing import scrub_codes as _scrub_codes
+                _clean = _scrub_codes(t)
+                if _clean != t:
+                    t = _clean
+                    item["text"] = t
+            except Exception:      # noqa: BLE001 - a scrub never breaks a turn
+                pass
         # WHEN THE MESSAGE ARRIVED, not when its row is built (12-17): the
         # day composer anchors "tomorrow" and the rest on this, so a message
         # sent at 23:59 and processed at 00:01 writes the day he meant rather
@@ -21005,6 +21053,77 @@ class Solus:
         return True
 
     async def _plain_command_inner(self, text: str, item: dict) -> bool:
+        # SETUP IN PLAIN WORDS (no-commands E, 12-21), first because it is the
+        # narrowest match of all: a whole sentence that names one setting. The
+        # answer is firstrun's own, so a plain request and /setup run the same
+        # code and the owner gate is the same one.
+        if isinstance(text, str) and not item.get("callback_id"):
+            _step, _val = _setup_step(text)
+            if _step:
+                _mid = item.get("message_id")
+                _owner = getattr(getattr(self, "tg", None), "owner_id", None)
+                if _owner is not None and item.get("from_id") != _owner:
+                    await self._send_and_record(
+                        "Only my owner can change my setup.",
+                        reply_to=_mid, path="setup_refused")
+                    self.trace("setup_refused_not_owner",
+                               frm=str(item.get("from_id"))[:20])
+                    return True
+                if item.get("source") == "app":
+                    await self._send_and_record(
+                        "Setup is not available from the app. Use it from "
+                        "your own chat.", reply_to=_mid, path="setup_app")
+                    return True
+                from . import firstrun as _fr
+                _line = _fr.repair(self, steps=[_step])
+                if _val:
+                    # he said the value in the same sentence: that is the
+                    # answer to the question, not something to ask again
+                    _line = _fr.turn(self, _val)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._send_and_record(_line, reply_to=_mid,
+                                            path="setup_plain")
+                self.trace("setup_plain", step=_step)
+                return True
+            if _PAIR_ASK.search(text) or _PAIR_APPROVE.match(text):
+                # PAIRING IN PLAIN WORDS (no-commands E): the list is a read
+                # and the approval is not. Approving changes who may talk to
+                # this box, and it happens on the pairing card, where the
+                # code is tied to the one request it belongs to; a sentence
+                # here never approves one and never repeats a code.
+                _mid = item.get("message_id")
+                _pr = getattr(getattr(self, "tg", None), "pairing", None)
+                _pend = _pr.pending() if _pr is not None else []
+                if _PAIR_ASK.search(text):
+                    if not _pend:
+                        _line = "Nobody is waiting to pair."
+                    else:
+                        _who = "; ".join(
+                            _clip(" ".join(str(p.get("name")
+                                                  or "someone").split()), 40)
+                            + f" ({int(p.get('age_min') or 0)} min)"
+                            for p in _pend[:5])
+                        _line = (f"{len(_pend)} waiting to pair: {_who}. "
+                                 "Approve the one you mean on the pairing "
+                                 "card in the app - nothing is approved "
+                                 "from chat.")
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                elif _pr is None:
+                    _line = "Telegram pairing is not set up on this box."
+                elif _pend:
+                    _line = (f"{len(_pend)} waiting to pair. A code is "
+                             "approved on the pairing card in the app, "
+                             "where it is tied to the request it belongs "
+                             "to - I won't approve one from chat.")
+                else:
+                    _line = "Nobody is waiting to pair."
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._send_and_record(_line, reply_to=_mid,
+                                            path="pair_plain")
+                self.trace("pair_plain", approve=bool(
+                    _PAIR_APPROVE.match(text)), n=len(_pend))
+                return True
         # PAUSE AND RESUME IN PLAIN WORDS, BEFORE THE STOP (12-19). Solus has
         # no commands (docs/VISION.md): "pause everything" and "carry on with
         # the schedules" are read here, deterministically and before any
@@ -37394,10 +37513,14 @@ class Solus:
                 + (f" - {n['why']}."
                    if n.get("why") else ".")
                 + f" Already done and waiting: {ready}."
-                + f" Reply \"granted "
-                  f"{access_slug(n['label'])}\""
-                  " once it is in place and I resume"
-                  " from there."
+                # THE GRANT IS HIS OWN WORDS (no-commands E, 12-21).
+                # This line used to ask for `granted <slug>` - a keyword
+                # he had to copy out of a sentence, in a product whose rule
+                # is plain words. The plain reply is read in
+                # _maybe_grant_resume, and the slug is printed nowhere he
+                # has to retype it.
+                + " Put it in place and tell me to carry on,"
+                  " and I pick up from there."
                 + (" Don't paste it in chat: I open"
                    " the site's own sign-in page and"
                    " hand over to you to type it there,"
@@ -37415,9 +37538,8 @@ class Solus:
                     f" Also missing: {_n2['label']}"
                     + (f" - {_n2['why']}"
                        if _n2.get("why") else "")
-                    + f" (reply \"granted "
-                      f"{access_slug(_n2['label'])}"
-                      "\" for that one).")
+                    + " (tell me when that one is in"
+                      " place too).")
         return "blocked", text
 
     async def _forced_final(self, msgs: list, ctx, reason: str,
@@ -47226,7 +47348,11 @@ _ACCESS_WALL = re.compile(
 _ROUTE_NAMED = re.compile(
     r"(?i)\bgranted\b|\bsaved login\b|\bsign-in page\b|\bsign in\b|"
     r"\blog in\b|\bhand over to you\b|\bi can open\b|"
-    r"\buse a login you have saved\b|\bwhich one you\b|\balternative\b")
+    r"\buse a login you have saved\b|\bwhich one you\b|\balternative\b"
+    # the plain route counts as named (no-commands E, 12-21): a reply that
+    # already says "tell me to carry on" must not get a second route
+    # tacked on behind it
+    r"|\btell me to carry on\b|\bcarry on\b")
 
 
 _WORKED_AROUND = re.compile(
@@ -47310,8 +47436,12 @@ def _name_the_grant_route(text: str) -> str:
         # around it reads as a machine that did not understand itself
         # (main 12-10)
         return text
-    return (text.rstrip() + " If you want me to go ahead, reply \"granted\" "
-            "once the login is in place and I resume from there; if you "
+    # THE ROUTE IS PLAIN WORDS TOO (no-commands E, 12-21). This sentence was
+    # the second place that asked him to type a keyword, and a wall that asks
+    # for "granted" in one line and "carry on" in another is the product
+    # arguing with itself.
+    return (text.rstrip() + " If you want me to go ahead, put the login in "
+            "place and tell me to carry on, and I resume from there; if you "
             "would rather not, say so and I hand over what is done.")
 
 
@@ -50245,6 +50375,81 @@ _CORRECTIONS_ASK = re.compile(
     r"|\bwhere\s+have\s+you\s+had\s+to\s+correct\s+me\b")
 
 
+# SETUP AND PAIRING IN PLAIN WORDS (no-commands E, 12-21). Setup is a
+# conversation, not a command: "change my timezone" reopens that one question
+# and nothing else. The sentence must name the setting, so ordinary text that
+# happens to carry the word stays ordinary text.
+_SETUP_STEPS = (
+    ("timezone", r"(?:time\s*-?\s*zone|timezone|tz)"),
+    ("quiet", r"(?:quiet\s+hours?|quiet\s+time|do[- ]not[- ]disturb)"),
+    ("approval", r"(?:approval(?:\s+mode)?|how\s+(?:much|often)\s+you\s+ask"
+                 r"(?:\s+me)?(?:\s+before\s+you\s+act)?)"),
+    ("provider", r"(?:model\s+provider|provider|model)"),
+    ("name", r"(?:name|name\s+you\s+(?:call|use\s+for)\s+me|my\s+name|"
+             r"what\s+you\s+call\s+me)"),
+)
+_SETUP_VERB = r"(?:change|update|set|fix|correct|redo|edit|reopen|adjust)"
+
+
+def _setup_step(text: str) -> tuple:
+    """(step, value) for a plain sentence that reopens one setup question.
+
+    Whole message, and it must name the setting: "change my timezone" and "my
+    timezone is wrong" reopen the timezone question; "change the timezone in
+    that report" names a document and stays ordinary text. A value said in the
+    same breath ("... to Asia/Calcutta") is the answer, so he is not asked a
+    question he has just answered.
+    """
+    raw = " ".join(str(text or "").split())
+    t = " ".join(raw.lower().split())
+    t = re.sub(r"^(?:please|hey|ok|okay|so)[, ]+", "", t).strip()
+    t = t.rstrip(".!?")
+    m = re.match(
+        r"^(?:(?:can|could|would)\s+you\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+|"
+        r"i'?d\s+like\s+(?:you\s+)?to\s+|let'?s\s+|let\s+me\s+)?"
+        + _SETUP_VERB + r"\s+(?:my|the|your)\s+(?P<what>.+)$", t)
+    if m:
+        what = m.group("what").strip()
+    else:
+        m = re.match(r"^(?:my|the)\s+(?P<what>.+?)\s+(?:is|are|seems)\s+"
+                     r"(?:wrong|not\s+right|incorrect|off|stale)$", t)
+        if not m:
+            return "", ""
+        what = m.group("what").strip()
+    value = ""
+    mv = re.match(r"^(?P<thing>.+?)\s+to\s+(?P<val>.+)$", what)
+    if mv:
+        what, value = mv.group("thing").strip(), mv.group("val").strip()
+    for key, pat in _SETUP_STEPS:
+        if re.fullmatch(pat, what):
+            if value:
+                # the value as he typed it, not as this function lowered it
+                mo = re.search(re.escape(value), raw, re.I)
+                value = mo.group(0) if mo else value
+            return key, value
+    return "", ""
+
+
+# LISTING A PAIRING IS A READ. APPROVING ONE IS NOT: a code is bound to the
+# request it belongs to on the pairing card, so a sentence in chat never
+# approves one, and the code is never repeated back here.
+_PAIR_ASK = re.compile(
+    r"(?i)^\s*(?:so\s+|hey\s+)?(?:"
+    r"(?:is\s+)?(?:anyone|anybody|someone)\s+(?:waiting|wanting|asking|"
+    r"trying)\s+(?:to\s+)?(?:pair|be\s+paired|join)"
+    r"|(?:who|who'?s|who\s+is)\s+(?:wants?\s+to\s+pair|"
+    r"waiting\s+to\s+pair|trying\s+to\s+pair)"
+    r"|(?:any|any\s+new)\s+pair(?:ing)?\s+(?:requests?|asks?)"
+    r"|pairing\s+requests?"
+    r")\s*[?.!]*\s*$")
+_PAIR_APPROVE = re.compile(
+    r"(?i)^\s*(?:please\s+)?(?:"
+    r"pair\s+(?:them|him|her|it|that|the\s+code|[A-Za-z0-9]{6,12}"
+    r"|\[pairing\s+code\])"
+    r"|approve\s+(?:the\s+)?pair(?:ing)?(?:\s+(?:request|code|them|it))?"
+    r")\s*[.!]*\s*$")
+
+
 # the number named a card that was handed out under it and has since been
 # answered: an answer to nothing, and not the same as an out-of-range number
 _NUMBER_ANSWERED = object()
@@ -50389,9 +50594,47 @@ _QUICK_LOOKUP = re.compile(
 # line for asks that arrive with a question mark instead.
 
 
+# THE GRANT, IN HIS OWN WORDS (no-commands E, 12-21). The blocked report
+# asks him to say it is in place rather than to retype a keyword, so the
+# cues a person actually uses are read here. "carry on" on its own is
+# deliberately absent: it is the continuation cue, and a "carry on with the
+# schedules" must not resume a blocked job.
 _GRANT_CUE = re.compile(
     r"(?i)\b(granted|approved|it'?s saved|i saved|i'?ve added|added the|"
-    r"in place|go ahead|use it|done,? use)\b")
+    r"in place|go ahead|use it|done,? use|it'?s there|it is there|"
+    r"i'?ve put it|put it in|it'?s set up|you can carry on with that|"
+    r"try again|have another go|signed in now|logged in now)\b")
+
+# A REFUSAL IS NOT A GRANT. "no, don't bother" and "never mind" carry the
+# words a grant does ("go ahead", "use it") and resumed the job they were
+# declining (no-commands E, 12-21).
+_GRANT_DECLINE = re.compile(
+    r"(?i)(?:^\s*(?:no|nope|nah|not now)\b"
+    r"|\b(?:don'?t (?:bother|grant|use|resume|start)|do not (?:bother|grant|"
+    r"use|resume)|never ?mind|leave it|forget it|cancel that|"
+    r"hand over what)\b)")
+
+
+def _names_need(text: str, row, need) -> bool:
+    """Does his reply name this blocked job, or the thing it is missing?
+
+    The label, the label's slug, or a word of the job's own title: "the hdfc
+    one is in place" names the job without naming the credential, and a job
+    whose title he has already read is the one he is talking about.
+    """
+    low = (text or "").lower()
+    label = str(need.get("label") or "")
+    if label and label.lower() in low:
+        return True
+    slug = access_slug(label)
+    if slug and slug in set(re.findall(r"[a-z0-9]+", low)):
+        return True
+    words = _words(text)
+    try:                      # a sqlite3.Row, not a dict: no .get
+        _title = row["title"] if "title" in row.keys() else ""
+    except (AttributeError, IndexError, KeyError):
+        _title = ""
+    return bool(words & _words(str(_title or "")))
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:

@@ -68,8 +68,11 @@ def test_blocked_worker_reports_missing_access_and_resumes(tmp_path):
     # no-paste line from "Never paste" to "Don't paste it in chat" and left
     # this assertion behind: the behaviour is the instruction not to paste a
     # credential in chat, so pin that, not one phrasing of it.
+    # THE GRANT IS PLAIN WORDS NOW (no-commands E, 12-21): the report asks
+    # him to say it is in place, not to copy a `granted <slug>` keyword out
+    # of the sentence.
     assert any("Blocked: I need github" in t and "public_repo" in t
-               and "granted github" in t
+               and "carry on" in t and "granted" not in t.lower()
                and re.search(r"(never|don't|do not) paste", t, re.I)
                for t in texts), texts
     # S3: the grant resumes the whole task, announced
@@ -122,7 +125,8 @@ def test_sb1_login_job_routes_through_manifest_no_android_pointer(tmp_path):
             d.cancel()
     run(asyncio.wait_for(go(), timeout=60))
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("Blocked: I need hdfc" in t and "granted hdfc" in t
+    assert any("Blocked: I need hdfc" in t and "carry on" in t
+               and "granted" not in t.lower()
                and re.search(r"(never|don't|do not) paste", t, re.I)
                for t in texts), texts
     for t in texts:
@@ -181,7 +185,9 @@ def test_sb1_fragment_label_becomes_a_noun_phrase(tmp_path):
     blocked = next(t for t in texts if "Blocked: I need" in t)
     assert "HDFC bank login" in blocked, blocked
     assert "credentials are missing" not in blocked, blocked
-    assert 'Reply "granted hdfc"' in blocked, blocked
+    # the slug is gone from the report (no-commands E, 12-21)
+    assert "granted" not in blocked.lower(), blocked
+    assert "carry on" in blocked, blocked
     man = app.store.access_manifest(1)
     assert man["needs"][0]["label"] == "HDFC bank login", man
     assert man["needs"][0]["status"] == "granted", man
@@ -256,7 +262,7 @@ def test_blocked_worker_names_every_missing_need(tmp_path):
     run(asyncio.wait_for(go(), timeout=60))
     texts = [b for k, b in app.tg.sent if k == "text"]
     blocked = next(t for t in texts if "Blocked: I need" in t)
-    assert "github" in blocked and "granted github" in blocked
-    assert "openrouter" in blocked and "granted openrouter" in blocked
+    assert "github" in blocked and "carry on" in blocked
+    assert "openrouter" in blocked and "that one is in place too" in blocked
     assert re.search(r"(never|don't|do not) paste", blocked, re.I), blocked
     srv.stop()
