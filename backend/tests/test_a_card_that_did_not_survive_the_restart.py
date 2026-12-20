@@ -67,6 +67,32 @@ def test_a_number_is_not_the_word_that_reruns_the_turn(tmp_path):
         srv.stop()
 
 
+def test_a_numbered_question_does_not_survive_the_restart(tmp_path):
+    """The numbering was handed out over the cards that are now closed, so
+    the restart clears it: a number that arrives after the restart has
+    nothing to answer, and must not be spent as the word that re-runs."""
+    from solus import appapi
+    app1, srv1 = make_app(tmp_path, [])
+    appapi.register(app1).emit(
+        "approval", approval={"id": "ap-1000000012",
+                              "summary": "send the invoice"})
+    app1.store.kv_set("waiting_ask", json.dumps(
+        {"kind": "card_offer", "n": 2, "cards": 1, "ts": time.time()}))
+    app1.store.kv_set("rerun_offer", json.dumps([4242]))
+    app1.store.kv_set("rerun_offer_ts", str(time.time()))
+    srv1.stop()
+    app2, srv2 = make_app(tmp_path, [])
+    try:
+        run(app2._boot_recovery())
+        assert app2.store.kv_get("waiting_ask", "null") == "null"
+        run(app2.handle({"text": "yes 1", "message_id": 7}))
+        said = _texts(app2)
+        assert "nothing numbered to answer" in said, said
+        assert json.loads(app2.store.kv_get("rerun_offer", "[]")) == [4242]
+    finally:
+        srv2.stop()
+
+
 def test_a_bare_yes_still_answers_the_offer(tmp_path):
     """The rule must not take the honest yes away: it is the number that is
     not an answer, not the word."""

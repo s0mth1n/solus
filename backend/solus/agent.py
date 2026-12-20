@@ -6654,6 +6654,22 @@ class Solus:
         dropped = self._pending("get")
         _pend_seen = list(dropped.values())     # before the clear below
         self._pending("clear")
+        # A NUMBERED QUESTION DOES NOT SURVIVE THE RESTART EITHER (12-20):
+        # the numbering is handed out over the cards that were open, and
+        # every card is closed as interrupted below. Left standing, it let a
+        # number from a card that is gone be read as a pick - the same
+        # defect as the card itself outliving the process, one layer down.
+        # The rule in handle() that a number is not the word that re-runs a
+        # turn depends on this: with no numbering standing there is nothing
+        # a number can answer. Cleared before the block below so a failure
+        # in it cannot leave the numbering alive.
+        try:
+            if self._stored_ask():
+                self.store.kv_set("waiting_ask", "null")
+                self.trace("numbered_question_cleared_at_boot")
+        except Exception as e:
+            self.trace("line_unsaid", where="_boot_recovery",
+                       what="numbered_question", err=type(e).__name__)
         try:
             # cards whose waiter died with the last process: resolve them
             # as interrupted so a replaying app closes them instead of
@@ -26080,16 +26096,28 @@ class Solus:
                 self._delegated_this_turn = True
                 return
             if isinstance(text, str) and (offer or fresh) \
-                    and self._numbered_answer(text):
+                    and self._numbered_answer(text) \
+                    and not self._live_ask():
                 # A NUMBER IS ONLY EVER AN ANSWER TO A CARD (12-20, #278):
-                # "yes 1" answers a card the app put up. With none open it
-                # is not "the word" that re-runs the interrupted turn. The
-                # number he was holding was never an answer to anything, and
-                # spending it as consent to replay is consent he never gave.
+                # "yes 1" answers a card the app put up. With nothing
+                # numbered standing it is not "the word" that re-runs the
+                # interrupted turn. The number he was holding was never an
+                # answer to anything, and spending it as consent to replay
+                # is consent he never gave.
+                #
+                # THE NUMBERED QUESTION THAT IS STANDING IS STILL AN ANSWER
+                # (12-20): "Two things are waiting: 1) the card ...; 2)
+                # rerunning ..." is asked in words, not by a card, and the
+                # number it handed him is the answer it asked for. Without
+                # this check the refusal took that number and the job it
+                # named never ran (test_two_pending's picking test, red on
+                # both heads of #313 and green on #312's branch alone). The
+                # refusal is for a number with nothing behind it, not for a
+                # number a question is waiting on.
                 await self._say(
-                    "There is no card open, so there is nothing numbered to "
-                    "answer, and I have not re-run anything. If you want "
-                    "the interrupted turn re-run, say yes on its own.",
+                    "There is nothing numbered to answer, and I have not "
+                    "re-run anything. If you want the interrupted turn "
+                    "re-run, say yes on its own.",
                     reply_to=self._current_msg_id)
                 self.store.add_message(CHAT_SESSION, "user", text,
                                        msg_id=reply_to)
