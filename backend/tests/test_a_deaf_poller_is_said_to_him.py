@@ -199,3 +199,47 @@ def test_a_line_that_could_not_be_sent_is_not_marked_said():
     assert "line:poller" not in json.loads(
         store.kv_get("selfmon_last_sent", "{}")), store.kv_get(
             "selfmon_last_sent")
+
+
+def _his_hour(hour: int) -> float:
+    """An instant at `hour` in his zone, for a watcher handed a clock."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime(2026, 12, 20, hour, 0,
+                    tzinfo=ZoneInfo("Asia/Calcutta")).timestamp()
+
+
+def test_a_poller_that_goes_deaf_at_three_in_the_morning_is_said_at_once():
+    """THE QUIET WINDOW IS NOT A REASON TO SIT ON THIS ONE (12-20).
+
+    Every other degraded line can wait for morning: it is news he reads over
+    breakfast. This one cannot. It says the box cannot hear him, and the hours
+    the window covers are the ones he is most likely to be awake and talking
+    to it, so holding it until 07:00 is the silence the line exists to break.
+
+    It was held: the poller was in the baseline pass's speak-now set and not
+    in the change pass's, so a box that came up deaf said so and a box that
+    went deaf after a healthy start said nothing at all. That is also why the
+    two cases above went red on CI at 06:00 UTC and green on the box at noon -
+    they were reading the hour the suite ran at, not the hour they pinned.
+    """
+    store = _Store()
+    said = []
+
+    async def send(text):
+        said.append(text)
+
+    class _Night(_Cfg):
+        timezone = "Asia/Calcutta"
+
+    store.kv_set("tg_last_poll", f"{time.time():.3f}")
+    w = watch_mod.Watcher(store, _Night(), send, now=lambda: _his_hour(3))
+    _tick(w)                            # baseline: healthy, so it says nothing
+    assert said == [], said
+    store.kv_set("tg_last_poll", f"{time.time() - 400:.3f}")
+    _tick(w, 3)
+    assert said == [watch_mod.POLLER_WORDS], said
+    # and the recovery, at that hour, is not held either
+    store.kv_set("tg_last_poll", f"{time.time():.3f}")
+    _tick(w, 3)
+    assert said == [watch_mod.POLLER_WORDS, watch_mod.POLLER_BACK], said
