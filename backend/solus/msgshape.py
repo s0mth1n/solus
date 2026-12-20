@@ -177,6 +177,51 @@ def _split_sentences(text: str) -> list[str]:
     return [p for p in SENTENCE_RE.split(text) if p]
 
 
+def _close(parts: list[str], cur: str, sep: str, limit: int) -> str:
+    """Close `cur` at a cut and return what the next part must start with.
+
+    THE SEPARATOR GOES TO ONE SIDE, AND FITS ON THAT SIDE (#338 follow-up).
+    The join that built `cur` implied `sep` between it and whatever comes
+    next; a close that dropped it lost a character per boundary. But a part
+    already at the limit cannot take it, and a part longer than the limit is
+    a send that fails - worse than the typo it fixes. So when it does not
+    fit, the same character starts the next part instead: nothing is lost,
+    nothing is doubled, and no part is over the limit.
+    """
+    if cur and _m(cur) + _m(sep) <= limit:
+        parts.append(cur + sep)
+        return ""
+    parts.append(cur)
+    return sep
+
+
+def _cut_over(parts: list[str], cur: str, limit: int) -> str:
+    """Hand back `cur` with anything over the limit already in `parts`.
+
+    The one place a part is cut back under the limit (#362 review): a
+    separator that could not fit on the part it belonged to, a single word
+    longer than the whole limit, a code line longer than the room its fence
+    leaves. Three copies of this loop is how the fourth bug gets written.
+    """
+    while _m(cur) > limit:
+        at = _cut_to(cur, limit)
+        parts.append(cur[:at])
+        cur = cur[at:]
+    return cur
+
+
+def _take(parts: list[str], cur: str, sep: str, nxt: str,
+          limit: int) -> str:
+    """Start the next part with `nxt`, carrying `sep` if it would not fit.
+
+    _close puts the separator on the part that ends at the cut when it fits
+    there. When it does not, the same character starts the next part - and
+    that part has to be cut back under the limit too, or the rule fixes a
+    lost space by sending a part the channel refuses (#338 follow-up).
+    """
+    return _cut_over(parts, _close(parts, cur, sep, limit) + nxt, limit)
+
+
 def _split_words(text: str, limit: int) -> list[str]:
     """Last resort before a hard cut: words, with a URL kept whole. A word
     that alone is longer than the limit (a monster URL) is cut only there,
@@ -192,14 +237,12 @@ def _split_words(text: str, limit: int) -> list[str]:
             out.append(word)
             continue
         if cur and _m(cur) + 1 + _m(word) > limit:
-            out.append(cur)
-            cur = word
+            cur = _take(out, cur, " ", word, limit)
         else:
             cur = f"{cur} {word}" if cur else word
-        while _m(cur) > limit:
-            _at = _cut_to(cur, limit)
-            out.append(cur[:_at])
-            cur = cur[_at:]
+            # a single word longer than the limit has nowhere to break: the
+            # same cut-back as every other place, not a fourth copy of it
+            cur = _cut_over(out, cur, limit)
     if cur:
         out.append(cur)
     return out
@@ -210,14 +253,21 @@ def _split_long(text: str, limit: int) -> list[str]:
     parts, cur = [], ""
     for sentence in _split_sentences(text):
         if _m(sentence) > limit:
-            if cur:
-                parts.append(cur)
-                cur = ""
-            parts.extend(_split_words(sentence, limit))
+            prefix = _close(parts, cur, " ", limit) if cur else ""
+            cur = ""
+            words = _split_words(sentence, limit)
+            if prefix and words:
+                extra: list[str] = []
+                head = _cut_over(extra, prefix + words[0], limit)
+                words[0:1] = extra + [head]
+            parts.extend(words)
             continue
         if cur and _m(cur) + 1 + _m(sentence) > limit:
-            parts.append(cur)
-            cur = sentence
+            # a sentence can be exactly at the limit, so the separator the
+            # close hands back cannot always ride on it: _take cuts the
+            # result back under the limit instead of sending a part the
+            # channel refuses
+            cur = _take(parts, cur, " ", sentence, limit)
         else:
             cur = f"{cur} {sentence}" if cur else sentence
     if cur:
@@ -258,7 +308,16 @@ def split(text: str, limit: int = 4000) -> list[str]:
         rendered = _render(unit)
         if unit["kind"] == "blank":
             if cur:
-                cur += "\n"
+                # A BLANK RUN IS PART OF THE PART IT FOLLOWS, and it counts
+                # against the limit (#338 follow-up): every blank line used
+                # to ride on a part already at the limit, so the closing
+                # separator plus the run pushed it past the channel's cap and
+                # the send failed.
+                if _m(cur) + 1 > limit:
+                    out.append(cur)
+                    cur = "\n"
+                else:
+                    cur += "\n"
             continue
         if _m(rendered) > limit:
             if cur.strip():
@@ -272,12 +331,16 @@ def split(text: str, limit: int = 4000) -> list[str]:
         joined = f"{cur}\n{rendered}" if cur else rendered
         if _m(joined) > limit:
             if cur.strip():
-                out.append(cur.rstrip("\n"))
-            cur = rendered
+                # the newline the join implied goes to the part that ends
+                # here when it fits there, else it starts the next one: the
+                # same rule as the spaces above (#338 follow-up)
+                cur = _take(out, cur, "\n", rendered, limit)
+            else:
+                cur = rendered
         else:
             cur = joined
     if cur.strip():
-        out.append(cur.rstrip("\n"))
+        out.append(cur)
     out = [p for p in out if p.strip()]
     # the one rule nothing may break: every character of the answer is in
     # exactly one part. If any path above lost a line, the plain split is
@@ -395,6 +458,12 @@ def carry_marks(parts: list[str]) -> list[str]:
             if marks:
                 spans = _prose_spans(body)
                 at = spans[-1][1] if spans else len(body)
+                # A CLOSER AFTER WHITESPACE CLOSES NOTHING (#338 follow-up):
+                # a part now ends with the separator its cut implied, and
+                # "**viktig **" is not bold - the marker has to go before the
+                # trailing space, not after it.
+                while at > 0 and body[at - 1].isspace():
+                    at -= 1
                 body = body[:at] + "".join(reversed(marks)) + body[at:]
                 reopen = "".join(marks)
         out.append(body)
@@ -404,9 +473,14 @@ def carry_marks(parts: list[str]) -> list[str]:
 def _flat(text: str) -> str:
     """The content of a text, for the "nothing was lost" check.
 
-    Prose is compared with its whitespace dropped, so a part that reflows
-    words - the same words on different lines - is not counted as a change,
-    and a part that reopens a fence adds markers the source does not have.
+    IT IS NOT A COMPLETENESS CHECK (#338 follow-up). Prose is compared with
+    its whitespace dropped, on purpose: a part that reflows words - the same
+    words on different lines - is not counted as a change, and a part that
+    reopens a fence adds markers the source does not have. The cost is that a
+    separator lost at a cut is invisible here, which is how a space went
+    missing at every boundary while this guard stayed quiet. The character
+    property is pinned by tests/test_the_parts_are_the_message.py; this
+    function only asks whether the words survived.
     A fence is compared line by line: code joined onto one line has lost
     its shape with every character still there, and the old whitespace-blind
     comparison could not see it (12-16)."""

@@ -4456,7 +4456,10 @@ def test_split_wraps_at_spaces_not_mid_word(tmp_path):
     chunks = _split("abcde " * 800)          # 4800 chars, all words
     assert len(chunks) == 2
     assert all(len(c) <= 4000 for c in chunks)
-    assert chunks[0].endswith("abcde")       # never cut mid-word
+    # "abcde " and not "abcde": the old form passed only because the space
+    # at the cut was being dropped, which is the defect #359 fixes. The word
+    # is whole either way; do not restore the short one.
+    assert chunks[0].endswith("abcde ")
     assert " ".join(" ".join(chunks).split()) == ("abcde " * 800).strip()
 
 
