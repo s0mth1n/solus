@@ -1605,6 +1605,36 @@ TURN_CUT_MAX_AGE_S = 24 * 3600.0
 #: every start, for ever, with no terminal state. Three attempts, then it
 #: stops being announced and he is told plainly instead.
 TURN_CUT_MAX_TRIES = 3
+#: A PARK IS A WAIT, AND A WAIT CAN OUTLIVE THE PROCESS (12-20). A parked
+#: turn used to live only in the process that parked it: the retry was an
+#: asyncio task, the record was nowhere, and the turn row is closed before
+#: the park branch runs - so a restart while the models were down left him
+#: with a sleeping reaction on his message and nothing else. No line, no
+#: row, and nothing armed that could ever answer. Measured on main
+#: 9255af73: one provider answering 429, a restart on the same data dir,
+#: and boot said nothing at all.
+PARK_KV = "parked_turns"
+#: The most parks kept at once. Two parked turns are ordinary (two
+#: messages inside one outage), and a list that grows without a bound is
+#: not: the oldest is the one whose retry has already given up.
+PARK_MAX = 5
+#: Attempts one park may make across its wakes and boots before it stops
+#: being retried and says so. The in-process ladder gives up at its own
+#: tenth attempt; this is the bound for the attempts that outlived their
+#: process.
+PARK_MAX_TRIES = 12
+#: Boots that may re-arm the same park before it gives up out loud - the
+#: same reason as TURN_CUT_MAX_TRIES. A park that survives every restart is
+#: not a wait any more, and announcing it at every start for ever is worse
+#: than telling him once that it stopped.
+PARK_MAX_BOOTS = 3
+
+
+def _wait_words(seconds: float) -> str:
+    """A wait as he would say it: minutes past 90 seconds, else seconds."""
+    s = max(0.0, float(seconds or 0))
+    return (f"{max(1, round(s / 60))} min" if s >= 90
+            else f"{max(1, round(s))}s")
 
 
 def _reports_ids(tg) -> bool:
@@ -1962,6 +1992,9 @@ class Solus:
         self._clock = time.time                  # the clock the elapsed uses
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
+        # the retry in hand for each park record, keyed by its id: the
+        # wake must not start a second retry over a live one
+        self._park_tasks: dict[str, asyncio.Task] = {}
         self._front_tasks: set[asyncio.Task] = set()  # live handle() runs
         self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
         self._claim_by_msg: dict = {}  # reply_to -> what the store took
@@ -3279,15 +3312,29 @@ class Solus:
             self._loop_waiting("silence", "the next sweep, 20s out",
                                seconds=20)
             await asyncio.sleep(20)
-            try:
-                await self._delivery_sweep()
-            except Exception as e:
-                self.trace("delivery_sweep_loop_error",
-                           err=type(e).__name__)
-            try:
-                await self._silence_sweep()
-            except Exception as e:
-                self.trace("silence_loop_error", err=type(e).__name__)
+            await self._silence_pass()
+
+    async def _silence_pass(self) -> None:
+        """One pass of everything that answers for something that stopped.
+
+        Its own method so a test can run a pass without the 20s clock: the
+        wiring from the clock to the park's wake is the part that has to be
+        shown, and a test that calls the wake directly shows only the wake.
+        """
+        try:
+            await self._delivery_sweep()
+        except Exception as e:
+            self.trace("delivery_sweep_loop_error",
+                       err=type(e).__name__)
+        try:
+            await self._silence_sweep()
+        except Exception as e:
+            self.trace("silence_loop_error", err=type(e).__name__)
+        try:
+            # a park whose retry is not in hand is a wait nobody holds
+            await self._park_wake()
+        except Exception as e:
+            self.trace("park_wake_error", err=type(e).__name__)
 
     async def _orphan_dir_check(self) -> list:
         """Name every kept WAL that nothing has told him about, once each.
@@ -6516,6 +6563,14 @@ class Solus:
                 await self._say(line, repeat_ok=True)
             self.trace("turn_interrupted_notice", n=len(cut),
                        too_old=too_old, gave_up=gave_up)
+        # A PARK THE LAST PROCESS LEFT BEHIND (12-20): the models were down,
+        # the turn was waiting, and the process exited with the wait in it.
+        # Said and re-armed here, so the reaction on his message is not the
+        # last word he ever gets about that ask.
+        try:
+            await self._park_recover()
+        except Exception as e:      # noqa: BLE001 - never block boot
+            self.trace("park_recover_failed", err=type(e).__name__)
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
         # registry says "running" and the process is gone, so it is marked
         # rather than claimed - nothing is left unaccounted for, and no row
@@ -6738,8 +6793,9 @@ class Solus:
             # leaving a tappable card that 404s
             open_cards = {}
             open_names = {}
+            open_ts = {}
             for r in self.store.db.execute(
-                    "SELECT type, payload FROM app_outbox WHERE type IN"
+                    "SELECT type, payload, ts FROM app_outbox WHERE type IN"
                     " ('approval','approval_resolved')"):
                 try:
                     a = (json.loads(r["payload"]).get("approval") or {})
@@ -6750,6 +6806,7 @@ class Solus:
                     continue
                 if r["type"] == "approval":
                     open_cards[cid] = True
+                    open_ts[cid] = float(r["ts"] or 0)
                     _nm = " ".join(str(a.get("summary")
                                         or a.get("title")
                                         or a.get("label") or "").split())
@@ -6758,6 +6815,7 @@ class Solus:
                 else:
                     open_cards.pop(cid, None)
                     open_names.pop(cid, None)
+                    open_ts.pop(cid, None)
             for cid in open_cards:
                 self._emit_app("approval_resolved",
                                approval={"id": cid, "status": "interrupted"})
@@ -6808,6 +6866,21 @@ class Solus:
                 "texts": [re.sub(r"\s+", " ", t.strip().lower())
                           for t in dropped.values()
                           if len(t.strip()) >= 12]}))
+        # WHAT THE CUT TURN HAD ALREADY DONE (12-20, #79). The in-flight
+        # record says a message was cut; it does not say whether its turn
+        # had asked him something, done something, or never begun. Reading
+        # that off the record is what lets the line be true, and what stops
+        # a turn that already acted being offered for a re-run: the replay
+        # re-did every uncarded side effect (one ask, two reminders).
+        _cut_state, _cut_did = "", ""
+        if dropped and not lost:
+            try:
+                _last_mid, _last_text = list(dropped.items())[-1]
+                _cut_state, _cut_did = self._cut_turn_state(
+                    _last_text, list(open_ts.values()), msg_id=_last_mid)
+            except Exception as e:      # noqa: BLE001 - never block boot
+                _cut_state, _cut_did = "", ""
+                self.trace("cut_turn_state_failed", err=type(e).__name__)
         if lost or dropped:
             text = "I restarted and cut off: "
             parts = []
@@ -6833,8 +6906,38 @@ class Solus:
                 parts.append(f"your message \"{m[:80]}\" before I started it")
             if dropped and not lost:
                 short = list(dropped.values())[-1][:80]
-                text = (f"I restarted before I started: \"{short}\". "
-                        "Say the word and I'll start it.")
+                if _cut_state == "acted":
+                    # IT ALREADY DID THE WORK (12-20, #79): saying "before I
+                    # started" about a turn that set the reminder is false,
+                    # and offering to start it again is the second reminder.
+                    text = (f'I restarted after "{short}" had already done '
+                            f"its work: {_cut_did}. I have not run it "
+                            "again.")
+                elif _cut_state == "asked":
+                    # IT ALREADY ASKED HIM SOMETHING: the card it put up is
+                    # closed above, in its own line, and this one must not
+                    # call the turn unstarted.
+                    text = (f'I restarted after "{short}" had already asked '
+                            "you something: the card it put up is closed "
+                            "above, and I have not run the message again.")
+                elif _cut_state == "maybe":
+                    # THE SENTENCE SAYS WHAT IS KNOWN (12-20, #79 review): a
+                    # precise claim about another message's reminder is worse
+                    # than a vague one that is true.
+                    text = (f'I restarted after "{short}". Something was set '
+                            "after it began and I cannot tell whether it was "
+                            "this message, so I have not run it again.")
+                elif _cut_state == "began":
+                    # IT STARTED AND NOTHING ON RECORD SAYS IT FINISHED: not
+                    # the same as "before I started", and not a silent
+                    # suppression either - the offer is made in words that
+                    # are true of a turn that had begun.
+                    text = (f'I restarted while I was working on "{short}". '
+                            "It had started and nothing on record says it "
+                            "finished. Say the word and I'll run it again.")
+                else:
+                    text = (f"I restarted before I started: \"{short}\". "
+                            "Say the word and I'll start it.")
                 parts = []
             else:
                 text += "; ".join(parts) + ". "
@@ -6899,13 +7002,38 @@ class Solus:
                 await asyncio.sleep(min(2 ** attempt, 15) * self._boot_retry)
             _got = self._went_ok(sent)
             self.trace("boot_notice", count=len(lost), delivered=_got)
-            if _got and dropped and not lost:
+            if _got and dropped and not lost \
+                    and _cut_state not in ("acted", "asked", "maybe"):
                 last = list(dropped.values())[-1]
                 if last and last != "[photo/voice/file]":
                     self._kv_set("text_offer", json.dumps(
                         {"text": last, "ts": time.time()}))
                     self.store.kv_set("fresh_offer", "null")
                     self.store.kv_set("rerun_offer", "[]")
+            elif _got and dropped and not lost:
+                # THE OFFER IS NOT MADE, SO THE WORD IS ANSWERED (12-20,
+                # #79): a yes to this boot line must not be spent in silence
+                # or spent on a replay. It gets the one sentence that is
+                # true - the turn already ran - and nothing runs again.
+                try:
+                    _line = (f'That one already ran: {_cut_did}. Nothing was '
+                             "run again. Ask me again if you want it a "
+                             "second time."
+                             if _cut_state == "acted" else
+                             ("That one began, and something was set after it "
+                              "began. I cannot tell whether it was this "
+                              "message, so I have not run it again. Ask me "
+                              "again if you want it."
+                              if _cut_state == "maybe" else
+                              "That one already ran: it put the card up, and "
+                              "that card is closed. Nothing was run again. "
+                              "Ask me again and I'll put a fresh one up."))
+                    self._kv_set("cut_turn_note", json.dumps(
+                        {"text": list(dropped.values())[-1][:300],
+                         "line": _line, "ts": time.time()}))
+                    self.trace("cut_turn_offer_withheld", state=_cut_state)
+                except Exception as e:      # noqa: BLE001
+                    self.trace("cut_turn_note_failed", err=type(e).__name__)
             if _got:
                 self.store.add_message(CHAT_SESSION, "assistant", text)
             if _got and lost:
@@ -14174,19 +14302,275 @@ class Solus:
         self._front_ctx = types.SimpleNamespace()
         self._schema_names = None       # the door's catalogue, per turn
 
+    # ---- a park: recorded, said and woken (12-20) -----------------------
+    #
+    # THE SHAPE THIS REPLACES. The park branch below says one line and starts
+    # an asyncio retry, and both of those live in this process. The turn row
+    # is closed before the branch runs (so the turn-cut notice cannot claim an
+    # ask died that is still waiting), which means the record of the park was
+    # the process itself - and a process that exits takes the wait with it.
+    # What is left after a restart is the sleeping reaction and no answer ever.
+    #
+    # So a park now leaves a record (PARK_KV) with the ask, the reason it
+    # parked, when the next attempt is due and how many it has had; the boot
+    # speaks for it and re-arms it; the 20s silence sweep wakes one whose
+    # retry is not in hand any more; and every end of the retry closes it.
+    # The record is a kv row rather than a tasks row on purpose: a park is not
+    # a job, it has no worker, and a task row would put it in the queue he
+    # stops and in the task list he reads.
+
+    def _parks(self) -> list:
+        """The park records, newest last. A corrupt value reads as none."""
+        try:
+            recs = json.loads(self.store.kv_get(PARK_KV, "") or "[]")
+        except (ValueError, TypeError):
+            recs = []
+        if not isinstance(recs, list):
+            return []
+        return [r for r in recs if isinstance(r, dict)]
+
+    def _park_save(self, recs: list) -> None:
+        try:
+            self.store.kv_set(PARK_KV, json.dumps(list(recs)[-PARK_MAX:]))
+        except Exception as e:      # noqa: BLE001 - a record is not the turn
+            self.trace("park_record_unsaved", err=type(e).__name__)
+
+    def _park_reason(self, e) -> str:
+        """Why the chain ended, in the words he could act on.
+
+        Two facts, and the record keeps both: the class (`kind`, which is what
+        decides whether waiting can help at all) and the provider's own reason
+        when the pool recorded one - "bad API key, disabled" and "429 twice
+        for 60s" are different sentences to wake up to.
+        """
+        kind = str(getattr(e, "kind", "") or "unavailable")
+        wait = float(getattr(e, "retry_after", 0) or 0)
+        if kind == "quota":
+            return ("every model is rate-limited"
+                    + (f", back in about {_wait_words(wait)}" if wait > 0 else ""))
+        said = ""
+        try:
+            for _v in (getattr(self.llm, "_down_reason", {}) or {}).values():
+                _v = str(_v or "").strip()
+                # "parked: ..." is the bench's own note about a provider it is
+                # holding back, which says nothing about this turn's failure
+                if _v and not _v.startswith("parked:"):
+                    said = _v
+                    break
+        except Exception:           # noqa: BLE001 - the reason is a nicety
+            said = ""
+        base = ("every model failed" if kind == "unavailable"
+                else f"every model answered {kind}")
+        return base + (": " + redact(said)[:80] if said else "")
+
+    def _park_open(self, e, text, photo_id, reply_to) -> str:
+        """Record a park before anything is said about it.
+
+        Written first on purpose: a crash between the record and the line
+        leaves a park the next boot can speak for, and a line with no record
+        behind it is the shape this whole change exists to remove.
+        """
+        recs = self._parks()
+        rid = "p" + secrets.token_hex(5)
+        wait = max(0.0, float(getattr(e, "retry_after", 0) or 0))
+        recs.append({
+            "id": rid,
+            "text": str(text or "")[:2000],
+            "photo_id": photo_id or "",
+            "message_id": reply_to or 0,
+            "reason": self._park_reason(e),
+            "parked_at": time.time(),
+            "due": time.time() + wait,
+            "tries": 0,
+            "boots": 0,
+        })
+        self._park_save(recs)
+        self.trace("park_recorded", id=rid, wait=round(wait),
+                   reason=recs[-1]["reason"][:60])
+        return rid
+
+    def _park_due(self, rid: str, delay: float) -> None:
+        """The next attempt is due in `delay`, and one more has been spent."""
+        recs = self._parks()
+        hit = False
+        for r in recs:
+            if str(r.get("id")) == str(rid):
+                r["due"] = time.time() + max(0.0, float(delay))
+                r["tries"] = int(r.get("tries") or 0) + 1
+                hit = True
+        if hit:
+            self._park_save(recs)
+
+    def _park_close(self, rid: str) -> None:
+        """The park is over, however it ended: nothing is left to wake."""
+        if not rid:
+            return
+        recs = [r for r in self._parks() if str(r.get("id")) != str(rid)]
+        self._park_save(recs)
+
+    def _park_track(self, rid: str, t: asyncio.Task) -> None:
+        """Remember the retry in hand for this park, and forget it when done.
+
+        The sweep asks this map whether anything is holding a wait; a task
+        that has finished is not holding one, and a stale entry that still
+        looked live would keep a park from ever being woken.
+        """
+        self._queued.add(t)
+        t.add_done_callback(self._queued.discard)
+        self._park_tasks[str(rid)] = t
+
+        def _gone(_t, _rid=str(rid)):
+            if self._park_tasks.get(_rid) is _t:
+                self._park_tasks.pop(_rid, None)
+        t.add_done_callback(_gone)
+
+    def _park_arm(self, rid: str, text, photo_id, reply_to,
+                  delay: float | None = None) -> None:
+        """Start the retry that is this park's wake while the process lives."""
+        if delay is not None:
+            self._park_due(rid, delay)
+        self._park_track(rid, asyncio.create_task(
+            self._queued_retry(text, photo_id, reply_to, 1,
+                               _park_id=rid, _delay=delay)))
+
+    def _park_live(self, rid: str) -> bool:
+        t = self._park_tasks.get(str(rid))
+        return t is not None and not t.done()
+
+    async def _park_recover(self) -> int:
+        """A park the last process left behind is spoken for and re-armed.
+
+        Said once per park per boot, and the words carry the reason it parked,
+        so "why is my message still on a sleeping reaction" has an answer in
+        the chat rather than only in this file. A park that has now outlived
+        PARK_MAX_BOOTS restarts is not a wait: it ends with a line that says so
+        and is closed, which is the same shape the turn-cut counter uses.
+
+        EVERY record is spoken for, not the newest few. A cap on the lines
+        here would leave the fourth and fifth park to be woken by the sweep
+        with no words at all, which is the silence this whole change is about,
+        and the number of them is bounded already by PARK_MAX. Each one is a
+        different ask of his; a boot that has five of them owes five lines.
+        """
+        recs = self._parks()
+        if not recs:
+            return 0
+        now = time.time()
+        said, arm = 0, []
+        for r in recs:
+            rid = str(r.get("id") or "")
+            text = str(r.get("text") or "").strip()
+            if not rid or not text:
+                self._park_close(rid)
+                continue
+            r["boots"] = int(r.get("boots") or 0) + 1
+            if r["boots"] > PARK_MAX_BOOTS:
+                _line = (f'I kept restarting while "{_clip(text, 60)}" was '
+                         "waiting on my models, so it never got its turn. Ask "
+                         "me again if you still want it.")
+                # dropped from the list this method saves at the end, which
+                # is the only write that decides whether it survives the boot
+                recs.remove(r)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._say(_line, repeat_ok=True)
+                self.trace("park_boot_gave_up", id=rid, boots=r["boots"])
+                continue
+            due = float(r.get("due") or 0)
+            _why = str(r.get("reason") or "my models were down")
+            if due > now + 1.0:
+                _line = (f'I restarted while "{_clip(text, 60)}" was waiting '
+                         f"on my models. It is still waiting ({_why}); I will "
+                         f"pick it up in about {_wait_words(due - now)}.")
+                arm.append((rid, text, r.get("photo_id") or "",
+                            r.get("message_id") or 0, due - now))
+            else:
+                _line = (f'I restarted while "{_clip(text, 60)}" was waiting '
+                         "on my models. Trying it again now.")
+                arm.append((rid, text, r.get("photo_id") or "",
+                            r.get("message_id") or 0, 0.0))
+            self.store.add_message(CHAT_SESSION, "assistant", _line)
+            await self._say(_line, repeat_ok=True)
+            said += 1
+        self._park_save(recs)
+        for rid, text, photo_id, message_id, delay in arm:
+            self._park_arm(rid, text, photo_id, message_id, delay=delay)
+        if said:
+            self.trace("park_boot_recovered", n=said, armed=len(arm))
+        return said
+
+    async def _park_wake(self) -> int:
+        """The clock for a park whose retry is not in hand any more.
+
+        Two ways that happens: the process restarted (the boot re-arms what it
+        finds, and this catches the rest), and a retry task that died without
+        ending the park - a stop mid-wait, an exception above the ladder. A
+        record past its due time with nothing stepping it is a wait nobody is
+        holding, and this is where it is picked back up. One line only when it
+        gives up; a wake that works says nothing and the answer is the news.
+        """
+        recs = self._parks()
+        if not recs:
+            return 0
+        now = time.time()
+        woke, drop = 0, []
+        for r in recs:
+            rid = str(r.get("id") or "")
+            if not rid or self._park_live(rid):
+                continue
+            if now < float(r.get("due") or 0):
+                continue
+            text = str(r.get("text") or "").strip()
+            if not text:
+                drop.append(rid)
+                continue
+            if int(r.get("tries") or 0) >= PARK_MAX_TRIES:
+                _line = (f'"{_clip(text, 60)}" has been waiting on my models '
+                         "and they still have not answered. I have stopped "
+                         "retrying it - ask me again when they are back.")
+                drop.append(rid)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._say(_line, repeat_ok=True)
+                self.trace("park_gave_up", id=rid,
+                           tries=int(r.get("tries") or 0))
+                continue
+            self._park_arm(rid, text, r.get("photo_id") or "",
+                           r.get("message_id") or 0, delay=0.0)
+            self.trace("park_woken", id=rid, tries=int(r.get("tries") or 0))
+            woke += 1
+        for rid in drop:
+            self._park_close(rid)
+        return woke
+
     async def _queued_retry(self, text, photo_id, reply_to,
-                            attempt: int = 1) -> None:
+                            attempt: int = 1, _park_id: str = "",
+                            _delay: float | None = None) -> None:
         """A rate-limited turn waits and retries with backoff; the owner
-        sees only the parked reaction until the real answer lands."""
-        await asyncio.sleep(min(self._queue_base_delay * attempt, 120))
+        sees only the parked reaction until the real answer lands.
+
+        `_park_id` is the record this retry is the wake for. Every end of the
+        ladder closes it - the answer, the give-up line, a turn that broke, a
+        wait that cannot help - because a record left behind is a park the
+        next boot or sweep would wake and answer a second time. The one end
+        that keeps it is a stop: the process is going away with the wait
+        unfinished, which is exactly what the record is for.
+        """
+        _wait = (min(self._queue_base_delay * attempt, 120)
+                 if _delay is None else max(0.0, float(_delay)))
+        if _park_id:
+            # the record says when the next attempt is due, so a sweep can
+            # tell a wait that is being held from one that is not
+            self._park_due(_park_id, _wait)
+        await asyncio.sleep(_wait)
         if self._stopping:
             return
         try:
             await self._front_turn(text, photo_id, reply_to, _queue=False)
         except BudgetPaused:
+            self._park_close(_park_id)
             self.trace("queued_retry_paused_budget")
             return
         except VisionUnavailable:
+            self._park_close(_park_id)
             self.trace("queued_retry_vision_failed")
             _vf = self._vision_failed_line()
             await self._say(_vf, reply_to=reply_to)
@@ -14194,6 +14578,7 @@ class Solus:
         except NoVisionProvider:
             # the parked turn cannot be answered by waiting: the setup has
             # no eyes, so the wait ends with the truth instead of a loop
+            self._park_close(_park_id)
             self.trace("queued_retry_no_vision")
             _nv = ("I can't read images on this setup - no model here "
                    "can see them. Describe it or paste the text and "
@@ -14202,6 +14587,7 @@ class Solus:
             return
         except AllProvidersDown as e:
             if getattr(e, "kind", "") == "empty":
+                self._park_close(_park_id)
                 self.trace("queued_empty_answer", attempt=attempt)
                 # THE RULE IS ABOUT WHAT HE ASKED, NOT WHICH ENTRY POINT
                 # ANSWERED HIM (12-18). A parked turn whose retry came back
@@ -14221,6 +14607,7 @@ class Solus:
                 await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                 return
             if attempt >= 10:
+                self._park_close(_park_id)
                 self._react_pick(reply_to, reacts.FAILED, failure=True)
                 # name the model and the wait, never a generic error
                 model = (e.model or e.provider or "the model").split("/")[-1]
@@ -14232,13 +14619,18 @@ class Solus:
                     "Say it again then and I'll pick it up.",
                     reply_to=reply_to)
                 return
-            t = asyncio.create_task(
-                self._queued_retry(text, photo_id, reply_to, attempt + 1))
-            self._queued.add(t)
-            t.add_done_callback(self._queued.discard)
+            _t = asyncio.create_task(
+                self._queued_retry(text, photo_id, reply_to, attempt + 1,
+                                   _park_id=_park_id))
+            if _park_id:
+                self._park_track(_park_id, _t)
+            else:
+                self._queued.add(_t)
+                _t.add_done_callback(self._queued.discard)
         except Exception as e:
             # a parked turn that breaks for any other reason is still
             # never lost: it becomes a resumable dropped turn (SB-4b)
+            self._park_close(_park_id)
             self.trace("queued_retry_error", error=str(e)[:200])
             try:
                 self.store.kv_set("dropped_turn", json.dumps({
@@ -14251,6 +14643,9 @@ class Solus:
                 await self._say(_note, reply_to=reply_to)
             except Exception as e:
                 self.trace("line_unsaid", where="_queued_retry", what="_say", err=type(e).__name__)
+        else:
+            # the retry answered: the park is over
+            self._park_close(_park_id)
 
     async def _auto_remember_call(self, text: str,
                                   one_thought: bool = False):
@@ -16224,6 +16619,136 @@ class Solus:
             return ""
         self.trace("text_offer_started", text=off["text"][:60])
         return off["text"]
+
+    # ---- a turn the restart cut (issue #79) ----
+    #
+    # The in-flight record says a message was cut. It does not say whether
+    # its turn had asked him something, done something, or never begun, and
+    # the boot line used to call all three "before I started". The record
+    # does know, if it is read: the turn row, the card in the outbox and
+    # the action log.
+
+    def _cut_action_phrase(self, act) -> str:
+        """What one action-log row means, in the words the boot line uses."""
+        kind = str((act or {}).get("kind") or "")
+        if kind == "reminder":
+            try:
+                r = self.store.reminder_get((act or {}).get("ref_id"))
+            except Exception:       # noqa: BLE001
+                r = None
+            if r and r.get("text"):
+                return f'the reminder "{_clip(str(r["text"]), 60)}" is set'
+            return "a reminder is set"
+        if kind in ("memory", "memory_edit"):
+            return "a memory was written"
+        if kind == "schedule":
+            return "a schedule is set"
+        if kind == "constraint":
+            return "a rule was saved"
+        return "something was done"
+
+    def _action_owner(self, act, msg_id) -> str:
+        """Whose action this row is: "mine", "other", or "unknown".
+
+        THE ACTION LOG HAS NO PER-TURN KEY (12-20, #79 review): a row written
+        after this turn began is not proof this turn wrote it, because
+        another turn can be running at the same time. The one kind that
+        carries the message it came from is a reminder (reminders.msg_id), so
+        that one is decided; everything else is unknown, and unknown is never
+        reported as this message's work.
+        """
+        if str((act or {}).get("kind") or "") != "reminder":
+            return "unknown"
+        try:
+            r = self.store.reminder_get((act or {}).get("ref_id"))
+        except Exception:           # noqa: BLE001
+            return "unknown"
+        if not r or r.get("msg_id") in (None, ""):
+            return "unknown"
+        try:
+            return "mine" if int(r["msg_id"]) == int(msg_id) else "other"
+        except (TypeError, ValueError):
+            return "unknown"
+
+    def _cut_turn_state(self, text: str, card_ts, msg_id=None) -> tuple:
+        """What the turn behind a cut message had done: (state, phrase).
+
+        "acted"  - an action-log row was written after the turn opened, so a
+                   replay would do it a second time (a reminder, a memory
+                   write, a schedule, a rule);
+        "asked"  - it put a card up after the turn opened;
+        "began"  - a turn row exists and neither of those;
+        "never"  - no turn row, so it truly had not started.
+
+        Acted outranks asked: a turn that did both is the dangerous one, and
+        the replay re-does the uncarded half whichever card it asks with.
+        """
+        row = None
+        try:
+            # THE MESSAGE ID FIRST (12-20, #79 review): it is what the
+            # in-flight record is keyed by, and the same words sent twice are
+            # two messages with two turns. Looking up by text first handed a
+            # cut message the work of an older one that happened to say the
+            # same thing - the boot then named a reminder that was not this
+            # message's and withheld a rerun it owed him.
+            if msg_id not in (None, ""):
+                row = self.store.turn_for_msg(msg_id)
+        except Exception as e:          # noqa: BLE001 - never block boot
+            self.trace("cut_turn_lookup_failed", err=type(e).__name__)
+            row = None
+        if not row:
+            # the fallback, for a record written before the id was carried:
+            # it runs only when the id found nothing, never in place of it.
+            try:
+                row = self.store.turn_newest_for_text(text, without_id=True)
+            except Exception as e:      # noqa: BLE001
+                self.trace("cut_turn_lookup_failed", err=type(e).__name__)
+                row = None
+        if not row:
+            return "never", ""
+        began = float(row.get("ts") or 0)
+        try:
+            acts = self.store.actions_since(began)
+        except Exception as e:          # noqa: BLE001
+            self.trace("cut_turn_actions_failed", err=type(e).__name__)
+            acts = []
+        if acts:
+            _mine = [a for a in acts
+                     if self._action_owner(a, msg_id) == "mine"]
+            if _mine:
+                return "acted", self._cut_action_phrase(_mine[0])
+            _unsure = [a for a in acts
+                       if self._action_owner(a, msg_id) == "unknown"]
+            if _unsure:
+                # SOMETHING RAN, BUT NOT PROVABLY THIS MESSAGE (12-20, #79
+                # review): saying "that one already ran" would describe work
+                # another message did. The sentence says what is known, and
+                # the offer is still withheld - a rerun owed and not offered
+                # is the error he can ask his way out of.
+                return "maybe", ""
+        for ts in card_ts or []:
+            try:
+                if float(ts) >= began:
+                    return "asked", ""
+            except (TypeError, ValueError):
+                continue
+        return "began", ""
+
+    def _cut_turn_note(self) -> str:
+        """The sentence a word gets when the cut turn already ran.
+
+        Written at boot only where the offer is withheld, so a yes has an
+        answer that is true instead of a replay. Once, then gone."""
+        try:
+            note = json.loads(self.store.kv_get("cut_turn_note", "null"))
+        except ValueError:
+            note = None
+        if not note:
+            return ""
+        self._kv_set("cut_turn_note", "null")
+        if time.time() - float(note.get("ts") or 0) > _OFFER_TTL:
+            return ""
+        return str(note.get("line") or "")
 
     def _migrate_origin_text(self) -> None:
         """Drop stored origin texts whose task does not cover the text's
@@ -18587,12 +19112,18 @@ class Solus:
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
             self._generation_close()
-            if owner_turn:
-                self._end_turn(item.get("message_id"), t0)
+            # THE MARK BEFORE THE END (12-20, review). _mark is what writes
+            # turn_path, and this finally wrote the end first: the last two
+            # lines of an ordinary answer were its end and then its start, so
+            # a reader pairing them saw an opening that never closed and a
+            # turn that stayed open to the cap. The opening has to be on the
+            # record before the close that closes it.
             # getattr: _turn is also driven on a partial stand-in in tests,
             # and a turn must not fail because the marker is missing
             if not item.get("_path") and hasattr(self, "_mark"):
                 self._mark(item, "model")
+            if owner_turn:
+                self._end_turn(item.get("message_id"), t0)
             if hist_tok is not None:
                 _TURN_HIST.reset(hist_tok)
             # last, so a hook that is slow or cancelled cannot hold back
@@ -18837,7 +19368,16 @@ class Solus:
             return
         if item.get("callback_id"):
             self._mark(item, "callback")
-            await self._callback(item)
+            # A TAP OPENS A TURN AND MUST CLOSE IT (12-20, review): _callback
+            # has early returns for a tap this product never showed, a stale
+            # card and a refused group tap, and every one of them left the
+            # opening behind with no end - so the log said a turn was open
+            # until the cap. The close is here, where every branch passes.
+            try:
+                await self._callback(item)
+            finally:
+                self.trace("turn_end", mid=self._origin_key(
+                    item.get("message_id")))
             return
         text = (item.get("text") or "").strip()
         self._turn_row = None
@@ -21608,6 +22148,8 @@ class Solus:
             running = self.store.running_tasks()
             mid = item.get("message_id")
             targets = []
+            _stopped_watches: list = []
+            _waiting: list = []
             # "stop the weather one, keep bitcoin": the words after
             # keep/leave/except name what stays, not what stops
             keep_words: set = set()
@@ -21623,6 +22165,71 @@ class Solus:
             pend_ids = [m for m, tt in self._tt()[0].items()
                         if m != mid and not tt.done()]
             pend_hit = []
+            # "STOP BOTH OF THOSE" IS A STOP, NOT A DENIAL (#190). A plural
+            # that names no subject resolves against what is live - running
+            # tasks, turns still being planned, parked turns - instead of
+            # being read as words to match against a title. When the count it
+            # carries ("both") is not the count that is live, it says what is
+            # running and asks rather than picking one for him.
+            _plural_word = bool(re.search(r"\b(?:both|those|these|them)\b",
+                                          stop_text, re.I))
+            _plural = (not everything and not _withdrawn
+                       and subj <= _STOP_PLURAL
+                       and (bool(subj) or _plural_word))
+            if _plural:
+                # ONE TURN IS ONE THING, WHICHEVER MAP HOLDS IT (measured on
+                # the reported shape: one task running, one parked turn, and
+                # the parked turn sat in both maps - so "both" counted three,
+                # the sentence named it twice and the stop asked instead of
+                # stopping). Keyed by the message id both maps share.
+                _queued_turns = getattr(self, "_queued_turns", {})
+                _pend = list(pend_ids)
+                for m, q in _queued_turns.items():
+                    if m != mid and q and m not in _pend:
+                        _pend.append(m)
+                # A WATCH IS ON THE LIST HE READS, SO IT IS LIVE HERE (12-20):
+                # "what are you working on?" says "Watching: ... every 1h",
+                # and a plural that could not see the watches answered
+                # "Nothing is running." with two of them named a message
+                # earlier. The set this counts is the set the list shows.
+                _watches = [w for w in self.store.watch_list() if w["active"]]
+                # a row that is queued is on his list and is NOT counted as
+                # live here: counting it would promise a stop this path does
+                # not make. It is named in the sentence instead (#195).
+                try:
+                    _waiting = self.store.db.execute(
+                        "SELECT id, title FROM tasks WHERE status='queued'"
+                    ).fetchall()
+                except Exception:      # noqa: BLE001 - never block a stop
+                    _waiting = []
+                _live_names = ([_clip(t["title"], 50) for t in running]
+                               + [_clip(self._tt()[1].get(m)
+                                        or _queued_turns.get(m) or "", 50)
+                                  for m in _pend]
+                               + [_clip(w["url"], 50) for w in _watches])
+                _wants = 2 if re.search(r"\bboth\b|\btwo\b", stop_text,
+                                        re.I) else len(_live_names)
+                if not _live_names:
+                    line = "Nothing is running."
+                    _wl = _waiting_line(_waiting)
+                    if _wl:
+                        line += " " + _wl
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    return True
+                if len(_live_names) != _wants:
+                    line = _stop_offer_line(_live_names)
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    self.trace("plain_stop_plural_unplaced",
+                               n=len(_live_names))
+                    return True
+                for w in _watches:
+                    self.store.watch_cancel(w["id"])
+                _stopped_watches.extend(_watches)
+                everything = True
             if subj and not everything:
                 named = [t for t in running if subj & _words(
                     f"{t['title']} {_original_brief(t['brief'])}")
@@ -21686,7 +22293,19 @@ class Solus:
                                                    "assistant", line)
                             await self._send_and_record(line, reply_to=mid)
                             return True
-                        await self._send_and_record("Nothing running for that.")
+                        # A STOP THAT CANNOT PLACE ITS SUBJECT SAYS WHAT IS
+                        # RUNNING (#190). "Nothing running for that." denied
+                        # the rows the app was holding: one task running,
+                        # told there was nothing to stop, and it carried on.
+                        line = _stop_offer_line(
+                            [_clip(t["title"], 50) for t in running]
+                            + [_clip(self._tt()[1].get(m) or "", 50)
+                               for m in pend_ids])
+                        self.store.add_message(CHAT_SESSION, "user", text)
+                        self.store.add_message(CHAT_SESSION, "assistant",
+                                               line)
+                        await self._send_and_record(line, reply_to=mid)
+                        self.trace("plain_stop_unplaced", n=len(running))
                         return True
             elif everything:
                 targets = list(running)
@@ -21768,15 +22387,29 @@ class Solus:
                 for q in list(self._queued):
                     q.cancel()
                     dropped += 1
-            if not targets and not dropped:
+            if not targets and not dropped and not _stopped_watches:
                 await self._send_and_record("Nothing is running.")
                 return True
             self._pending("clear")
             names = [_clip(t["title"], 50) for t in targets]
-            if dropped and not names:
+            if dropped and not names and not _stopped_watches:
                 msg = "Stopped. Nothing got started from that request."
             else:
-                msg = "Stopped: " + "; ".join(names) + "."
+                msg = "Stopped: " + "; ".join(names) + "." if names else ""
+            if _stopped_watches:
+                _wl = ", ".join(_clip(w["url"], 50)
+                                for w in _stopped_watches)
+                msg = ((msg + " ") if msg else "") + "Stopped watching " \
+                    + _wl + "."
+                self.trace("plain_stop_plural_watches",
+                           n=len(_stopped_watches))
+            if _waiting:
+                _wait_line = _waiting_line(_waiting)
+                if _wait_line:
+                    # the stop is told what it did not touch, in the same
+                    # breath as what it did (#195)
+                    msg = ((msg + " ") if msg else "") + _wait_line
+                    self.trace("plain_stop_left_waiting", n=len(_waiting))
             kept = [_clip(t["title"], 40) for t in running
                     if t not in targets]
             if names and keep_words and kept:
@@ -23962,6 +24595,11 @@ class Solus:
         if not ask:
             # no numbering was ever handed out: nothing is "no longer
             # waiting", and the offer's own word is the route
+            _note = self._cut_turn_note()
+            if _note:
+                # THE TURN ALREADY RAN (12-20, #79): "say yes on its own"
+                # would invite the replay this refusal exists to prevent.
+                return ("There is nothing numbered to answer. " + _note)
             return ("There is nothing numbered to answer, and I have not "
                     "re-run anything. If you want the interrupted turn "
                     "re-run, say yes on its own.")
@@ -25340,7 +25978,12 @@ class Solus:
             # before it - so the path that ran on msg 154 left a turn_start in
             # the log and no end, with no error. This finally already existed
             # for the memory settle; the trace belongs beside it.
-            self.trace("turn_end")
+            # WHICH TURN (12-20, review): a callback reaches this backstop
+            # rather than _end_turn, and a turn_end with no id closes nothing
+            # now that the log pairs by id - a button tap left one line, its
+            # opening, and that opening lived to the cap. reply_to is the
+            # message this turn answers, which is the id the opening carries.
+            self.trace("turn_end", mid=self._origin_key(reply_to))
             # REG-614: whatever branch answered, the memory write for this
             # message has to have landed before the turn is over - a turn
             # that split the message into items or answered it from the
@@ -26580,6 +27223,21 @@ class Solus:
                                   + ", ".join(redone)
                                   + ". Acknowledge briefly, do not delegate.]")
             elif isinstance(text, str) and self._is_yes(text) \
+                    and not self._pending_offer() \
+                    and (cut_note := self._cut_turn_note()):
+                # A TURN THAT ALREADY RAN IS NOT RUN AGAIN (12-20, #79): the
+                # boot said what it did and withheld the offer, so the word
+                # gets that sentence rather than a second execution. Only
+                # when nothing else is waiting: a live card or offer is a
+                # real thing to say yes to.
+                await self._say(cut_note, reply_to=self._current_msg_id)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                       msg_id=reply_to)
+                self._dup_silence = True
+                self._delegated_this_turn = True
+                self.trace("cut_turn_already_ran")
+                return
+            elif isinstance(text, str) and self._is_yes(text) \
                     and (revived := await self._answer_text_offer(text)):
                 # the owner said yes to the message that was cut off:
                 # run that message as this turn
@@ -26895,14 +27553,17 @@ class Solus:
                 # line exists to explain a wait, so it is said when there is
                 # one. What it is not allowed to do is depend on a 30-second
                 # threshold, which is what made an outage silent.
+                # THE RECORD COMES FIRST (12-20): a park that exists only in
+                # this process is a wait the next process cannot know about,
+                # and the reaction below is a promise the app cannot keep on
+                # its own. Written before the line, so a crash between the two
+                # still leaves something the next boot can speak for.
+                _park_id = self._park_open(e, text, photo_id, reply_to)
                 if float(getattr(e, "retry_after", 0) or 0) >= 1.0:
                     _park = self._parked_line(e)
                     self.store.add_message(CHAT_SESSION, "assistant", _park)
                     await self._say(_park, reply_to=reply_to)
-                t = asyncio.create_task(
-                    self._queued_retry(text, photo_id, reply_to))
-                self._queued.add(t)
-                t.add_done_callback(self._queued.discard)
+                self._park_arm(_park_id, text, photo_id, reply_to)
                 return
             if _gave_up:
                 # the provider that reads images errored on it, and the one
@@ -37253,8 +37914,13 @@ class Solus:
                 fields = [k for k in ("summary", "start", "end", "location",
                                       "attendees", "recurrence")
                           if args.get(k)]
+                # A MOVE IS WHAT HE IS APPROVING (12-20): naming a new start
+                # moves the end with it to keep the length, and a card that
+                # says only "start" hides the half he did not type.
+                note = ("; the end moves with it, keeping its length"
+                        if args.get("start") and not args.get("end") else "")
                 what = (f'Change the event {str(args.get("event_id") or "?")}'
-                        f' ({", ".join(fields) or "nothing named"})'
+                        f' ({(", ".join(fields) or "nothing named")}{note})'
                         + _scope_clause(args) + guests)
             elif act == "delete":
                 what = (f'Delete the event {str(args.get("event_id") or "?")}'
@@ -40730,6 +41396,43 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+# "STOP BOTH OF THOSE" NAMES NO SUBJECT AND MEANS WHAT IS LIVE (#190). The
+# demonstratives are not words to match against a title, and a plural stop
+# that carried them fell through every branch to "Nothing running for that."
+# while a row said running.
+_STOP_PLURAL = frozenset({"both", "those", "these", "them"})
+
+
+def _waiting_line(rows) -> str:
+    """What a stop leaves waiting: a task row that has not started, named.
+
+    A queued row is on the list he reads and this stop does not touch it
+    (#195 decides whether it should). Until that is decided the sentence says
+    so, because "Stopped:" about a row that starts later is the same false
+    claim as #190's sentence, one status over."""
+    titles = [n for n in (_clip(r["title"], 50) for r in rows) if n]
+    if not titles:
+        return ""
+    if len(titles) == 1:
+        return "One thing is still waiting to start: " + titles[0] + "."
+    return "Still waiting to start: " + "; ".join(titles) + "."
+
+
+def _stop_offer_line(names: list[str]) -> str:
+    """What a stop says when it cannot work out what to stop: the things that
+    are live, named, and the question that lets him pick.
+
+    "Nothing running for that." was a sentence about the app's own state that
+    the app's own rows contradicted - one task running, told there was
+    nothing, and the work carried on (#190). The count is read from the list
+    it names, so the sentence cannot disagree with what is live."""
+    names = [n for n in names if n]
+    if not names:
+        return "Nothing is running."
+    if len(names) == 1:
+        return f"One thing is running: {names[0]}. Stop that?"
+    return ("More than one thing is live: " + "; ".join(names)
+            + ". Stop which?")
 # a comparison/recommendation ask needs an ANSWER with one pick, not a
 # menu from the small front model (parent ruling 12-09: the model that can
 # answer is the one that answers, the front only relays)

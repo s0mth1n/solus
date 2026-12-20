@@ -2834,6 +2834,10 @@ def test_stop_names_subject_cancels_pending_turn_not_other_task(tmp_path):
 
 
 def test_stop_with_unmatched_subject_stops_nothing(tmp_path):
+    """A stop whose subject is not running stops nothing - and says what is
+    running. The sentence here used to be "Nothing running for that.", which
+    denied a row the app was holding (#190); the plural case that reached it
+    lives in test_a_plural_stop_stops_what_is_running.py."""
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     _slow_worker(app)
     sent = _capture(app)
@@ -2847,7 +2851,9 @@ def test_stop_with_unmatched_subject_stops_nothing(tmp_path):
         await asyncio.sleep(0.1)
     run(go())
     assert [r["status"] for r in app.store.tasks()] == ["running"]
-    assert ("Nothing running for that.", None) in [(t, None) for t, _ in sent]
+    assert "Nothing running for that." not in [t for t, _ in sent]
+    assert any("One thing is running" in t and "pi PDF" in t
+               for t, _ in sent), sent
     srv.stop()
 
 
@@ -4462,7 +4468,10 @@ def test_split_wraps_at_spaces_not_mid_word(tmp_path):
     chunks = _split("abcde " * 800)          # 4800 chars, all words
     assert len(chunks) == 2
     assert all(len(c) <= 4000 for c in chunks)
-    assert chunks[0].endswith("abcde")       # never cut mid-word
+    # "abcde " and not "abcde": the old form passed only because the space
+    # at the cut was being dropped, which is the defect #359 fixes. The word
+    # is whole either way; do not restore the short one.
+    assert chunks[0].endswith("abcde ")
     assert " ".join(" ".join(chunks).split()) == ("abcde " * 800).strip()
 
 
