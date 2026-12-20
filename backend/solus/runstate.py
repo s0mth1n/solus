@@ -77,6 +77,19 @@ def _key_for(app, store):
     if d:
         import os
         return ("store", os.path.abspath(str(d)))
+    if app is None and store is None:
+        # NO IDENTITY IS NOT ONE SHARED IDENTITY (main 12-20). id(None) is a
+        # constant, so every context with no app and no store - every front
+        # turn's ctx (Agent._front_ctx is a bare namespace) and every bare
+        # ctx in a test - got the SAME run state. A page fetched by any
+        # earlier turn in the process then counted as this turn's evidence,
+        # tools.weak_only read a fetch that never happened here, and the
+        # weak-search gate did not fire: on CI,
+        # test_front_answer_from_weak_search_is_replaced got a thin answer
+        # delivered because a neighbour in the same worker had read a page.
+        # A context with no identity gets its own state, held on the context
+        # (the caller below makes it), which for a front turn means one turn.
+        return None
     return ("addr", id(app if app is not None else store))
 
 

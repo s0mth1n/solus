@@ -2526,6 +2526,78 @@ def _record_backup(data_dir: str, backup_path: str, schema: int = 0) -> None:
         pass
 
 
+#: The words a question is made of rather than a thing he said (#157). A
+#: search that requires them matches nothing: "what did I say about the
+#: plumber" is four words of frame around one word of content. Kept here
+#: rather than imported from style, because store is the low layer and the
+#: style module pulls the reply shaper in with it.
+_SEARCH_FRAME = frozenset("""
+what when where who whom whose why how which did does do doing done i me my
+mine you your yours we us our said say says saying tell told telling mention
+mentioned mentioning talk talked talking about the a an and or but if is was
+were be been being are am have has had having to of in on at for with from by
+that this these those it its again back before earlier remember recall
+anything something everything please could would should can will shall
+""".split())
+
+#: What a word is compared as: no edge punctuation, lower case. A question
+#: typed with a "?" is the same word as the one in the row without it.
+_SEARCH_EDGE = ".,!?;:\"'()[]{}"
+
+
+def _plain(word) -> str:
+    return str(word).strip(_SEARCH_EDGE).lower()
+
+
+def history_search_words(query: str) -> list:
+    """The words a history search looks for, in the order it looks for them.
+
+    ONE DEFINITION, TWO READERS (#341, 12-20): the clause is built from this
+    list and the tool names the same list when it says where it looked. A
+    sentence built from a second reading of the query can name a word the
+    search never used (#243's review), and a word whose edge punctuation was
+    never stripped is searched as "plumber?", which matches nothing.
+
+    The question's frame is dropped (#157) and the first six content words are
+    kept. A query made only of frame has nothing to look for: searching the
+    frame itself is how "what did I say" came back with the question (#341),
+    so it searches nothing and the tool says so.
+    """
+    words = [w for w in (_plain(raw) for raw in str(query or "").split())
+             if len(w) > 2]
+    return [w for w in words if w not in _SEARCH_FRAME][:6]
+
+
+#: The words a line opens with when it is asking something rather than
+#: saying it (#341). Read only by _is_ask, and only with the rule below: an
+#: ask that carries nothing the question did not is the question coming back.
+_SEARCH_ASK = frozenset("""
+what when where who whom whose why how which did does do is are was were can
+could would should will shall have has had
+""".split())
+
+
+def _search_words(text) -> set:
+    """The words a stored line carries that are its own, not the question's
+    frame. Read only against an ask: an ask that adds none of them is the
+    question coming back (#341). A statement is never held to this."""
+    return {w for w in (_plain(raw) for raw in str(text or "").split())
+            if len(w) > 2 and w not in _SEARCH_FRAME}
+
+
+def _is_ask(text) -> bool:
+    """Whether a stored line asks something instead of saying it."""
+    s = str(text or "").strip()
+    if s.endswith("?"):
+        return True
+    for raw in s.split():
+        w = _plain(raw)
+        if w:
+            return w in _SEARCH_ASK
+    return False
+
+
+
 class Store:
     def __init__(self, data_dir: str, read_only: bool = False):
         os.makedirs(data_dir, exist_ok=True)
@@ -4468,6 +4540,17 @@ class Store:
                 self.note_add(int(_row["parent_id"]),
                               child_end_note(task_id, _row["title"], status,
                                              result), kind="child")
+            # A STOP IS A FACT THE MODEL IS TOLD ONCE (#215, 12-20). The row
+            # is cancelled and nothing was delivered, and this is the one
+            # place that knows both - so the notice is recorded here rather
+            # than at the four call sites that mean "he stopped it", where a
+            # fifth would forget. A CHILD'S stop is its parent's business
+            # (the note above): the chat's model is not told about work it
+            # never started.
+            if (status == "cancelled"
+                    and (result or "").strip() == "stopped by owner"
+                    and not (_row is not None and _row["parent_id"])):
+                self.task_stop_pending_add(int(task_id))
         except Exception:          # noqa: BLE001 - a notice never blocks
             pass
         self.db.commit()
@@ -4599,6 +4682,10 @@ class Store:
             "WHERE id=? AND status IN ('failed','cancelled','interrupted',"
             "'done','partial')", (task_id,))
         self.db.commit()
+        if cur.rowcount > 0:
+            # A RETRIED TASK IS NOT A STOPPED ONE (#215): whatever the prompt
+            # was still going to say about it is no longer true.
+            self.kv_del(self._stop_notice_key(task_id))
         return cur.rowcount > 0
 
     def recent_task_texts(self, limit: int = 10) -> list:
@@ -4720,6 +4807,87 @@ class Store:
             "SELECT id, title, brief, origin_msg FROM tasks "
             "WHERE status='running' ORDER BY id").fetchall()
 
+    # ---- a stop the model is told about, once (#215, 12-20) ----
+
+    STOP_NOTICE_MAX = 3     # one line each; more than this is a report
+
+    @staticmethod
+    def _stop_notice_key(task_id: int) -> str:
+        return f"task_stop_notice:{int(task_id)}"
+
+    def task_stop_pending_add(self, task_id: int) -> None:
+        """Remember that he stopped this task and nothing was delivered.
+
+        THE ROW IS NOT THE NOTICE. A cancelled row stays cancelled for ever,
+        so the row cannot answer "has the model been told about it" - the kv
+        record is what carries that, one per task, and the reader below
+        deletes it once a turn has been shown it. Written from task_finish,
+        the one place every end passes through, so no stop path can forget.
+        """
+        self.kv_set(self._stop_notice_key(task_id),
+                    json.dumps({"ts": time.time(), "turn": None}))
+
+    def task_stop_notice(self, turn) -> list:
+        """The stops this turn must be told about, marked as told.
+
+        ONE TURN, NOT ONE PROMPT. The record is stamped with the turn it was
+        rendered in rather than deleted on the first read, because one turn
+        can build its message more than once (a retry, a second lane) and the
+        line must not fall out between two builds of the same turn. An entry
+        with no stamp is shown and stamped, an entry stamped with THIS turn is
+        shown again, and an entry stamped with any other turn is dropped - so
+        a stop announced once is never announced again.
+
+        `turn` falsy means no turn is open (the window measurement, a test of
+        the builder): nothing is announced and nothing is stamped, since a
+        null stamp would keep the entry for ever.
+        """
+        if not turn:
+            return []
+        try:
+            rows = self.db.execute(
+                "SELECT k, v FROM kv WHERE k LIKE 'task_stop_notice:%'"
+            ).fetchall()
+        except sqlite3.OperationalError:      # a store from before this
+            return []
+        out, changed = [], False
+        for r in rows:
+            k = str(r["k"])
+            try:
+                tid = int(k.rsplit(":", 1)[1])
+            except (IndexError, ValueError):
+                self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+                changed = True
+                continue
+            try:
+                rec = json.loads(r["v"] or "{}")
+            except ValueError:
+                rec = {}
+            shown = rec.get("turn")
+            if shown is not None and int(shown) != int(turn):
+                self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+                changed = True
+                continue
+            t = self.db.execute(
+                "SELECT id, title, status, delivered FROM tasks WHERE id=?",
+                (tid,)).fetchone()
+            if t is None or str(t["status"]) != "cancelled":
+                # reopened for a retry, or gone: not a stopped task any more
+                self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+                changed = True
+                continue
+            if shown is None:
+                rec["turn"] = int(turn)
+                self.db.execute("UPDATE kv SET v=? WHERE k=?",
+                                (json.dumps(rec), k))
+                changed = True
+            out.append({"id": tid, "title": str(t["title"] or ""),
+                        "delivered": bool(t["delivered"])})
+        if changed:
+            self.db.commit()
+        out.sort(key=lambda x: -x["id"])
+        return out[:self.STOP_NOTICE_MAX]
+
     # ---- memory ----
 
     _TRUST_OF = {"app": "owner", "chat": "owner", "tool": "agent",
@@ -4793,9 +4961,13 @@ class Store:
         text = first_person_fact(strip_imperative(text))
         try:        # relative dates are pinned to the day he said them
             from . import dates as _dates
-            from . import usage as _u
-            from datetime import datetime as _dt
-            _day = (_dt.fromtimestamp(ts, _u.TZ) if ts else _dt.now(_u.TZ)).date()
+            # ONE DECISION, NOT TWO (main 12-20): this read usage.TZ, whose
+            # configure() runs inside the app's boot - so every writer that
+            # never booted the app (an import, a script, a tool with its own
+            # Store) had it as None and pinned "yesterday" to the BOX's day,
+            # two days back at 01:00 his time. The day he said it is his day,
+            # and dates owns that one.
+            _day = _dates.owner_date(ts)
             text = _dates.annotate(text, _day)
         except Exception:
             pass
@@ -10274,6 +10446,68 @@ class Store:
         finally:
             self._recovering = False
 
+    #: the one INSERT shape the replay can check before running: an explicit
+    #: column list and a plain VALUES list. Anything else (a subquery, a
+    #: SELECT form) replays as it always did.
+    _SIMPLE_INSERT = re.compile(
+        r"^\s*INSERT(?:\s+OR\s+(?:REPLACE|IGNORE))?\s+INTO\s+"
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*VALUES\s*"
+        r"\(([^)]*)\)\s*;?\s*$", re.I)
+
+    def _already_landed(self, sql: str, args) -> bool:
+        """Whether this INSERT's row is already in the store.
+
+        A REPLAYED WRITE THAT ALREADY LANDED IS WRITTEN TWICE (main 12-20).
+        The replay exists for a transaction that went into a connection whose
+        files had moved: those writes are invisible and would be lost. But a
+        connection can be reported orphaned while its write DID land - the
+        -shm is unlinked and the data is in an intact -wal, or sqlite
+        checkpoints the -wal into the database when the old connection closes
+        before the replay runs. Replaying then inserts the same row a second
+        time, with the same timestamp and the same values, and the record says
+        a document reached him twice when it reached him once (the red on
+        tests/test_e2e.py::test_delegate_worker_file_delivery: two rows, one
+        send, one timestamp).
+
+        Only an INSERT can double a row this way - UPDATE and DELETE are
+        idempotent - and only the plain shape can be asked about without
+        guessing, so that is the shape checked. A row already there means the
+        write landed, and the replay skips it.
+        """
+        m = self._SIMPLE_INSERT.match(str(sql or ""))
+        if not m:
+            return False
+        table, cols, marks = m.group(1), m.group(2), m.group(3)
+        col_names = [c.strip() for c in cols.split(",") if c.strip()]
+        n_marks = marks.count("?")
+        args = tuple(args or ())
+        # a caller may hand sqlite the parameters as one tuple
+        # (execute(sql, (a, b))) or as separate arguments (execute(sql, a, b)),
+        # and _note_write keeps whichever it was handed
+        if len(args) == 1 and isinstance(args[0], (tuple, list)):
+            args = tuple(args[0])
+        if not col_names or n_marks != len(col_names) or len(args) != n_marks:
+            return False
+        where = " AND ".join(f"{c} IS ?" for c in col_names)
+        # ASKED THROUGH A CONNECTION OF ITS OWN, not self.db: the reconnected
+        # connection can be reading a snapshot taken before the old one closed
+        # and checkpointed, so the row another process can already see is not
+        # in its view yet - the check would answer "not there" about a write
+        # that landed, which is the duplication this exists to stop.
+        path = os.path.join(self.data_dir, "solus.db")
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                  timeout=2.0)
+            try:
+                row = con.execute(
+                    f"SELECT 1 FROM {table} WHERE {where} LIMIT 1",
+                    args).fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return False            # cannot ask: replay it as before
+        return row is not None
+
     def _replay(self, pending: list) -> None:
         """Write the lost transaction again, onto the connection that is on
         the files now, and prove another process can read it.
@@ -10281,9 +10515,16 @@ class Store:
         The read-back is the point: this whole failure is a write that the
         connection could make and nobody else could see, so a replay that only
         the replaying connection can see is the same fault with more steps.
+
+        A write that is already there is not replayed (_already_landed): the
+        reconnect is what proves where the files are, not that the transaction
+        was lost.
         """
         try:
             for sql, args in pending:
+                if self._already_landed(sql, args):
+                    self._log_line("store_replay_skipped", sql=str(sql)[:60])
+                    continue
                 self.db.execute(sql, *args)
             self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
                             ("store_reopen_probe", str(time.time())))
@@ -10808,27 +11049,76 @@ class Store:
             "AND id=?", (session, rid)).fetchone()
         return dict(r) if r else None
 
+    def history_row_for_ask(self, text: str):
+        """The live row of the message just written for this ask, by its
+        newest verbatim match: the id a history search excludes (#341).
+        None when there is no ask or it was not stored, so the caller can
+        say it has no id rather than guess one."""
+        want = " ".join(str(text or "").split())
+        if not want:
+            return None
+        r = self.db.execute(
+            "SELECT id FROM messages WHERE session='chat' AND role='user' "
+            "AND content=? ORDER BY id DESC LIMIT 1", (want,)).fetchone()
+        return int(r["id"]) if r else None
+
+    @staticmethod
+    def history_words(query: str) -> list:
+        """The words `history_search` will look for, for the sentence that
+        names them: one definition, two readers (#341)."""
+        return history_search_words(query)
+
     def history_search(self, query: str, limit: int = 6,
                        days: int = 365, *, include_metadata: bool = False,
-                       archived_only: bool = False) -> list:
+                       archived_only: bool = False,
+                       exclude: str = "", exclude_id=None) -> list:
         """Search live/archive chat and summary notes through one policy.
 
         `include_metadata` adds source/session/role/timestamp fields while
         preserving the same match, age, excerpt and redaction rules.
         `archived_only` narrows message rows for the archive command; summary
         notes remain part of the search in either mode.
+        `exclude_id` is the live row of the ask this search answers, and
+        `exclude` its text for a caller that has no id: the message that
+        prompted the search is never one of its own results (#341). The id is
+        the exact form - the text matches an older verbatim repeat too.
         """
-        words = [w for w in query.split() if len(w) > 2][:4]
-        if not words:
+        # THE QUESTION'S FRAME IS NOT A WORD HE SAID (#157, 12-19). This
+        # clause ANDed the first four words of the question, so "what did I
+        # say about the plumber" required all four of them and the row that
+        # carries "plumber" could not match - the tool told him he had never
+        # said it. The frame is dropped before the match, and what is left is
+        # ranked by how many of its words a row carries, so one word a row
+        # does not have no longer hides the words it does. The cap is applied
+        # after the frame is gone, or a subject at the end of a question is
+        # the first thing the cap throws away.
+        #
+        # THE QUESTION THAT PROMPTED THE SEARCH IS NOT A HIT (#341, 12-20).
+        # Matching any one word made the search find something for a question
+        # whose subject he never mentioned: "boat insurance premium" came
+        # back with "what did I say about the boat" - the question that asked
+        # for the search - in the same framing as a hit, and nothing said the
+        # other two words appear nowhere. The relevance rule is: a row is a
+        # hit when it carries at least one of the words searched, unless it
+        # is an ask that carries nothing the query did not - the question
+        # coming back, not an answer to it. A hit that carries only some of
+        # the words is named as such by the tool (#341's other half).
+        content = history_search_words(query)
+        if not content:
             return []
+        wanted = set(content)
 
         def esc(w):  # LIKE escaping with "!" so no backslash games
             return w.replace("!", "!!").replace("%", "!%").replace(
                 "_", "!_")
 
-        clause = " AND ".join("content LIKE ? ESCAPE '!'" for _ in words)
+        like = "content LIKE ? ESCAPE '!'"
+        clause = " OR ".join(like for _ in content)
+        score = " + ".join(f"({like})" for _ in content)
         cutoff = time.time() - days * 86400
-        params = [f"%{esc(w)}%" for w in words] + [cutoff, limit]
+        params = ([f"%{esc(w)}%" for w in content]        # the rank
+                  + [f"%{esc(w)}%" for w in content]      # the filter
+                  + [cutoff, limit])
         # NOTHING SAID IN A SIDE CHAT ENTERS THE MAIN CHAT'S HISTORY SEARCH
         # (main 12-17; docs/APP_INTERFACE.md, "Side chats": "Nothing said in
         # a side chat enters the main chat's context, summary, history search
@@ -10855,15 +11145,41 @@ class Store:
                 f"FROM messages WHERE {live_own} UNION ALL "
                 "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
+        # The SQL keeps rows that carry any one word; the rule above is
+        # applied below, so the fetch is wider than the answer it has to
+        # fill - a page of candidates that the rule then narrows.
         rows = self.db.execute(
-            f"SELECT source, id, session, role, content, ts FROM "
-            f"({message_rows}) "
-            f"WHERE {clause} AND ts >= ? ORDER BY ts DESC LIMIT ?",
-            params).fetchall()
+            f"SELECT source, id, session, role, content, ts, ({score}) AS hits "
+            f"FROM ({message_rows}) "
+            f"WHERE ({clause}) AND ts >= ? "
+            f"ORDER BY hits DESC, ts DESC LIMIT ?",
+            params[:-1] + [max(1, int(limit)) * 4]).fetchall()
         out = []
+        kept = 0
         for r in rows:
+            if kept >= limit:
+                break
             day = _ds.owner_str(r["ts"], "%Y-%m-%d")
             text = r["content"] if isinstance(r["content"], str) else ""
+            # THE QUESTION THAT PROMPTED THE SEARCH IS NOT AN ANSWER (#341).
+            # An ask that carries every one of its words from the query adds
+            # nothing he did not just say, and as the newest match it was
+            # ranking above the row the question is about. A statement is not
+            # held to this: "100% sure about this" is the row he wants even
+            # though every word in it came from the query.
+            if not (_search_words(text) - wanted) and _is_ask(text):
+                continue
+            # THE ASK ITSELF IS NOT A RESULT (#341). A question carrying the
+            # whole ask - "what did I say about the boat insurance premium" -
+            # carries words the query did not, so the rule above keeps it; it
+            # is still the question, handed back as evidence.
+            if exclude_id is not None and r["source"] == "live":
+                if int(r["id"]) == int(exclude_id):
+                    continue
+            elif exclude and (" ".join(text.split()).casefold()
+                              == " ".join(exclude.split()).casefold()):
+                continue
+            kept += 1
             quote = neutralize_boundaries(self.redact_text(text[:300]))
             if include_metadata:
                 out.append({"source": ("archived conversation"
@@ -10886,7 +11202,7 @@ class Store:
             log = json.loads(self.kv_get("chat_summary_log", "[]"))
         except ValueError:
             log = []
-        low = [w.lower() for w in words]
+        low = [w.lower() for w in content]
         scored = []
         for e in log:
             t = str(e.get("text", ""))

@@ -59,8 +59,17 @@ def _log(app):
 
 
 def _groups(form):
+    """The card's own four-digit groups, and never a shorter tail.
+
+    A 15-digit number leaves a three-digit remainder, and three digits are
+    not a card: "005" is in any timestamp that happens to end in one. Two CI
+    runs failed on exactly that - 50579363364 matched 1797741298.740005 and
+    50581871824 matched 1797743005.2066064 - with the card itself already
+    "[redacted]" in the line. The assertion is about what identifies the
+    number, so it is made on the four-digit groups."""
     digits = "".join(ch for ch in form if ch.isdigit())
-    return [digits[i:i + 4] for i in range(0, len(digits), 4)]
+    groups = [digits[i:i + 4] for i in range(0, len(digits), 4)]
+    return [g for g in groups if len(g) == 4]
 
 
 def test_the_gap_event_says_how_many_and_never_which():
@@ -125,7 +134,13 @@ def test_no_card_form_reaches_the_log(tmp_path, form):
     app, srv = _app(tmp_path)
     try:
         app.trace("probe", missing=form)
-        body = _log(app)
+        # THE LINE THAT CARRIED IT, NOT THE WHOLE FILE (12-20): the other
+        # lines are the boot's own and cannot hold the number, and their
+        # timestamps do - a 4-digit group turned up inside "1797745131.5841112"
+        # in run 50585791255's window, which is the clock, not the card.
+        body = "\n".join(ln for ln in _log(app).splitlines()
+                         if '"event": "probe"' in ln)
+        assert body, "the probe line stopped being written"
         for group in _groups(form):
             assert group not in body, f"{group} survived from {form!r}"
     finally:
