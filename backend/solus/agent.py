@@ -2813,7 +2813,18 @@ class Solus:
                  and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)
                  and (name != "selfmon" or self.cfg.selfmon_minutes > 0)
                  and (name != "budget" or self.cfg.budget_minutes > 0)]
-        loops.append(self._hold_task("loop:poll", self._poll_supervisor()))
+        # A POLLER THE CONFIG TURNED OFF IS NOT STARTED (issue #295, 12-20).
+        # With telegram.enabled false the supervisor still ran here, over the
+        # app-only NullTG whose poll() is a sleep; the stall watchdog called
+        # that sleep a wedged socket, the cancelled poll then hit an attribute
+        # nothing had set, and the crash was narrated to a man who is not
+        # using Telegram at all - three messages in four minutes on a box with
+        # no bot token in the environment. The switch in the config now
+        # decides whether a poller exists: off means no supervisor, no poll
+        # loop, and no line about a channel that is not configured.
+        _poller = self._start_poller()
+        if _poller is not None:
+            loops.append(_poller)
         loops.append(self._hold_task("loop:stall_watch",
                                      self._loop_stall_watch()))
         if self.appapi is not None:
@@ -7018,9 +7029,20 @@ class Solus:
         task = getattr(self, "_poll_task", None)
         if task is not None and not task.done():
             task.cancel()
+        # A BOX THAT PAIRED TELEGRAM AFTER BOOT HAS NO POLLER YET (issue
+        # #295): boot only starts the supervisor when the config has Telegram
+        # on, so a pairing that turns it on later has to start one here or
+        # the client swap has nothing polling it.
+        self._start_poller()
         self.trace("telegram_live_restart")
         return {"ok": True, "enabled": True}
 
+    #: deaths that are a fault in this code rather than in the channel: the
+    #: owner cannot act on any of these, and a line naming one reads as the
+    #: app talking about itself in his chat (issue #295)
+    POLL_OUR_FAULTS = (AttributeError, TypeError, NameError, KeyError,
+                       IndexError, UnboundLocalError, AssertionError,
+                       NotImplementedError)
     #: how many deaths in a row before the poller is left down
     POLL_MAX_FAILS = 5
     #: the wait before each restart, in seconds
@@ -7057,9 +7079,15 @@ class Solus:
                 # the watchdog cancelled this poll because no round-trip had
                 # completed in POLL_STALL_S: hand it to the supervisor's own
                 # ladder instead of re-polling in silence
+                # THE READ TOLERATES ITS OWN ABSENCE (issue #295): the stamp
+                # is written through __dict__ everywhere else, so a generation
+                # that never completed a round trip has none, and a missing
+                # attribute must not turn a stall into a crash.
+                _stamp = float(self.__dict__.get("_poll_last_ok_mono", 0)
+                               or 0)
                 raise PollStalled(
                     "no getUpdates round-trip for "
-                    f"{time.monotonic() - self._poll_last_ok_mono:.0f}s")
+                    f"{time.monotonic() - _stamp:.0f}s")
             if self._poll_task.cancelled():
                 continue                # the client was swapped: poll anew
             items = self._poll_task.result()
@@ -7081,7 +7109,15 @@ class Solus:
                 self.store.kv_set("poll_down", "")
                 self.store.kv_set("poll_fail_streak", "0")
                 self.trace("poll_back")
-                await self._poll_say("Telegram polling is back.")
+                # A FAULT IN OUR OWN CODE WAS NEVER SAID, SO ITS RECOVERY IS
+                # NOT NEWS EITHER (issue #295): "Telegram polling is back"
+                # about a poller that fell over an AttributeError tells him
+                # about machinery that was never his to know about.
+                if self.__dict__.pop("_poll_down_ours", False):
+                    self.trace("poll_back_quiet", why="the outage was a "
+                               "fault in our code, never said")
+                else:
+                    await self._poll_say("Telegram polling is back.")
             for item in items:
                 _update_id = item.get("update_id")
                 if _update_id is not None and await asyncio.to_thread(
@@ -7115,6 +7151,8 @@ class Solus:
         """
         if self._stopping or getattr(self, "tg", None) is None:
             return
+        if not getattr(self.cfg, "telegram_enabled", False):
+            return              # no poller exists: there is nothing to stall
         if self.store.kv_get("poll_stopped"):
             return                      # the ladder gave up: do not loop
         if getattr(self, "_poll_stall_fired", False):
@@ -7185,6 +7223,24 @@ class Solus:
         except Exception:      # noqa: BLE001 - a boot flag never blocks boot
             pass
 
+    def _start_poller(self):
+        """Start the poll supervisor, or return None when there is no poller
+        to start.
+
+        ONE PLACE THAT STARTS A POLLER (issue #295): boot starts it only when
+        the config has Telegram on, and a runtime pairing that turns it on
+        starts it through here. A second supervisor on one bot is the
+        getUpdates fight that splits his messages between two instances.
+
+        Returns the task so boot can hold it with the other loops, and None
+        when Telegram is off or a supervisor is already running."""
+        if not getattr(self.cfg, "telegram_enabled", False):
+            return None         # no channel, no poller: nothing to supervise
+        t = (self.__dict__.get("_named_tasks") or {}).get("loop:poll")
+        if t is not None and not t.done():
+            return None
+        return self._hold_task("loop:poll", self._poll_supervisor())
+
     async def _poll_supervisor(self) -> None:
         """A channel poll loop that dies is restarted, with backoff, and he
         is told once that it died and once that it came back.
@@ -7206,6 +7262,14 @@ class Solus:
             self._poll_gen_started = time.monotonic()
             self._poll_attempt_mono = self._poll_gen_started
             self._poll_stall_fired = False
+            # THE STALL STAMP EXISTS BEFORE THE FIRST POLL (issue #295): every
+            # write of it went through __dict__ and this read used the plain
+            # attribute, so a generation whose first poll was cancelled by the
+            # watchdog - before any round trip had completed - died of
+            # AttributeError inside the handler that was meant to explain the
+            # cancellation. 0 means "no round trip in this generation", which
+            # is what _check_poll_stall reads it as.
+            self._poll_last_ok_mono = 0.0
             try:
                 await self._poll_loop()
                 if self._stopping:
@@ -7299,16 +7363,31 @@ class Solus:
                 self.store.kv_set("poll_fail_streak", str(fails))
                 self.store.kv_set("poll_last_error", _words)
                 self.trace("poll_died", n=fails, err=err)
+                # A FAULT IN OUR OWN CODE IS NOT HIS NEWS (issue #295). He
+                # cannot act on an attribute name, and a sentence about it in
+                # his chat is the runtime talking about itself - which is
+                # exactly what a Telegram-off box got three times in four
+                # minutes. It goes to the log, once per distinct fault, and
+                # the state below still carries it to /status and the doctor.
+                # A channel that is really down is a different death: that
+                # one still says so, once.
+                _ours = isinstance(e, self.POLL_OUR_FAULTS)
+                if _ours:
+                    _key = f"{type(e).__name__}:{str(e)[:60]}"
+                    if self.__dict__.get("_poll_ours_said") != _key:
+                        self.__dict__["_poll_ours_said"] = _key
+                        self.trace("poll_fault_in_our_code", n=fails, err=err)
                 if fails >= self.POLL_MAX_FAILS:
                     self.store.kv_set("poll_stopped", _words)
                     self.trace("poll_gave_up", n=fails)
-                    await self._poll_say(
-                        "The Telegram poller has died " + str(fails) +
+                    if not _ours:
+                        await self._poll_say(
+                            "The Telegram poller has died " + str(fails) +
                         " times in a row (" + _cause_words(e) + "). I am "
                         "still trying, but only every "
-                        + str(int(self.POLL_REARM_S)) + "s, so nothing from "
-                        "Telegram is reaching me until it recovers: check the "
-                        "network and the bot token.")
+                            + str(int(self.POLL_REARM_S)) + "s, so nothing "
+                            "from Telegram is reaching me until it recovers: "
+                            "check the network and the bot token.")
                     # A GIVE-UP MUST NOT LEAVE HIM DEAF FOR GOOD (12-18): this
                     # used to return, and the loop was gone until a human
                     # restarted the process - the poll had stopped at 05:42
@@ -7330,10 +7409,15 @@ class Solus:
                 self.store.kv_set("poll_backoff", str(int(wait)))
                 if fails == 1:
                     self.store.kv_set("poll_down", "1")
-                    await self._poll_say(
-                        "The Telegram poller stopped (" + _cause_words(e)
-                        + "). I am restarting it; everything else keeps "
-                        "running.")
+                    if _ours:
+                        # the recovery line would be the only half of this
+                        # outage he ever heard, so it is not said either
+                        self.__dict__["_poll_down_ours"] = True
+                    else:
+                        await self._poll_say(
+                            "The Telegram poller stopped (" + _cause_words(e)
+                            + "). I am restarting it; everything else keeps "
+                            "running.")
                 self.trace("poll_retry_in", n=fails, seconds=int(wait))
                 await asyncio.sleep(wait)
 
