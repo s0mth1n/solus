@@ -1,4 +1,5 @@
-"""What the service manager recorded about the process that ended last.
+"""What the service manager recorded about the process that ended last, and
+what the box's own record says when there is no service manager.
 
 A SIGBUS kills the process outright: no exception, no traceback, no crash
 note. The next boot then had only the absence of a note to reason from, and
@@ -15,6 +16,14 @@ journal.
 
 Nothing in this module raises, and an unreadable record is a real answer:
 the caller says it could not find out, and does not guess.
+
+THE BOX'S OWN RECORD COMES FIRST (issue #297, 12-20). The service manager is
+not everywhere: on a Termux install `systemctl` is absent, so every restart
+said "I could not find out why" while the boot line one line above it read
+`prev_exit: killed`. The box already knows the coarse answer without any
+service manager - its own shutdown either ran (clean) or it did not (killed
+from outside) - so `own_line` is the answer of record and the service
+manager's record is the more specific one where it exists.
 """
 from __future__ import annotations
 
@@ -180,12 +189,58 @@ def line(rec: dict | None, restarts_in_hour: int = 0) -> str:
     return said
 
 
+def own_cause(prev_exit: str) -> str:
+    """What the box's own record says happened: "killed", "clean" or "first".
+
+    The boot line writes this before anything else runs (`prev_exit`), from two
+    records the process itself keeps: the clean-exit flag in the store and the
+    marker file the shutdown writes. It needs no service manager, which is the
+    whole point of it (issue #297)."""
+    got = str(prev_exit or "").strip().lower()
+    return got if got in ("killed", "clean", "first") else "first"
+
+
+def own_line(prev_exit: str, down_s: float | None = None,
+             restarts_in_hour: int = 0) -> str:
+    """The restart line built from the box's own record alone.
+
+    Says only what that record establishes: a clean stop, or a process killed
+    from outside (no shutdown ran). It never names a service manager, and it
+    never claims a cause the record does not hold - the signal, the core dump
+    and the memory kill are the service manager's to report, in `line`."""
+    kind = own_cause(prev_exit)
+    back = ""
+    try:
+        n = int(down_s) if down_s else 0
+    except (TypeError, ValueError):
+        n = 0
+    if n > 0:
+        back = f" I was answering again {n} seconds later."
+    if kind == "clean":
+        said = "I stopped cleanly and started again." + back
+    elif kind == "killed":
+        said = ("I restarted without warning because I was killed from "
+                "outside: no shutdown ran, so anything in flight was lost."
+                + back + " Nothing you asked for caused it.")
+    else:
+        # no previous pulse: there is no record of an end at all, and this is
+        # the first boot that could have one
+        said = "This is the first start I have a record of."
+    if restarts_in_hour >= 3:
+        said += (f" That is {restarts_in_hour} restarts in the last hour, "
+                 "so something is wrong with me rather than with the box.")
+    return said
+
+
 def short_line(kind: str) -> str:
     """One clause for the "what was cut off" message: whose doing it was.
 
     The caller appends what was cut off, so this ends mid-sentence on
     purpose."""
     return {
+        # the box's own record (issue #297): no service manager needed
+        "killed": "I was killed from outside, not by you;",
+        "clean": "I stopped cleanly and started again, not because of you;",
         "core": "The operating system killed me with a crash, not you;",
         "signal": "The operating system killed me, not you;",
         "oom": "The box ran out of memory and killed me, not you;",

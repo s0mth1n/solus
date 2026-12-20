@@ -6268,9 +6268,15 @@ class Solus:
         note used to be read as "the host took me down", a cause nobody had
         established. On his box it said that while systemd had recorded a core
         dump and this process logged crashed: false. A note is still the best
-        evidence when there is one; otherwise the service manager's record of
-        the last exit says what happened, and when that cannot be read the line
-        says so and names no cause."""
+        evidence when there is one.
+
+        THE BOX'S OWN RECORD FIRST (issue #297, 12-20). The service manager is
+        not everywhere: on Termux there is no systemctl, so the line said "I
+        could not find out why" while the boot line one line above it read
+        prev_exit: killed. Its own record already says the coarse answer - the
+        shutdown ran (clean) or it did not (killed from outside) - so that is
+        what the line is built from, and the service manager's record is used
+        only where one exists, to say which signal or which kill it was."""
         if prev_exit != "killed":
             return
         from . import crashnote, unitrecord
@@ -6312,14 +6318,27 @@ class Solus:
             text = crashnote.line(note, len(hour))
             cause = "note"
         else:
-            # WHAT THE SERVICE MANAGER RECORDED (main 12-17): Result,
-            # ExecMainCode and ExecMainStatus describe the last main process
-            # to exit and keep that value until the next one does, which is
-            # what a boot needs. Unreadable is an answer too: no cause is
-            # claimed, and the line says it could not find out.
+            # THE BOX'S OWN RECORD, THEN THE SERVICE MANAGER (issue #297): the
+            # service manager is the more specific source and the only one
+            # that can name a signal, a core dump or an OOM kill - but it is
+            # absent on the platform this runs on, and its absence is not the
+            # same thing as not knowing. Result, ExecMainCode and
+            # ExecMainStatus describe the last main process to exit and keep
+            # that value until the next one does, which is what a boot needs.
             rec = unitrecord.read()
-            cause = unitrecord.cause(rec)["kind"]
-            text = unitrecord.line(rec, len(hour))
+            detail = unitrecord.cause(rec)
+            if detail["kind"] != "unknown":
+                cause = detail["kind"]
+                text = unitrecord.line(rec, len(hour))
+            else:
+                # no service manager, or nothing readable from it: the boot
+                # record still knows whether a shutdown ran
+                cause = unitrecord.own_cause(prev_exit)
+                text = unitrecord.own_line(
+                    prev_exit, (now - float(last)) if last else None,
+                    len(hour))
+                self.trace("restart_cause_from_own_record", prev_exit=cause,
+                           why=str(detail.get("why") or "")[:80])
         self._restart_cause = cause
         try:
             _went = await self._say(text, proactive=True)
@@ -6843,8 +6862,11 @@ class Solus:
                 # record established, and "I could not read why" is a
                 # complete answer when it established nothing.
                 from . import unitrecord as _ur
+                # ITS OWN RECORD FIRST HERE TOO (issue #297): the fallback
+                # used to be the service manager alone, which on a phone is
+                # always unreadable and so always said "I could not read why"
                 _kind = getattr(self, "_restart_cause", "") or \
-                    _ur.cause(_ur.read())["kind"]
+                    _ur.own_cause(prev_exit)
                 text += ("\n" + _ur.short_line(_kind) +
                          " anything cut off is listed above.")
             if last and (time.time() - last) >= 300:

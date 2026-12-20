@@ -131,16 +131,51 @@ def test_an_oom_kill_says_the_box_ran_out_of_memory(tmp_path, monkeypatch):
     assert "ran out of memory" in said[0], said[0]
 
 
-def test_an_unreadable_record_does_not_assert_a_cause(tmp_path, monkeypatch):
-    # THE FOURTH CASE: no note and no record is not evidence of a host kill.
-    # The line has to say it could not find out, and name nobody.
-    app, said = _boot(tmp_path, 10, record=None, monkeypatch=monkeypatch)
+def test_a_kill_on_a_box_with_no_service_manager_says_killed_from_outside(
+        tmp_path, monkeypatch):
+    # THE LIVE CASE (issue #297, A34, Termux): kill -9, then start.sh. The
+    # boot line said prev_exit: killed and the line he read said it could not
+    # find out why, because it went looking for systemctl before it read the
+    # record it had just written. Its own record says the shutdown did not
+    # run, which is all a phone needs.
+    app, said = _boot(tmp_path, 17, record=None, monkeypatch=monkeypatch)
     assert len(said) == 1, said
-    assert "could not find out why" in said[0], said[0]
-    assert "not going to guess" in said[0], said[0]
-    for claimed in ("host", "without warning - ", "killed me", "crashed"):
+    assert "killed from outside" in said[0], said[0]
+    assert "17 seconds later" in said[0], said[0]
+    assert "could not find out" not in said[0], said[0]
+    assert "systemctl" not in said[0], said[0]
+    assert "service manager" not in said[0], said[0]
+    # still no invented cause: it does not call itself crashed, and it does
+    # not blame the host
+    for claimed in ("host", "crashed", "dumped core"):
         assert claimed not in said[0], (claimed, said[0])
-    assert _traced(app, "restart_explained")[-1]["cause"] == "unknown"
+    assert _traced(app, "restart_explained")[-1]["cause"] == "killed"
+    assert _traced(app, "restart_cause_from_own_record"), (
+        "the trace must say the line came from the box's own record")
+
+
+def test_the_service_manager_still_wins_where_it_exists(tmp_path, monkeypatch):
+    # the more specific source is not thrown away: it is the only one that
+    # can name the signal (issue #297 keeps this path as it was)
+    app, said = _boot(tmp_path, 10, record=SIGBUS, monkeypatch=monkeypatch)
+    assert "signal 7 (SIGBUS)" in said[0], said[0]
+    assert _traced(app, "restart_explained")[-1]["cause"] == "core"
+
+
+def test_the_own_record_line_never_names_a_service_manager():
+    # the mapping itself, both sides of it: the wording is what he reads on a
+    # box where systemctl does not exist
+    assert "killed from outside" in unitrecord.own_line("killed", 5)
+    assert "no shutdown ran" in unitrecord.own_line("killed", 5)
+    assert "stopped cleanly" in unitrecord.own_line("clean", 5)
+    for kind in ("killed", "clean", "first"):
+        line = unitrecord.own_line(kind, 5)
+        assert "systemctl" not in line and "service manager" not in line, line
+    assert unitrecord.own_cause("killed") == "killed"
+    assert unitrecord.own_cause("KILLED") == "killed"
+    assert unitrecord.own_cause("") == "first"
+    # the cut-off line's clause for a kill comes from the same record
+    assert "killed from outside" in unitrecord.short_line("killed")
 
 
 def test_a_clean_stop_says_nothing(tmp_path, monkeypatch):
