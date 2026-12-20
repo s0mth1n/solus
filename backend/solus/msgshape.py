@@ -227,20 +227,44 @@ def _split_long(text: str, limit: int) -> list[str]:
 
 def _split_fence(unit: dict, limit: int) -> list[str]:
     """A fenced block longer than the limit: cut at line boundaries and
-    give every part its own opening and closing fence."""
+    give every part its own opening and closing fence.
+
+    THE FENCE IS PART OF THE BUDGET (#362). A part is "```lang\n" + its
+    lines + "\n```", and the old reserve counted the markers wrongly and
+    skipped the check for the first line of a part entirely: a
+    3,990-character line inside a ```python fence came out as a
+    4,004-character part, and a 5,000-character one as 5,014. That is over
+    WhatsApp's body cap, which does not re-split what it is handed, so the
+    message failed there and worked on Telegram only because Telegram
+    re-splits. The room for code is now the limit minus exactly what the
+    part wraps around it, and a line with no break in it that is longer than
+    that room is cut, with the rest of it carried into the next part.
+    """
     lang = unit["lang"]
-    reserve = _m("```" + lang) + _m("\n```") + 2
-    parts, cur = [], []
+    open_mark = "```" + lang + "\n"
+    close_mark = "\n```"
+    room = max(1, limit - _m(open_mark) - _m(close_mark))
+    parts: list[list[str]] = []
+    cur: list[str] = []
     size = 0
     for line in unit["lines"]:
-        if cur and size + 1 + _m(line) > limit - reserve:
-            parts.append(cur)
-            cur, size = [], 0
-        cur.append(line)
-        size += _m(line) + 1
+        while True:
+            need = _m(line) + (1 if cur else 0)
+            if cur and size + need > room:
+                parts.append(cur)
+                cur, size = [], 0
+                continue
+            if not cur and _m(line) > room:
+                at = _cut_to(line, room)
+                parts.append([line[:at]])
+                line = line[at:]
+                continue
+            cur.append(line)
+            size += need
+            break
     if cur or not parts:
         parts.append(cur)
-    return ["```" + lang + "\n" + "\n".join(p) + "\n```" for p in parts]
+    return [open_mark + "\n".join(p) + close_mark for p in parts]
 
 
 def split(text: str, limit: int = 4000) -> list[str]:
@@ -427,10 +451,22 @@ def _flat(text: str) -> str:
             continue
         close = next((j for j in range(i + 1, n) if is_fence(lines[j])), n)
         flush()
-        toks.append("\n".join(lines[i + 1:close]).rstrip())
+        # A CUT INSIDE A CODE LINE ADDS A NEWLINE THE SOURCE DOES NOT HAVE
+        # (#362). Every part of a long fence carries its own markers, so the
+        # parts joined back together are several fence blocks where the
+        # source had one, and a line cut in two becomes two lines. Comparing
+        # the code with its newlines removed keeps what this check is for -
+        # a character lost or gained - without failing a split that is
+        # correct and sending it down the unfenced fallback instead.
+        toks.append(re.sub(r"\n", "", "\n".join(lines[i + 1:close]).rstrip()))
         i = close + 1
     flush()
-    return "\n".join(t for t in toks if t)
+    # JOINED WITH NOTHING, NOT WITH A NEWLINE (#362): a part boundary is not
+    # a character. Every part of a long fence carries its own markers, so the
+    # parts joined back together are several fence blocks where the source
+    # had one - a newline between tokens here is a difference the split
+    # introduced, and it sent a correct split down the unfenced fallback.
+    return "".join(t for t in toks if t)
 
 
 def for_whatsapp(text: str) -> str:
