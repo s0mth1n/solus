@@ -288,7 +288,9 @@ FRONT_TOOLS = [
         "Send his words to another person. The exact words go on a card with "
         "the recipient and the channel named, and nothing leaves without his "
         "tap. Draft from what he said; if you had to add anything, put it in "
-        "'added' verbatim and the card says so.",
+        "'added' verbatim and the card says so. Never for him: telling him "
+        "something is a reply, not a send, so this tool is only for other "
+        "people.",
         {"name": {"type": "string"},
          "words": {"type": "string",
                    "description": "the exact words to send"},
@@ -2612,7 +2614,14 @@ def _note_failure(app, name: str, args, out) -> str:
         return out
     try:
         who = str((args or {}).get("name") or "")[:60]
-        app._note_tool_failure(name, str(out)[:200], who=who)
+        # A REFUSAL THAT ALREADY CARRIES HIS WORDS KEEPS THEM (#356 review):
+        # the generic line is the failure without the content, so a reply
+        # that never repeats the tool result would leave him with "the
+        # message was not sent" and none of the words.
+        words = ""
+        if "say it here instead:" in low:
+            words = str((args or {}).get("words") or "")[:400]
+        app._note_tool_failure(name, str(out)[:200], who=who, words=words)
     except Exception:       # noqa: BLE001 - the note never costs the result
         pass
     return out
@@ -11494,6 +11503,29 @@ async def _send_person(args, ctx, app):
     if not key:
         return (f"error: I have no way to reach {person['name']}: {address}. "
                 "Nothing was sent and no card was shown.")
+    if _ob.is_him(app, key, person):
+        # THAT'S HIM (#356, 12-20): a card asking him to approve a message to
+        # the person asking is ceremony, and ceremony is what teaches the
+        # tap-without-reading habit every real card depends on. Nothing
+        # leaves the chat, so the words go where they were always going: said
+        # here, once. A refusal that ate them would be worse than the card.
+        said = False
+        try:
+            went = await app._say(
+                words, reply_to=getattr(app, "_current_msg_id", None))
+            said = bool(getattr(went, "reaches_him", False) or went)
+        except Exception as e:      # noqa: BLE001 - the result still carries it
+            try:
+                app.trace("self_message_not_said", err=type(e).__name__)
+            except Exception:
+                pass
+        if said:
+            return ("said: that's him, so I said it here in this chat "
+                    "instead of sending it to himself. It is already in "
+                    "front of him - do not repeat it. If he meant it for a "
+                    "time, set a reminder instead.")
+        return ("refused: that's him, so nothing was sent. Say it here "
+                f"instead: {words}")
     # A MESSAGE THE CHANNEL WILL NOT FINISH IS REFUSED BEFORE THE CARD (#331,
     # 12-20): send_to carries MAX_CHUNKS messages and leaves the rest behind
     # without saying so, so a message past that would arrive with its end
