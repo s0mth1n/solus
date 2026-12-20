@@ -1,5 +1,14 @@
 """The prune's date is written, and read, in the zone the owner reads.
 
+THIS FILE IS THE ONLY GUARD ON THAT BUG, AND IT IS NOT REDUNDANT.
+
+With `test_prune_freshness.py` corrected, that file no longer reds for the
+reader's bug under a UTC process: it stores a date by hand, and with both ends
+of main's old `time.mktime` arithmetic landing in the process zone they agree,
+so the old reader passes it. The red that pins the zone bug lives here - three
+of these four cases fail against main's `agent.py` - and deleting this file as
+duplication deletes the guard with it.
+
 /status answers "did last night's prune happen" by comparing the recorded date
 with now. Two clocks were involved and only one of them was his:
 
