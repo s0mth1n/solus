@@ -58,6 +58,16 @@ MAX_SUMMARY = 700
 
 _NAME_OK = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 
+# THE RULE IN WORDS, SAID ONCE (row 33, 12-19): the model used to learn this
+# only from a refusal, after naming the item the way the owner would ("HDFC
+# netbanking") and spending a step recovering - and a model that invents a
+# spelling under a refusal may write a different name later than the one it
+# asked for. The same sentence is request_secret's and generate_password's
+# schema description (tools.py) and both refusals here, so the schema cannot
+# promise something the validator refuses.
+NAME_RULE = ("1-40 chars of letters, digits, dot, dash or underscore, "
+             "no spaces")
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS gates (
     id TEXT PRIMARY KEY,
@@ -355,8 +365,7 @@ def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
     name = str(secret_name or "").strip()
     if kind in ("secret", "reveal"):
         if not _NAME_OK.fullmatch(name):
-            raise ConsentError("secret names are 1-40 chars of letters, "
-                               "digits, dot, dash or underscore")
+            raise ConsentError(f"secret names are {NAME_RULE}")
         if kind == "secret" and not [h for h in (hosts or [])
                                      if str(h).strip()]:
             raise ConsentError("list at least one host the secret is for")
@@ -810,8 +819,7 @@ def open_reveal(name: str, rev: int, ttl: int | None = None,
     only while the item is still at `rev`."""
     name = str(name or "").strip()
     if not _NAME_OK.fullmatch(name):
-        raise ConsentError("secret names are 1-40 chars of letters, digits, "
-                           "dot, dash or underscore")
+        raise ConsentError(f"secret names are {NAME_RULE}")
     try:
         rev = int(rev)
     except (TypeError, ValueError):

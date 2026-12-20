@@ -1,4 +1,4 @@
-"""Per-worker scratch isolation (SANDBOX-BEHAVIOUR S7): parallel workers
+"""Per-worker scratch isolation (VISION.md, Doing: each job writes in its own folder): parallel workers
 can never see or touch each other's files; the front is unchanged."""
 import asyncio
 import os

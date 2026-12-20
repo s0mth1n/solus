@@ -174,3 +174,32 @@ def test_the_refusal_does_not_ask_him_to_repeat():
     assert "No background job was started" in line
     assert "I have not started it" in line
     assert "Ask me again" not in line
+
+
+def test_a_denial_in_one_sentence_does_not_cover_the_next():
+    """THE DENIAL'S SCOPE, MEASURED (issue #267).
+
+    The guard cuts the sentence into clauses and skips any clause carrying a
+    denial, so a denial of CALLING cannot cover a claim about a JOB. It was
+    not doing that: the splitter it used was not its own. A second definition
+    of the same module-level name further down agent.py - the fact splitter,
+    which cuts on "and" and ";" - replaced it at import, so the guard was
+    cutting on "and" only and every claim after "I did not call a tool" in the
+    same answer was skipped with it. That is how the live retry reached him.
+    """
+    # a denial in the first sentence does not cover the second
+    assert A._asserts_job_state(
+        "I did not call a tool. The job is already running (task 41).")
+    # a denial of the describing does not cover the confirming
+    assert A._asserts_job_state(
+        "I am not describing the outcome, I am simply confirming the job is "
+        "active.")
+    # and the live answer, whole
+    assert A._asserts_job_state(SOFTER)
+
+
+def test_a_denial_still_covers_its_own_clause():
+    """The other side: the rule the denial is for must keep working."""
+    assert not A._asserts_job_state("I did not start the job and it is not "
+                                    "running.")
+    assert not A._asserts_job_state("Nothing is running; no job is active.")

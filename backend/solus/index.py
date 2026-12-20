@@ -299,10 +299,14 @@ def hybrid(store, query: str, embed=None, k: int = 5,
             slot = fused.setdefault(key, {"document": hit.get("document"),
                                           "page": hit.get("page"),
                                           "text": hit.get("text"),
+                                          "superseded_by":
+                                              hit.get("superseded_by"),
                                           "score": 0.0, "how": []})
             slot["score"] += weight / (60.0 + rank)
             slot["how"].append(hit.get("how") or "fts")
     out = sorted(fused.values(), key=lambda h: -h["score"])[:max(1, int(k))]
+    # a superseded copy is ranked after the one that replaced it (12-19)
+    out.sort(key=lambda h: bool(h.get("superseded_by")))
     for hit in out:
         hit["how"] = "+".join(sorted(set(hit["how"])))
         hit["score"] = round(hit["score"], 6)
@@ -681,6 +685,8 @@ def search_all(store, query: str, k: int = 8, sources=None,
                 else:
                     slot["also"].append(f"{src}:{r['ref']}")
     out = sorted(fused.values(), key=lambda h: -h["score"])[:max(1, int(k))]
+    # a superseded copy is ranked after the one that replaced it (12-19)
+    out.sort(key=lambda h: bool(h.get("superseded_by")))
     for hit in out:
         hit["score"] = round(hit["score"], 6)
         hit.pop("_key", None)

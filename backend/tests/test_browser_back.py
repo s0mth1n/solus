@@ -104,7 +104,13 @@ class _FakeCDP:
         return {}
 
     def expect(self, event):
-        f = asyncio.get_event_loop().create_future()
+        # THE RUNNING LOOP, NOT THE AMBIENT ONE (12-19). get_event_loop()
+        # borrows the process's loop, which asyncio.run() leaves as None when
+        # it exits on 3.10: this passed alone and failed when a file that used
+        # asyncio.run ran first, and tests/test_no_test_grabs_the_ambient_loop
+        # names this line. expect() is only ever called from the CDP client's
+        # coroutines, so there is a running loop to ask for.
+        f = asyncio.get_running_loop().create_future()
         f.set_result({})
         return f
 

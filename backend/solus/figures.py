@@ -14,7 +14,10 @@ word (dollars, rupees, ...); thousands separators in the US (1,299,999),
 Indian (12,99,999) and European (1.299,50) forms; a range as two figures
 ("$1,299-$1,499", "799 to 899"); a percentage (12%, 12.5 percent); a date
 (December 19, 2026 / 19 Dec 2026 / 2026-12-19 / 12/19/2026); a magnitude
-(1.5 million, 2bn, 120k, 3 crore).
+(1.5 million, 2bn, 120k, 3 crore); and a number spelled as a word beside a
+unit ("two days", "thirty days", "twenty-five percent"), read as the value it
+spells so "2 days" and "two days" are one figure and "two days" is not
+"thirty days".
 
 What it does not do: it does not know whether a number means the same thing
 in two places, only that the value and the unit agree. So "17" in "iOS 17"
@@ -99,8 +102,12 @@ _NUM = re.compile(r"(?<![\w.,])"
                   r"|\d{1,3}(?:[.,\u00a0\u202f]\d{3})+"
                   r"|\d+)(?:[.,]\d+)?)")
 
+# "Rs" MUST STAND ALONE (12-19): the alternative was bare `Rs\.?` under re.I,
+# so it matched the tail of any word ending in "rs" - dollars, hours, years -
+# and "for 4 hours 100" made 100 a rupee figure. A word boundary on both sides
+# is what makes it a currency rather than the end of an ordinary word.
 _BEFORE = re.compile(
-    r"(?:R\$|US\$|A\$|C\$|S\$|HK\$|NZ\$|Rs\.?|"
+    r"(?:R\$|US\$|A\$|C\$|S\$|HK\$|NZ\$|(?<![A-Za-z])Rs\.?(?![A-Za-z])|"
     r"[$€£₹¥₩₽₺₴฿]|"
     r"\b(usd|eur|gbp|inr|jpy|cny|rub|krw|try|brl|aud|cad|sgd|hkd|nzd|"
     r"chf|sek|nok|dkk|zar|aed|sar|mxn|php|idr|myr|thb|vnd|pln|czk|ils|"
@@ -129,6 +136,137 @@ class Figure:
     codes: frozenset = frozenset()    # acceptable currency codes
     dates: tuple = ()                 # ((y|None, m|None, d|None), ...)
     span: tuple = (0, 0)              # where it was written in the text
+    unit: str = ""                    # a counted unit, canonical: day, year...
+
+
+# ---- a number spelled as a word (12-19) -----------------------------------
+# WHY: "within two days" and "within 2 days" are one figure, and a page saying
+# "thirty days" states neither. Before this, the same number was two different
+# numbers depending on how it was written - the word rule caught sixty against
+# ninety by accident (neither is a stop word) and missed one/two/three
+# entirely (they are), so a claim spelling a figure was refused for a page that
+# wrote it in digits and a claim writing digits was refused for a page that
+# spelled it. A spelled number beside a unit is read here as the figure it
+# spells, with the same value and unit a digit gets, so both directions
+# compare. A spelled number with NO unit beside it is left alone: "one of the
+# files" is not a quantity anyone is asserting.
+_NUM_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fourty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_SPELL_MAG = {"hundred": 100, "thousand": 1000, "million": 10 ** 6,
+              "billion": 10 ** 9}
+_TOK = (r"(?:" + "|".join(sorted(_NUM_WORDS, key=len, reverse=True)) + r"|"
+        + "|".join(sorted(_SPELL_MAG, key=len, reverse=True))
+        + r"|and(?=\s+(?:"
+        + "|".join(sorted(list(_NUM_WORDS) + list(_SPELL_MAG),
+                         key=len, reverse=True)) + r")))")
+_SPELLED = re.compile(r"\b(" + _TOK + r"(?:[\s-]+" + _TOK + r")*)\b", re.I)
+# the units a spelled or written number can be counted in. A unit makes the
+# number a quantity ("two days"), and it is part of the figure: 2 days is not
+# 2 weeks. Currency words and percent are read by the same code as digits.
+_COUNT_UNITS = {
+    "day": "day", "days": "day", "week": "week", "weeks": "week",
+    "month": "month", "months": "month", "year": "year", "years": "year",
+    "hour": "hour", "hours": "hour", "minute": "minute",
+    "minutes": "minute", "night": "night", "nights": "night",
+    "person": "person", "people": "person", "item": "item",
+    "items": "item", "time": "time", "times": "time", "page": "page",
+    "pages": "page", "user": "user", "users": "user",
+    "employee": "employee", "employees": "employee", "staff": "staff",
+    "guest": "guest", "guests": "guest", "seat": "seat",
+    "seats": "seat", "copy": "copy", "copies": "copy", "unit": "unit",
+    "units": "unit", "visit": "visit", "visits": "visit",
+    "parcel": "parcel", "parcels": "parcel", "file": "file",
+    "files": "file", "passage": "passage", "passages": "passage",
+}
+_COUNT_AFTER = re.compile(
+    r"^\s*-?\s*(" + "|".join(sorted(_COUNT_UNITS, key=len, reverse=True))
+    + r")\b", re.I)
+
+
+def _count_unit_after(s: str, at: int):
+    """(the canonical unit, where it ends) for a number at `at`, or (None, at).
+
+    "2 days" and "2-day" are the same unit; the canonical form is singular so
+    the plural spelling is not a second unit."""
+    m = _COUNT_AFTER.match(s[at:at + 24])
+    if not m:
+        return None, at
+    return _COUNT_UNITS[m.group(1).lower()], at + m.end()
+
+
+def _spelled_value(phrase: str):
+    """The number a spelled phrase states, or None.
+
+    "twenty-five" is 25, "one hundred and twenty" is 120, "two million" is
+    2000000. Bounded on purpose: a phrase that is not a number gives None
+    rather than a guess."""
+    total, current, saw, saw_num = 0, 0, False, False
+    for w in re.split(r"[\s-]+", str(phrase or "").lower()):
+        if not w or w == "and":
+            continue
+        if w in _NUM_WORDS:
+            current += _NUM_WORDS[w]
+            saw = saw_num = True
+        elif w in _SPELL_MAG:
+            if _SPELL_MAG[w] == 100:
+                current = (current or 1) * 100
+            else:
+                total += (current or 1) * _SPELL_MAG[w]
+                current = 0
+            saw = True
+        else:
+            return None
+    # a bare magnitude is not a number: "million users" in "1.5 million
+    # users" is the digit figure's own magnitude, already read above
+    return Decimal(total + current) if saw and saw_num else None
+
+
+def _spelled_figures(s: str, spans: list, out: list) -> None:
+    """A spelled number with a unit beside it, as a figure.
+
+    The unit is what makes it a figure, and the unit is kept: "two days" is
+    2 in days, so it is the same figure as "2 days" and a different figure
+    from "two weeks" or "thirty days"."""
+    for m in _SPELLED.finditer(s):
+        if _overlaps(m.span(), spans):
+            continue
+        value = _spelled_value(m.group(1))
+        if value is None:
+            continue
+        end = m.end()
+        rest = s[end:end + 24]
+        pct = _AFTER_PCT.match(rest)
+        code = _AFTER_CODE.match(rest)
+        cur = _AFTER_CUR.match(rest)
+        unit, unit_end = _count_unit_after(s, end)
+        if pct:
+            kind, codes, stop = "pct", frozenset(), end + pct.end()
+        elif code:
+            kind, codes, stop = "cur", frozenset({code.group(1).lower()}), \
+                end + code.end()
+        elif cur:
+            word = cur.group(2).lower().rstrip("s")
+            pin = (cur.group(1) or "").lower().replace("  ", " ")
+            kind = "cur"
+            codes = frozenset(_WORD_PIN.get(pin) or _WORD.get(word) or ())
+            stop = end + cur.end()
+        elif unit:
+            kind, codes, stop = "num", frozenset(), unit_end
+        else:
+            # no unit beside it: not a quantity, and the word rule owns it
+            continue
+        spans.append(m.span())
+        # the figure as it was written, unit and all, so a refusal names it
+        # the way the page does ("two days", not "two")
+        fig = Figure(text=" ".join(s[m.start():stop].split()), kind=kind,
+                     value=value, codes=codes, span=m.span(), unit=unit or "")
+        out.append(fig)
 
 
 def _dec(tok: str):
@@ -303,12 +441,26 @@ def figures(text) -> list:
         fig.kind = kind or "num"
         fig.value = val * mult
         fig.codes = unit
+        # a count unit is part of the figure, the same way a currency is:
+        # "2 days" is 2 in days, so it is not the figure "2 weeks"
+        stop = after[2] if after else end
+        if kind is None:
+            cu, cu_end = _count_unit_after(s, stop)
+            if cu:
+                fig.unit = cu
+                stop = cu_end
         # the figure as it was written, unit and all, so a refusal can name
         # it the way the page does ("1299 dollars", not "1299")
-        tail = s[end:after[2]] if after else ""
+        tail = s[end:stop]
         head = s[pre:start] if pre < start else ""
         fig.text = " ".join((head + raw + tail).split()) or raw
         out.append(fig)
+    # a spelled number beside a unit is the same figure as its digits, in
+    # both directions ("two days" = "2 days")
+    _spelled_figures(s, spans, out)
+    # in the order they were written, whichever reader found them, so the
+    # range rule below pairs neighbours that really are neighbours
+    out.sort(key=lambda f: f.span[0])
     # a range's endpoints share one unit: "$1,299-1,499" is two dollar
     # figures, and "1,299-1,499 dollars" is two dollars figures as well
     for i in range(1, len(out)):
@@ -348,6 +500,11 @@ def same(claim: Figure, src: Figure) -> bool:
         return False
     if claim.value != src.value:
         return False
+    # a unit is part of the figure: 2 days is not 2 weeks. When either side
+    # wrote no unit, the value is all there is to compare, which is the same
+    # rule that lets a spec table's bare "1299" satisfy "1299 dollars".
+    if claim.unit and src.unit and claim.unit != src.unit:
+        return False
     if claim.kind == "num":
         return True                      # the claim named no unit
     if src.kind == "num":
@@ -369,9 +526,33 @@ def missing(claim_figs, src_figs) -> list:
     return [c for c in claim_figs if not any(same(c, s) for s in src_figs)]
 
 
+# The units that measure a span of time, so a refusal about "2 weeks" can
+# name the page's "two days" without also naming its prices or its dates.
+_TIME_UNITS = frozenset({"second", "seconds", "sec", "secs", "s",
+                         "minute", "minutes", "min", "mins",
+                         "hour", "hours", "hr", "hrs",
+                         "day", "days", "week", "weeks", "wk", "wks",
+                         "fortnight", "fortnights",
+                         "month", "months", "year", "years"})
+
+
 def nearest(fig: Figure, src_figs) -> Figure | None:
-    """The source figure closest to this one, to name in a refusal."""
-    pool = [g for g in src_figs if g.kind == fig.kind]
+    """The source figure closest to this one, to name in a refusal.
+
+    THE SAME KIND OF FIGURE (12-19): the same kind AND the same unit, so a
+    date is answered with the page's dates and "2 days" with the page's
+    durations. A page with nothing of that kind gives None, and a refusal
+    then says nothing about figures rather than pointing him at an unrelated
+    number - "does not carry 03 (it says two days)" sent him to check the
+    engineer's visit for a claim about the boiler's service date."""
+    # A DURATION IS A DURATION IN ANY UNIT (12-19): "within 2 weeks" against a
+    # page that says "two days" is a claim about the page's own duration, so
+    # the refusal has to name "two days". Weeks and days are one family; a
+    # date is not, and neither is money.
+    pool = [g for g in src_figs
+            if g.kind == fig.kind
+            and (g.unit == fig.unit
+                 or (fig.unit in _TIME_UNITS and g.unit in _TIME_UNITS))]
     if not pool:
         return None
     if fig.kind == "date" or fig.value is None:

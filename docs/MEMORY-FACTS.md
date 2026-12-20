@@ -1,3 +1,5 @@
+**The rules this describes are in [VISION.md](VISION.md), under Memory.** What stays here is the reference the code consults: the two word lists, and the cases they do not cover. Change a list here first, then the code.
+
 # Memory facts: when two statements are one fact
 
 One question decides a lot of what the store does: when he says a second
@@ -155,8 +157,12 @@ written as one:
 
 **Decided 12-19:** an undated standing fact does not expire and is not left
 to fade. A fact whose text carries money, a quantity or an obligation is
-PINNED at write, using the `pinned` flag that already keeps full recency;
-everything else fades as it does today. Recency fading is right for
+marked STANDING at write, in the memory table's own `standing` column, and
+`_standing_ids` gives those rows full recency; everything else fades as it
+does today. It is deliberately not the `pinned` flag: a pinned row is excluded
+from the query that retires a corrected fact, so a pinned debt could never be
+corrected - tests/test_memory_standing.py::test_a_standing_fact_is_not_pinned
+holds that. Recency fading is right for
 conversation and wrong for a debt - "I owe sam 500 rupees" must still be there
 in March when he asks about it.
 

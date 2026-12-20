@@ -1,3 +1,5 @@
+**The rule this describes is in [VISION.md](VISION.md), under Doing.** What stays here is the operational detail: the thresholds, where the limit comes from, and a real run under an imposed cap.
+
 # Memory pressure
 
 This goes on a 512 MB box with no swap, where an out-of-memory kill is not a

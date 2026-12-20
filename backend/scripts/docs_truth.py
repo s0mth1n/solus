@@ -56,6 +56,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 BACKEND = os.path.join(ROOT, "backend")
 DOCS = ["README.md", "docs/COMPARISON.md", "docs/DESIGN.md",
+        # THE RULE THE WHOLE SPEC HANGS ON IS CHECKED NOW (issue: VISION had no
+        # guard). Only the rules that name something checkable carry a marker;
+        # a marker on prose nobody can falsify would make the file look guarded.
+        "docs/VISION.md",
+        # the doc that tells an agent where to get work: its links are
+        # checked even though it carries no claim markers (12-19)
+        "docs/HANDOFF.md",
         "docs/PROGRESS.md", "docs/CAPABILITIES.md"]
 # Documents this checker does not open, and why. Without this list the coverage
 # reads as complete when it is not: docs/SCORE-AUDIT.md is nothing but claims
@@ -74,12 +81,13 @@ OUT_OF_SCOPE = {
                            "figures derived and stamped with their commit",
 }
 
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 MARKER = re.compile(r"<!--\s*claim:\s*(?P<body>.*?)-->")
 # stub= and frozen= are code= with a different mutation (12-17): a body stub
 # or a value freeze proves behaviour, where a rename only proves the test
 # touches the symbol.
 KINDS = ("code", "stub", "frozen", "test", "file", "config", "row", "missing",
-         "route", "unverified")
+         "route", "unverified", "count")
 # a row that ships off has to say so: the reader must not think it is on
 OFF_PHRASE = re.compile(
     r"(?i)off by default|default off|ships off|starts off|"
@@ -121,6 +129,30 @@ class Fail(Exception):
 
 
 _AUDIT = None
+_MECHANISM_STATUS = None
+
+
+def _mechanism_status():
+    """scripts/mechanism_status.py, loaded from beside this file.
+
+    IT USED TO BE A BARE IMPORT (12-19, #229). `import mechanism_status` only
+    resolves when the process started in scripts/, which is true when the file
+    is run as a script and false under pytest - so four tests in
+    tests/test_docs_truth.py raised ModuleNotFoundError on main and on every
+    branch, and the CI gate failed on every PR for a reason that had nothing to
+    do with the PR. Loading it from its path is the same pattern _audit() above
+    already uses, and it does not depend on the working directory."""
+    global _MECHANISM_STATUS
+    if _MECHANISM_STATUS is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_mechanism_status_for_docs_truth",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "mechanism_status.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MECHANISM_STATUS = mod
+    return _MECHANISM_STATUS
 
 
 def _audit():
@@ -139,12 +171,17 @@ def _audit():
     return _AUDIT
 
 
-def _config_default(field: str):
-    """The default of one Config field, or raise if the field is gone."""
+def _config():
+    """The Config dataclass the board counts, imported from the tree."""
     if BACKEND not in sys.path:
         sys.path.insert(0, BACKEND)
     from solus.config import Config
-    for f in dataclasses.fields(Config):
+    return Config
+
+
+def _config_default(field: str):
+    """The default of one Config field, or raise if the field is gone."""
+    for f in dataclasses.fields(_config()):
         if f.name == field:
             d = f.default
             if d is dataclasses.MISSING:
@@ -319,6 +356,35 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
         out["detail"] = (f"row {kinds['row']}"
                          + (" (built, off by default, row says so)"
                             if built and off else ""))
+    if "count" in kinds:
+        # A NUMBER IN PROSE IS A FIGURE LIKE ANY OTHER (12-19): row 104 said
+        # 168 fields, 165 of them defaulted while the dataclass had 172 and
+        # 169, and nothing caught it - config= checks one default by name and
+        # never the two figures the sentence states. count=fields recomputes
+        # them from the dataclass the row is describing, so the numbers move
+        # with the tree or the board fails.
+        if kinds["count"] != "fields":
+            raise Fail(f"unknown count target {kinds['count']!r}: the one "
+                       "this checker reads is count=fields")
+        if not name.startswith("row_"):
+            raise Fail("count= is for a row marker: it reads the figures in "
+                       "the row the marker names")
+        row_no = name.split("_")[1]
+        cell = " | ".join(_row(texts[doc], row_no))
+        m = re.search(r"(\d+) fields, (\d+) of them defaulted", cell)
+        if not m:
+            raise Fail(f"row {row_no} states no field count this checker can "
+                       "read: it wants 'N fields, M of them defaulted'")
+        fields = dataclasses.fields(_config())
+        total = len(fields)
+        defaulted = sum(1 for f in fields
+                        if f.default is not dataclasses.MISSING
+                        or f.default_factory is not dataclasses.MISSING)
+        if (int(m.group(1)), int(m.group(2))) != (total, defaulted):
+            raise Fail(f"row {row_no} says {m.group(1)} fields, "
+                       f"{m.group(2)} of them defaulted; the Config "
+                       f"dataclass has {total} and {defaulted}")
+        out["detail"] = f"Config has {total} fields, {defaulted} defaulted"
     return out
 
 
@@ -368,6 +434,40 @@ def check(docs=None) -> list:
                     got = {"status": "failed", "detail": str(e)}
                 yield {"doc": d, "claim": name, "line": i,
                        "status": got["status"], "detail": got["detail"]}
+
+    # A STATUS CELL THAT SAYS BUILT MUST NAME A FILE THAT IS THERE (issue #135).
+    # The mechanism-finds table's Status column is not a claim marker, so the
+    # loop above never reads it; a row whose file was renamed would keep saying
+    # "built" and a reader would follow a path that is gone.
+    if any(os.path.basename(d) == "COMPARISON.md" for d in docs):
+        for f in _mechanism_status().findings(
+                texts.get("docs/COMPARISON.md", ""), BACKEND):
+            yield {"doc": "docs/COMPARISON.md",
+                   "claim": f"row_{f['row']} status", "line": f["line"],
+                   "status": "failed",
+                   "detail": (f"the row says built and names {f['path']}, "
+                              f"which is not in the tree")}
+
+
+    # A LINK IN A CHECKED DOC MUST POINT AT SOMETHING THAT EXISTS (12-19). A
+    # dead relative link is a claim about the tree that nothing re-read: the
+    # BACKLOG.md link in HANDOFF.md is how an agent is told where to get work,
+    # and pointing it at a file that is not there broke nothing at all.
+    for d in docs:
+        if not d.endswith(".md"):
+            continue
+        for i, line in enumerate(texts.get(d, "").splitlines(), 1):
+            for target in LINK.findall(line):
+                if target.startswith(("http://", "https://", "#", "mailto:")):
+                    continue
+                target = target.split("#")[0].strip()
+                if not target:
+                    continue
+                base = os.path.dirname(os.path.join(ROOT, d))
+                if not os.path.exists(os.path.join(base, target)):
+                    yield {"doc": d, "claim": f"link:{target}", "line": i,
+                           "status": "failed",
+                           "detail": f"the link points at {target}, which is not there"}
 
 
 def report(results: list) -> str:

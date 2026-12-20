@@ -57,6 +57,7 @@ from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
+from .style import case_lead as _case_lead
 from .store import MemoryWriteFailed, StoreOrphaned
 from .store import strip_imperative as _store_strip_imperative
 from .store import first_person_fact as _store_first_person_fact, access_slug
@@ -629,6 +630,55 @@ def shell_action_key(command: str) -> str:
     return ""
 
 
+# A STANDING RULE FOR A TOOL, NOT FOR ITS ARGUMENTS (#233, row 144). An MCP
+# or connector tool was carded every single time, because "the next call may
+# carry different arguments". True, and beside the point: what he is
+# vouching for is the tool. The rule is keyed by server and tool, so another
+# call to the same tool is covered and a different tool is not. What a rule
+# may never cover is a tool that sends, posts, pays, moves money, deletes or
+# acts on a device: those keep the card every time, and the card says why.
+# THE VERB, IN EVERY SPELLING A TOOL NAME USES (#233 review, 12-19). The
+# first cut matched only snake and kebab shapes, so mcp__slack__sendMessage and
+# mcp__x__executeShell walked straight past the guard that exists for exactly
+# them. The name is split into words - punctuation AND camelCase humps - and
+# any word in this set refuses the rule.
+_TOOL_NEVER_SAVE_WORDS = frozenset((
+    "send", "sent", "post", "publish", "pay", "payment", "purchase", "buy",
+    "order", "book", "delete", "remove", "destroy", "drop", "truncate",
+    "transfer", "upload", "sms", "call", "dial", "tap", "click", "type",
+    "install", "uninstall", "invite", "share", "reply", "comment", "refund",
+    "open", "execute", "exec", "shell", "run", "write", "create", "update",
+    "move", "rename", "kill", "launch", "start", "stop",
+))
+
+
+def _tool_name_words(name: str) -> list:
+    """The words in a tool name: split on punctuation and on camelCase humps,
+    so mcp__slack__sendMessage reads as slack, send, message."""
+    out = []
+    for chunk in re.split(r"[^A-Za-z0-9]+", str(name or "")):
+        out.extend(re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+",
+                              chunk))
+    return [w.lower() for w in out if w]
+
+
+def tool_standing_key(name: str, key: str = "") -> tuple[str, str]:
+    """(the key a standing approval would use for this tool, why it can
+    never have one). Keyed by the tool, never by its arguments (#233)."""
+    name = str(name or "")
+    if not name:
+        return "", "there is no tool to name"
+    if name.startswith("phone_"):
+        return "", "it acts on his phone"
+    for w in _tool_name_words(name):
+        if w in _TOOL_NEVER_SAVE_WORDS:
+            return "", "it can " + w
+    k = (str(key or "") or ("tool:" + name)).strip()
+    if len(k) > 80:
+        return "", "its name is too long to key a rule on"
+    return k, ""
+
+
 def always_ask(command: str) -> bool:
     return any(p.search(command) for p in NEVER_ALWAYS)
 
@@ -737,6 +787,34 @@ def _mem_total_mb() -> int:
     except (OSError, ValueError):
         pass
     return 0
+
+
+def _child_pythonpath(sys_path, pkg_dir: str) -> str:
+    """The PYTHONPATH a worker child gets: the package root, never the package.
+
+    A CHILD THAT CAN SHADOW THE STDLIB IS A LANDMINE (main 12-19). The child
+    is `python -m solus.workerd`, and its PYTHONPATH used to be the package
+    root plus the parent's whole sys.path. pytest puts the package directory
+    on sys.path, so on CI the child inherited it - ahead of the stdlib, where
+    the package's own `secrets.py` answered `import secrets` and died on its
+    relative import: twelve worker tests failed as "its process died
+    mid-run", which reads as a resource problem and is not one.
+
+    The package root is what the child needs (`import solus`); the package
+    directory itself is a second, dangerous way in. So it is dropped here,
+    by the condition and not by the name that collides today: any entry that
+    is the package directory goes, whatever stdlib module the package
+    happens to own.
+    """
+    keep = [os.path.dirname(pkg_dir)]
+    for p in sys_path:
+        if not p:
+            continue
+        a = os.path.abspath(p)
+        if a == pkg_dir:
+            continue
+        keep.append(a)
+    return os.pathsep.join(dict.fromkeys(keep))
 
 
 def _sem(n: int) -> asyncio.Semaphore:
@@ -1078,6 +1156,31 @@ def _ack_line(ask: str, title: str = "") -> str:
             else name
         return f"Working on {name} now."
     return "Looking at that now."
+
+
+def _jobs_line(names) -> str:
+    """One start line for a turn that started more than one job.
+
+    BACKLOG block 1, the parallel line: work split in two gets one plain line
+    at the start, naming the jobs. The names come from his own words, the same
+    source the single start line reads, so the line cannot turn into our
+    titles, a tool name or a list of steps. Nothing is added to it: no count of
+    workers, no order, no promise of a result.
+    """
+    seen, out = set(), []
+    for n in names or ():
+        n = re.sub(r"\s+", " ", str(n or "")).strip().rstrip(" .,;:")
+        if not n or n.lower() in seen:
+            continue
+        seen.add(n.lower())
+        out.append(n[0].lower() + n[1:] if not n[1:2].isupper() else n)
+    if not out:
+        return ""
+    if len(out) == 1:
+        return f"Working on {out[0]} now."
+    if len(out) == 2:
+        return f"Working on {out[0]} and {out[1]} now."
+    return "Working on " + ", ".join(out[:-1]) + " and " + out[-1] + " now."
 
 
 def _milestone_phrase(raw: str, limit: int = 60) -> str:
@@ -1823,10 +1926,10 @@ class Solus:
         # noise; ten minutes in it is information, and the elapsed figure is
         # what makes each later one new. progress_cap bounds how many a single
         # task may send before it goes quiet until the result.
-        self.progress_after = 600                # seconds to the first line
-        self.progress_every = 600                # seconds between them after
-        self.progress_cap = 3                    # lines in the fast phase
-        self.progress_hourly = 3600              # then one an hour, no cap
+        self.progress_after = PROGRESS_FIRST_AFTER_S    # first line
+        self.progress_every = (PROGRESS_SECOND_AFTER_S
+                               - PROGRESS_FIRST_AFTER_S)  # the second
+        self.progress_cap = PROGRESS_LINES_MAX          # then quiet
         self._clock = time.time                  # the clock the elapsed uses
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
@@ -1864,6 +1967,22 @@ class Solus:
         # or the rollup could see. Installed at startup, by weak reference so
         # a test's dead agent is never written through.
         self._install_threat_reporter()
+        # A STOPPED JOB CLOSES ITS ROW (issue #235): bgjob has no store, so the
+        # app registers the one function that can finish the row a stopped job
+        # owns. A weak method, like the threat reporter, so a test's dead agent
+        # is never written through.
+        try:
+            import weakref
+            from . import bgjob as _bgclose
+            _stopped_ref = weakref.WeakMethod(self._cancel_job_task)
+
+            def _finish_stopped(row, _ref=_stopped_ref):
+                fn = _ref()
+                if fn is not None:
+                    fn(row)
+            _bgclose.set_task_closer(str(cfg.data_dir), _finish_stopped)
+        except Exception:            # noqa: BLE001 - a stop works without it
+            pass
         # THE FOLDER IS HIS AND NOBODY ELSE'S (main 12-16): the store, the log
         # and the memory files were 0644 on a box installed before this, so
         # anyone who could reach the folder could read them. Asserted at boot,
@@ -5790,12 +5909,22 @@ class Solus:
                 # 07:00 for him. Without the zone the slot was computed in
                 # whatever zone the host runs, so on a UTC box every cron job
                 # fired at the box's hour - 12:30 his time for a 7am job.
+                # A FIRST RUN CATCHES UP LIKE A LATE ONE (12-19): with no
+                # last_run the slot was asked for after `now`, so it was
+                # always in the future and the line below refused it outright.
+                # A box installed at 19:03 with the nightly hour at 19 waited
+                # until 19:00 the next day - the day fold, the week fold, the
+                # dream pass, the prune and the photo sweep all lost a day,
+                # and the catch-up grace never applied because there was no
+                # slot behind it. Ask from the start of the lookback instead,
+                # then hold it to the same grace test a late run gets.
                 slot = cronmod.cron_next(
-                    job["cron"], after=last if last is not None else now,
+                    job["cron"],
+                    after=last if last is not None else now - 86400,
                     tz=getattr(self.cfg, "timezone", "") or None)
             except ValueError:
                 return False
-            if last is None or slot > now:
+            if slot > now:
                 return False
             grace = max(float(job["grace_s"] or 0),
                         2 * max(5, getattr(self.cfg, "jobs_poll_s", 60)))
@@ -6848,11 +6977,21 @@ class Solus:
                 self.trace("poll_back")
                 await self._poll_say("Telegram polling is back.")
             for item in items:
+                _update_id = item.get("update_id")
+                if _update_id is not None and await asyncio.to_thread(
+                        self.store.telegram_update_handled, _update_id):
+                    self.trace("duplicate_telegram_update_dropped",
+                               update_id=_update_id)
+                    continue
                 await self._route(item)
+                if _update_id is not None:
+                    await asyncio.to_thread(
+                        self.store.record_telegram_update_handled,
+                        _update_id)
             # THE OFFSET MOVES ONLY NOW (main 12-16): a crash while handling
             # this batch leaves it uncommitted, so the provider sends the
-            # batch again and _route's claim_message drops what was already
-            # answered. Saved inside poll(), a crash lost the ask instead.
+            # batch again; receipts skip completed updates while unfinished
+            # ones replay in order. Saved inside poll(), a crash lost the ask.
             try:
                 self.tg.commit_offset()
             except AttributeError:          # a client without offsets
@@ -7437,10 +7576,11 @@ class Solus:
         self._handler_loop_id = id(asyncio.get_running_loop())
         # forum topics: this turn's sends answer in the inbound topic
         self.tg.thread_id = item.get("thread_id")
-        # one Telegram message, at most one turn: ids are remembered on disk,
-        # so an update Telegram re-delivers after a restart is dropped
+        # Poll items use durable update_id receipts, written only after this
+        # route returns, so an interrupted item remains replayable. Keep the
+        # message-id fallback for non-poll callers without update ids.
         if not item.get("callback_id") and not item.get("edited") \
-                and item.get("message_id") \
+                and item.get("message_id") and item.get("update_id") is None \
                 and not await asyncio.to_thread(
                     self.store.claim_message, item["message_id"]):
             self.trace("duplicate_update_dropped",
@@ -8377,6 +8517,10 @@ class Solus:
                         await self._send_brief()
                 except Exception as e:      # noqa: BLE001
                     self.trace("brief_failed", err=str(e)[:120])
+                try:
+                    await self._expire_quiet_watches()
+                except Exception as e:      # noqa: BLE001 - never breaks a beat
+                    self.trace("watch_expire_failed", err=type(e).__name__)
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
             self._loop_waiting("watch", "the next check, 20s out", seconds=20)
@@ -8418,6 +8562,31 @@ class Solus:
                 self.trace("watch_action_stuck", watch=w["id"],
                            ticks=streaks[w["id"]])
         return bool(fresh)
+
+    async def _expire_quiet_watches(self) -> None:
+        """End every watch that has gone quiet, and say so once (12-19).
+
+        A watch had two ways to end - its condition, or him stopping it - so a
+        page that never changed and a topic nobody mentioned kept a row
+        checking for ever, and the promise behind it ("I'll keep an eye on
+        it") never closed. The store owns the age (`watch_expire_quiet`); this
+        is the one line he hears about it, because a watch that stops watching
+        in silence is the same defect as one that never started.
+        """
+        for w in self.store.watch_expire_quiet(time.time()):
+            self.trace("watch_expired_quiet", watch=w["id"])
+            what = w.get("topic") or w.get("url") or "that page"
+            try:
+                # HELD, NOT SAID (12-20): this went through _say, so a watch
+                # that went quiet at 03:00 told him at 03:00 - the exact ping
+                # quiet hours exist to stop, and the fourth watch line to
+                # reach him unheld (#267). Nothing about a watch ending is
+                # urgent, so it is an autonomous line like the rest.
+                await self._autonomous_say(
+                    f"The watch on {what} ended: nothing changed in "
+                    f"{self.store.QUIET_DAYS} days.", kind="watch")
+            except Exception as e:      # noqa: BLE001 - the ending still stands
+                self.trace("watch_expire_say_failed", err=type(e).__name__)
 
     async def _check_watch(self, w: dict, now: float | None = None) -> None:
         """One watch check: fetch, compare against the stored baseline, and
@@ -8870,6 +9039,34 @@ class Solus:
             self.trace("job_closed_task", id=tid)
         except Exception as e:          # noqa: BLE001 - never stop the loop
             self.trace("job_closed_task_error", id=tid, err=str(e)[:100])
+
+    def _cancel_job_task(self, row: dict) -> None:
+        """A STOPPED JOB CLOSES THE ROW THAT STARTED IT (issue #235).
+
+        _close_job_task closes a row when its job ends on its own. This is the
+        other ending, and the one that used to leave a row running for ever: a
+        detached job outlives its worker, so stop_all()'s sweep over live
+        workers never reached the row, and it read running with no result long
+        after the job it belonged to had been killed. The sentence says the job
+        stopped rather than that it finished, because the command did not get
+        to finish.
+        """
+        tid = row.get("task")
+        if not tid:
+            return
+        try:
+            t = self.store.task_get(int(tid))
+            if not t or str(t["status"]) != "running":
+                return
+            jid = str(row.get("id") or "")
+            line = (f"#{jid} stopped. You stopped the work, so it did not "
+                    "finish." if jid else
+                    "The background command stopped. You stopped the work, "
+                    "so it did not finish.")
+            self.store.task_finish(int(tid), "cancelled", line, [])
+            self.trace("job_stopped_task", id=tid)
+        except Exception as e:          # noqa: BLE001 - never block a stop
+            self.trace("job_stopped_task_error", id=tid, err=str(e)[:100])
 
     async def _processes_pass(self) -> None:
         """One look at the registry: one line per ending, once.
@@ -11461,6 +11658,12 @@ class Solus:
             if _routed != res["text"]:
                 self.trace("grant_route_named", id=tid)
                 res = dict(res, text=_routed)
+            # a refusal whose tool result carried a link sends the link
+            # (issue #54): the page that lets him through is not a detail
+            _linked = self._with_run_denial_link(tid, res["text"])
+            if _linked != res["text"]:
+                self.trace("denial_link_included", id=tid)
+                res = dict(res, text=_linked)
         if tid and isinstance(res.get("text"), str):
             # the done line cites the check that was run (row 36): what he
             # reads is "Checked: `pytest -q` passed.", not "Done."
@@ -12627,6 +12830,8 @@ class Solus:
             ("expired_offers", lambda r: self._back_expired_offers(r)),
             ("price_asof", lambda r: self._back_price_asof(r)),
             ("rule_clash", lambda r: self._back_rule_clash(r, text)),
+            ("figure_correction",
+             lambda r: self._back_figure_correction(r)),
             # ROW 66, LAST ON PURPOSE: the receipt is written after every
             # guard, so nothing edits it. Front lane only - a worker's answer
             # carries its own Sources line, written by the run that read the
@@ -12649,6 +12854,17 @@ class Solus:
                                before=len(before), after=len(out))
         finally:
             self._guard_ctx = prev
+        # WHAT HE WAS TOLD, FOR THE NEXT RE-CHECK (issue #305): the figures of
+        # the answer he is about to read, so a later "are you sure?" can say
+        # which of them changed instead of swapping one silently.
+        try:
+            _figs = self.__dict__.pop("_answer_figs_this_call", None)
+            if _figs is None:
+                _figs = _doc_numbers(out)
+            self._answer_figs = {"figs": _figs,
+                                 "turn": str(text or "")[:200]}
+        except Exception:           # noqa: BLE001 - the record is best-effort
+            pass
         return out
 
     def _run_evidence(self, task_id) -> tuple:
@@ -14414,6 +14630,12 @@ class Solus:
         truth rather than agreeing to a delete that never happened."""
         topic = _forget_topic(q)
         if not topic:
+            # A FORGET THAT NEVER SEARCHED IS NOT A FORGET THAT FOUND NOTHING
+            # (12-19): with no topic there was no read of the store at all, so
+            # the claim must not record ok - the guard would tell him his
+            # memory holds nothing on it and he would stop asking. The pin
+            # side records the same shape for the same failure.
+            self._last_forget = {"topic": "", "gone": 0, "ok": False}
             return False
         try:
             # A KEPT FACT STAYS ON A TOPIC SWEEP (test_keep_forget): "forget
@@ -14422,6 +14644,11 @@ class Solus:
             # job, where his words can be checked against the fact itself.
             out = self.store.forget_now(topic)
         except Exception as e:
+            # THE STORE RAISED, SO THE ROW IS STILL THERE (12-19): the
+            # failure used to leave the claim ok and the reply said there was
+            # nothing to delete over a store error. Not ok, so the honest
+            # line is the one he hears.
+            self._last_forget = {"topic": topic, "gone": 0, "ok": False}
             self.trace("forget_from_text_failed", err=str(e)[:200])
             return False
         removed = (out or {}).get("removed") or {}
@@ -14447,10 +14674,17 @@ class Solus:
         agreeing to a pin that matched nothing."""
         topic = _pin_topic(q)
         if not topic:
+            # One shape for both tools (12-19): a call that could not be used
+            # records not ok, so the guard's honest line is reachable for a
+            # pin as well as a forget.
+            self._last_pin = {"topic": "", "count": 0, "pinned": [],
+                              "ok": False}
             return False
         try:
             out = self.store.pin_subject(topic)
         except Exception as e:
+            self._last_pin = {"topic": topic, "count": 0, "pinned": [],
+                              "ok": False}
             self.trace("pin_from_text_failed", err=str(e)[:200])
             return False
         self._last_pin = {"topic": topic, "count": int((out or {}).get(
@@ -16009,25 +16243,6 @@ class Solus:
             self.trace("steer_judge_error", task=task["id"])
             return False
 
-    async def _retitle(self, task: dict, note: str) -> str:
-        """A steer that changes the subject renames the task ("make it
-        two trillion" retitles the one-trillion task). Light model, one
-        capped call off the ladder; on any doubt the old title stays."""
-        try:
-            out = await self.llm.chat(
-                [{"role": "user", "content":
-                  f'Task title: "{task["title"][:80]}". The owner amends '
-                  f'the task: "{note[:200]}". Write the updated title, '
-                  "under 8 words, no punctuation, reflecting the "
-                  "amendment. If the title needs no change, write SAME."}],
-                max_tokens=20, light=True, task="steering", background=True)
-            t = (out.get("content") or "").strip().strip('"').strip()
-            if not t or t.upper() == "SAME" or len(t) > 80:
-                return ""
-            return t
-        except Exception:
-            return ""
-
     async def _park(self, task: dict, text: str, msg_id) -> None:
         """Park really pauses: the worker is cancelled and the brief kept
         so a later 'resume' starts it again. 'Parked' is only said once
@@ -16171,8 +16386,14 @@ class Solus:
                 if target is None:
                     names = " or ".join(_clip(t["title"], 40)
                                         for t in running[:3])
+                    # running is oldest first, so the first one named is the
+                    # one that has been running longest: that is the pick,
+                    # and the reason is the fact that decided it
                     await self._say(
-                        f"Which one should I park: {names}?",
+                        _with_a_pick(
+                            f"Which one should I park: {names}?",
+                            _clip(running[0]["title"], 40),
+                            "it's the one that's been running longest"),
                         reply_to=msg_id)
                     self.store.add_message(CHAT_SESSION, "user", text)
                     self._react_pick(msg_id, reacts.UNCLEAR)
@@ -16347,7 +16568,14 @@ class Solus:
         m = _RESEND_CUE.search(text)
         if not m:
             return None
-        return self._referent_pick(text, (m.group(0) or "").lower())
+        cue = (m.group(0) or "").lower()
+        if cue == "again" and not _RESEND_VERB.search(text) \
+                and not _PRONOUN_REF.search(text) \
+                and not _FILENAME.search(text):
+            # nothing here refers back to something delivered: "again" is
+            # the last word of a new ask, not a request to re-show (issue #65)
+            return None
+        return self._referent_pick(text, cue)
 
     def _referent_pick(self, text: str, cue: str, need_ref: bool = False):
         """Which file the ask means - ours or his - and why.
@@ -17034,6 +17262,14 @@ class Solus:
         for r in rows:
             body = str(r["content"] or "")
             if not body.strip() or body.rstrip().endswith("?"):
+                continue
+            if _carries_one_time_link(body):
+                # a link that is already spent is not a candidate: showing it
+                # again answers a new ask with a dead page (issue #65). The
+                # reply's text goes with it, since a re-show is the whole
+                # body - so an ask only this reply could answer falls through
+                # to a model turn instead. That is the deliberate trade: a
+                # dead page is the worse answer.
                 continue
             if _READBACK_HEAD.match(body):
                 continue
@@ -18937,6 +19173,13 @@ class Solus:
             return False
 
     def _day_fact(self, text: str, msg_id=None):
+        # THE CUE IS HIS, NOT THE FACT'S (12-19, #51). The correction cues are
+        # stripped from a fact before it is stored, so a leading "actually" no
+        # longer survives into `q` - and the cue check below reads `q`. The
+        # message as he sent it is kept for that check: "actually the dentist
+        # appointment is on tuesday" with nothing to correct still has to say
+        # the row is new, which is what the cue is for.
+        _his = text
         text = _strip_imperative(text)
         # REG-625 regression: two dated facts in one sentence were composed
         # into one row holding both, which is the row that cannot be
@@ -19197,9 +19440,10 @@ class Solus:
             # cue at all and the row it corrects stayed live beside it. Only at
             # the start of the sentence, and only here, where the message has
             # already been read as a day statement.
-            cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
+            cue = bool(_CORR_CLAIM.search(_his) or _CORRECTION_CUE.search(_his)
+                       or _CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
                        or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
-                       or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
+                       or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", _his))
             rows = self.store.db.execute(
                 "SELECT id, text FROM memory WHERE superseded_by IS NULL"
                 " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
@@ -19948,6 +20192,24 @@ class Solus:
                 else f"{len(lines)} things you have changed, newest first:")
         return head + "\n" + "\n".join(lines)
 
+    def _can_do_line(self) -> str:
+        """What he can ask for, in plain words and with no command names.
+
+        VISION.md: "What can you do?" gets a plain answer, in a few lines of
+        what to ask for, not a list of commands. Every line here names work the
+        product really does, so it is a description of what to ask for and
+        never a menu of mechanisms to learn."""
+        return (
+            "Anything you would ask a person to do.\n"
+            "Look something up and tell you where it came from. Book a table, "
+            "a flight or a room, or buy something - I check with you before "
+            "any money moves. Write a message or a document and send it. Set "
+            "a reminder, or watch a page and tell you when it changes. Sort "
+            "through your mail, files and calendar. Fix something in your "
+            "code and show you the test that proves it.\n"
+            "You can also ask what I remember about you, what I am doing "
+            "right now, or what I have got planned. Plain words are enough.")
+
     def _instructions_line(self) -> str:
         """What he has told me to do and never to do, in force now.
 
@@ -20068,6 +20330,33 @@ class Solus:
         # the stop branch would end the running tasks instead; and first in
         # this function, because "carry on with the schedules" would otherwise
         # be read as a continuation of a running task.
+        # "ALWAYS RUN THAT ONE WITHOUT ASKING" IS THE SAME ANSWER AS THE
+        # BUTTON (#233). The Always tap writes a rule; saying it in plain
+        # words writes the same rule, for the tool he was last asked about.
+        # Only that tool, and only when it could be saved at all: a send or a
+        # delete is never covered, and the reply says why instead of quietly
+        # ignoring him.
+        if isinstance(text, str) and _ALWAYS_PLAIN.search(text):
+            _k = str(getattr(self, "_standing_key", "") or "")
+            _why = str(getattr(self, "_standing_key_why", "") or "")
+            if _k:
+                self.store.rule_grant(_k)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "Done. I won't ask about that one again - it is the tool "
+                    "itself, not the arguments you just gave.",
+                    reply_to=item.get("message_id"), path="always_plain")
+                self.trace("always_plain", key=_k)
+                return True
+            if _why:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "I can't stop asking about that one: " + _why
+                    + ". Sending, paying, deleting and anything that acts on "
+                    "a device are asked every time.",
+                    reply_to=item.get("message_id"), path="always_plain")
+                self.trace("always_plain_refused", why=_why)
+                return True
         if isinstance(text, str) and _PAUSE_PLAIN.match(text):
             self.pause(text.strip()[:200])
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -20107,6 +20396,18 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="clock")
             self.trace("clock_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _CAN_DO_Q.match(text):
+            # "what can you do?" is answered here, before any model call, so
+            # the answer is the same every time and never turns into a menu of
+            # commands or a list of steps (VISION.md, "How it should feel to
+            # talk to")
+            mid = item.get("message_id")
+            out = self._can_do_line()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="can_do")
+            self.trace("can_do_plain", text=text[:40])
             return True
         if isinstance(text, str) and _INSTRUCTIONS_ASK.search(text):
             # what he told me to do, and never to do, is in the preference
@@ -22587,11 +22888,75 @@ class Solus:
             if not ok:
                 await self._say("Not updating. Nothing was changed.")
                 return True
-            await self._say("Updating. I will report when it is done; the box "
-                            "restarts, so a short silence is expected.")
-            result = await asyncio.to_thread(update_mod.run)
-            await self._say(update_mod.summary(result))
-            return True
+            # AN UPDATE WAITS FOR RUNNING WORK (row 141, 12-19). He said yes
+            # to the upgrade; he did not say yes to losing the job that is
+            # running. So it waits for quiet, saying what it is waiting for,
+            # and past the cap it asks rather than cutting the task off.
+            # ONE UPDATE AT A TIME (12-20). The wait hands the handle lock
+            # back so the next message gets through - and "/update now" is a
+            # message. Without a marker the second ask starts a second run:
+            # two pulls, two installs, two restarts, where the window it
+            # replaces was milliseconds. So the wait marks itself, and a
+            # second ask is told what it is waiting for instead of starting.
+            if getattr(self, "_update_pending", False):
+                _busy = self.store.running_tasks()
+                _what = (" for " + _busy_names(_busy) + " to finish"
+                         if _busy else "")
+                await self._say("An update is already waiting" + _what
+                                + ". I will start it as soon as it is done; "
+                                "nothing else was started.")
+                return True
+            self._update_pending = True
+            try:
+                busy = self.store.running_tasks()
+                if busy:
+                    await self._say("Waiting for " + _busy_names(busy)
+                                    + " to finish before the box restarts. I will "
+                                    "start the update as soon as it is done.")
+                    waited = 0.0
+                    while waited < _UPDATE_WAIT_CAP:
+                        # THE WAIT MUST NOT WEDGE THE LANE (main 12-19). This turn
+                        # holds the handle lock, and messages are handled strictly
+                        # in arrival order behind it: ten minutes of holding it
+                        # while a job finishes is the hang this feature exists to
+                        # prevent. So the lock is handed back for each poll and
+                        # taken again after it, the same way a turn parked on a
+                        # card gives it up (see _ask_approval's cell).
+                        _cell = _LOCK_HELD.get()
+                        _gave = False
+                        if _cell and _cell["held"] and self._handle_lock.locked():
+                            _cell["held"] = False
+                            self._handle_lock.release()
+                            _gave = True
+                        try:
+                            await asyncio.sleep(_UPDATE_WAIT_POLL)
+                        finally:
+                            if _gave:
+                                await self._handle_lock.acquire()
+                                if _cell is not None:
+                                    _cell["held"] = True
+                        waited += _UPDATE_WAIT_POLL
+                        if not self.store.running_tasks():
+                            break
+                    busy = self.store.running_tasks()
+                    if busy:
+                        _cut = await self._ask_approval(
+                            item.get("message_id") or 0,
+                            "Update now? " + _busy_names(busy) + " is still "
+                            "running, and the restart will end it.",
+                            "", label="Update", kind="update")
+                        if not _cut:
+                            await self._say("Not updating. " + _busy_names(busy)
+                                            + " is still running; nothing was "
+                                            "changed.")
+                            return True
+                await self._say("Updating. I will report when it is done; the box "
+                                "restarts, so a short silence is expected.")
+                result = await asyncio.to_thread(update_mod.run)
+                await self._say(update_mod.summary(result))
+                return True
+            finally:
+                self._update_pending = False
         if cmd == "/schedules":
             # every job, paused ones included: a job that stopped itself at
             # the daily fire cap left the listing altogether, so chat had no
@@ -25231,9 +25596,10 @@ class Solus:
                                title=_title or name)
         if path is None:
             await self._answer_without_front_turn(
-                "This box has no PDF renderer, so I can't make the PDF. The "
-                "corrected pages are on my side - say the word and I'll send "
-                "them as images.", text, reply_to)
+                "This box has no PDF renderer, so I can't make the PDF."
+                + self._pdf_missing_note()
+                + " The corrected pages are on my side - say the word and "
+                "I'll send them as images.", text, reply_to)
             return
         await self._deliver_files([path], reply_to, title=name)
         size = os.path.getsize(path)
@@ -25457,9 +25823,10 @@ class Solus:
                 data_dir=self.cfg.data_dir)
             if path is None:
                 await self._say_photo_doc(
-                    "This box has no PDF renderer, so I can't make a PDF. "
-                    "Say \"put this in a doc\" and I'll make an editable "
-                    "one.", text, reply_to)
+                    "This box has no PDF renderer, so I can't make a PDF."
+                    + self._pdf_missing_note()
+                    + " Say \"put this in a doc\" and I'll make an "
+                    "editable one.", text, reply_to)
                 return
         else:
             path = photo_doc.build_docx(
@@ -26033,6 +26400,19 @@ class Solus:
                         await self.delegate((_ask.strip()[:60] or "the ask"),
                                             _ask, origin=reply_to)
                         return
+                    # A TURN THAT STARTED WORK HAS SOMETHING TO SHOW (BACKLOG
+                    # block 1, the parallel line): "nothing to show you"
+                    # while two jobs run is the opposite of what is
+                    # happening. The one line for the turn's jobs says what
+                    # is being looked at, and names each of them.
+                    try:
+                        _named = await self._say_the_turn_s_jobs()
+                    except Exception as e:      # noqa: BLE001
+                        _named = False
+                        self.trace("jobs_line_failed", err=type(e).__name__)
+                    if _named:
+                        self.trace("turn_empty_named_the_jobs")
+                        return
                     await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                     return
                 if getattr(e, "permanent", False):
@@ -26052,12 +26432,22 @@ class Solus:
                 # ever landed): one honest line names the wait.
                 self._react_pick(reply_to, reacts.QUEUED)
                 self.trace("turn_queued", retry_after=round(e.retry_after))
-                if e.retry_after > 30:
-                    _park = ("All my models are rate-limited right now "
-                             "- this answers itself as soon as one "
-                             "frees up.")
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _park)
+                # A PARKED TURN IS NEVER SILENT (#60, 12-19). This line used
+                # to be gated on a wait longer than 30s, so a turn whose own
+                # retries ran out on the last small wait parked with a
+                # sleeping reaction and no words at all: an outage read as the
+                # app ignoring him.
+                #
+                # NOT EVERY WAIT IS A WAIT, THOUGH (12-19): a park with a
+                # retry_after under a second is a queue entry that retries
+                # immediately - the rate-limit park shape, where the reaction
+                # is the whole reply and the answer lands a moment later. The
+                # line exists to explain a wait, so it is said when there is
+                # one. What it is not allowed to do is depend on a 30-second
+                # threshold, which is what made an outage silent.
+                if float(getattr(e, "retry_after", 0) or 0) >= 1.0:
+                    _park = self._parked_line(e)
+                    self.store.add_message(CHAT_SESSION, "assistant", _park)
                     await self._say(_park, reply_to=reply_to)
                 t = asyncio.create_task(
                     self._queued_retry(text, photo_id, reply_to))
@@ -26930,7 +27320,26 @@ class Solus:
             if force or getattr(self, "_soul_mtime", None) != m:
                 with open(path, encoding="utf-8") as f:
                     text = f.read(4000).strip()
-                self._soul_text = text or prompts.DEFAULT_SOUL.strip()
+                # SCANNED BEFORE IT REACHES THE PROMPT (row 5, 12-19): this
+                # read-and-inject path had no scan at all while the board row
+                # said Built, so an injection pattern in a context file went
+                # into every prompt. His own SOUL.md warns and still loads; a
+                # copy of the file the product ships is the product's text and
+                # is refused, because the shipped default is written to this
+                # same path on first run and must not inherit his standing
+                # from where it was copied to.
+                from .contextfiles import vet as _vet_context
+                v = _vet_context(text, "SOUL.md",
+                                 shipped=prompts.DEFAULT_SOUL)
+                if v["findings"]:
+                    self.trace("context_file_scanned", file="SOUL.md",
+                               origin=v["origin"], refused=v["refused"],
+                               patterns=",".join(v["findings"]),
+                               why=v["why"][:240])
+                if v["refused"]:
+                    self._soul_text = ""
+                else:
+                    self._soul_text = v["text"] or prompts.DEFAULT_SOUL.strip()
                 self._soul_mtime = m
         except OSError:
             self._soul_text = getattr(self, "_soul_text",
@@ -27355,6 +27764,48 @@ class Solus:
             # thing he just undid was
             line = line + " (" + self._ago(act.get("ts")) + ")"
         return line
+
+    def _back_figure_correction(self, reply: str) -> str:
+        """A figure that changed after a re-check is said to have changed.
+
+        The rule is prompt text (prompts.py rule 2): on "are you sure?" the
+        same figures are checked again, and a fresh check that changes one
+        says the first was unverified rather than swapping it silently. Only
+        the prompt asked for it, so a reply could give 1299 and then 799 with
+        nothing marking the change - he reads the second as if it had always
+        been the answer, and never learns the first was unchecked.
+
+        What the check knows: the figures of the last answer this process
+        gave (_answer_figs, recorded at the end of the chain) and the figures
+        of this reply. A challenge turn whose reply drops or replaces one of
+        those figures gets one sentence naming the earlier figure. It appends
+        and never rewrites, so nothing he wrote or read is removed.
+        """
+        if not reply:
+            return reply
+        turn = str(getattr(self, "_live_turn_text", "") or "")
+        if not _CHALLENGE.search(turn):
+            return reply
+        prev = self.__dict__.get("_answer_figs") or {}
+        was = [str(f) for f in (prev.get("figs") or [])]
+        if not was:
+            return reply
+        now = _doc_numbers(reply)
+        changed = [f for f in was if f not in now]
+        if not changed:
+            return reply
+        line = ("Correction: the figure I gave earlier (" + changed[0]
+                + ") was not checked when I gave it, so treat it as "
+                  "unverified")
+        if now:
+            line += "; what I checked this time says " + now[0]
+        line += "."
+        self.trace("figure_correction_said", was=changed[:3], now=now[:3])
+        # the next baseline is THIS answer's figures, not the sentence just
+        # added: its own words carry the earlier figure, and a baseline that
+        # counted it would announce the same correction on every re-check
+        self.__dict__["_answer_figs_this_call"] = now
+        return reply.rstrip() + "\n\n" + line
 
     def _back_unverified_limits(self, reply: str) -> str:
         """Layer 2 of lookup routing (design 12-10): what the reply asserts,
@@ -27834,7 +28285,9 @@ class Solus:
             system += "\n" + _art + "\n"
         if front:
             system += self._worker_note()
-        system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
+        _voice = self._soul()
+        if _voice:
+            system += "\nVoice (from SOUL.md):\n" + _voice + "\n"
         # THE TURN'S OWN VALUES GO AFTER THE HEAD (12-19). The block id and the
         # clock change on every message, so rendering them inside the rules cut
         # the byte-identical prefix to 301 characters and no provider could
@@ -28181,6 +28634,29 @@ class Solus:
                    provider=provider)
         await self._say(f"{name} is still rate-limited, back in {human}.",
                         reply_to=getattr(self, "_current_msg_id", None))
+
+    def _parked_line(self, e) -> str:
+        """The one sentence a parked turn leaves him with (#60, 12-19).
+
+        Two shapes, because they are two different facts, and which one he
+        hears is the exception's own `kind` - never the length of the wait.
+        A wait is not evidence: a 429 that clears in two seconds is still a
+        rate limit, and a model that answered nothing is not one however
+        long the caller sat on it. Choosing on the wait sent him to look at
+        quotas that were fine when it was long and sent him hunting a fault
+        that was not there when it was short (12-19).
+
+        "quota" is a rate limit, a cooldown or a daily cap: something frees
+        up on a clock, so the line names the clock. "unavailable" is a
+        provider that failed (a 5xx, a dead key), "empty" a 200 that said
+        nothing, "rejected" a request refused outright; none of those is a
+        quota, so all three say the models are failing.
+        """
+        if getattr(e, "kind", "unavailable") == "quota":
+            return ("All my models are rate-limited right now - this answers "
+                    "itself as soon as one frees up.")
+        return ("All my models are failing right now - this answers itself "
+                "as soon as one comes back.")
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
@@ -31002,8 +31478,7 @@ class Solus:
             cap_t = max(5.0, min(120.0, float(getattr(
                 self.cfg, "front_timeout", 240)) * 0.5))
             nm = fn.get("name", "")
-            if nm in _FRONT_PARKS or nm.startswith(("browser_", "phone_",
-                                                    "mcp__")):
+            if front_cap_reason(nm):
                 # THESE ARE OUT OF THE PER-CALL CAP ON PURPOSE (main 12-17).
                 # They may park on an owner approval card, whose own
                 # 10-minute clock governs, and a per-call timeout would cut
@@ -31220,6 +31695,16 @@ class Solus:
                 getattr(self, "_front_ctx", None)):
             self.trace("tool_not_offered", tool=name)
             return tools._not_offered(name, getattr(self, "_front_ctx", None))
+        if origin == "model" and name in tools.FRONT_SLOW:
+            # THE FRONT ANSWERS AND DELEGATES (rule 1, 12-19). A tool whose
+            # own bound runs past the front's per-call cap cannot be run
+            # inside that cap honestly: the cap either cuts a legitimate run
+            # or the front sits on it and the turn stops being a turn. So it
+            # is not run here at all - the model is told to start it as a job
+            # and answer in one line, which is the hand-off the plan asks for.
+            # The cap itself and the exemption list are unchanged (#291).
+            self.trace("front_slow_handed_off", tool=name)
+            return tools.slow_handoff_line(name)
         if name == "device_status":
             self._front_live_tool = True    # battery etc: a real read
         if name in ("write_file", "pdf"):
@@ -31866,6 +32351,16 @@ class Solus:
         task_id = self.store.task_create(
             title, brief, origin_msg=origin, depth=depth,
             parent_id=parent_task_id)
+        # THE OUTCOME CARRIES THE REQUEST IT CAME FROM (12-19, #313, ruled
+        # option A): a row beside the task, written once at creation, nothing
+        # reading it yet. The request is HIS words - the live turn's text -
+        # falling back to the brief only when there is no turn text (a
+        # scheduled or watch task, which has no owner message behind it).
+        try:
+            self.store.outcome_add(_turn or brief or title,
+                                   origin_msg=origin, task_id=task_id)
+        except Exception as e:      # noqa: BLE001 - never blocks the work
+            self.trace("outcome_write_failed", err=type(e).__name__)
         if toolsets is not None:
             self._toolsets_set(task_id, toolsets)
         if model is not None:
@@ -32040,7 +32535,7 @@ class Solus:
         whether the source moved and whether the delivered file differs
         (main 12-10)."""
         import shutil
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        scratch = self._task_scratch(task_id, create=True)
         os.makedirs(scratch, exist_ok=True)
         dst = os.path.join(scratch, dest_name)
         before = self._sha(src)
@@ -32718,15 +33213,18 @@ class Solus:
         return None
 
     async def _progress_watch(self, task_id: int, title: str) -> None:
-        """A long task's progress lines, spaced and capped (main 12-17).
+        """A long task's progress lines: one at fifteen minutes, one at an
+        hour, then nothing until the result (12-19, #221).
 
         One ask produced three messages - the start line, a nudge four minutes
         later saying the same thing again, and the result - and the middle one
-        carried nothing. So the first line waits ten minutes, each later one
-        carries a new elapsed figure, and a single task sends at most
-        progress_cap of them. After the cap it is quiet until the result: a
-        fourth "still going" line is the noise this exists to avoid, not
-        information.
+        carried nothing, so the lines were spaced and capped (main 12-17).
+        Then the rule was written down: the worker reports once, and the chat
+        says nothing in between. The owner's own history is the exception that
+        shapes it - he asks "are you still working" after about half an hour,
+        and does not want to have to ask - so a long job gets two lines, at
+        PROGRESS_FIRST_AFTER_S and PROGRESS_SECOND_AFTER_S, and silence after
+        that.
         """
         try:
             delay = float(self.progress_after)
@@ -32737,18 +33235,12 @@ class Solus:
                 await self._progress_nudge(task_id, title)
                 delay = float(getattr(self, "progress_every", delay))
             self.trace("progress_cap_reached", id=task_id)
-            # HOURLY FROM HERE (main 12-17): a task that has run two hours
-            # should say so twice, not once at thirty minutes and then nothing.
-            # The elapsed figure is what makes each hourly line new, so this
-            # phase has no cap - the number is the information, and a task that
-            # is still going after two hours is the one case where a line an
-            # hour is the least it can say.
-            _hourly = float(getattr(self, "progress_hourly", 3600) or 3600)
-            while True:
-                await asyncio.sleep(_hourly)
-                if not self._task_running(task_id):
-                    return
-                await self._progress_nudge(task_id, title, delay=0)
+            # NOTHING AFTER THE CAP (12-19, #221). The hourly phase that ran
+            # from here sent a line an hour for as long as a task lived, which
+            # is narration the rule does not allow and he does not want: two
+            # lines carry a long job, and a third is noise. The wait is the
+            # result's.
+            return
         except asyncio.CancelledError:
             pass
 
@@ -33018,6 +33510,17 @@ class Solus:
         await self._handoff_result(_r, src="stopped_worker")
         return True
 
+    def _pdf_missing_note(self) -> str:
+        """The reason there is no PDF renderer, in parentheses, or "".
+
+        docgen keeps the import failure now, so the sentence he gets can say
+        why instead of only that - a half-installed package and a broken new
+        release both used to read as "this box has no renderer" (12-20).
+        """
+        from . import docgen
+        why = docgen.why_unavailable_short()
+        return f" ({why})" if why else ""
+
     def _worker_proc_on(self) -> bool:
         """limits.worker_process_mode: on always, off never, auto when the
         host can afford the extra process (~1.5 GB: the Nano stays
@@ -33041,7 +33544,7 @@ class Solus:
         JSON lines and go through our tg, so reporting is unchanged."""
         from . import config as configmod
         from . import shellrun
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        scratch = self._task_scratch(task_id, create=True)
         os.makedirs(scratch, exist_ok=True)
         env = shellrun.scrub_env()
         for p in self.cfg.providers:
@@ -33058,10 +33561,8 @@ class Solus:
             env["SOLUS_WORKSPACE_ROOT"] = shellrun.workspace_root()
         except Exception:  # noqa: BLE001
             pass
-        pkg_root = os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__)))
-        env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(
-            [pkg_root] + [os.path.abspath(p) for p in sys.path if p]))
+        env["PYTHONPATH"] = _child_pythonpath(
+            sys.path, os.path.dirname(os.path.abspath(__file__)))
         if max_steps is not None:
             env["SOLUS_WORKER_MAX_STEPS"] = str(max_steps)
         mem_mb = int(getattr(self.cfg, "worker_mem_mb", 384) or 384)
@@ -33246,6 +33747,28 @@ class Solus:
             useful.append("I wasn't allowed to write to that file from this task.")
         return " ".join(useful)
 
+    def _with_run_denial_link(self, task_id: int, text: str) -> str:
+        """A refusal that carried a link puts the link in the line he reads.
+
+        Issue #54: a delete was refused with the page that sets up the code,
+        the link stayed in the worker's tool result, and the chat said "That
+        one failed: no file was produced" - a dead end, because the only way
+        through was that link. The task's own event log holds the tool result,
+        so the line can be added however the run's text was composed.
+        """
+        if not isinstance(text, str) or _ANY_URL.search(text):
+            return text
+        try:
+            self._flush_task_events()
+            rows = self.store.task_events(task_id)
+        except Exception:                  # noqa: BLE001 - a note, not a gate
+            return text
+        for row in reversed(rows):
+            line = _denial_link_line(row["detail"] or "")
+            if line:
+                return (text.rstrip() + "\n" + line) if text.strip() else line
+        return text
+
     def _task_last_outcome(self, task_id: int, plain: bool = True) -> str:
         """The last thing a task's tools actually said, for a failed job
         whose final text came back empty or generic (D902: a MemoryError
@@ -33295,23 +33818,50 @@ class Solus:
         registered list is rebuilt from the task's event rows (shared
         store: the same rows a worker subprocess wrote)."""
         out = []
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        scratch = self._task_scratch(task_id)
         for e in self.store.task_events(task_id, 400):
             if e["kind"] != "file" or not e["ok"] or e["name"] != "file_done":
                 continue
             p = (e["detail"] or "").strip()
             if not p:
                 continue
+            # both scratch roots: the workspace one is where a worker
+            # writes today, the data dir is where a row written before the
+            # 12-16 move points, and a retry reads rows from either.
+            old = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
             cands = [p] if os.path.isabs(p) else [
                 os.path.join(self.cfg.data_dir, p),
                 os.path.join(scratch, os.path.basename(p)),
                 os.path.join(scratch, p),
+                os.path.join(old, os.path.basename(p)),
+                os.path.join(old, p),
                 os.path.join(self.cfg.data_dir, "out", os.path.basename(p)),
             ]
             hit = next((c for c in cands if os.path.isfile(c)), None)
             if hit and hit not in out:
                 out.append(hit)
         return out
+
+    def _task_scratch(self, task_id, create: bool = False) -> str:
+        """The folder this task's worker writes in.
+
+        Under the workspace since 12-16 (shellrun.scratch_root says why:
+        the data dir is 0750 and a sandboxed command runs as the shell
+        user), with the data dir kept as the fallback for a box with no
+        usable workspace. One function, because four readers answered
+        this from the data dir alone after the move and every one of them
+        was looking at a folder nothing writes to any more."""
+        try:
+            from . import shellrun as _sr
+            path = _sr.task_scratch(task_id)
+            if create:
+                _sr.make_scratch(path)
+            return path
+        except OSError:
+            path = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+            if create:
+                os.makedirs(path, exist_ok=True)
+            return path
 
     def _task_scratch_files(self, task_id: int, allow_text: bool = False,
                             exts: tuple | None = None,
@@ -33322,32 +33872,36 @@ class Solus:
         so an unrequested PDF a worker made on its own initiative stays
         undelivered (D901). Internal artifacts, dotfiles, empty files and
         the worker's bookkeeping never count."""
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        roots = [self._task_scratch(task_id),
+                 os.path.join(self.cfg.data_dir, "out", f"w{task_id}")]
         out = []
-        for root, dirs, names in os.walk(scratch):
-            depth = root[len(scratch):].count(os.sep)
-            # an abs-path write lands under <scratch>/rootfs/... after the
-            # reroute, which is deeper than the old 3-level prune reached:
-            # the scan looked in the wrong place for exactly the files it
-            # was added to find (live 12-09, runs 2/3/5)
-            if depth >= 6:
-                dirs[:] = []
+        for scratch in roots:
+            if not os.path.isdir(scratch):
                 continue
-            dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]
-            for n in names:
-                if exts and not n.lower().endswith(exts):
-                    continue        # a pdf-only ask admits only pdfs
-                p = os.path.join(root, n)
-                try:
-                    if not os.path.isfile(p) or os.path.getsize(p) == 0:
+            for root, dirs, names in os.walk(scratch):
+                depth = root[len(scratch):].count(os.sep)
+                # an abs-path write lands under <scratch>/rootfs/... after the
+                # reroute, which is deeper than the old 3-level prune reached:
+                # the scan looked in the wrong place for exactly the files it
+                # was added to find (live 12-09, runs 2/3/5)
+                if depth >= 6:
+                    dirs[:] = []
+                    continue
+                dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]
+                for n in names:
+                    if exts and not n.lower().endswith(exts):
+                        continue        # a pdf-only ask admits only pdfs
+                    p = os.path.join(root, n)
+                    try:
+                        if not os.path.isfile(p) or os.path.getsize(p) == 0:
+                            continue
+                    except OSError:
                         continue
-                except OSError:
-                    continue
-                if _internal_artifact(p, allow_text) or p in out:
-                    continue
-                out.append(p)
-                if len(out) >= limit:
-                    return out
+                    if _internal_artifact(p, allow_text) or p in out:
+                        continue
+                    out.append(p)
+                    if len(out) >= limit:
+                        return out
         return out
 
     def _task_model_get(self, task_id: int):
@@ -34928,17 +35482,32 @@ class Solus:
             for task_id, _o, _a in armed:
                 self.trace("ack_flush_not_needed", id=task_id)
             return
-        for task_id, origin, ask in armed:
+        # ONE LINE FOR A TURN THAT STARTED MORE THAN ONE JOB (BACKLOG block 1,
+        # "parallel jobs say what they are running, once"). Two jobs armed two
+        # start lines, one per job, so a split ask cost two messages that each
+        # named half of it. The turn's jobs are one piece of news and get one
+        # line; the single-job path below is unchanged.
+        _live = [(t, o, a) for t, o, a in armed if not self._ack_dropped(t)]
+        for task_id, _o, _a in armed:
             if self._ack_dropped(task_id):
                 self.trace("ack_flush_skipped_answer_first", id=task_id)
-                continue
             timers = self.__dict__.setdefault("_ack_timers", {})
             old = timers.pop(task_id, None)
             if old is not None and not old.done():
                 old.cancel()
+        if len(_live) > 1:
             try:
-                timers[task_id] = asyncio.create_task(
-                    self._flush_one_later(task_id, origin, ask))
+                self.__dict__.setdefault("_jobs_flush", []).append(
+                    asyncio.create_task(self._flush_jobs_later(_live)))
+            except Exception as e:      # noqa: BLE001 - the turn still ends
+                self.trace("ack_flush_not_armed", ids=len(_live),
+                           err=type(e).__name__)
+            return
+        for task_id, origin, ask in _live:
+            try:
+                self.__dict__.setdefault("_ack_timers", {})[task_id] = \
+                    asyncio.create_task(
+                        self._flush_one_later(task_id, origin, ask))
             except Exception as e:      # noqa: BLE001 - the turn still ends
                 self.trace("ack_flush_not_armed", id=task_id,
                            err=type(e).__name__)
@@ -34959,6 +35528,142 @@ class Solus:
         except Exception as e:          # noqa: BLE001 - the turn still ends
             self.trace("ack_flush_send_failed", id=task_id,
                        err=type(e).__name__)
+
+    async def _flush_jobs_later(self, armed) -> None:
+        """The same short grace, for a turn that started more than one job.
+
+        A job that answered inside the grace is left out of the line rather
+        than named under an answer he already has, and a turn left with one job
+        speaks through the single path, so the words are the ones he already
+        knows."""
+        try:
+            await asyncio.sleep(_ACK_FLUSH_GRACE_S)
+        except asyncio.CancelledError:
+            raise
+        live = [(t, o, a) for t, o, a in armed if not self._ack_dropped(t)]
+        if not live:
+            return
+        if len(live) == 1:
+            task_id, origin, ask = live[0]
+            try:
+                if await self._ack_task(task_id, origin, ask):
+                    self.trace("ack_flushed_at_turn_end", id=task_id)
+            except Exception as e:      # noqa: BLE001 - the turn still ends
+                self.trace("ack_flush_send_failed", id=task_id,
+                           err=type(e).__name__)
+            return
+        try:
+            await self._ack_jobs_together(live)
+        except Exception as e:          # noqa: BLE001 - the turn still ends
+            self.trace("jobs_line_failed", ids=len(live),
+                       err=type(e).__name__)
+
+    async def _say_the_turn_s_jobs(self) -> bool:
+        """The one line for the jobs this turn started, or False if none.
+
+        A turn that ends without words of its own and with work running owes
+        him the start line, and a turn that started more than one job owes him
+        one line naming them all, not one per job. The armed lines are taken
+        here rather than left for the turn-end flush, because a line already
+        spoken about them would make the flush stand down and he would never
+        hear what is running."""
+        armed = self.__dict__.pop("_turn_acks", None) or []
+        timers = self.__dict__.setdefault("_ack_timers", {})
+        for task_id, _o, _a in armed:
+            old = timers.pop(task_id, None)
+            if old is not None and not old.done():
+                old.cancel()
+        live = [(t, o, a) for t, o, a in armed if not self._ack_dropped(t)]
+        if not live:
+            return False
+        if len(live) == 1:
+            task_id, origin, ask = live[0]
+            return await self._ack_task(task_id, origin, ask)
+        return await self._ack_jobs_together(live)
+
+    async def _ack_jobs_together(self, live) -> bool:
+        """One start line for a turn's several jobs, naming each of them.
+
+        The owner's rule for a split ask is one line saying what is being
+        looked at, then silence until each job reports. The naming comes from
+        his own words through the same reader the single start line uses, so
+        this line cannot become a step list or a mention of how the work is
+        run. A job that already has its line, or that has ended, is left out;
+        one job left is answered by the single path instead."""
+        ready, names = [], []
+        for task_id, origin, ask in live:
+            if self._ack_dropped(task_id):
+                continue
+            try:
+                if self.store.task_acked(task_id):
+                    self._ack_pending_clear(task_id)
+                    continue
+            except Exception:      # noqa: BLE001 - an ack is best-effort
+                continue
+            try:
+                row = self.store.task_get(task_id)
+            except Exception:      # noqa: BLE001
+                row = None
+            if row is not None and ((row["status"] or "") != "running"
+                                    or row["delivered"]):
+                self.trace("jobs_line_skipped_task_ended", id=task_id,
+                           status=row["status"])
+                self._ack_pending_clear(task_id)
+                continue
+            ready.append((task_id, origin, ask, row))
+            names.append(self._milestone_name(
+                task_id, (row["title"] if row is not None else "") or ""))
+        if len(ready) < 2:
+            for task_id, origin, ask, _row in ready:
+                try:
+                    if await self._ack_task(task_id, origin, ask):
+                        self.trace("ack_flushed_at_turn_end", id=task_id)
+                except Exception as e:      # noqa: BLE001
+                    self.trace("ack_flush_send_failed", id=task_id,
+                               err=type(e).__name__)
+            return bool(ready)
+        line = _jobs_line(names)
+        if not line:
+            return False
+        # the marker goes in before the send, the way the single ack does it: a
+        # worker's first tool call must not speak while this line is on its
+        # way, or the split ask gets a second message after all
+        for task_id, _o, _a, _row in ready:
+            try:
+                self.store.kv_set(f"ack_pending:{task_id}", "1")
+            except Exception:      # noqa: BLE001 - the line still goes out
+                pass
+        try:
+            mid = await self._say(line, reply_to=ready[0][1])
+        except Exception as e:      # noqa: BLE001 - the work still runs
+            self.trace("jobs_line_send_failed", ids=len(ready),
+                       err=type(e).__name__)
+            for task_id, _o, _a, _row in ready:
+                self._ack_pending_clear(task_id)
+            return False
+        if not self._told_him(mid):
+            # nothing went out, so nothing is marked told: unmarked, the sweep
+            # speaks for each job, which is what should happen when the one
+            # line that covered them never landed
+            self.trace("jobs_line_not_sent", ids=len(ready))
+            for task_id, _o, _a, _row in ready:
+                self._ack_pending_clear(task_id)
+            return False
+        for (task_id, _o, _a, _row), name in zip(ready, names):
+            try:
+                self.store.task_mark_acked(task_id)
+            except Exception:      # noqa: BLE001
+                pass
+            self._milestone_set(task_id, line=name, name=name,
+                                mid=str(mid) if mid else None)
+            try:
+                self.store.kv_set(f"ack_line:{task_id}", line)
+            except Exception:      # noqa: BLE001
+                pass
+            self._ack_pending_clear(task_id)
+        self.trace("jobs_acked_together", ids=[t for t, *_ in ready],
+                   chars=len(line))
+        return True
 
     def _ack_dropped(self, task_id) -> bool:
         try:
@@ -36290,8 +36995,18 @@ class Solus:
                         "MCP tools). The owner can mark the job or goal for "
                         "full tools in the app.")
             if mcp.risky(name):
-                # asked every time: no "Always" button, no standing rule,
-                # because the next call may carry different arguments
+                # A RULE HE CAN KEEP, AND ONE HE CANNOT (#233). The tool is
+                # what he is asked about, so the rule is keyed by server and
+                # tool: another call to the same tool is covered, a different
+                # tool is not. A tool that sends, posts, pays, deletes or acts
+                # on a device is never covered, and the card says why.
+                _key, _why = tool_standing_key(
+                    name, getattr(mcp, "action_key", lambda _n: "")(name))
+                self._standing_key = _key
+                self._standing_key_why = _why
+                if _key and self.store.rule_allows(_key):
+                    self.trace("standing_rule_used", tool=name, key=_key)
+                    return await mcp.call(name, args)
                 card, complete = mcp.describe(name, args)
                 if not complete:
                     return ("denied: the arguments are too long to show "
@@ -36299,8 +37014,11 @@ class Solus:
                             "Retry with shorter arguments.")
                 try:
                     granted = await self._ask_approval(
-                        task_id, card, "", limit=1500,
-                        label=self._task_label(task_id), kind="command")
+                        task_id, card, _key, limit=1500,
+                        label=self._task_label(task_id), kind="command",
+                        wants=("A standing rule cannot cover this one: "
+                               + _why + ".") if _why else "",
+                        no_remember=_why)
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike, the call is not made
                     return ("error: the approval card is too long for one "
@@ -36308,6 +37026,11 @@ class Solus:
                             "with shorter arguments.")
                 self.trace("approval_gate", task=task_id, tool=name,
                            granted=granted)
+                # THE CARD IS ANSWERED, SO THE KEY IS SPENT (#233 review): a
+                # "you can always do that without asking" an hour later must
+                # not write a rule for whichever risky tool was carded last.
+                self._standing_key = ""
+                self._standing_key_why = ""
                 if not granted:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1
@@ -36739,11 +37462,6 @@ def _owner_str(cfg, ts: float, fmt: str = "%H:%M") -> str:
         return _dt.fromtimestamp(ts, zone).strftime(fmt)
     except Exception:             # noqa: BLE001 - fall back to box time
         return time.strftime(fmt, time.localtime(ts))
-
-
-def _owner_hm(cfg, ts: float) -> str:
-    """The time of day, in his zone."""
-    return _owner_str(cfg, ts, "%H:%M")
 
 
 def _word_clock_to_hm(text: str):
@@ -37442,8 +38160,15 @@ def _parse_when(when: str, tz: str, now: float | None = None):
                 return None, due, None
             # the hour read fine; its pm is simply behind us. This used to
             # return None, and the caller told him he was unintelligible.
-            raise _WhenError(
-                f"{hh}pm today has passed - did you mean tomorrow?")
+            # HIS RULING (12-16) STANDS: a bare hour that has gone by asks and
+            # queues nothing, because at 21:32 "at 5" is genuinely ambiguous
+            # and a question costs him one word. The ask names both candidates
+            # and carries the one it refused, so the guard can count the hour
+            # as a clock he named while the setter still asks (main 12-19).
+            _e = _WhenError(f"{hh}pm today has passed - did you mean tomorrow "
+                            f"at {hh}pm?")
+            _e.candidate = due
+            raise _e
         return None
     return None
 
@@ -37671,6 +38396,9 @@ def _clock_spans(text: str):
     return out
 
 
+_BARE_HOUR_WORD = re.compile(r"(?:at\s+)?\d{1,2}")
+
+
 def _clock_candidates(turn: str, tz: str, now: float):
     """The clock times his sentence names, read by the RESOLVER.
 
@@ -37712,7 +38440,7 @@ def _clock_candidates(turn: str, tz: str, now: float):
             phrase = phrase.strip(" \t,.;:!?()[]{}'\"")
             try:
                 parsed = _parse_when(phrase, tz, now=now)
-            except _WhenError:
+            except _WhenError as e:
                 # A WINDOW THE RESOLVER READ AND COULD NOT USE IS NOT A CLOCK
                 # (main 12-17): "12 is midnight or noon" raises, and a guard
                 # that let that escape would turn a question about his time
@@ -37720,6 +38448,19 @@ def _clock_candidates(turn: str, tz: str, now: float):
                 # tests/test_past_today_reason.py requires every caller of
                 # _parse_when to handle the reason, and a bare Exception hides
                 # which one it handled.
+                #
+                # A PASSED BARE HOUR IS STILL A CLOCK HE NAMED (main 12-19).
+                # The resolver asks instead of setting, which is his 12-16
+                # ruling; this guard answers a different question - did he
+                # name a time at all? - and reading the raise as "no clock"
+                # made "remind me at 5 to call the plumber" come back as "his
+                # message gives no time", a refusal where the right answer was
+                # the resolver's own question. The raise carries the candidate
+                # it refused, so the hour counts and the ask still happens.
+                cand = getattr(e, "candidate", None)
+                if cand and _BARE_HOUR_WORD.fullmatch(phrase):
+                    found[i] = (n, _dt_cls.fromtimestamp(
+                        cand, ZoneInfo(tz)).strftime("%H:%M"))
                 continue
             except Exception:      # noqa: BLE001 - not a clock, try the next
                 continue
@@ -37981,8 +38722,13 @@ def _stated_phrase(text: str, value: str, words: int = 8) -> str:
         at = [k for k, w in enumerate(ws) if v.lower() in w.lower()]
         c = at[0] if at else 0
         lo = max(0, c - words // 2)
-        ws = ws[lo:lo + words]
-        clause = " ".join(ws)
+        hi = lo + words
+        # A CLIPPED CLAUSE SAYS IT IS CLIPPED (#27, 12-19). Without the marks
+        # the fragment reads as the whole of what he wrote - "best standing
+        # desks under 300 dollars and write" - so a quote meant to name the
+        # fact instead looks like a sentence he wrote and got wrong.
+        clause = (("..." if lo > 0 else "") + " ".join(ws[lo:hi])
+                  + ("..." if hi < len(ws) else ""))
     return clause
 
 
@@ -38204,7 +38950,16 @@ _JOB_DENIAL = re.compile(
 # because the ask was a one-off background job ... The job is already running
 # (task 41)". The denial was true and the claim beside it was not, so the
 # sentence is cut into clauses and each one is judged on its own.
-_CLAUSE_SPLIT = re.compile(
+#
+# ITS OWN NAME, BECAUSE THE NAME IT HAD WAS TAKEN (issue #267, 12-19). This
+# was `_CLAUSE_SPLIT`, and a second module-level `_CLAUSE_SPLIT` further down
+# this file - the fact splitter, which cuts on "and" and ";" - replaced it at
+# import. So the guard above was cutting on "and" only: a denial in one
+# sentence covered every claim after it in the same answer, and the live retry
+# ("I did not call a tool because ... The job is already running (task 41)")
+# reached him with the guard firing on something else in the same turn. Two
+# constants with one name is a rule that silently becomes the other rule.
+_JOB_CLAUSE_SPLIT = re.compile(
     r"(?<=[.!?])\s+|[,;:]\s+|\s+(?:and|but|so|because|while|though|"
     r"although|which|then|plus)\s+", re.I)
 
@@ -38235,7 +38990,7 @@ def _asserts_job_state(sentence: str) -> bool:
     s = (sentence or "").strip()
     if not s or s.endswith("?"):
         return False
-    for clause in _CLAUSE_SPLIT.split(s):
+    for clause in _JOB_CLAUSE_SPLIT.split(s):
         c = (clause or "").strip()
         if not c or c.endswith("?"):
             continue
@@ -38535,9 +39290,7 @@ def _drop_scaffold_ref(reply):
         return reply
     out = _SCAFFOLD_LEAD.sub("", reply)
     if out != reply:
-        out = out.lstrip()
-        if out:
-            out = out[0].upper() + out[1:]
+        out = _case_lead(out.lstrip())
     return out
 
 
@@ -38975,6 +39728,16 @@ _MILESTONE_LINE = re.compile(r"^\s*[^\n]{3,140},\s*(?:researching|"
 # must arrive as its own message. An answer folded into an edit of a message
 # he has already read can be missed entirely, which is worse than two
 # messages: both of these notify him and both are true.
+# ONE REPORT PER JOB, WITH TWO LINES FOR A LONG ONE (12-19, #221). VISION
+# says the chat says nothing in between; the owner's own history says silence
+# is what costs him - he asks "are you still working" after about half an
+# hour, sometimes sooner, and has said more than once that he does not want to
+# have to ask. So a long job gets a line at fifteen minutes, a second at an
+# hour, and nothing after that until its result. The two numbers are the whole
+# decision, so they live here and nowhere else.
+PROGRESS_FIRST_AFTER_S = 900.0        # 15 minutes
+PROGRESS_SECOND_AFTER_S = 3600.0      # 60 minutes, then quiet
+PROGRESS_LINES_MAX = 2
 _PROGRESS_RECEIPT_S = 30.0
 
 
@@ -39048,6 +39811,34 @@ _PAUSE_PLAIN = re.compile(
     r"|stop (?:" + _AUTO_WORK.replace("everything|", "") + r")(?: for now)?"
     r"|go quiet(?: for now)?"
     r")\s*[.!]*\s*$", re.I)
+_ALWAYS_PLAIN = re.compile(
+    r"(?i)\b(?:always|from now on|every time|going forward)\b"
+    r"[^.!?\n]{0,60}?\b(?:without asking|without asking me|don'?t ask|"
+    r"do not ask|no need to ask|stop asking|without a card|"
+    r"without checking with me)\b")
+
+
+# AN UPDATE WAITS FOR RUNNING WORK (row 141, 12-19). The upgrade ends in a
+# restart, and the restart ends whatever is running. Ten minutes of waiting is
+# long enough for the jobs a person starts from chat and short enough that he
+# is not left wondering whether the update was ignored; past it the update
+# asks instead of deciding for him.
+_UPDATE_WAIT_CAP = 600.0
+_UPDATE_WAIT_POLL = 5.0
+
+
+def _busy_names(rows, most: int = 3) -> str:
+    """The running jobs in his words: their titles, never ids or statuses."""
+    names = [str((r["title"] if "title" in r.keys() else "") or "a job")[:40]
+             for r in rows[:most]]
+    if not names:
+        return "a job"
+    said = names[0] if len(names) == 1 else \
+        ", ".join(names[:-1]) + " and " + names[-1]
+    more = len(rows) - len(names)
+    return said + (f" (and {more} more)" if more > 0 else "")
+
+
 _BARE_RESUME = re.compile(r"^\s*(?:(?:ok|okay|alright|right)[,. ]+)?(?:resume|unpause)\s*[.!]*\s*$", re.I)
 _RESUME_PLAIN = re.compile(
     r"^\s*(?:(?:ok|okay|alright|right)[,. ]+)?(?:"
@@ -40608,6 +41399,18 @@ _FILE_KIND_WORDS = frozenset(
     "copy version".split())
 _PRONOUN_REF = re.compile(r"(?i)\b(it|that|this|these|those)\b")
 
+# A ONE-TIME LINK IS NOT AN ARTEFACT (issue #65). The pages behind /s/, /c/,
+# /f/ and /r/ are spent the moment they are answered - the page itself then
+# says "Already answered" - so re-showing one hands him a dead end. The paths
+# are consent.page_path's, and the token is long enough that an ordinary URL
+# ending in "/s/" is not mistaken for one.
+_ONE_TIME_LINK = re.compile(
+    r"(?i)\bhttps?://[^\s<>\"')]+/(?:s|c|f|r)/[A-Za-z0-9_-]{8,}")
+
+
+def _carries_one_time_link(text) -> bool:
+    return bool(_ONE_TIME_LINK.search(str(text or "")))
+
 # text he was given inline in a reply counts as an artefact when it is long
 # enough to be a piece of writing rather than a one-line answer
 _INLINE_MIN_CHARS = 150
@@ -40647,6 +41450,13 @@ _RESEND_CUE = re.compile(
     r"(?i)\b(send|resend|re-send|again|open|show|display|read|reread|"
     r"re-read|pull up|bring up|what did it say|what does it say|"
     r"what did that say)\b")
+# The verbs that ask for a delivery to be shown again, as opposed to a bare
+# "again" riding on an imperative. "save the hdfc password again" is a new
+# ask that happens to end in the word; the resend route answered it with the
+# earlier reply verbatim, spent link and all (issue #65).
+_RESEND_VERB = re.compile(
+    r"(?i)\b(send|resend|re-send|open|show|display|read|reread|re-read|"
+    r"pull up|bring up)\b")
 
 
 def _origin_ok(cur: str, row) -> bool:
@@ -41795,6 +42605,11 @@ def _derived_times(source: str) -> list[str]:
             if v not in out:
                 out.append(v)
     return out
+
+
+_CHALLENGE = re.compile(
+    r"(?i)\b(are (you|u) sure|you sure|really\?|sure\?|check (that |it )?again"
+    r"|double[- ]check|re-?check|is that (right|correct|true)|verify that)\b")
 
 
 def _doc_numbers(text: str) -> list[str]:
@@ -44364,7 +45179,7 @@ def _report_reply(text: str) -> str:
         out = "\n".join(lines).strip("\n").strip()
     if not out:
         return ""
-    out = out[:1].upper() + out[1:]
+    out = _case_lead(out)
     if src:
         out = f"{out}\nSources: {src.strip()}"
     return out
@@ -44397,7 +45212,7 @@ def _answer_reply(text: str) -> str:
     if is_list:
         out = re.sub(r"(?i)\bcurrently\s+", "", out, count=1)
     out = _cut_at_item(out, 2000) if is_list else _cut_sentence(out, 400)
-    return out[:1].upper() + out[1:]
+    return _case_lead(out)
 
 
 def _polish_delivery(text: str, title: str = "", has_files: bool = False) -> str:
@@ -45274,6 +46089,28 @@ def _keep_required_lines(stored: str, sent: str) -> str:
         return sent
     out = (sent.rstrip() + "\n\n" + " ".join(add)) if sent else " ".join(add)
     return out
+
+
+_DENIED_LINE = re.compile(r"(?i)^\s*denied:")
+_ANY_URL = re.compile(r"https?://[^\s)\]>\"'<]+")
+
+
+def _denial_link_line(text) -> str:
+    """The line of a refusal that carries a link, or "".
+
+    A delete that cannot be undone is refused with the page that lets him set
+    up the code, and that page's link is the only way through. The refusal
+    already says what the link is for, so the line is carried as written
+    rather than re-worded here (issue #54).
+    """
+    body = str(text or "")
+    if not _DENIED_LINE.match(body):
+        return ""
+    for line in body.splitlines():
+        for sentence in re.split(r"(?<=[.!?])\s+", line.strip()):
+            if _ANY_URL.search(sentence):
+                return sentence.strip()
+    return ""
 
 
 def _name_the_grant_route(text: str) -> str:
@@ -46658,16 +47495,39 @@ def _referent_which_line(phrase: str, cands: list) -> str:
         return ("Which one? I'd be guessing if I picked, so name the file (or "
                 "the folder it is in) and I'll delete just that.")
     if len(names) == 1:
-        return ("I found one" + kind + ": " + names[0] + " ("
-                + _referent_where(cands[0]) + "). That deletes just that file "
-                "and it can't be undone. Reply yes to go ahead, or no to "
-                "leave it.")
+        return _with_a_pick(
+            "I found one" + kind + ": " + names[0] + " ("
+            + _referent_where(cands[0]) + "). That deletes just that file "
+            "and it can't be undone. Reply yes to go ahead, or no to "
+            "leave it.", names[0], "the only one there")
     if len(names) == 2:
         listed = names[0] + " and " + names[1]
     else:
         listed = ", ".join(names[:-1]) + " and " + names[-1]
-    return ("Which" + kind + "? I found " + str(len(names)) + ": " + listed
-            + ". Name the one you mean and I'll delete just that.")
+    return _with_a_pick(
+        "Which" + kind + "? I found " + str(len(names)) + ": " + listed
+        + ". Name the one you mean and I'll delete just that.",
+        names[0], "the newest match")
+
+
+def _with_a_pick(line: str, pick: str, why: str = "") -> str:
+    """A question that asks him to choose carries a pick (12-19, backlog
+    block 2: "asks only for his decisions, and brings a pick").
+
+    A question with options and no recommendation hands the whole judgement
+    back to him, which is the one thing an assistant exists to save him. The
+    pick is always one of the options the same sentence names, and the reason
+    is the fact that decided it (newest, longest running, only one), so the
+    recommendation is grounded in what the look found rather than guessed.
+
+    Nothing is picked FOR him here: the question still waits for his answer,
+    and an empty pick leaves the line exactly as it was.
+    """
+    pick = " ".join(str(pick or "").split())
+    if not line or not pick:
+        return line
+    tail = "I'd go with " + pick + ((" - " + why) if why else "") + "."
+    return line.rstrip() + "\n\n" + tail
 
 
 def _which_one_line(cands: list) -> str:
@@ -46678,7 +47538,10 @@ def _which_one_line(cands: list) -> str:
         listed = names[0] + " or " + names[1]
     else:
         listed = ", ".join(names[:-1]) + " or " + names[-1]
-    return "Which one: " + listed + "?"
+    # the candidates are newest first, so the pick is a fact about the look
+    # rather than a preference of mine
+    return _with_a_pick("Which one: " + listed + "?",
+                        names[0] if names else "", "the most recent one")
 
 
 def _pick_candidate(text: str, cands: list):
@@ -46950,10 +47813,63 @@ def _clean(text: str) -> str:
 # name only when its work provably stops when the coroutine does.
 _CANCEL_PROVEN = set()
 
-_FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
-                "watch_stop", "skills_admin", "agent_settings",
-                "messaging_admin", "service_set", "delegate_task",
-                "delegate_group", "shell", "commitment"}
+# WHY EACH FRONT TOOL IS OUTSIDE THE PER-CALL CAP (main 12-19). The set used
+# to be a bare list of names, so the reason for every entry lived only in the
+# comment above the cap and in whoever wrote it. A name added here tomorrow
+# would have been exempt for no recorded reason, and no test would have
+# noticed: the tool most likely to hang - shell, a browser call, a phone or an
+# MCP server - is the one the per-call cap does not cover. The reason now
+# travels with the entry, and tests/test_front_never_slow.py holds the list to
+# it. What bounds these instead is the whole-turn cap: front_timeout, 240s by
+# default, enforced around the turn, with the turn watchdog closing the row.
+_CARD_PARK = ("may park on an owner approval card, whose own clock governs, "
+              "and a per-call timeout would cut the card off under him")
+_FRONT_PARK_REASONS = {
+    "set_reminder": _CARD_PARK,
+    "schedule_task": _CARD_PARK,
+    "manage_schedule": _CARD_PARK,
+    "watch": _CARD_PARK,
+    "watch_stop": _CARD_PARK,
+    "commitment": _CARD_PARK,
+    "skills_admin": _CARD_PARK,
+    "agent_settings": _CARD_PARK,
+    "messaging_admin": _CARD_PARK,
+    "service_set": _CARD_PARK,
+    "delegate_task": ("starts a worker and returns at once: the work is not "
+                      "on this turn"),
+    "delegate_group": ("starts workers and returns at once: the work is not "
+                       "on this turn"),
+    "shell": ("runs a command that can be long, and a risky one opens a "
+              "card: bounded by the whole-turn cap instead"),
+}
+# THE SAME DECISION FOR A WHOLE FAMILY (browser_, phone_, mcp__): those names
+# are dispatched here rather than declared in FRONT_TOOLS, so they are matched
+# by prefix. Each family says why, for the same reason every name above does.
+_FRONT_PARK_PREFIXES = {
+    "browser_": ("a browser session can run long and can park on a card: "
+                 "bounded by the whole-turn cap"),
+    "phone_": ("a phone action can run long and can park on a card: bounded "
+               "by the whole-turn cap"),
+    "mcp__": ("an MCP server's call is outside this process's control: "
+              "bounded by the whole-turn cap"),
+}
+
+
+def front_cap_reason(name: str) -> str:
+    """Why this front tool is outside the per-call cap, or "" when it is not.
+
+    One function so the branch in _front_tool and the audit in
+    tests/test_front_never_slow.py cannot disagree about which tools are
+    exempt."""
+    if name in _FRONT_PARK_REASONS:
+        return _FRONT_PARK_REASONS[name]
+    for prefix, why in _FRONT_PARK_PREFIXES.items():
+        if name.startswith(prefix):
+            return why
+    return ""
+
+
+_FRONT_PARKS = frozenset(_FRONT_PARK_REASONS)
 
 # WHAT A NETWORK CARD SAYS (main 12-16): plain words for what the tap gives
 # and what it does not. The network is granted per call and the keys stay out
@@ -48110,6 +49026,21 @@ def _pin_split(text: str) -> tuple:
     if len(tail.split()) < 2:
         return q, ""
     return head, tail
+
+
+# "WHAT CAN YOU DO?" IS A PLAIN QUESTION, NOT A COMMAND (VISION.md: it gets a
+# plain answer, in a few lines of what to ask for). A whole-message match, so
+# "what can you do about the leak in the roof" is still a question about the
+# roof and goes to the model.
+_CAN_DO_Q = re.compile(
+    r"(?i)^\s*(?:so\s+|ok\s+|okay\s+|hey\s+)?"
+    r"(?:what|which things)\s+(?:can|could)\s+you\s+"
+    r"(?:do|help(?:\s+me)?\s+with|handle)"
+    r"(?:\s+(?:for\s+me|these\s+days|now|anyway|exactly))?"
+    r"\s*[?.!]*\s*$"
+    r"|^\s*what\s+are\s+you\s+able\s+to\s+do\s*[?.!]*\s*$"
+    r"|^\s*what\s+do\s+you\s+do\s*[?.!]*\s*$"
+    r"|^\s*what\s+can\s+you\s+help(?:\s+me)?\s+with\s*[?.!]*\s*$")
 
 
 _INSTRUCTIONS_ASK = re.compile(

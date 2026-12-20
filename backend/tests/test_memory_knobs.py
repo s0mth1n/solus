@@ -78,9 +78,16 @@ def test_nightly_due_rules_via_jobs_table(tmp_path):
     assert job["cron"] == "0 3 * * *", f"nightly cron changed: {job['cron']!r}"
     grace = float(job["grace_s"])
     assert grace == 20 * 3600, f"nightly catch-up grace changed: {grace:.0f}s"
-    # never ran: anchored, not due immediately
-    assert not app._job_due(job, now), \
-        "a job that never ran must not be due at once"
+    # NEVER RAN, SLOT INSIDE THE GRACE (12-19, #34): a fresh install is a box
+    # that was down for its whole history, so its first pass catches up like a
+    # late one. At this fixed noon the 03:00 slot is nine hours old, inside the
+    # 20-hour window, and the first nightly pass runs instead of waiting a
+    # day. This assertion used to read "anchored, not due immediately", which
+    # was the behaviour #34 changed: the slot was asked for after `now`, so it
+    # was always in the future and a fresh box lost a day. The past-grace side
+    # is pinned in tests/test_a_fresh_install_catches_up_its_first_night.py.
+    assert app._job_due(job, now), \
+        "a job that never ran, with its slot inside the grace, is due"
     # the slot after last_run, from the job's own cron, inside its grace
     last = now - 26 * 3600
     slot = cronmod.cron_next(job["cron"], after=last)

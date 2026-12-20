@@ -1124,14 +1124,15 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
     if not tests:
         return None
     known = {"code", "frozen", "stub", "test", "file", "config", "row",
-             "missing", "route", "unverified"}
+             "missing", "route", "unverified", "count"}
     unknown = sorted({k for m in marks for k in m} - known)
     if unknown:
         return {"tests": tests, "literals": [], "result": "unproven",
                 "detail": ("the row uses a marker kind this prover does not "
                            "read: " + ", ".join(unknown) + ". The accepted "
                            "words are code=, frozen=, stub=, test=, file=, "
-                           "config=, row=, missing=, route= and unverified=; "
+                           "config=, row=, missing=, route=, count= and "
+                           "unverified=; "
                            "the value mode is frozen=, not freeze=.")}
     lits = []
     for m in marks:

@@ -17,7 +17,7 @@ import re as _re
 
 import httpx
 
-from . import vision
+from . import style, vision
 from .msgshape import _cut_to, utf16
 from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
@@ -96,7 +96,14 @@ _NARRATION = _re.compile(
 
 def _drop_narration(text: str) -> str:
     """Sentences that describe our own steps go: a message about the work
-    is not a message about his request."""
+    is not a message about his request.
+
+    Two guards, because there are two shapes. _NARRATION holds the narrow
+    phrasings this file already knew ("delegating ... to a worker", "the PDF
+    will appear", "I'll let you know once it's done"); style.narrates_machinery
+    holds the vocabulary - agent, worker, tool call, MCP, prompt - in a
+    sentence that is about us doing it, and a line that opens with a step
+    label. Neither fires on a sentence that merely uses the word."""
     out = []
     for ln in str(text or "").split("\n"):
         if not ln.strip():
@@ -105,7 +112,9 @@ def _drop_narration(text: str) -> str:
             out.append("")
             continue
         parts = _re.split(r"(?<=[.!?])\s+", ln)
-        kept = [p for p in parts if not _NARRATION.search(p)]
+        kept = [p for p in parts
+                if not _NARRATION.search(p)
+                and not style.narrates_machinery(p)]
         if len(kept) != len(parts):
             ln = " ".join(kept).strip()
         if ln:
@@ -832,7 +841,8 @@ class Telegram:
                     if frm.get("id") == self.owner_id:
                         self.chat_id = (msg.get("chat") or {}).get(
                             "id", self.chat_id)
-                    out.append({"callback_id": cb["id"],
+                    out.append({"update_id": u["update_id"],
+                                "callback_id": cb["id"],
                                 "data": cb.get("data", ""),
                                 "message_id": msg.get("message_id"),
                                 "from_id": frm.get("id"),
@@ -857,7 +867,8 @@ class Telegram:
                 _frm = _mc.get("from") or {}
                 if _new in ("left", "kicked") \
                         and _frm.get("id") == self.owner_id:
-                    out.append({"event": "left_group",
+                    out.append({"update_id": u["update_id"],
+                                "event": "left_group",
                                 "chat_id": _chat.get("id"),
                                 "chat_title": _chat.get("title") or "",
                                 "chat_type": _chat.get("type", "group"),
@@ -867,7 +878,8 @@ class Telegram:
                     # it was ADDED somewhere: who did it matters, because
                     # that is the only evidence it has about whether he is
                     # in the group (solus/group-uninvited)
-                    out.append({"event": "joined_group",
+                    out.append({"update_id": u["update_id"],
+                                "event": "joined_group",
                                 "chat_id": _chat.get("id"),
                                 "chat_title": _chat.get("title") or "",
                                 "chat_type": _chat.get("type", "group"),
@@ -964,7 +976,8 @@ class Telegram:
                     if text and chat.get("id") is not None:
                         self._group_buf_note(chat["id"], frm, text)
                     continue
-            item = {"text": text, "message_id": m["message_id"],
+            item = {"update_id": u["update_id"],
+                    "text": text, "message_id": m["message_id"],
                     "edited": "edited_message" in u,
                     "chat_id": chat.get("id"),
                     "chat_title": chat.get("title") or "",

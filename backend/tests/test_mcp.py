@@ -398,7 +398,8 @@ def test_standing_rule_and_safe_tools_skip_the_prompt(tmp_path):
         return False
     app._ask_approval = deny
     assert "done" in _call(app, "mcp__mail__lookup", {})          # safe tool
-    app.store.rule_grant("mcp:mail:send_mail")                    # rules ignored
+    # a send tool may never be saved (#233): a hand-written rule is ignored
+    app.store.rule_grant("mcp:mail:send_mail")
     assert _call(app, "mcp__mail__send_mail", {}).startswith("denied")
     assert asked == [1]
     srv.stop()

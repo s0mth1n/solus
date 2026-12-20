@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 
-CURRENT = 6          # the schema version this build writes
+CURRENT = 7          # the schema version this build writes
 
 
 class MigrationError(Exception):
@@ -425,6 +425,45 @@ def _memory_standing_down(db, schema: str = "") -> None:
             pass
 
 
+# ----------------------------------------------------------------- migration 7
+def _watches_created(db, schema: str = "") -> None:
+    """watches.created: when a watch was armed, and what to do about the ones
+    armed before the column existed.
+
+    THE COLUMN ALONE IS NOT ENOUGH ON A REAL BOX (12-19). Every watch that
+    existed before this column carried 0, and 0 means "unknown age, leave it
+    alone" - so the stale watches the change is about were exactly the ones it
+    skipped, and the promise behind them stayed unkept. The backfill dates an
+    old watch from its last fire, or from this upgrade when it never fired.
+    That is the only evidence there is, and it is real evidence: a watch that
+    last fired forty days ago is quiet by any reading.
+
+    WHAT IS STILL LEFT ALONE: a row that carries 0 after this migration - one
+    an older binary inserts later, or one written by hand - because there is
+    genuinely nothing to date it from, and an invented age would end a watch
+    that may have been armed a minute ago."""
+    have = _columns(db, "watches")
+    if not have:
+        return
+    if "created" not in have:
+        db.execute("ALTER TABLE watches ADD COLUMN created REAL NOT NULL"
+                   " DEFAULT 0")
+    db.execute(
+        "UPDATE watches SET created = COALESCE(NULLIF(last_fired, 0), ?)"
+        " WHERE created = 0", (time.time(),))
+
+
+def _watches_created_down(db, schema: str = "") -> None:
+    """Undoing 7 drops the column. What is lost is every watch's age, so
+    nothing can end on quiet any more - the behaviour the migration brought,
+    not any watch itself."""
+    if "created" in _columns(db, "watches"):
+        try:
+            db.execute("ALTER TABLE watches DROP COLUMN created")
+        except sqlite3.Error:
+            pass
+
+
 # ------------------------------------------------------------------- the list
 class Migration:
     def __init__(self, version: int, name: str, up, *, data: bool = False,
@@ -460,6 +499,11 @@ MIGRATIONS = [
                   "give every stored fact the flag that says it stays true "
                   "until something changes it, so a debt is still there in "
                   "March instead of fading like a dated arrangement")),
+    Migration(7, "watches.created", _watches_created, data=True,
+              down=_watches_created_down, what=(
+                  "date every watch from its last fire, or from this upgrade "
+                  "if it never fired, so a watch that never changes ends after "
+                  "14 quiet days instead of being polled for ever")),
 ]
 
 

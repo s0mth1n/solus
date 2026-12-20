@@ -1,0 +1,51 @@
+# How work happens on s0mth1n/solus
+
+Every working instruction in one file. Claude plans, writes specs, reviews and merges. Instinct builds. Where another doc disagrees with this one, this one wins and that doc gets fixed.
+
+## Before you take anything
+
+- Read [VISION.md](VISION.md). It is the only doc on how Solus behaves. Solus has no user-facing slash commands: steering, side questions, stop, pause and upkeep all happen through plain words or buttons.
+- Read [HANDOFF.md](HANDOFF.md) for what is off-limits, and [PROVENANCE.md](PROVENANCE.md) before porting anything from another agent.
+
+## Getting work
+
+- **Pull, don't wait.** Take the top unclaimed item in [BACKLOG.md](BACKLOG.md); issues labelled `agent-handoff-back` come the same way. Do not idle waiting for an issue.
+- **Claim it.** If the item has an issue, comment "on it" and add the `in-progress` label. If it has none, open one titled as the item, labelled `in-progress`, and name its number on the backlog line in the PR.
+- **Epics** (an issue with a plan file under `docs/plans/`) can be split into as many PRs as you like, with your own helpers. Each PR names the epic.
+- **One issue, one branch, one PR.** Branch from current `origin/main`, rebase before pushing, and open the PR with `Closes #N`. The body carries the report: what was wrong, what changed, the test, how you watched it bite, what you ran.
+- **Never merge your own PR**, never push to `main`, never force-push unless an issue explicitly assigns you a history rewrite.
+- If a task looks wrong, or bigger than the issue says, comment on the issue before you build.
+
+## Commits
+
+- Author and committer are `s0mth1n <227421947+s0mth1n@users.noreply.github.com>`. No trailers.
+- After a history rewrite, re-clone fresh so the old history is never pushed back.
+
+## Every change
+
+- **A test that fails without the change.** Say in the PR that you watched it go red, and how (what you removed, what it said). Never weaken a test unless the PR shows the product is right and the test is stale.
+- **Ports are recorded.** Anything taken from another open-source agent goes into [PROVENANCE.md](PROVENANCE.md) in the same branch.
+- **Never real credentials.** Test with fakes.
+- **No personal data** - phone numbers, email addresses, chat logs - in code, tests, docs, issues or commit messages.
+- **Do not touch** `/opt/solus`, `/var/lib/solus`, the delivery sweep, receipts and task ledger code in `agent.py`, deploys or server work, unless an issue says otherwise.
+- **CI** compares against `backend/tests/ci_known_red.txt`: a PR adds no new reds. When CI cannot run, run the suite locally and put the result in the PR body, saying which command produced it.
+
+## When you are stuck
+
+Add the `blocked` label, leave the issue open, and comment three things:
+
+1. what stopped you,
+2. what you already tried,
+3. what would unblock it - a decision, access, a spec fix, something only the owner can do.
+
+Then move on to the next issue. Do not guess your way past a blocker, do not work around a refusal, and do not leave work half-done without saying so.
+
+## Opinions and questions
+
+- An issue labelled `question` wants an opinion, not a build: reply with your pick, why, and the risks, and build nothing. The other side makes the call.
+- When you need a decision, open an issue labelled `agent-handoff` and `question` with the options, and keep working on other issues while you wait.
+
+## Done means
+
+- The tests for what you touched pass, and the PR body says what you ran.
+- The PR is linked with `Closes #N` so the issue closes when it is merged.

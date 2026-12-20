@@ -1,3 +1,5 @@
+**The rules this records are in [VISION.md](VISION.md).** What stays here is the incident log: the defects that produced them, each with the case that found it, because a rule with no story behind it gets deleted by the next person who finds it inconvenient.
+
 # Continuity
 
 ## STANDING RULES - read these before anything else
