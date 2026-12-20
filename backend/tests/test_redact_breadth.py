@@ -48,10 +48,16 @@ def _survives(path, out, label, value):
     """Assert the value is gone, and if it is not, say what the reader needs:
     which path, which class, and the output with the secret cut out of it so
     the message survives whatever the log does to a secret it recognises."""
-    assert value not in out, (
-        "%s let a secret through: the %d-character value in the %s class is "
-        "still in the output. The output, with that value cut out, reads %r"
-        % (path, len(value), label, out.replace(value, "<THE SECRET>")))
+    if value in out:
+        # RAISED, NOT ASSERTED (12-20): pytest rewrites an assert and prints
+        # the operands in the failure, so the secret came back into the very
+        # message that cut it out - measured on the first run of this change,
+        # where the check's own failure reprinted the header it was hiding.
+        raise AssertionError(
+            "%s let a secret through: the %d-character value in the %s class "
+            "is still in the output. The output, with that value cut out, "
+            "reads %r" % (path, len(value), label,
+                          out.replace(value, "<THE SECRET>")))
 
 
 def _cfg(tmp_path):
