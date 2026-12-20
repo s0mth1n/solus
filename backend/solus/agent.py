@@ -1806,9 +1806,23 @@ class Solus:
         # THE OWNER'S ZONE, ONCE (main 12-16): the modules that hold no cfg -
         # vault, dream, timeline, waimport, llm, the store's own notes - build
         # day keys too, and every one of them was building the box's.
+        # A ZONE THIS BOX CANNOT READ IS KNOWN HERE, AT BOOT (main 12-20,
+        # #293): Termux has no zoneinfo database and no tzdata package for it,
+        # so the default config's Asia/Calcutta resolved nowhere and every
+        # turn died before the model was called, telling him "Something broke
+        # on my side. Try again?" about a state a retry cannot change. The
+        # probe is one lookup; the sentence it produces is what a turn says
+        # instead of the retry line, and it names the fix.
+        self._tz_problem = ""
         try:
             from . import dates as _dates
             _dates.set_zone(getattr(cfg, "timezone", "") or "")
+            try:
+                _dates.load(getattr(cfg, "timezone", "") or "")
+            except _dates.ZoneUnavailable as _e:
+                self._tz_problem = _e.sentence()
+                self.trace("timezone_unavailable", zone=_e.name,
+                           line=self._tz_problem)
         except Exception:       # noqa: BLE001 - never block a boot
             pass
         # A TASK ENDING IS WHAT CLOSES ITS TURN (main 12-16): the store calls
@@ -18082,7 +18096,7 @@ class Solus:
             # that sentence tells him nothing happened, and he cannot tell
             # whether the fact he just stated is stored. The store says which
             # of the two shapes it was, and the reply says that instead.
-            note = _memory_write_note(e) or (
+            note = _memory_write_note(e) or _zone_reason(e) or (
                 "Something broke on my side. Try again?"
                 if _why.lower().startswith("something broke")
                 else f"Something broke on my side: {_why}. Try again?")
@@ -25367,6 +25381,15 @@ class Solus:
                 self._no_front_logged = set()
         except Exception:
             pass
+        # EVERY TURN IS IMPOSSIBLE, AND THE REASON IS NOT "TRY AGAIN" (main
+        # 12-20, #293): with no time zone database on the box, the first
+        # thing that builds a day key raises, the model is never called, and
+        # the owner was told to retry a box state that cannot change. The
+        # reason is known at boot, so the turn says it and stops.
+        if getattr(self, "_tz_problem", ""):
+            self.trace("turn_refused_no_timezone", msg=reply_to)
+            await self._say(self._tz_problem, reply_to=reply_to)
+            return
         # a claim recorded for an earlier message must not guard this one
         self._claim_by_msg.clear()
         if not _queue and reply_to and reply_to in self._origin_task:
@@ -39852,6 +39875,18 @@ def _memory_write_note(exc) -> str:
             "I will retry it.")
 
 
+def _zone_reason(err) -> str:
+    """The missing-database sentence when `err` is that, else "".
+
+    The typed error is the one place that knows whether the box has no zone
+    database or the config names a zone it does not know, so a turn that dies
+    on it says that, never "something broke" (main 12-20, #293)."""
+    from . import dates as _dates
+    if isinstance(err, _dates.ZoneUnavailable):
+        return err.sentence()
+    return ""
+
+
 def _human_error(raw: str) -> str:
     """One plain sentence plus what to do; the raw error stays in logs."""
     # a traceback's own exception line is the outcome: the sandbox note
@@ -39863,6 +39898,14 @@ def _human_error(raw: str) -> str:
     if m:
         return m[-1].strip()[:120]
     r = (raw or "").lower()
+    # A MISSING TIME ZONE DATABASE IS A FACT ABOUT THE BOX, NOT A CRASH (main
+    # 12-20, #293): paths that stringify the error rather than raise it
+    # (a worker's reason, a reminder's failure) still name the cause and the
+    # fix instead of the retry line.
+    m = re.search(r"no time zone found with key ([\w./+-]+)", raw or "", re.I)
+    if m or "zoneinfo" in r:
+        from . import dates as _dates
+        return _dates.ZoneUnavailable(m.group(1) if m else "").sentence()
     if "401" in r or "403" in r or "api key" in r or "unauthorized" in r:
         return "A model key stopped working; check the keys in .env and "             "restart me"
     if "quota" in r or "billing" in r or "402" in r or "insufficient" in r:

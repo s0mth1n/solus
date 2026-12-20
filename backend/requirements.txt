@@ -6,6 +6,15 @@ httpx>=0.27
 # breaks on the day httpx drops or repins it (tests/test_gate_env.py).
 httpcore>=1.0
 PyYAML>=6.0
+# The IANA time zone database, for zoneinfo (solus/dates.py). NOT OPTIONAL:
+# the standard library reads zone names from the system's /usr/share/zoneinfo
+# and does not bundle them, so a box with neither that directory nor this
+# package resolves no zone at all - and the config default is Asia/Calcutta.
+# Termux is exactly that box (no /usr/share/zoneinfo, and no tzdata package
+# to install), which is why a documented install on the phone died on every
+# turn before the model was called (#293). On a normal Linux box this line
+# installs the same database from the wheel and changes nothing.
+tzdata>=2024.1
 fpdf2>=2.7
 Pillow>=10.0   # downscales a phone photo past the vision ceiling (vision.py)
 pypdf>=4.0   # optional: PDF text extraction for read_document / attachments

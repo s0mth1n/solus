@@ -51,6 +51,13 @@ cp config.example.yaml config.yaml   # then edit: allowed_users, model IDs
 sh scripts/run.sh                  # restart loop; Ctrl-C to stop
 ```
 
+Termux has no zoneinfo database and no `tzdata` package for it, so the time
+zone data has to come from Python: `pip install -r backend/requirements.txt`
+installs `tzdata`, and `zoneinfo` reads it. Without it every turn refuses
+with the reason named (it says the database is missing and names this fix),
+which is how the first phone install died before the model was ever called
+(#293).
+
 Phone-side one-timers (already done for Hermes, verify only):
 Developer Options > child process restrictions off; Termux battery
 Unrestricted; Termux:Boot installed and opened once.

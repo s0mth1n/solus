@@ -1455,11 +1455,23 @@ def doctor(app, cfg_path: str = "") -> dict:
                     f"Set {sec}.{key}: {default} "
                     "(solus doctor --fix writes it).")
         tz = raw.get("timezone")
-        if isinstance(tz, str) and tz.strip() and not _valid_zone(tz):
-            add("config:timezone", "warn",
-                f"timezone {tz[:40]!r} is not an IANA zone, so times fall "
-                "back to the host's zone.",
-                "Set timezone to a zone name like Asia/Kolkata.")
+        if isinstance(tz, str) and tz.strip():
+            from . import dates as _dates
+            try:
+                _dates.load(tz)
+            except _dates.ZoneUnavailable as e:
+                # A MISSING DATABASE IS NOT A BAD NAME (main 12-20, #293).
+                # The old line said a zone it could not read made times
+                # "fall back to the host's zone" - they do not, the day key
+                # refuses - and on a box with no database at all (Termux)
+                # it blamed the config for a package that was never
+                # installed. The two have different fixes, so the check
+                # names the one that applies.
+                _no_db = not _dates.database_present()
+                add("config:timezone", "fail" if _no_db else "warn",
+                    e.sentence(),
+                    "pip install tzdata, then restart Solus." if _no_db
+                    else "Set timezone to a zone name like Asia/Kolkata.")
     # THE SHELL GATE, WHEN ITS PARSER IS NOT THERE (12-19). risk.py catches
     # the ImportError and lets the older tiers stand, which is right - a box
     # must not refuse to start because a parser is missing - and it was
@@ -1506,15 +1518,6 @@ def _pid_alive(pid: int) -> bool:
     except OSError:
         return True        # someone's process: not ours to declare dead
     return True
-
-
-def _valid_zone(name: str) -> bool:
-    try:
-        from zoneinfo import ZoneInfo
-        ZoneInfo(name)
-        return True
-    except Exception:      # noqa: BLE001 - any failure means unusable
-        return False
 
 
 def _git_out(repo: str, *args) -> tuple:

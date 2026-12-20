@@ -28,6 +28,65 @@ def zone() -> str:
     return _ZONE
 
 
+class ZoneUnavailable(Exception):
+    """The configured zone is set and this box cannot read it.
+
+    A box with no zoneinfo database - Termux has no /usr/share/zoneinfo and no
+    tzdata package for it, a minimal image has neither - resolves no zone name
+    at all, so the config default (Asia/Calcutta) raised deep inside a turn and
+    the owner was told "Something broke on my side. Try again?" about a box
+    state that cannot change on a retry (main 12-20, #293). The exception
+    carries the line he is told, so the reason is named where it is known.
+    """
+
+    def __init__(self, name, cause=None):
+        self.name = str(name or "").strip()
+        self.cause = cause
+        super().__init__(self.sentence())
+
+    def sentence(self) -> str:
+        """One plain line for the owner: the cause, and the one fix."""
+        if not database_present():
+            return (f"This box has no time zone database, so I cannot read "
+                    f"{self.name or 'the time zone in my config'}. Install "
+                    f"it with pip install tzdata and restart me.")
+        return (f"{self.name or 'The time zone in my config'} is not a zone "
+                f"this box knows, so I cannot read times. Set timezone to a "
+                f"zone name like Asia/Kolkata.")
+
+
+def database_present() -> bool:
+    """Does this box have any zone database at all?
+
+    A name that cannot be found is either a bad name (the database is there
+    and the name is not in it) or a box with no database (every name fails,
+    UTC included). The two have different fixes, so they are told apart
+    instead of being reported as one thing."""
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo("UTC")
+        return True
+    except Exception:      # noqa: BLE001 - absent IS the answer
+        return False
+
+
+def load(name):
+    """The ZoneInfo for `name`; None when no zone is set.
+
+    Empty means the box's own clock (config.example.yaml documents it). A
+    name that cannot be read raises ZoneUnavailable rather than quietly
+    moving his day: a wrong clock that looks right is worse than a refusal.
+    """
+    key = str(name or "").strip()
+    if not key:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(key)
+    except Exception as e:     # noqa: BLE001 - named and re-raised below
+        raise ZoneUnavailable(key, e) from e
+
+
 def owner_str(ts: float, fmt: str = "%H:%M") -> str:
     """A timestamp as he reads it: fmt_in in the zone set at boot.
 
@@ -42,13 +101,7 @@ def fmt_in(tz: str, ts: float, fmt: str) -> str:
     """A timestamp formatted in his zone. One place that turns a zone name
     into a strftime, so no caller has to remember which clock it reads."""
     import time as _t
-    from zoneinfo import ZoneInfo
-    try:
-        z = ZoneInfo(str(tz)) if tz else None
-    except Exception:
-        if str(tz or "").strip():
-            raise
-        z = None
+    z = load(tz)
     return datetime.fromtimestamp(
         _t.time() if ts is None else float(ts), z).strftime(fmt)
 
@@ -58,13 +111,7 @@ def hour_in(tz: str, ts: float | None = None) -> int:
     too; quiet.py has the same helper for the three paths that needed it
     first, and the two are the same three lines."""
     import time as _t
-    from zoneinfo import ZoneInfo
-    try:
-        z = ZoneInfo(str(tz)) if tz else None
-    except Exception:
-        if str(tz or "").strip():
-            raise
-        z = None
+    z = load(tz)
     return datetime.fromtimestamp(
         _t.time() if ts is None else float(ts), z).hour
 
@@ -84,17 +131,13 @@ def day_in(tz: str, ts: float | None = None) -> str:
     """
     import time as _t
     ts = _t.time() if ts is None else float(ts)
-    from zoneinfo import ZoneInfo
-    try:
-        zone = ZoneInfo(str(tz)) if tz else None
-    except Exception:
-        # AN UNPARSEABLE ZONE IS A CONFIG ERROR, NOT A REASON TO GUESS (main
-        # 12-16): an empty zone means the box is all there is, and that is
-        # documented; a zone that was SET and cannot be read would silently
-        # move his day, so it refuses rather than guessing.
-        if str(tz or "").strip():
-            raise
-        zone = None
+    # AN UNPARSEABLE ZONE IS A CONFIG ERROR, NOT A REASON TO GUESS (main
+    # 12-16): an empty zone means the box is all there is, and that is
+    # documented; a zone that was SET and cannot be read would silently
+    # move his day, so it refuses rather than guessing. The refusal names
+    # the cause now, and the missing database is told apart from a bad name
+    # (main 12-20, #293).
+    zone = load(tz)
     return datetime.fromtimestamp(ts, zone).strftime("%Y-%m-%d")
 
 
@@ -111,15 +154,9 @@ def date_in(tz: str, ts: float | None = None) -> date:
     day before his (store._remember, main 12-20)."""
     import time as _t
     ts = _t.time() if ts is None else float(ts)
-    from zoneinfo import ZoneInfo
-    try:
-        zone = ZoneInfo(str(tz)) if tz else None
-    except Exception:
-        # the same refusal day_in makes: a zone that was SET and cannot be
-        # read is a config error, and guessing would move his day
-        if str(tz or "").strip():
-            raise
-        zone = None
+    # the same refusal day_in makes: a zone that was SET and cannot be
+    # read is a config error, and guessing would move his day
+    zone = load(tz)
     return datetime.fromtimestamp(ts, zone).date()
 
 
