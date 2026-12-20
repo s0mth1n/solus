@@ -6468,14 +6468,32 @@ class Solus:
                     self.trace("turn_cut_gave_up", id=row["id"],
                                tries=_tries - 1)
                     _m = (row["text"] or "").strip()
+                    # THE SENTENCE MAY NOT PROMISE MORE THAN THE CODE DOES
+                    # (12-20). It said "I have stopped trying to bring it
+                    # back", and the counter above is deleted on the way out,
+                    # so the next replay of the same ask counts from one
+                    # again and the turn is tried once more - three more
+                    # boots of trying, then this line again. Deleting the
+                    # counter is right (a counter kept after giving up would
+                    # make the same words give up instantly months later), so
+                    # the sentence is what changes: it says the giving up is
+                    # for now, and that a replay will be tried.
                     _line = (f'"{_clip(_m, 60)}" keeps dying with the process '
-                             "before it can answer. I have stopped trying to "
-                             "bring it back. Ask me again if you still want "
-                             "it.")
+                             "before it can answer. I have stopped bringing "
+                             "it back by myself for now: if it comes round "
+                             "again I will try it again, up to three times, "
+                             "and then stop again. Ask me again if you still "
+                             "want it.")
                     try:
                         self.store.add_message(CHAT_SESSION, "assistant", _line)
-                    except Exception:       # noqa: BLE001
-                        pass
+                    except Exception as e:  # noqa: BLE001 - the line still goes
+                        # A RECEIPT THAT COULD NOT BE WRITTEN IS NOT NOTHING
+                        # (12-20): he hears the line either way, so a failure
+                        # here leaves the transcript without a line he was
+                        # given. It goes in the trace instead of being passed
+                        # over, which is how this one stayed invisible.
+                        self.trace("turn_cut_gave_up_unsaid",
+                                   id=row["id"], err=type(e).__name__)
                     await self._say(_line)
                     continue
                 cut.append((row["text"] or "").strip())

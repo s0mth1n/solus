@@ -63,7 +63,72 @@ def test_a_turn_that_dies_every_boot_stops_being_announced(tmp_path):
         texts = _texts(app)
         assert len([t for t in texts if "I restarted" in t]) == 3, texts
         assert "keeps dying with the process" in texts[-1], texts[-1]
-        assert "stopped trying to bring it back" in texts[-1], texts[-1]
+        # THE SENTENCE SAYS WHAT HAPPENS NEXT (12-20). It used to promise the
+        # trying had stopped for good, and the counter is deleted on the way
+        # out, so the next replay of the same ask is tried again - which is
+        # what the line says now.
+        assert ("stopped bringing it back by myself for now"
+                in texts[-1]), texts[-1]
+        assert "stopped trying to bring it back" not in texts[-1], texts[-1]
+    finally:
+        srv.stop()
+
+
+def test_the_ask_is_tried_again_after_it_gave_up(tmp_path):
+    """The giving up is for now, and the code has to agree with the line.
+
+    The attempt counter is deleted when it gives up, so the next boot that
+    replays the same ask starts the count again: it is announced as a turn
+    the restart cut, not closed as one that has been given up on. That is the
+    behaviour the new sentence describes, pinned here so the two cannot drift.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        async def boot_once():
+            app.store.turn_begin("dm", ASK, msg_id=11)
+            await app._boot_recovery()
+
+        for _ in range(4):
+            run(boot_once())
+        texts = _texts(app)
+        assert ("stopped bringing it back by myself for now"
+                in texts[-1]), texts[-1]
+
+        run(boot_once())          # the replay, on the boot after the give-up
+        texts = _texts(app)
+        assert "I restarted while I was working on" in texts[-1], texts[-1]
+        assert "keeps dying with the process" not in texts[-1], texts[-1]
+    finally:
+        srv.stop()
+
+
+def test_a_give_up_line_that_cannot_be_written_is_in_the_trace(
+        tmp_path, monkeypatch):
+    """He hears the line either way, so a receipt that fails is not nothing.
+
+    The write was inside `except Exception: pass`, which left him with a line
+    in the chat that the transcript never held and nothing anywhere saying so.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        real = app.store.add_message
+
+        def refuses(chat, role, text, *a, **k):
+            if "keeps dying with the process" in str(text):
+                raise RuntimeError("disk full")
+            return real(chat, role, text, *a, **k)
+
+        monkeypatch.setattr(app.store, "add_message", refuses)
+
+        async def boot_once():
+            app.store.turn_begin("dm", ASK, msg_id=11)
+            await app._boot_recovery()
+
+        for _ in range(4):
+            run(boot_once())
+        log = open(app._log_path).read()
+        assert "turn_cut_gave_up_unsaid" in log, log[-2000:]
+        assert "keeps dying with the process" in _texts(app)[-1], _texts(app)
     finally:
         srv.stop()
 
