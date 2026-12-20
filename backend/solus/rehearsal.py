@@ -672,12 +672,19 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
         rep.say("        waiting for the next poll stamp")
-        stamp2 = _wait_new_stamp(datadir, stamp1)
-        rep.check("a new poll round-trip is stamped while it runs",
-                  bool(stamp1 and stamp2 and stamp2 > stamp1),
-                  f"{stamp1} -> {stamp2}")
+        stamp2, busy = _wait_stamp_or_turn(datadir, log1, stamp1)
+        fresh = bool(stamp1 and stamp2 and stamp2 > stamp1)
+        rep.check("a new poll round-trip is stamped when no turn is in flight",
+                  fresh or busy,
+                  f"{stamp1} -> {stamp2}"
+                  + ("" if fresh else
+                     (" (a turn was in flight: a quiet poller here is the "
+                      "turn, #196)" if busy else
+                      " (no stamp and no turn: the poller is wedged)")))
         rep.check("the poll age is still inside the limit",
-                  _poll_age_ok(datadir), f"{_poll_age(datadir)}")
+                  _poll_age_ok(datadir) or busy,
+                  f"{_poll_age(datadir)}"
+                  + (" (a turn was in flight)" if busy else ""))
 
         # ------------------------------------ 5. a hang, and the soak
         rep.step(5, 7, "a poll that never answers, and two minutes of uptime")
@@ -734,12 +741,19 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
         rep.say("        waiting for the next poll stamp")
-        stamp2 = _wait_new_stamp(datadir, stamp1)
-        rep.check("a new poll round-trip is stamped while it runs",
-                  bool(stamp1 and stamp2 and stamp2 > stamp1),
-                  f"{stamp1} -> {stamp2}")
+        stamp2, busy = _wait_stamp_or_turn(datadir, log1, stamp1)
+        fresh = bool(stamp1 and stamp2 and stamp2 > stamp1)
+        rep.check("a new poll round-trip is stamped when no turn is in flight",
+                  fresh or busy,
+                  f"{stamp1} -> {stamp2}"
+                  + ("" if fresh else
+                     (" (a turn was in flight: a quiet poller here is the "
+                      "turn, #196)" if busy else
+                      " (no stamp and no turn: the poller is wedged)")))
         rep.check("the poll age is still inside the limit",
-                  _poll_age_ok(datadir), f"{_poll_age(datadir)}")
+                  _poll_age_ok(datadir) or busy,
+                  f"{_poll_age(datadir)}"
+                  + (" (a turn was in flight)" if busy else ""))
         # the two messages above added rows, so the "nothing was lost" count
         # below has to start from here, not from the first exchange
         before = _messages(datadir)
@@ -922,38 +936,60 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 #: plus one poll - tight enough to catch a wedge, loose enough not to fire on
 #: a healthy quiet bot.
 POLL_AGE_LIMIT_S = 60.0
-#: how long a new poll stamp may take when the poller is working.
-#:
-#: MEASURED, NOT GUESSED (12-20). Idle, the cadence is 20.1s. After one hung
-#: read it is 51s: telegram.poll caps the request at POLL_TOTAL_S (45s) and
-#: then sleeps min(5 * fails, 60) before the next attempt. And after a turn,
-#: the poll loop is inside `await self._route(item)` - agent._poll_loop polls
-#: and handles in one loop - so a turn's own work is time with no stamp at
-#: all: a CI run on this branch saw 87s with no stamp, the last one 11.8s
-#: before a check that then waited 75s. So the window has to be longer than a
-#: read timeout plus a turn, and 150s is that with room. A poller that has
-#: wedged still fails here; a poller that is working is not called broken for
-#: doing a turn.
-POLL_STAMP_WINDOW_S = 150.0
+#: How long the stamp check waits before it asks the log whether a turn
+#: explains the quiet. THE CLOCK STARTS AT THE CALL, NOT AT stamp1 (12-20,
+#: review): the accepted gap is however long the last stamp had already been
+#: idle plus this, so the figure below is the wait, not the gap. It is short on
+#: purpose - the duration is not the wedge test any more (see
+#: _wait_stamp_or_turn), so there is nothing to keep above the slowest turn
+#: anyone has seen.
+POLL_STAMP_WAIT_S = 45.0
 
 
-def _wait_new_stamp(datadir: str, old, seconds: float = POLL_STAMP_WINDOW_S):
-    """The next poll stamp, or the latest one when the window passes.
+def _turn_in_flight(log_path: str) -> bool:
+    """Is a turn open right now, by the app's own log?
 
-    A FIXED HALF-LIMIT SLEEP IS NOT A WAIT (12-20). This slept
-    POLL_AGE_LIMIT_S / 2 (30s) and then compared, which is longer than the 20s
-    cadence but shorter than the 51s a hung read costs, so a window that
-    opened just after a hang failed a poller that was working. The claim is
-    "a new round trip is stamped while it runs", and waiting for it is what
-    measures that; a poller that never stamps still fails, at the window.
+    THE POLLER AND THE TURN ARE ONE LOOP (12-20, #196): agent._poll_loop
+    polls and handles in the same loop, so a quiet poller while a turn runs is
+    the turn and not a wedge. The log says which - `turn_path` opens a
+    message's turn and `turn_end` closes it, both in log.jsonl - so the
+    question is answered from the product's own record rather than from a
+    duration that can only ever be a guess about the next turn.
+    """
+    last = ""
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"turn_path"' in line:
+                    last = "path"
+                elif '"turn_end"' in line:
+                    last = "end"
+    except OSError:
+        return False
+    return last == "path"
+
+
+def _wait_stamp_or_turn(datadir: str, log_path: str, old,
+                        seconds: float = POLL_STAMP_WAIT_S):
+    """(the newest stamp, whether a turn was in flight when the wait ended).
+
+    A WEDGED POLLER, NOT A SLOW TURN (12-20, review). This used to be a fixed
+    wait for a new stamp, and the window had to stay above the slowest turn
+    anyone had seen - 150s against a worst case of a 51s read timeout plus an
+    87s turn, twelve seconds of margin, and the same false red the first time
+    a turn ran a hundred seconds. A duration cannot test "the poller is
+    wedged"; it can only test "this turn was shorter than the number I picked".
+    So the wait is short, and when it ends with no new stamp the log is asked
+    whether a turn was open - which is the only thing that makes a quiet
+    poller correct.
     """
     end = time.time() + seconds
     while time.time() < end:
         now = _poll_stamp(datadir)
         if now and old and now > old:
-            return now
+            return now, False
         time.sleep(1.0)
-    return _poll_stamp(datadir)
+    return _poll_stamp(datadir), _turn_in_flight(log_path)
 
 
 def _pin_weekly_digest(datadir: str) -> bool:

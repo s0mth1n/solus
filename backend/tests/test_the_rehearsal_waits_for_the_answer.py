@@ -89,9 +89,16 @@ def _store_with_stamp(tmp_path, stamp):
     return str(tmp_path)
 
 
-def test_a_stamp_that_moves_is_waited_for_rather_than_slept_past(tmp_path):
-    """30s of sleep was shorter than the 51s a hung read costs (12-20)."""
+def _log(tmp_path, *events):
+    path = tmp_path / "agent-1.log"
+    path.write_text("".join('{"event": "%s"}\n' % e for e in events))
+    return str(path)
+
+
+def test_a_stamp_that_moves_is_waited_for(tmp_path):
+    """A wedged poller is not the only reason a stamp is late (12-20)."""
     d = _store_with_stamp(tmp_path, 100.0)
+    log = _log(tmp_path, "solus up")
 
     def _move():
         import time as _t
@@ -102,14 +109,32 @@ def test_a_stamp_that_moves_is_waited_for_rather_than_slept_past(tmp_path):
         conn.close()
 
     threading.Thread(target=_move, daemon=True).start()
-    assert rehearsal._wait_new_stamp(d, 100.0, seconds=20.0) == 120.0
+    stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=20.0)
+    assert stamp == 120.0 and busy is False
 
 
-def test_a_stamp_that_never_moves_still_fails_the_check(tmp_path):
+def test_no_stamp_and_no_turn_is_a_wedged_poller(tmp_path):
+    """RED the way it should be red: nothing moves and nothing explains it."""
     d = _store_with_stamp(tmp_path, 100.0)
-    got = rehearsal._wait_new_stamp(d, 100.0, seconds=1.5)
-    assert got == 100.0, got
-    assert not (got and got > 100.0)          # what the check asserts
+    log = _log(tmp_path, "solus up", "turn_path", "turn_end")
+    stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
+    assert stamp == 100.0 and busy is False
+    assert not (stamp > 100.0 or busy)          # what the check asserts
+
+
+def test_no_stamp_while_a_turn_is_open_is_not_a_wedged_poller(tmp_path):
+    """GREEN with a turn longer than any window: the log says why it is quiet."""
+    d = _store_with_stamp(tmp_path, 100.0)
+    log = _log(tmp_path, "solus up", "turn_path", "turn_end", "turn_path")
+    stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
+    assert stamp == 100.0 and busy is True
+    assert (stamp > 100.0) or busy              # what the check asserts
+
+
+def test_a_turn_that_closed_is_not_in_flight(tmp_path):
+    assert rehearsal._turn_in_flight(_log(tmp_path, "turn_path", "turn_end")) is False
+    assert rehearsal._turn_in_flight(_log(tmp_path, "turn_end", "turn_path")) is True
+    assert rehearsal._turn_in_flight(str(tmp_path / "missing.log")) is False
 
 
 def test_the_digest_is_pinned_for_the_run(tmp_path):
