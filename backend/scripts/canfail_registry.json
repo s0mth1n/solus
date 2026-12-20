@@ -1020,5 +1020,12 @@
     "find": "        if getattr(_translit, \"AVAILABLE\", True):",
     "replace": "        if True:",
     "test": "tests/test_a_box_without_the_transliterator_still_runs.py::test_the_doctor_names_the_devanagari_loss_and_how_to_fix_it"
+  },
+  {
+    "name": "the release table is dated last year and still passes a pin written today",
+    "file": "backend/tests/fixtures/platform_audit.json",
+    "find": "\"queried_at\": \"2026-12-20T18:07:25Z\"",
+    "replace": "\"queried_at\": \"2025-01-01T00:00:00Z\"",
+    "test": "tests/test_a_pin_that_cannot_resolve_stops_the_install.py::test_the_audit_is_young_enough_to_be_evidence"
   }
 ]

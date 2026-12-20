@@ -17,6 +17,7 @@ from tests/fixtures/platform_audit.json, written by scripts/platform_audit.py,
 so this test needs no network; a requirement with no entry in that file is a
 red of its own, because an unaudited pin is how the last one got in.
 """
+import datetime
 import json
 import os
 import re
@@ -69,7 +70,14 @@ def vkey(v: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", v))
 
 
+# how old the release table may be before it stops being evidence for a pin:
+# a fixture nobody has regenerated is describing releases that have moved on,
+# and it goes on vouching for whatever the file says today
+MAX_AGE_DAYS = 180
+
+
 def audit() -> dict:
+    """The whole document: the packages, and when PyPI was asked."""
     with open(AUDIT, encoding="utf-8") as f:
         return json.load(f)
 
@@ -78,7 +86,7 @@ def test_every_declared_requirement_can_install_without_a_wheel_for_one_machine(
     """The floor is at or below the newest release that ships an sdist or a
     py3-none-any wheel: a machine with no prebuilt wheel for its architecture
     can install that one, and that is the machine the phone is."""
-    facts = audit()
+    facts = audit()["packages"]
     bad = []
     for name, spec in declared():
         got = facts.get(canon(name))
@@ -109,7 +117,7 @@ def test_the_audit_covers_the_file_and_nothing_else():
     entry, and an entry for a package the file no longer declares is removed
     by rerunning the script rather than left to describe a dependency that is
     gone."""
-    facts = audit()
+    facts = audit()["packages"]
     named = {canon(n) for n, _s in declared()}
     missing = sorted(named - set(facts))
     stale = sorted(set(facts) - named)
@@ -120,3 +128,23 @@ def test_the_audit_covers_the_file_and_nothing_else():
         "the audit still describes %s, which requirements.txt no longer "
         "declares - rerun backend/scripts/platform_audit.py --write"
         % ", ".join(stale))
+
+
+def test_the_audit_is_young_enough_to_be_evidence():
+    """The table is a measurement, not a fact: it says what PyPI published on
+    the day it was written. Past MAX_AGE_DAYS it is a record whose freshness is
+    invisible - it would go on passing a pin written today against releases
+    from last season - so it reds instead, and the red says the age and the
+    command that refreshes it."""
+    got = audit()
+    stamp = str(got.get("queried_at") or "")
+    assert stamp, (
+        "the audit carries no queried_at, so nothing can tell how old it is - "
+        "rerun backend/scripts/platform_audit.py --write")
+    when = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=datetime.timezone.utc)
+    age = (datetime.datetime.now(datetime.timezone.utc) - when).days
+    assert age <= MAX_AGE_DAYS, (
+        "the release table was read %d days ago (%s) and is no longer "
+        "evidence for these pins - rerun backend/scripts/platform_audit.py "
+        "--write" % (age, stamp))

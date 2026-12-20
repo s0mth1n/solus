@@ -25,6 +25,7 @@ floor.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -119,6 +120,18 @@ def archs(files: list) -> list[str]:
     return sorted(seen)
 
 
+def now() -> str:
+    """The moment the table was read, to the second, in UTC.
+
+    A table with no date is a record whose freshness is invisible: it goes on
+    vouching for whatever requirements.txt says today long after the releases
+    it describes have moved. The fixture carries this stamp and the test reds
+    when it is old, so the next pin meets an audit that is current rather than
+    one that merely exists (#316 review, 2cce55bb)."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
 def canon(name: str) -> str:
     """A distribution name the way pip compares it (PEP 503): case and runs of
     - _ . do not matter, and the fixture is keyed this way so a lookup is a
@@ -191,11 +204,13 @@ def main(argv: list[str]) -> int:
             got[canon(name)].get("newest_universal", "-"),
             got[canon(name)].get("universal_kind", "-"),
             ",".join(got[canon(name)].get("newest_archs") or []) or "-", v))
+    print("\nread from PyPI at %s" % now())
     if args.write:
         with open(args.fixture, "w", encoding="utf-8") as f:
-            json.dump(got, f, indent=1, sort_keys=True)
+            json.dump({"queried_at": now(), "packages": got}, f, indent=1,
+                      sort_keys=True)
             f.write("\n")
-        print("\nwrote %s" % args.fixture)
+        print("wrote %s" % args.fixture)
     return worst
 
 

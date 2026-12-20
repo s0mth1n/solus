@@ -1,150 +1,153 @@
 {
- "croniter": {
-  "newest": "8.0.0",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "8.0.0",
-  "universal_kind": "sdist"
+ "packages": {
+  "croniter": {
+   "newest": "8.0.0",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "8.0.0",
+   "universal_kind": "sdist"
+  },
+  "cryptography": {
+   "newest": "51.0.1",
+   "newest_archs": [
+    "aarch64",
+    "other",
+    "x86_64"
+   ],
+   "newest_universal": "51.0.1",
+   "universal_kind": "sdist"
+  },
+  "ddgs": {
+   "newest": "9.16.1",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "9.16.1",
+   "universal_kind": "sdist"
+  },
+  "duckduckgo-search": {
+   "newest": "8.1.1",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "8.1.1",
+   "universal_kind": "sdist"
+  },
+  "edge-tts": {
+   "newest": "7.4.2",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "7.4.2",
+   "universal_kind": "sdist"
+  },
+  "fpdf2": {
+   "newest": "2.9.0",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "2.9.0",
+   "universal_kind": "sdist"
+  },
+  "httpcore": {
+   "newest": "1.0.9",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "1.0.9",
+   "universal_kind": "sdist"
+  },
+  "httpx": {
+   "newest": "0.29.0",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "0.29.0",
+   "universal_kind": "sdist"
+  },
+  "indic-transliteration": {
+   "newest": "2.7.4",
+   "newest_archs": [
+    "x86_64"
+   ],
+   "newest_universal": "2.3.117",
+   "universal_kind": ""
+  },
+  "pillow": {
+   "newest": "13.0.0",
+   "newest_archs": [
+    "aarch64",
+    "x86_64"
+   ],
+   "newest_universal": "13.0.0",
+   "universal_kind": "sdist"
+  },
+  "pypdf": {
+   "newest": "7.4.2",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "7.4.2",
+   "universal_kind": "sdist"
+  },
+  "pyyaml": {
+   "newest": "6.0.5",
+   "newest_archs": [
+    "aarch64",
+    "other",
+    "x86_64"
+   ],
+   "newest_universal": "6.0.5",
+   "universal_kind": "sdist"
+  },
+  "sherpa-onnx": {
+   "newest": "2.0.4",
+   "newest_archs": [
+    "aarch64",
+    "android",
+    "macos",
+    "other",
+    "x86_64"
+   ],
+   "newest_universal": "2.0.4",
+   "universal_kind": "sdist"
+  },
+  "snowballstemmer": {
+   "newest": "3.2.1",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "3.2.1",
+   "universal_kind": "sdist"
+  },
+  "trafilatura": {
+   "newest": "2.4.0",
+   "newest_archs": [
+    "any"
+   ],
+   "newest_universal": "2.4.0",
+   "universal_kind": "sdist"
+  },
+  "tree-sitter": {
+   "newest": "0.27.0",
+   "newest_archs": [
+    "aarch64",
+    "other",
+    "x86_64"
+   ],
+   "newest_universal": "0.27.0",
+   "universal_kind": "sdist"
+  },
+  "tree-sitter-bash": {
+   "newest": "0.25.1",
+   "newest_archs": [
+    "aarch64",
+    "x86_64"
+   ],
+   "newest_universal": "0.25.1",
+   "universal_kind": "sdist"
+  }
  },
- "cryptography": {
-  "newest": "51.0.1",
-  "newest_archs": [
-   "aarch64",
-   "other",
-   "x86_64"
-  ],
-  "newest_universal": "51.0.1",
-  "universal_kind": "sdist"
- },
- "ddgs": {
-  "newest": "9.16.1",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "9.16.1",
-  "universal_kind": "sdist"
- },
- "duckduckgo-search": {
-  "newest": "8.1.1",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "8.1.1",
-  "universal_kind": "sdist"
- },
- "edge-tts": {
-  "newest": "7.4.2",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "7.4.2",
-  "universal_kind": "sdist"
- },
- "fpdf2": {
-  "newest": "2.9.0",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "2.9.0",
-  "universal_kind": "sdist"
- },
- "httpcore": {
-  "newest": "1.0.9",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "1.0.9",
-  "universal_kind": "sdist"
- },
- "httpx": {
-  "newest": "0.29.0",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "0.29.0",
-  "universal_kind": "sdist"
- },
- "indic-transliteration": {
-  "newest": "2.7.4",
-  "newest_archs": [
-   "x86_64"
-  ],
-  "newest_universal": "2.3.117",
-  "universal_kind": ""
- },
- "pillow": {
-  "newest": "13.0.0",
-  "newest_archs": [
-   "aarch64",
-   "x86_64"
-  ],
-  "newest_universal": "13.0.0",
-  "universal_kind": "sdist"
- },
- "pypdf": {
-  "newest": "7.4.2",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "7.4.2",
-  "universal_kind": "sdist"
- },
- "pyyaml": {
-  "newest": "6.0.5",
-  "newest_archs": [
-   "aarch64",
-   "other",
-   "x86_64"
-  ],
-  "newest_universal": "6.0.5",
-  "universal_kind": "sdist"
- },
- "sherpa-onnx": {
-  "newest": "2.0.4",
-  "newest_archs": [
-   "aarch64",
-   "android",
-   "macos",
-   "other",
-   "x86_64"
-  ],
-  "newest_universal": "2.0.4",
-  "universal_kind": "sdist"
- },
- "snowballstemmer": {
-  "newest": "3.2.1",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "3.2.1",
-  "universal_kind": "sdist"
- },
- "trafilatura": {
-  "newest": "2.4.0",
-  "newest_archs": [
-   "any"
-  ],
-  "newest_universal": "2.4.0",
-  "universal_kind": "sdist"
- },
- "tree-sitter": {
-  "newest": "0.27.0",
-  "newest_archs": [
-   "aarch64",
-   "other",
-   "x86_64"
-  ],
-  "newest_universal": "0.27.0",
-  "universal_kind": "sdist"
- },
- "tree-sitter-bash": {
-  "newest": "0.25.1",
-  "newest_archs": [
-   "aarch64",
-   "x86_64"
-  ],
-  "newest_universal": "0.25.1",
-  "universal_kind": "sdist"
- }
+ "queried_at": "2026-12-20T18:07:25Z"
 }
