@@ -18615,7 +18615,13 @@ class Solus:
         # only to the app, so a turn that ended here left no turn_end in
         # log.jsonl at all - and every test counted the app emit, so the suite
         # was green while acceptance, which reads the log, saw nothing.
-        self.trace("turn_end", deferred=False, turn_ms=int((t1 - t0) * 1000))
+        # WHICH TURN ENDED (12-20). turn_path carries mid and turn_end did
+        # not, so nothing could pair an end with its opening: a deferred end
+        # for one message's delegated task closed whichever turn a reader was
+        # holding, including a different message's turn that was still
+        # running. The key is the same origin key both sides already use.
+        self.trace("turn_end", deferred=False, mid=key,
+                   turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
         # THE TURN IS OVER, SO THE SECOND LOOK GOES NOW (COMPARISON row 17):
@@ -18722,7 +18728,8 @@ class Solus:
             pass
         self._open_turns.pop(key, None)
         t1 = time.time()
-        self.trace("turn_end", deferred=True, turn_ms=int((t1 - t0) * 1000))
+        self.trace("turn_end", deferred=True, mid=key,
+                   turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
