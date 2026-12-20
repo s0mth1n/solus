@@ -21,6 +21,20 @@ jobs:
       - name: every marked claim in the docs holds
         run: backend/scripts/docs-check.sh
 
+  board:
+    # THE BOARD'S NUMBERS ARE NOT TYPED (owner's rule, 12-20). This runs alone
+    # rather than inside the suite: a drifted figure buried in a 12,000-test
+    # run is one line in a known-red list, and that is how the headline came to
+    # say 127.5 points while the table scored 128.5.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: the board's counts agree with its own rows
+        run: python backend/scripts/board_counts.py --check
+
   body:
     # A PR body that names an issue says whether it closes it: GitHub closes
     # from the body, so a "Closes #N" that lives in a comment leaves the issue
