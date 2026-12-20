@@ -152,3 +152,30 @@ def test_his_own_stop_path_is_what_puts_it_in_the_prompt(tmp_path):
         "his own stop did not reach the prompt: the row is cancelled and the "
         "model is still not told which task")
     assert "stopped" in line[0].lower(), line
+
+
+def test_one_turn_built_twice_carries_the_line_in_both_builds(tmp_path):
+    """THE STAMP, WHICH IS THE POINT OF THE RECORD (#215, review 12-20).
+
+    One turn builds its message more than once - a retry after a rate limit,
+    a second lane on the same turn - and the line has to survive between the
+    two builds of the SAME turn. That is why the record is stamped with the
+    turn it was rendered in instead of being deleted on the first read:
+    delete-on-first-read leaves every other test here green and loses the
+    line in the second build, which is what this test exists to red.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        _stop(app)
+        ask = "what happened with the desks?"
+        app._turn_row = app.store.turn_begin("chat", ask)
+        first = app._front_messages(ask)[0]["content"]
+        again = app._front_messages(ask)[0]["content"]
+    finally:
+        srv.stop()
+    assert TITLE in first, (
+        "the stop was not announced in the turn's first build")
+    assert TITLE in again, (
+        "the second build of the same turn lost the stop line: the record was "
+        "consumed on the first read instead of being stamped with the turn it "
+        "was rendered in")
