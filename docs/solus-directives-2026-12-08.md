@@ -1,4 +1,4 @@
-# Solus directives from Cormac, 2026-12-08
+# Solus directives from the owner, 2026-12-08
 - status: current
 - last verified: 2026-12-08
 - date: 2026-12-08

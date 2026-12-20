@@ -50,13 +50,13 @@ def test_xlsx_rows_resolve_shared_strings(tmp_path):
     _xlsx(p, [("People", [[("A", "s", "0"), ("B", "s", "1")],
                           [("A", "s", "2"), ("B", "n", "42")]]),
               ("Cities", [[("A", "s", "3")]])],
-          ["name", "city", "cormac", "pune"])
+          ["name", "city", "tester", "pune"])
     text = docread.extract_text(p)
     assert "(dates are serial numbers)" in text
     assert "[People]" in text and "[Cities]" in text
     lines = text.splitlines()
     assert "name\tcity" in lines
-    assert "cormac\t42" in lines
+    assert "tester\t42" in lines
     assert lines[lines.index("[Cities]") + 1] == "pune"
 
 

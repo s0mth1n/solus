@@ -9,7 +9,7 @@ from test_appapi import make, req, run
 
 
 def _seed(st):
-    st.remember("fact", "Cormac takes his coffee black", source="chat")
+    st.remember("fact", "Tester takes his coffee black", source="chat")
     st.remember("preference", "aisle seat on flights", source="tool")
     st.remember("fact", "met Sanjay at the Pune meetup", status="tentative",
                 source="dream")
@@ -27,7 +27,7 @@ def test_list_provenance_and_search(tmp_path):
     assert row["last_used"] is None and row["pinned"] is False
     assert row["kind"] == "fact" and row["status"] == "confirmed"
     hits = st.memory_list(query="coffee black")
-    assert [h["text"] for h in hits] == ["Cormac takes his coffee black"]
+    assert [h["text"] for h in hits] == ["Tester takes his coffee black"]
     assert st.memory_list(kind="preference") == [
         r for r in all_rows if r["kind"] == "preference"]
     assert st.memory_list(query="coffee", kind="preference") == []
@@ -35,7 +35,7 @@ def test_list_provenance_and_search(tmp_path):
 
 def test_recall_marks_last_used(tmp_path):
     st = Store(str(tmp_path))
-    st.remember("fact", "Cormac takes his coffee black")
+    st.remember("fact", "Tester takes his coffee black")
     st.recall("coffee")
     row = st.memory_list()[0]
     assert row["last_used"] is not None
@@ -126,7 +126,7 @@ def test_export_markdown(tmp_path):
     md = st.memory_export()
     assert md.startswith("# Solus memory export")
     assert "## facts" in md and "## preferences" in md
-    assert "Cormac takes his coffee black" in md
+    assert "Tester takes his coffee black" in md
     assert "source: chat" in md and "tentative" in md
     assert "## daily notes" in md
     assert "2026-12-06: closed the Goa trip chat" in md

@@ -1333,13 +1333,13 @@ def test_heavy_request_skips_light(tmp_path):
 
 def test_memory_update_injected(tmp_path):
     app, srv = make_app(tmp_path, [
-        {"tool_calls": [("memory_update", {"new": "Cormac, 19, Pune. Prefers short answers."})]},
+        {"tool_calls": [("memory_update", {"new": "Tester, 19, Pune. Prefers short answers."})]},
         {"content": "saved"},
     ])
     run(app.handle({"text": "remember who i am", "message_id": 1}))
-    assert "Cormac, 19, Pune" in app.store.kv_get("core_memory", "")
+    assert "Tester, 19, Pune" in app.store.kv_get("core_memory", "")
     msgs = app._front_messages("hello")
-    assert "Cormac, 19, Pune" in msgs[0]["content"]
+    assert "Tester, 19, Pune" in msgs[0]["content"]
     srv.stop()
 
 

@@ -295,7 +295,7 @@ tests/test_never_silent.py::test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_
 tests/test_install_vps_no_channel.py::test_an_install_with_no_working_channel_still_finishes  [still fails non-root: other]
     tests/test_install_vps_no_channel.py:84: AssertionError:
 tests/test_fixes.py::test_memory_keeps_a_first_person_fact_and_a_third_person_one  [still fails non-root: other]
-    tests/test_fixes.py:8585: AssertionError: assert 'i work at zepto as a backend engineer' in ['Cormac works at Zepto as a backend engineer']
+    tests/test_fixes.py:8585: AssertionError: assert 'i work at zepto as a backend engineer' in ['Tester works at Zepto as a backend engineer']
 tests/test_fixes.py::test_a_front_turn_stores_a_first_person_fact_end_to_end  [still fails non-root: other]
     tests/test_fixes.py:8614: AssertionError: []
 tests/test_fixes.py::test_first_person_floor_stores_one_row_for_a_repeat  [still fails non-root: other]
@@ -433,7 +433,7 @@ tests/test_watch_card_path.py::test_a_bare_pronoun_stops_the_one_watch_he_has  [
 tests/test_watch_card_path.py::test_a_bare_pronoun_with_two_watches_says_where_to_look  [still fails non-root: other]
     tests/test_watch_card_path.py:211: AssertionError: []
 tests/test_wa_import.py::test_batches_attribution_trust_and_cleanup  [still fails non-root: other]
-    tests/test_wa_import.py:100: KeyError: 'Cormac is moving to Pune in March'
+    tests/test_wa_import.py:100: KeyError: 'Tester is moving to Pune in March'
 tests/test_worker_process.py::test_worker_subprocess_delivers_scratch_files  [passes non-root]
     tests/test_worker_process.py:85: AssertionError: ['w1']
 tests/test_worker_compaction_crosses_the_trigger.py::test_the_worker_crosses_the_trigger_and_summarises  [passes non-root]
@@ -526,7 +526,7 @@ tests/test_fixes.py::test_a_fetched_page_keeps_the_lines_the_page_lays_out
 tests/test_install_vps_no_channel.py::test_an_install_with_no_working_channel_still_finishes
     tests/test_install_vps_no_channel.py:84: AssertionError:
 tests/test_fixes.py::test_memory_keeps_a_first_person_fact_and_a_third_person_one
-    tests/test_fixes.py:8585: AssertionError: assert 'i work at zepto as a backend engineer' in ['Cormac works at Zepto as a backend engineer']
+    tests/test_fixes.py:8585: AssertionError: assert 'i work at zepto as a backend engineer' in ['Tester works at Zepto as a backend engineer']
 tests/test_fixes.py::test_a_front_turn_stores_a_first_person_fact_end_to_end
     tests/test_fixes.py:8614: AssertionError: []
 tests/test_fixes.py::test_first_person_floor_stores_one_row_for_a_repeat
@@ -606,7 +606,7 @@ tests/test_watch_card_path.py::test_a_bare_pronoun_stops_the_one_watch_he_has
 tests/test_watch_card_path.py::test_a_bare_pronoun_with_two_watches_says_where_to_look
     tests/test_watch_card_path.py:211: AssertionError: []
 tests/test_wa_import.py::test_batches_attribution_trust_and_cleanup
-    tests/test_wa_import.py:100: KeyError: 'Cormac is moving to Pune in March'
+    tests/test_wa_import.py:100: KeyError: 'Tester is moving to Pune in March'
 tests/test_worker_process.py::test_worker_subprocess_timeout_kills_the_group
     tests/test_worker_process.py:113: AssertionError: stray processes: ['4789']
 ```

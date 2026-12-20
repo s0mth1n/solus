@@ -5050,7 +5050,7 @@ def test_short_tasks_get_no_checkpoint(tmp_path):
 def test_memory_update_old_to_new(tmp_path):
     app, srv = make_app(tmp_path, [])
     out = run(tools.run_tool("memory_update",
-                             {"new": "Cormac, 19, Pune."},
+                             {"new": "Tester, 19, Pune."},
                              tools.ToolContext(app.cfg, app.store), app))
     assert "updated" in out
     out = run(tools.run_tool("memory_update",
@@ -8715,8 +8715,8 @@ def test_memory_keeps_a_first_person_fact_and_a_third_person_one(tmp_path):
     app, srv = make_app(tmp_path, {"front": []})
     answers = {
         "i work at zepto as a backend engineer": "NOTHING",
-        "cormac works at zepto as a backend engineer":
-            "fact: Cormac works at Zepto as a backend engineer",
+        "tester works at zepto as a backend engineer":
+            "fact: Tester works at Zepto as a backend engineer",
     }
 
     async def extract(text, one_thought=False):
@@ -8724,12 +8724,12 @@ def test_memory_keeps_a_first_person_fact_and_a_third_person_one(tmp_path):
 
     app._auto_remember_call = extract
     run(app._auto_remember("i work at zepto as a backend engineer", 1))
-    run(app._auto_remember("cormac works at zepto as a backend engineer", 2))
+    run(app._auto_remember("tester works at zepto as a backend engineer", 2))
     srv.stop()
     rows = [r["text"] for r in app.store.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
     assert "i work at zepto as a backend engineer" in rows   # his words, verbatim
-    assert "Cormac works at Zepto as a backend engineer" in rows
+    assert "Tester works at Zepto as a backend engineer" in rows
 
 
 def test_a_front_turn_stores_a_first_person_fact_end_to_end(tmp_path):
@@ -18872,7 +18872,7 @@ def test_a_new_inbound_file_expires_the_held_offer(tmp_path):
 
 _NOTE = ("Dear Sir,\nDate: [DATE]\nRe: the deposit for flat 4B\n\n"
          "I am writing about the deposit. Please confirm when it will be "
-         "returned.\n\nRegards,\nCormac")
+         "returned.\n\nRegards,\nTester")
 
 
 def _he_got_inline(app, body, when):
@@ -19031,10 +19031,10 @@ def test_an_inline_edit_without_the_asked_value_is_not_done(tmp_path):
 
 def test_the_asked_values_skip_what_the_text_already_holds(tmp_path):
     app, srv = make_app(tmp_path, [{"content": "ok"}])
-    vals = app._asked_values("change flat 4B to 5C and call me \"Cormac\"",
+    vals = app._asked_values("change flat 4B to 5C and call me \"Tester\"",
                              "Flat 4B, regards")
     labels = [l for l, _f in vals]
-    assert "5C" in labels and "Cormac" in labels, labels
+    assert "5C" in labels and "Tester" in labels, labels
     assert "4B" not in labels, labels         # the old value is not asserted
     srv.stop()
 
