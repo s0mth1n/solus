@@ -3089,8 +3089,15 @@ class Solus:
                 self.trace("outbox_flush_failed", stage="delivery_sweep",
                            err=type(e).__name__)
         else:
-            self.trace("outbox_flush_skipped",
-                       adapter=type(self.tg).__name__)
+            # ONCE PER ADAPTER, NOT ONCE PER PASS (#312 review): the sweep runs
+            # every 20s, so tracing this each time wrote about 4,320 lines a
+            # day into the same log the phone lane reads - a fact stated often
+            # enough to become noise. A change of adapter is a new fact and is
+            # traced again.
+            _name = type(self.tg).__name__
+            if getattr(self, "_flush_skipped_for", None) != _name:
+                self._flush_skipped_for = _name
+                self.trace("outbox_flush_skipped", adapter=_name)
         try:
             rows = self.store.tasks_undelivered(now)
         except Exception as e:  # noqa: BLE001
