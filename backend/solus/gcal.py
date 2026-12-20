@@ -611,6 +611,51 @@ def _same_start(got: dict, want: dict) -> bool:
     return a[:10] == b[:10]
 
 
+def _kept_end(old_start: dict, old_end: dict, new_start: dict) -> dict:
+    """The end that keeps the event's length when only a new start is named.
+
+    A move is a new start and the same length. Patching the start alone left
+    the old end where it was, so a move later in the day left a start after
+    the end, which the API refuses as an empty time range, and a move earlier
+    in the day made the event longer without saying so (12-20).
+    """
+    old_d = str(old_start.get("date") or "")
+    old_e = str(old_end.get("date") or "")
+    new_d = str(new_start.get("date") or "")
+    old_sdt = _at(str(old_start.get("dateTime") or ""))
+    old_edt = _at(str(old_end.get("dateTime") or ""))
+    new_sdt = _at(str(new_start.get("dateTime") or ""))
+    if old_d and old_e and new_d and old_sdt is None and new_sdt is None:
+        try:
+            days = (date.fromisoformat(old_e) - date.fromisoformat(old_d)).days
+            first = date.fromisoformat(new_d)
+        except ValueError:
+            raise CalError("the event's dates could not be read, so there is "
+                           "no length to keep: give end as well.")
+        return {"date": (first + timedelta(days=days)).isoformat()}
+    if old_sdt is not None and old_edt is not None and new_sdt is not None:
+        try:
+            length = old_edt - old_sdt
+        except TypeError:
+            raise CalError("the event's own ends are in two shapes, so there "
+                           "is no length to keep: give end as well.")
+        if length <= timedelta(0):
+            raise CalError("the event's own end is not after its start, so "
+                           "there is no length to keep: give end as well.")
+        end = new_sdt + length
+        zone_name = str(new_start.get("timeZone") or "")
+        if end.tzinfo is None and zone_name:
+            end = end.replace(tzinfo=_zone(zone_name))
+        out = dict(new_start)
+        out["dateTime"] = (end.isoformat(timespec="seconds")
+                           if end.tzinfo is not None
+                           else end.strftime("%Y-%m-%dT%H:%M:%S"))
+        return out
+    raise CalError("this moves a timed event onto a whole day, or a whole "
+                   "day onto a time, so there is no length to keep: give "
+                   "end as well.")
+
+
 async def _update(args, ctx, zone: str) -> str:
     eid = str(args.get("event_id") or "").strip()
     if not eid:
@@ -644,6 +689,13 @@ async def _update(args, ctx, zone: str) -> str:
     # changed one occurrence and a series id rewrote every occurrence,
     # including the ones already past, and nothing said which had happened.
     cur = await gauth.call("GET", f"{API}/{_q(cal)}/events/{_q(eid)}")
+    # A MOVE KEEPS ITS LENGTH (12-20). Only a start was ever patched, so the
+    # old end stayed put: a move later in the day became an empty range the
+    # API refuses, and a move earlier made the event longer with no word said.
+    # An end the ask names is a resize and is left exactly as given.
+    if "start" in body and "end" not in body:
+        body["end"] = _kept_end(cur.get("start") or {},
+                                 cur.get("end") or {}, body["start"])
     series_id = str(cur.get("recurringEventId") or "")
     rules = _rrules(cur.get("recurrence"))
     recurring = bool(series_id or rules)
@@ -899,6 +951,33 @@ def _span(mins: int) -> str:
     return f"{h}h" + (f" {m}m" if m else "")
 
 
+def _open_gaps(blocks, lo: datetime, hi: datetime, need: int) -> list:
+    """The stretches of at least `need` minutes that no block covers.
+
+    Blocks are clipped to the window and merged before the gaps are read off,
+    because two calendars busy in overlapping stretches are busy for the whole
+    of both, and a gap taken against the unmerged list would sit inside a
+    meeting that somebody is in.
+    """
+    merged: list[tuple[datetime, datetime]] = []
+    for bs, be in sorted(blocks):
+        s, e = max(bs, lo), min(be, hi)
+        if e <= s:
+            continue
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    out, cursor = [], lo
+    for s, e in merged:
+        if s - cursor >= timedelta(minutes=need):
+            out.append((cursor, s))
+        cursor = max(cursor, e)
+    if hi - cursor >= timedelta(minutes=need):
+        out.append((cursor, hi))
+    return out
+
+
 async def calendar_freebusy(args, ctx, app=None) -> str:
     """Who is busy when, for one or more calendars, in a window.
 
@@ -919,6 +998,18 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
     if not tmin or not tmax:
         raise CalError("free/busy needs a window: give time_min and time_max, "
                        "as 2026-12-17 or 2026-12-17T15:00.")
+    # A LENGTH THAT IS NOT A LENGTH IS REFUSED BEFORE GOOGLE IS CALLED (12-20):
+    # a bad duration is a bad ask, and spending a round trip on it is the kind
+    # of refusal that reads as the calendar's fault.
+    want = args.get("duration")
+    need: int | None = None
+    if want not in (None, ""):
+        try:
+            need = int(want)
+        except (TypeError, ValueError):
+            raise CalError("duration is a number of minutes, such as 30.")
+        if need < 1:
+            raise CalError("duration must be at least one minute.")
     raw = args.get("calendars") or args.get("calendar_id") or []
     if isinstance(raw, str):
         raw = [p for p in re.split(r"[,;\s]+", raw) if p]
@@ -939,6 +1030,7 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
     window_mins = _minutes(lo, hi)
 
     lines, busy_names, blind = [], [], []
+    every_block: list = []
     for cid in ids:
         got_cal = cals.get(cid) or {}
         errs = got_cal.get("errors") or []
@@ -959,6 +1051,7 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
             clipped_end = hi is not None and be > hi
             blocks.append((bs, be, clipped_start, clipped_end))
         blocks.sort(key=lambda t: t[0])
+        every_block.extend((bs, be) for bs, be, _cs, _ce in blocks)
         if not blocks:
             lines.append(f"{cid}: free for the whole window "
                          f"({_span(window_mins)})")
@@ -978,6 +1071,35 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
         lines.append(f"{cid}: {len(blocks)} busy block"
                      f"{'' if len(blocks) == 1 else 's'}, {share}: "
                      + ", ".join(parts))
+
+    # A SLOT IS WHAT HE ASKS FOR, AND NOTHING USED TO WORK IT OUT (12-20):
+    # the busy blocks are the raw answer, and subtracting them was arithmetic
+    # the model had to do over text it is told to treat as untrusted. With a
+    # length named, the gaps are read here, across every calendar that could
+    # be read, and a calendar that could not be read means the gaps are not a
+    # yes rather than a quiet omission.
+    want = args.get("duration")
+    if need is not None:
+        if lo is None or hi is None or hi <= lo:
+            raise CalError("the window could not be read as two instants, so "
+                           "there is nothing to look for a gap in.")
+        gaps = _open_gaps(every_block, lo, hi, need)
+        if gaps:
+            said = (f"free for {_span(need)} or more: "
+                    + ", ".join(f"{_clock(a, zone)}-{_clock(b, zone)}"
+                                for a, b in gaps))
+        else:
+            longest = max((b - a for a, b in
+                           _open_gaps(every_block, lo, hi, 1)),
+                          default=timedelta(0))
+            mins = int(longest.total_seconds() // 60)
+            said = (f"no gap of {_span(need)} in the window: "
+                    + (f"the longest is {_span(mins)}" if mins
+                       else "it is booked the whole time"))
+        if blind:
+            said = ("not a yes: " + ", ".join(blind)
+                    + " could not be read. " + said)
+        lines.append(said)
 
     if len(ids) > 1:
         if blind:

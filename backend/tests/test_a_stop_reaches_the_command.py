@@ -32,7 +32,7 @@ def _alive(pid: int) -> bool:
     return os.path.exists(f"/proc/{int(pid)}")
 
 
-def _left_behind(grace: float = 1.0) -> list:
+def _left_behind(grace: float = 10.0) -> list:
     """Processes still carrying this test's tag after a short grace.
 
     THE REGISTRY IS NOT THE PROCESS TREE (12-20). `shellrun.running()` lists
@@ -48,7 +48,9 @@ def _left_behind(grace: float = 1.0) -> list:
     still alive? It is the same question the suite's teardown asks, asked
     where a failure names the stop rather than the fixture. The grace is the
     teardown's own, so a sandbox that is still going down is not called a
-    leak.
+    leak - and it is 10s, not 1s (flaky, 1 of 16 runs on 12-20: a bwrap was
+    still going down a second after the stop and the assertion called it a
+    leak). The wait polls, so a sandbox that goes down in 40ms costs 40ms.
 
     WHAT THIS CANNOT TELL APART (review 12-20): the question is "anything
     carrying this tag", not "anything the stopped task started". A test in
