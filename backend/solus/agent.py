@@ -38106,8 +38106,15 @@ def _parse_when(when: str, tz: str, now: float | None = None):
                 return None, due, None
             # the hour read fine; its pm is simply behind us. This used to
             # return None, and the caller told him he was unintelligible.
-            raise _WhenError(
-                f"{hh}pm today has passed - did you mean tomorrow?")
+            # HIS RULING (12-16) STANDS: a bare hour that has gone by asks and
+            # queues nothing, because at 21:32 "at 5" is genuinely ambiguous
+            # and a question costs him one word. The ask names both candidates
+            # and carries the one it refused, so the guard can count the hour
+            # as a clock he named while the setter still asks (main 12-19).
+            _e = _WhenError(f"{hh}pm today has passed - did you mean tomorrow "
+                            f"at {hh}pm?")
+            _e.candidate = due
+            raise _e
         return None
     return None
 
@@ -38335,6 +38342,9 @@ def _clock_spans(text: str):
     return out
 
 
+_BARE_HOUR_WORD = re.compile(r"(?:at\s+)?\d{1,2}")
+
+
 def _clock_candidates(turn: str, tz: str, now: float):
     """The clock times his sentence names, read by the RESOLVER.
 
@@ -38376,7 +38386,7 @@ def _clock_candidates(turn: str, tz: str, now: float):
             phrase = phrase.strip(" \t,.;:!?()[]{}'\"")
             try:
                 parsed = _parse_when(phrase, tz, now=now)
-            except _WhenError:
+            except _WhenError as e:
                 # A WINDOW THE RESOLVER READ AND COULD NOT USE IS NOT A CLOCK
                 # (main 12-17): "12 is midnight or noon" raises, and a guard
                 # that let that escape would turn a question about his time
@@ -38384,6 +38394,19 @@ def _clock_candidates(turn: str, tz: str, now: float):
                 # tests/test_past_today_reason.py requires every caller of
                 # _parse_when to handle the reason, and a bare Exception hides
                 # which one it handled.
+                #
+                # A PASSED BARE HOUR IS STILL A CLOCK HE NAMED (main 12-19).
+                # The resolver asks instead of setting, which is his 12-16
+                # ruling; this guard answers a different question - did he
+                # name a time at all? - and reading the raise as "no clock"
+                # made "remind me at 5 to call the plumber" come back as "his
+                # message gives no time", a refusal where the right answer was
+                # the resolver's own question. The raise carries the candidate
+                # it refused, so the hour counts and the ask still happens.
+                cand = getattr(e, "candidate", None)
+                if cand and _BARE_HOUR_WORD.fullmatch(phrase):
+                    found[i] = (n, _dt_cls.fromtimestamp(
+                        cand, ZoneInfo(tz)).strftime("%H:%M"))
                 continue
             except Exception:      # noqa: BLE001 - not a clock, try the next
                 continue
