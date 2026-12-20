@@ -57,3 +57,32 @@ def test_a_brief_that_is_his_own_words_is_unchanged():
     out = _marked("compare three laptops", "compare three laptops")
     assert out == ("This answers your earlier message about the comparison of "
                    "three laptops - here it is.\n\n" + REPLY), out
+
+
+def test_through_the_door_a_price_ask_then_a_second_message(tmp_path):
+    """The shape the VISION lane measured, driven through app.handle.
+
+    A price comparison takes the app-built brief (the task row proves it), a
+    second message is answered while the job runs, and the result lands late.
+    The marker that reaches him names his ask.
+    """
+    from tests.test_fixes import make_app, run
+
+    ask = ("compare three laptops under 60000 rupees and give me a table "
+           "with the prices")
+    app, srv = make_app(tmp_path,
+                        {"front": [{"content": "Checking which one is best."}],
+                         "worker": [{"content": REPLY}]})
+    try:
+        run(app.handle({"text": ask, "message_id": 901}))
+        row = app.store.db.execute(
+            "SELECT id, brief FROM tasks ORDER BY id DESC LIMIT 1").fetchone()
+        assert (row["brief"] or "").startswith(_REC_BRIEF[:40]), row["brief"]
+        # a second message, answered before the job's result lands
+        run(app.handle({"text": "and the cheapest one?", "message_id": 902}))
+        out = app._late_reply_marked(REPLY, 901, task_brief=row["brief"])
+        assert out.split("\n")[0] == (
+            "This answers your earlier message about the comparison of "
+            "three laptops under 60000 rupees - here it is."), out
+    finally:
+        srv.stop()
