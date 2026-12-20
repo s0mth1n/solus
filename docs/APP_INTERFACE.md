@@ -347,7 +347,11 @@ front door to the same agent loop, same chat id, same store.
   Cross-site form posts are refused. data/consent.db holds only sha256 of
   each token, the action digest, who answered (source + identity) and the
   append-only ledger: requested / approved / denied / timed_out / used /
-  refused.
+  refused. The page lays the card out rather than flattening it (#82): the
+  ask on its own line, the words being approved in a block of their own
+  (monospace when it is a command), then the notes and the
+  standing-approval line as muted text. The version line shows the release
+  only; the build sha stays in an HTML comment for support.
 - Vault use on another site (same /c/ page, issue 100): a fill of a saved
   item on an origin it is not saved for types nothing and opens one
   approve gate naming the item and that origin; the owner is sent its

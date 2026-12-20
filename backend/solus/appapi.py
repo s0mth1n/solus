@@ -227,6 +227,14 @@ _CONSENT_CSS = (
     "body{font:16px/1.45 -apple-system,system-ui,sans-serif;padding:24px;"
     "max-width:34rem;margin:0 auto}"
     "h1{font-size:1.15rem;margin:0 0 .75rem}"
+    "p.ask{font-size:1.1rem;font-weight:600;margin:.1rem 0 .5rem}"
+    "p.label{font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;"
+    "opacity:.6;margin:.9rem 0 .25rem}"
+    "blockquote{margin:0 0 .9rem;padding:.7rem .9rem;border-left:4px solid "
+    "#1a7f37;background:#8881;border-radius:.35rem;font-size:1.15rem;"
+    "font-weight:500;white-space:pre-wrap;word-break:break-word}"
+    "blockquote.cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"
+    "monospace;font-size:.95rem;font-weight:400}"
     "pre{background:#8881;padding:.75rem;border-radius:.5rem;"
     "white-space:pre-wrap;word-break:break-word;font-size:.9rem;"
     "margin:.75rem 0}"
@@ -252,10 +260,74 @@ def _consent_page(title: str, body: str) -> bytes:
             f"<title>{_h.escape(title)}</title>"
             f"<style>{_CONSENT_CSS}</style></head><body>"
             f"<h1>{_h.escape(title)}</h1>"
-            f"<p class=\"muted\">solus {_h.escape(_releases.version())}"
-            f" ({_h.escape(buildinfo.sha())})</p>{body}"
+            f"<p class=\"muted\">solus {_h.escape(_releases.version())}</p>"
+            # THE SHA IS FOR SUPPORT, NOT THE FIRST THING HE READS (#82): a
+            # commit id on a consent page tells him nothing, so the version
+            # is what shows and the build stays in the source for whoever
+            # needs it.
+            f"<!-- build {_h.escape(buildinfo.sha())} -->{body}"
             "<p class=\"muted\">This page works once.</p>"
             "</body></html>").encode()
+
+
+# THE CARD'S OWN LINES, LAID OUT (#82). The summary keeps the lines the card
+# was built with (consent._clean_lines), so the page reads that structure
+# instead of inventing one: the ask, then the words in their own block, then
+# the notes after them as muted text. It used to go into one <pre> with the
+# summary already flattened, so the words he was approving ran straight into
+# the standing-approval note.
+_CARD_LABEL = re.compile(r"^exact (?:words|command)(?: \(.*\))?:$")
+
+
+def _paragraphs(lines, e, ask: bool = False) -> str:
+    """Lines as paragraphs: a blank line separates them, the first one is the
+    ask when there is one, the rest are muted."""
+    out: list = []
+    buf: list = []
+
+    def flush() -> None:
+        if not buf:
+            return
+        text = " ".join(buf).strip()
+        buf.clear()
+        if not text:
+            return
+        cls = "ask" if (ask and not out) else "muted"
+        out.append(f"<p class=\"{cls}\">{e(text)}</p>")
+
+    for ln in lines:
+        if str(ln).strip():
+            buf.append(str(ln).strip())
+        else:
+            flush()
+    flush()
+    return "".join(out)
+
+
+def _card_html(summary) -> str:
+    """A gate's summary as the card it is: ask, words, notes."""
+    import html as _h
+    e = _h.escape
+    lines = str(summary or "").replace("\r\n", "\n").split("\n")
+    at = next((i for i, ln in enumerate(lines)
+               if _CARD_LABEL.match(ln.strip())), None)
+    if at is None:
+        return _paragraphs(lines, e, ask=True)
+    quoted: list = []
+    i = at + 1
+    while i < len(lines) and (lines[i] == ">"
+                              or lines[i].startswith("> ")):
+        quoted.append(lines[i][2:] if lines[i].startswith("> ") else "")
+        i += 1
+    words = "\n".join(quoted).strip("\n")
+    out = _paragraphs(lines[:at], e, ask=True)
+    if words.strip():
+        # a command is bytes that will run, so it keeps a monospace face;
+        # a message is prose he is about to send, so it does not.
+        cls = " class=\"cmd\"" if "command" in lines[at].lower() else ""
+        out += (f"<p class=\"label\">{e(lines[at].strip())}</p>"
+                f"<blockquote{cls}>{e(words)}</blockquote>")
+    return out + _paragraphs(lines[i:], e)
 
 
 class AppAPI:
@@ -1044,7 +1116,7 @@ class AppAPI:
             # 1). Same gate, same page, three answers: once, always, no.
             name = e(str(gate.get("secret_name") or ""))
             where = e(_cv.vault_origin(gate))
-            body = (f"<pre>{e(str(gate.get('summary') or ''))}</pre>"
+            body = (_card_html(gate.get("summary")) +
                     f"<p>Let Solus fill <b>{name}</b> on <b>{where}</b>?</p>"
                     "<p class=\"muted\">Allow once lets this one fill "
                     "through and remembers nothing. Always allow adds "
@@ -1075,7 +1147,7 @@ class AppAPI:
                 "maxlength=\"6\" required autofocus>"
                 "<p class=\"muted\">This action cannot be undone, so it "
                 "needs the code as well as the tap.</p>")
-        body = (f"<pre>{e(str(gate.get('summary') or ''))}</pre>"
+        body = (_card_html(gate.get("summary")) +
                 "<p class=\"muted\">risk: "
                 f"{e(str(gate.get('risk') or 'high'))} · expires in {mins} "
                 "min · one use</p>"
