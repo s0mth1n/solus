@@ -1,6 +1,6 @@
 ---
 name: Agent handoff
-about: One ask handed to Claude through an issue (see docs/AGENT-WORKFLOW.md and docs/HANDOFF.md)
+about: One ask handed to the planner through an issue (the rules are in s0mth1n/solus-workflow)
 labels: agent-handoff
 ---
 
@@ -16,4 +16,4 @@ labels: agent-handoff
 
 **Out of scope / don't touch:**
 
-**The rules for doing this work are in [docs/AGENT-WORKFLOW.md](../docs/AGENT-WORKFLOW.md)** - picking work, claiming it, the `blocked` rule and the `question` rule.
+**The rules for doing this work are in [s0mth1n/solus-workflow](https://github.com/s0mth1n/solus-workflow)** - `AGENT-WORKFLOW.md` for picking and claiming work and the `blocked` and `question` rules, `HANDOFF.md` for this template and the refusals.
