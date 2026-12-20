@@ -72,6 +72,37 @@ _TURN_HIST: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_hist", default=None)
 _TURN_HIST_EVENTS = ("turn_start", "turn_end", "tool_call", "reasoning")
 
+def _turn_mark(agent, origin, hist: bool = True) -> list:
+    """Give this turn an identity: the history id its app events carry, and a
+    token that says which turn a model call was made for.
+
+    Returns the tokens to hand back to _turn_unmark. A turn without an id
+    still gets a turn token: the id is for the app's history, the token is for
+    the reply's own numbers, and only the second is required for a reply to be
+    honest about itself (issue #294).
+
+    Module-level, not a method: _turn is driven on a bare stand-in for self in
+    the tests that check the events it emits, and those never build the
+    methods."""
+    marks = []
+    if hist:
+        try:
+            marks.append((_TURN_HIST, _TURN_HIST.set(agent._hist_of(origin))))
+        except Exception:       # noqa: BLE001 - a turn without an id runs
+            pass
+    marks.append((_CALL_TURN, _CALL_TURN.set(_new_turn_token())))
+    return marks
+
+
+def _turn_unmark(marks) -> None:
+    """Take a turn's identity back off this context, innermost first."""
+    for var, tok in reversed(marks or []):
+        try:
+            var.reset(tok)
+        except (ValueError, RuntimeError, TypeError):
+            pass
+
+
 def _new_turn_token() -> int:
     """A token that says which turn this is, unique for the process.
 
@@ -4835,32 +4866,6 @@ class Solus:
                 out["context"] = ctx
             out["usage_totals"] = self._usage_totals()
         return out
-
-    def _turn_mark(self, origin, hist: bool = True) -> list:
-        """Give this turn an identity: the history id its app events carry,
-        and a token that says which turn a model call was made for.
-
-        Returns the tokens to hand back to _turn_unmark. A turn without an id
-        still gets a turn token: the id is for the app's history, the token is
-        for the reply's own numbers, and only the second is required for a
-        reply to be honest about itself (issue #294)."""
-        marks = []
-        if hist:
-            try:
-                marks.append((_TURN_HIST,
-                              _TURN_HIST.set(self._hist_of(origin))))
-            except Exception:   # noqa: BLE001 - a turn without an id runs
-                pass
-        marks.append((_CALL_TURN, _CALL_TURN.set(_new_turn_token())))
-        return marks
-
-    @staticmethod
-    def _turn_unmark(marks) -> None:
-        for var, tok in reversed(marks or []):
-            try:
-                var.reset(tok)
-            except (ValueError, RuntimeError, TypeError):
-                pass
 
     def _reply_meta(self) -> dict:
         """Token usage and thinking text of THIS turn's latest model call,
@@ -11047,7 +11052,7 @@ class Solus:
         try:
             tid0 = res.get("task_id")
             origin0 = self.store.task_origin(tid0) if tid0 else None
-            tok = self._turn_mark(origin0)
+            tok = _turn_mark(self, origin0)
         except Exception:
             tok = None
         if origin0 is not None:
@@ -11066,7 +11071,7 @@ class Solus:
                 except Exception:
                     pass
                 if tok is not None:
-                    self._turn_unmark(tok)
+                    _turn_unmark(tok)
                 return
         try:
             delivered_ok = await self._deliver_inner(res)
@@ -11091,7 +11096,7 @@ class Solus:
             except Exception:
                 pass
             if tok is not None:
-                self._turn_unmark(tok)
+                _turn_unmark(tok)
 
     async def _fold_later_result(self, origin, res: dict) -> list:
         """Compare, never discard: if the later result carries a figure the
@@ -18586,7 +18591,7 @@ class Solus:
         # callback or an edited message still runs a model call, and its
         # reply has its own numbers to carry. Only the history id is the
         # owner turn's.
-        hist_tok = self._turn_mark(item.get("message_id"), hist=owner_turn)
+        hist_tok = _turn_mark(self, item.get("message_id"), hist=owner_turn)
         if owner_turn:
             self._emit_app("turn_start", ts_ms=int(t0 * 1000))
         self._generation_open(item)
@@ -18626,7 +18631,7 @@ class Solus:
             if not item.get("_path") and hasattr(self, "_mark"):
                 self._mark(item, "model")
             if hist_tok is not None:
-                self._turn_unmark(hist_tok)
+                _turn_unmark(hist_tok)
             # last, so a hook that is slow or cancelled cannot hold back
             # anything the turn's own close does above
             if owner_turn and getattr(self, "plugins", None) is not None:
@@ -34511,7 +34516,7 @@ class Solus:
                 # (and its model calls belong to this run's turn, issue #294:
                 # the worker context lives as long as the run, so the mark is
                 # never taken back here)
-                self._turn_mark(self.store.task_origin(task_id))
+                _turn_mark(self, self.store.task_origin(task_id))
             except Exception:
                 pass
             ctx = tools.ToolContext(self.cfg, self.store)

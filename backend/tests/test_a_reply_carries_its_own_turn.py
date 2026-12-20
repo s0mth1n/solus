@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from solus import appapi  # noqa: E402
+from solus.agent import _turn_mark, _turn_unmark  # noqa: E402
 from solus import llm as llmmod  # noqa: E402
 from test_core import make_app  # noqa: E402
 
@@ -99,21 +100,21 @@ def test_a_new_turn_does_not_inherit_the_last_ones_numbers(tmp_path):
     # 1's thinking and tokens.
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
-        marks = app._turn_mark(1)
+        marks = _turn_mark(app, 1)
         try:
             turn1 = llmmod.CALL_TURN.get()
             _seed_call(app, turn1, reasoning="He wants a greeting in five "
                                              "words. Simple.")
         finally:
-            app._turn_unmark(marks)
+            _turn_unmark(marks)
 
-        marks = app._turn_mark(2)
+        marks = _turn_mark(app, 2)
         try:
             assert llmmod.CALL_TURN.get() != turn1, (
                 "two turns share one token, so a reply cannot tell them apart")
             assert app._reply_meta() == {}, app._reply_meta()
         finally:
-            app._turn_unmark(marks)
+            _turn_unmark(marks)
     finally:
         srv.stop()
 
@@ -129,11 +130,11 @@ def test_a_call_outside_a_turn_claims_no_turn(tmp_path):
             context = 0
         app.llm._stamp_last(P(), {"usage": {"total_tokens": 42},
                                   "reasoning": "thinking"})
-        marks = app._turn_mark(3)
+        marks = _turn_mark(app, 3)
         try:
             assert app._reply_meta() == {}, app._reply_meta()
         finally:
-            app._turn_unmark(marks)
+            _turn_unmark(marks)
     finally:
         srv.stop()
 
@@ -148,11 +149,11 @@ def test_the_turn_meta_is_bounded(tmp_path):
             name = "p1"
             context = 0
         for i in range(10):
-            marks = app._turn_mark(i)
+            marks = _turn_mark(app, i)
             try:
                 app.llm._stamp_last(P(), {"usage": {"total_tokens": i}})
             finally:
-                app._turn_unmark(marks)
+                _turn_unmark(marks)
         assert len(app.llm._turn_meta) <= 4, app.llm._turn_meta
     finally:
         srv.stop()
