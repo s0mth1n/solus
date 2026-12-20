@@ -115,7 +115,7 @@ def _front_schema(enabled=None):
 # the front model reads about its tools. That is a job with its own tests, not
 # an edit made to turn a number green. If the prose is trimmed, this line
 # comes back down to the number the trim actually reached.
-SCHEMA_LINE = 15400      # bytes, about 3850 tokens at four bytes a token
+SCHEMA_LINE = 16300      # bytes, about 4075 tokens at four bytes a token
 
 
 def _schema_report(v) -> str:
@@ -191,6 +191,17 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
     memory_update, delegate_group). The block's job is rare-and-expensive; an
     act belongs in it when someone decides it deserves one, and a note in
     this docstring is where that decision has to be readable.
+
+    Raised to 16300 on 12-21 for work_state (840 bytes, 38 tools, 16158
+    measured). It is part A of the no-commands work (docs/plans/
+    no-commands.md step 1): the readouts that used to be sixteen slash
+    commands are one tool the front picks a kind from, because a plain
+    sentence has to reach them and a front turn can only call what it was
+    offered. The bytes are the sixteen kinds and their plain-word labels -
+    the thing that lets "what are you doing" reach wyd - and the alternative,
+    sixteen tools, is sixteen schemas rather than one. Measured 16158 after
+    it, so 142 bytes of headroom: the same allowance the last raise left
+    rather than a fitted number.
     """
     import json
     v = _front_schema()

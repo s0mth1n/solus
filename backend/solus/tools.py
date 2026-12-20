@@ -181,6 +181,33 @@ def redact_secrets(text: str) -> str:
     return redact_credentials(text)
 
 
+# ---------- work state: the kinds, named where the schema is ----------
+#
+# Part A of the no-commands work (docs/plans/no-commands.md step 1):
+# every readout the commands used to answer with is one readout here,
+# chosen by kind. The list lives above the schemas because the front
+# schema names it; the readers are further down, beside the other
+# read-only tools.
+WORK_STATE_KINDS = (
+    "status", "ps", "tasks", "history", "board", "wyd", "runs", "schedules",
+    "watches", "deliveries", "incidents", "usage", "why", "audit", "model",
+    "context")
+
+# One readout, more than one name for it. /ctx was /context's alias, and the
+# word a model reaches for is not always the word in the schema.
+WORK_STATE_ALIASES = {
+    "ctx": "context",
+    "context_report": "context",
+    "kanban": "board",
+    "processes": "ps",
+    "jobs": "schedules",
+    "providers": "model",
+    "tokens": "usage",
+    "cost": "usage",
+    "recent": "history",
+}
+
+
 # ---------- schemas ----------
 
 def _fn(name, desc, props, required):
@@ -360,6 +387,21 @@ FRONT_TOOLS = [
     _fn("task_status", "Check a running or finished task.",
         {"task_id": {"type": "integer"}}, ["task_id"]),
     _fn("list_tasks", "List recent tasks and their status.", {}, []),
+    _fn("work_state",
+        "Read what Solus is doing and what it has done. One readout, chosen "
+        "by kind; nothing is changed. status: up, paused, running. ps: "
+        "background processes. tasks: running now. history: recent tasks, "
+        "done ones too. board: the task board. wyd: what it is working on. "
+        "runs: a job's recent runs (pass its id). schedules: scheduled jobs. "
+        "watches: page and topic watches. deliveries: sent, pending, failed. "
+        "incidents: job failures still open. usage: calls and tokens today "
+        "against the cap. why: why the last message went out. audit: the "
+        "audit log. model: provider and model. context: what the next turn "
+        "carries.",
+        {"kind": {"type": "string"},
+         "id": {"type": "string",
+                "description": "a job's id, for runs"}},
+        ["kind"]),
     _fn("stop_task", "Cancel a running task.", {"task_id": {"type": "integer"}},
         ["task_id"]),
     _NEED_ACCESS_FN,
@@ -1706,6 +1748,10 @@ TOOLSETS = {
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},
+    # the work-state readouts (part A of the no-commands work): one tool, so
+    # one group, and its own rather than "tasks" because usage, model and
+    # context are not about a task at all
+    "work": {"work_state"},
     # front-only switch (survey #24): holds no tools, it only reveals the
     # rarely used admin tools in the front's schema (FRONT_ADMIN)
     "admin": set(),
@@ -2573,6 +2619,9 @@ GROUP_PRIVATE_READERS = {
     "history_search", "memory_file", "self_report", "commitment",
     "constraint", "briefcase", "person", "forget", "task_status",
     "list_tasks", "note_task", "stop_task",
+    # the work-state readout names his deliveries, incidents, spend and
+    # audit log, so it is his own chat's and nowhere else
+    "work_state",
     "home_devices", "home_state",
 }
 
@@ -13258,6 +13307,313 @@ def _fires_in(row, start: float, end: float, tz) -> bool:
     return False
 
 
+# ---------- work state: every readout, one read-only tool (12-21) ----------
+#
+# Part A of the no-commands work.
+#
+# SOLUS HAS NO COMMANDS (docs/plans/no-commands.md, step 1). A control that
+# used to be a slash command needs a plain path, and for the readouts that
+# path is the front model calling this tool: "what are you doing" reaches the
+# same readers the command reached. Nothing here writes - no task row, no
+# delivery row, no acknowledgement, no sweep, no schedule change - because a
+# question about the state of the work must not become a second piece of work.
+#
+# The kinds are the commands it replaces, one for one: status (/status), ps
+# (/ps), tasks (/tasks), history (/history), board (/board), wyd (/wyd), runs
+# (/runs <id>), schedules (/schedules), watches (/watches), deliveries
+# (/deliveries), incidents (/incidents), usage (/usage), why (/why), audit
+# (/audit), model (/model), context (/context and its alias /ctx). Part F
+# turns command dispatch off; until then the inline blocks in
+# agent.Solus._command are the old copies of these readouts and this is the
+# one a plain turn can reach.
+
+
+def _agent_renderers():
+    """The small renderers agent._command already uses, imported here because
+    agent imports this module when it loads, so a module-level import of it
+    would be a cycle. Reusing them is the point: the tool and the command
+    cannot drift into two spellings of the same line while both exist."""
+    from .agent import (_clip, _dur, _gap_lines, _rss_mb, _schedule_state,
+                        _watch_what)
+    return {"clip": _clip, "dur": _dur, "gap_lines": _gap_lines,
+            "rss_mb": _rss_mb, "schedule_state": _schedule_state,
+            "watch_what": _watch_what}
+
+
+def _ws_status(ctx, app, args):
+    R = _agent_renderers()
+    up = int(time.time() - float(getattr(app, "_boot_ts", time.time())))
+    h, m = up // 3600, (up % 3600) // 60
+    lines = [f"up {h}h {m}m" if h else f"up {m}m",
+             f"rss {R['rss_mb']():.0f} MB"]
+    try:        # a flapping poller shows here, not as idle
+        from . import doctor as _doc
+        lines.append(_doc.poller_line(_doc.poller_state(app)))
+    except Exception:          # noqa: BLE001 - status never dies on a line
+        pass
+    try:
+        lines.append(app.prune_line())
+    except Exception:          # noqa: BLE001 - status never dies on a line
+        pass
+    if getattr(app, "paused", False):
+        note = app.pause_note() or {}
+        since = note.get("since")
+        why = str(note.get("reason") or "").strip()
+        when = (_ds.owner_str(float(since), "%a %H:%M")
+                if isinstance(since, (int, float)) else "")
+        # A READOUT IS NOT A MENU (12-21): the command pointed at /resume.
+        # Solus has no commands, so this says the plain words that work.
+        lines.append("paused" + (f" since {when}" if when else "")
+                     + (f": {why[:80]}" if why else "")
+                     + " (say resume and automatic work comes back)")
+    lines += app.llm.status_lines()
+    running = ctx.store.running_tasks()
+    lines.append("running: " + (", ".join(
+        R["clip"](t["title"], 30) for t in running) or "none"))
+    if getattr(app, "_queued", None):
+        lines.append(f"queued: {len(app._queued)}")
+    last = ctx.store.db.execute(
+        "SELECT title, status FROM tasks ORDER BY id DESC LIMIT 1").fetchone()
+    if last:
+        lines.append(f"last task: {last['status']} - {last['title'][:40]}")
+    try:
+        mb = os.path.getsize(os.path.join(
+            str(ctx.cfg.data_dir), "solus.db")) / (1024 * 1024)
+        lines.append(f"db {mb:.1f} MB")
+    except OSError:
+        pass
+    lines += R["gap_lines"](ctx.store)
+    return "\n".join(lines)
+
+
+def _ws_ps(ctx, app, args):
+    from . import procs as _procs
+    return _procs.summary(str(ctx.cfg.data_dir))
+
+
+def _task_lines(rows, show_all: bool, now: float | None = None) -> str:
+    """The task lines /tasks and /history print, from the rows they read."""
+    now = time.time() if now is None else now
+    lines = []
+    for r in rows:
+        status = r["status"] if "status" in r.keys() else "running"
+        line = f"{status}: {r['title']}"
+        if status == "running":
+            mins = int((now - r["created"]) / 60)
+            line += f" ({mins}m)" if mins else " (<1m)"
+        elif show_all and "finished" in r.keys() and r["finished"]:
+            mins = int((r["finished"] - r["created"]) / 60)
+            line += f" (took {mins}m)" if mins else " (took <1m)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _ws_tasks(ctx, app, args):
+    rows = ctx.store.running_tasks()
+    if not rows:
+        return "Nothing running."
+    return _task_lines(rows, show_all=False)
+
+
+def _ws_history(ctx, app, args):
+    rows = ctx.store.tasks(10)
+    if not rows:
+        return "No tasks yet."
+    return _task_lines(rows, show_all=True)
+
+
+def _ws_board(ctx, app, args):
+    from . import kanban as _kanban
+    view = _kanban.board(ctx.store)
+    return _kanban.render(
+        view, clock=lambda ts: _ds.owner_str(ts, "%a %H:%M"))
+
+
+def _ws_wyd(ctx, app, args):
+    running = ctx.store.running_tasks()
+    if running:
+        return "Working on: " + ", ".join(t["title"] for t in running)
+    return "Idle, just chatting with you."
+
+
+def _ws_runs(ctx, app, args):
+    sid = _strict_id((args or {}).get("id"))
+    if sid is None:
+        return ("error: which job? Give its id and the same call answers - "
+                "the schedules readout lists every job as #<id>. Nothing "
+                "was changed.")
+    runs = ctx.store.schedule_runs(sid, 8)
+    if not runs:
+        return f"No runs recorded for #{sid}."
+    return "\n".join(
+        f"{_ds.owner_str(x['ts'], '%a %d %b %H:%M')} {x['status']}"
+        + (f" ({x['ms'] // 1000}s)" if x["ms"] else "")
+        + (f": {x['note'][:80]}" if x["note"] else "")
+        for x in runs)
+
+
+def _ws_schedules(ctx, app, args):
+    R = _agent_renderers()
+    rows = ctx.store.schedules_all()
+    if not rows:
+        return "No schedules."
+    lines = []
+    for r in rows:
+        if r["cron"]:
+            every = f"cron {r['cron']}"
+        else:
+            every = (f"every {R['dur'](r['every_seconds'])}"
+                     if r["every_seconds"] else "once")
+        lines.append(f"#{r['id']} {every}, "
+                     f"{R['schedule_state'](ctx.cfg, r)}: {r['text'][:40]}")
+    return "\n".join(lines)
+
+
+def _ws_watches(ctx, app, args):
+    R = _agent_renderers()
+    rows = ctx.store.watch_list()
+    if not rows:
+        return "No watches."
+    return "\n".join(f"#{r['id']} {R['watch_what'](r)}"
+                     f" every {R['dur'](r['every_seconds'])}" for r in rows)
+
+
+def _ws_deliveries(ctx, app, args):
+    """The delivery log, read and never swept: a readout that re-sent,
+    re-queued or acknowledged a row would be a second delivery path."""
+    head = ""
+    # EVERY DOOR THAT CAN BE MARKED SAYS SO HERE (row 12): the mark is one
+    # record shared by Telegram and WhatsApp, and a mark he cannot see is a
+    # mark that does not exist from his side of the chat.
+    for _chan, _name in ((getattr(app, "tg", None), "This chat"),
+                         (getattr(app, "wa", None), "WhatsApp")):
+        if _chan is None or not hasattr(_chan, "dead_target_info"):
+            continue
+        try:
+            info = _chan.dead_target_info()
+        except Exception:      # noqa: BLE001 - never lose the list
+            info = {}
+        if not info:
+            continue
+        when = (_ds.owner_str(info.get("ts"), "%d %b %H:%M")
+                if info.get("ts") else "earlier")
+        why = str(info.get("why") or "").strip()
+        head += (f"{_name} is marked dead since {when}"
+                 + (f" ({why[:120]})" if why else "")
+                 + ". Nothing is being retried to it, and new messages are "
+                 "not queued for it. The mark clears itself the next time a "
+                 "message gets through.\n\n")
+    rows = ctx.store.delivery_rows(limit=15)
+    if not rows:
+        return head + "Nothing queued or sent through the delivery log yet."
+    marks = {"sent": "sent", "pending": "pending", "dead": "FAILED",
+             "unconfirmed": "UNCONFIRMED"}
+    lines = []
+    for r in rows:
+        t = _ds.owner_str(r["ts"], "%d %b %H:%M")
+        # A ROW IN DOUBT SAYS WHY TOO (12-17): "FAILED" alone reads as a
+        # transient hiccup that is still being retried.
+        _why = str(r.get("error") or "").strip()
+        if r["state"] in ("dead", "unconfirmed") and _why:
+            lines.append(f"{t} {marks[r['state']]}: "
+                         f"{r['summary'][:50]} - {_why[:70]}")
+            continue
+        lines.append(f"{t} {marks.get(r['state'], r['state'])}: "
+                     f"{r['summary'][:60]}")
+    return head + "Deliveries (newest first):\n" + "\n".join(lines)
+
+
+def _ws_incidents(ctx, app, args):
+    from . import incidents as _inc
+    lines = _inc.lines(ctx.store, getattr(ctx.cfg, "timezone", None))
+    if not lines:
+        return "No open incidents."
+    return "\n".join(lines)
+
+
+def _ws_usage(ctx, app, args):
+    from . import usage as _usage_mod
+    return _usage_mod.report(ctx.store, ctx.cfg)
+
+
+def _ws_why(ctx, app, args):
+    from . import why as _why_mod
+    return _why_mod.explain(ctx.store, str(ctx.cfg.data_dir), last=True)
+
+
+def _ws_audit(ctx, app, args):
+    rows = ctx.store.audit_list(15)
+    if not rows:
+        return "No actions logged yet."
+    lines = []
+    for r in reversed(rows):
+        t = _ds.owner_str(r["ts"], "%H:%M")
+        mark = "" if r["ok"] else " (failed)"
+        lines.append(f"{t} {r['actor']}: {r['action']}{mark}")
+    return "Recent actions:\n" + "\n".join(lines)
+
+
+def _ws_model(ctx, app, args):
+    return "\n".join(app.llm.status_lines())
+
+
+def _ws_context(ctx, app, args):
+    want_all = str((args or {}).get("id") or "").strip().lower() in (
+        "all", "everything", "full", "1", "true")
+    return app._context_report(everything=want_all)
+
+
+_WORK_STATE_READERS = {
+    "status": _ws_status,
+    "ps": _ws_ps,
+    "tasks": _ws_tasks,
+    "history": _ws_history,
+    "board": _ws_board,
+    "wyd": _ws_wyd,
+    "runs": _ws_runs,
+    "schedules": _ws_schedules,
+    "watches": _ws_watches,
+    "deliveries": _ws_deliveries,
+    "incidents": _ws_incidents,
+    "usage": _ws_usage,
+    "why": _ws_why,
+    "audit": _ws_audit,
+    "model": _ws_model,
+    "context": _ws_context,
+}
+
+
+def _work_state(args, ctx, app=None):
+    """One work-state readout, chosen by kind. Read-only.
+
+    THE PLAIN PATH FOR THE READOUTS (part A, 12-21): every control in
+    agent.COMMANDS needs a plain message that reaches the same code
+    (docs/plans/no-commands.md step 1). These are reads, so the path is this
+    tool: the model picks the kind from what he said, and the answer is the
+    readout the command of that name gave him. Nothing is written and nothing
+    is acknowledged - a status question must not leave a trace that a second
+    answer is owed.
+    """
+    if ctx is None or app is None:
+        return ("error: work state is read from the running agent and this "
+                "call has no agent to read. Nothing was changed.")
+    raw = str((args or {}).get("kind") or "").strip().lower().lstrip("/")
+    kind = WORK_STATE_ALIASES.get(raw, raw)
+    if kind not in _WORK_STATE_READERS:
+        return ("error: there is no " + (raw[:30] or "empty")
+                + " readout. kinds: " + ", ".join(WORK_STATE_KINDS)
+                + ". Nothing was changed.")
+    try:
+        return _WORK_STATE_READERS[kind](ctx, app, args or {})
+    except Exception as e:     # noqa: BLE001 - say it, never half-read it
+        try:
+            ctx.trace("work_state_failed", kind=kind, err=type(e).__name__)
+        except Exception:      # noqa: BLE001 - a trace never blocks it
+            pass
+        return (f"error: the {kind} readout could not be read "
+                f"({_words(e)[:120]}). Nothing was changed.")
+
+
 def _list_schedules(args, ctx, app):
     """EVERYTHING HE HAS SET, BOTH TABLES (main 12-17): a one-shot reminder
     lives in `reminders` and a job in `schedules`, and a list that shows one
@@ -14432,6 +14788,7 @@ _IMPLS = {
     "history_search": _history_search,
     "schedule_task": _schedule_task,
     "list_schedules": _list_schedules,
+    "work_state": _work_state,
     "device_status": _device_status,
     "weather": _weather,
     "maps": _maps,

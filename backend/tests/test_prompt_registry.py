@@ -240,7 +240,16 @@ def test_the_prompt_stays_within_its_budget():
     # names it instead of carrying the clock). Measured 17920, so the ceiling
     # follows the measurement down to measurement plus 10 rather than keeping
     # 142 characters of slack that nothing would spend visibly.
-    assert len(common) < 17930
+    #
+    # 17950 (12-21, work_state): 19 characters, measured, for the line
+    # "- work: work_state" that the capability block grows when the front is
+    # offered the work-state readouts (part A of the no-commands work). A tool
+    # the front can call but the block never names is the defect the
+    # tool_search raise below was made for, so it belongs in the line. The
+    # group earns its own line rather than riding on "tasks": usage, model
+    # and context are not about a task. Measured 17939, so the same 10 bytes
+    # of headroom as the line it replaces.
+    assert len(common) < 17950
     # the zone's note is on the turn's own line now, not in the typed prompt
     inferred = prompts.now_block(_PROD_TODAY, _INFERRED_ZONE, _PROD_NOW,
                                  _PROD_UTC)
@@ -258,7 +267,9 @@ def test_the_prompt_stays_within_its_budget():
     # 18058 (12-19): it moves with common, which grew 136 for the two
     # pointers that name the turn's line. Measured 18048, 128 over common, so
     # the same 10 bytes of headroom as the line above.
-    assert len(hinglish) < 18058    # 18048 measured, 128 over common
+    # 18078 (12-21): it moves by the same 19 the work line cost common.
+    # Measured 18067, so the same 10 bytes of headroom.
+    assert len(hinglish) < 18078    # 18067 measured, 128 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 

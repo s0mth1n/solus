@@ -431,5 +431,15 @@
       "engine": "string",
       "query": "string"
     }
+  },
+  "work_state": {
+    "enums": {},
+    "required": [
+      "kind"
+    ],
+    "types": {
+      "id": "string",
+      "kind": "string"
+    }
   }
 }

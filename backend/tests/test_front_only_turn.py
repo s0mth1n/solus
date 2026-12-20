@@ -67,6 +67,13 @@ FRONT_ONLY_TODAY = {
     # is front-only for the same reason use_toolsets is: the turn that widens
     # what it can do cannot be the turn that is handed away.
     "tool_search",
+    # work_state (12-21): the turn is asking about the agent itself - is it
+    # up, what is running, what failed to send, what it has spent. A worker
+    # runs in its own task with its own toolset and has none of that record,
+    # so delegating "how are you doing" ends in the worker's refusal and the
+    # model's claim on top of it. Part A of the no-commands work: these are
+    # the readouts the commands used to answer with.
+    "work_state",
 }
 
 
