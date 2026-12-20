@@ -26,7 +26,7 @@ import shutil
 
 import pytest
 
-from solus import shellrun, tools
+from solus import bgjob, shellrun, tools
 from test_core import make_app
 
 SHELL_USER = "solus-shell"
@@ -45,16 +45,25 @@ def test_a_job_first_to_the_scratch_gets_a_folder_the_shell_user_can_enter(
     cwd = shellrun.task_scratch(991)
     shutil.rmtree(cwd, ignore_errors=True)
     assert not os.path.exists(cwd)
-    asyncio.run(tools.run_tool("start_command", {"command": "sleep 2"},
-                               ctx, app=app))
-    assert os.path.isdir(cwd), "the job did not make its working folder"
-    st = os.stat(cwd)
-    # portable: 0o2770 against 0o42700 is the whole difference between the
-    # folder the shell user can enter and the one bwrap refuses
-    assert st.st_mode & 0o7770 == 0o2770, oct(st.st_mode)
+    out = asyncio.run(tools.run_tool("start_command", {"command": "sleep 2"},
+                                     ctx, app=app))
+    # THE JOB IS STOPPED BEFORE THE TEST RETURNS (12-20). The autouse guard
+    # fails a test that leaves a process running, and now that the sandbox's
+    # child carries the suite's tag (#269) it can see this one: the `sleep 2`
+    # was still going when the test ended.
+    jid = out.split("started #", 1)[1].split(":", 1)[0] if "started #" in out else ""
     try:
-        gid = grp.getgrnam(SHELL_USER).gr_gid
-    except KeyError:
-        pytest.skip("mode checked above; the group owner needs a "
-                    + SHELL_USER + " group on this host")
-    assert st.st_gid == gid, (st.st_gid, gid)
+        assert os.path.isdir(cwd), "the job did not make its working folder"
+        st = os.stat(cwd)
+        # portable: 0o2770 against 0o42700 is the whole difference between
+        # the folder the shell user can enter and the one bwrap refuses
+        assert st.st_mode & 0o7770 == 0o2770, oct(st.st_mode)
+        try:
+            gid = grp.getgrnam(SHELL_USER).gr_gid
+        except KeyError:
+            pytest.skip("mode checked above; the group owner needs a "
+                        + SHELL_USER + " group on this host")
+        assert st.st_gid == gid, (st.st_gid, gid)
+    finally:
+        if jid:
+            bgjob.stop(jid, data_dir=str(app.cfg.data_dir), grace=1.0)

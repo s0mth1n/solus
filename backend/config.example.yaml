@@ -9,6 +9,8 @@ deployment: "the owner's phone (Termux)"
 telegram:
   enabled: false                # master switch; Telegram is off unless true
   token_env: SOLUS_TG_TOKEN     # env var holding the BotFather token
+  token_file: ""                # or a file to read the token from (0600).
+                                # SOLUS_TG_TOKEN_FILE in the environment wins
   allowed_users: []                  # optional: your Telegram user ID(s). Empty: the bot gives you a pairing code, approve it in the app.
 
 # WhatsApp (Meta Cloud API). Off unless enabled, and it only starts when its
@@ -301,6 +303,9 @@ providers:
 # speech_max_notes: 6
 
 limits:
+  # the sandbox launcher this box uses (bwrap, or a path to another one).
+  # Empty: the built-in choice. SOLUS_SANDBOX_LAUNCHER in the environment wins
+  sandbox_launcher: ""
   workers: 4            # default cap of 4 background tasks; 0 = no fixed cap. Set 1 or more to cap;
                         # extras queue behind the cap, never fail. If the phone gets hot or
                         # RAM-tight, try 2 (or 1).
