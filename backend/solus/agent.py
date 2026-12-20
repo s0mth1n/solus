@@ -18507,12 +18507,18 @@ class Solus:
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
             self._generation_close()
-            if owner_turn:
-                self._end_turn(item.get("message_id"), t0)
+            # THE MARK BEFORE THE END (12-20, review). _mark is what writes
+            # turn_path, and this finally wrote the end first: the last two
+            # lines of an ordinary answer were its end and then its start, so
+            # a reader pairing them saw an opening that never closed and a
+            # turn that stayed open to the cap. The opening has to be on the
+            # record before the close that closes it.
             # getattr: _turn is also driven on a partial stand-in in tests,
             # and a turn must not fail because the marker is missing
             if not item.get("_path") and hasattr(self, "_mark"):
                 self._mark(item, "model")
+            if owner_turn:
+                self._end_turn(item.get("message_id"), t0)
             if hist_tok is not None:
                 _TURN_HIST.reset(hist_tok)
             # last, so a hook that is slow or cancelled cannot hold back
@@ -18757,7 +18763,16 @@ class Solus:
             return
         if item.get("callback_id"):
             self._mark(item, "callback")
-            await self._callback(item)
+            # A TAP OPENS A TURN AND MUST CLOSE IT (12-20, review): _callback
+            # has early returns for a tap this product never showed, a stale
+            # card and a refused group tap, and every one of them left the
+            # opening behind with no end - so the log said a turn was open
+            # until the cap. The close is here, where every branch passes.
+            try:
+                await self._callback(item)
+            finally:
+                self.trace("turn_end", mid=self._origin_key(
+                    item.get("message_id")))
             return
         text = (item.get("text") or "").strip()
         self._turn_row = None
@@ -25130,7 +25145,12 @@ class Solus:
             # before it - so the path that ran on msg 154 left a turn_start in
             # the log and no end, with no error. This finally already existed
             # for the memory settle; the trace belongs beside it.
-            self.trace("turn_end")
+            # WHICH TURN (12-20, review): a callback reaches this backstop
+            # rather than _end_turn, and a turn_end with no id closes nothing
+            # now that the log pairs by id - a button tap left one line, its
+            # opening, and that opening lived to the cap. reply_to is the
+            # message this turn answers, which is the id the opening carries.
+            self.trace("turn_end", mid=self._origin_key(reply_to))
             # REG-614: whatever branch answered, the memory write for this
             # message has to have landed before the turn is over - a turn
             # that split the message into items or answered it from the
