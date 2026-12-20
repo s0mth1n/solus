@@ -16,6 +16,35 @@ MANY_MESSAGES = 4
 CATCHUP_WINDOW_S = 24 * 3600
 
 
+def gap_since(last_pulse, now: float | None = None) -> float | None:
+    """How long the box was away, or None when the record cannot say (#297).
+
+    ONE VALIDATED VALUE, FOUR CONSUMERS. The subtraction used to happen in
+    four places - the restart line, the boot trace, the interrupted-work
+    notice and the no-interruption branch - and each trusted whatever the
+    record held. `alive_ts="1000"` parses perfectly and means 1970, so the
+    line told him "I was down for 20807 days 19 hours": arithmetic that is
+    correct on a value that is not a time.
+
+    None means unknown, and no consumer may invent a figure from it. A value
+    that does not parse, is not finite, is not an epoch (past 1e9, i.e. 2001)
+    or sits in the future is not a moment this box was alive.
+    """
+    import math
+    import time as _t
+    try:
+        v = float(last_pulse)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v):
+        return None
+    now = _t.time() if now is None else float(now)
+    if v <= 1e9 or v > now + 60:
+        return None
+    gap = now - v
+    return gap if gap >= 0 else None
+
+
 def phrase(seconds: float) -> str:
     """How long, the way he would say it."""
     s = int(max(0, seconds))
@@ -46,7 +75,13 @@ def boot_line(down_s: float, messages: list[str] | None = None,
     messages = list(messages or [])
     schedules = list(schedules or [])
     tasks = list(tasks or [])
-    head = f"I was down for {phrase(down_s)}."
+    if float(down_s or 0) > 0:
+        head = f"I was down for {phrase(down_s)}."
+    else:
+        # NO FIGURE WITHOUT A READABLE TIME (#297): a zero gap here means the
+        # record could not say when the last run ended, which is not the same
+        # thing as "no time at all".
+        head = "I was away, and the record carries no readable time to say how long."
     # THE CAUSE DOES NOT CHANGE WITH THE GAP (#297): a kill after 20 seconds
     # and a kill after 21 minutes are the same event, and the line for the
     # long one used to report only the gap - so the same SIGKILL was
