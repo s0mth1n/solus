@@ -4484,6 +4484,17 @@ class Store:
                 self.note_add(int(_row["parent_id"]),
                               child_end_note(task_id, _row["title"], status,
                                              result), kind="child")
+            # A STOP IS A FACT THE MODEL IS TOLD ONCE (#215, 12-20). The row
+            # is cancelled and nothing was delivered, and this is the one
+            # place that knows both - so the notice is recorded here rather
+            # than at the four call sites that mean "he stopped it", where a
+            # fifth would forget. A CHILD'S stop is its parent's business
+            # (the note above): the chat's model is not told about work it
+            # never started.
+            if (status == "cancelled"
+                    and (result or "").strip() == "stopped by owner"
+                    and not (_row is not None and _row["parent_id"])):
+                self.task_stop_pending_add(int(task_id))
         except Exception:          # noqa: BLE001 - a notice never blocks
             pass
         self.db.commit()
@@ -4615,6 +4626,10 @@ class Store:
             "WHERE id=? AND status IN ('failed','cancelled','interrupted',"
             "'done','partial')", (task_id,))
         self.db.commit()
+        if cur.rowcount > 0:
+            # A RETRIED TASK IS NOT A STOPPED ONE (#215): whatever the prompt
+            # was still going to say about it is no longer true.
+            self.kv_del(self._stop_notice_key(task_id))
         return cur.rowcount > 0
 
     def recent_task_texts(self, limit: int = 10) -> list:
@@ -4735,6 +4750,87 @@ class Store:
         return self.db.execute(
             "SELECT id, title, brief, origin_msg FROM tasks "
             "WHERE status='running' ORDER BY id").fetchall()
+
+    # ---- a stop the model is told about, once (#215, 12-20) ----
+
+    STOP_NOTICE_MAX = 3     # one line each; more than this is a report
+
+    @staticmethod
+    def _stop_notice_key(task_id: int) -> str:
+        return f"task_stop_notice:{int(task_id)}"
+
+    def task_stop_pending_add(self, task_id: int) -> None:
+        """Remember that he stopped this task and nothing was delivered.
+
+        THE ROW IS NOT THE NOTICE. A cancelled row stays cancelled for ever,
+        so the row cannot answer "has the model been told about it" - the kv
+        record is what carries that, one per task, and the reader below
+        deletes it once a turn has been shown it. Written from task_finish,
+        the one place every end passes through, so no stop path can forget.
+        """
+        self.kv_set(self._stop_notice_key(task_id),
+                    json.dumps({"ts": time.time(), "turn": None}))
+
+    def task_stop_notice(self, turn) -> list:
+        """The stops this turn must be told about, marked as told.
+
+        ONE TURN, NOT ONE PROMPT. The record is stamped with the turn it was
+        rendered in rather than deleted on the first read, because one turn
+        can build its message more than once (a retry, a second lane) and the
+        line must not fall out between two builds of the same turn. An entry
+        with no stamp is shown and stamped, an entry stamped with THIS turn is
+        shown again, and an entry stamped with any other turn is dropped - so
+        a stop announced once is never announced again.
+
+        `turn` falsy means no turn is open (the window measurement, a test of
+        the builder): nothing is announced and nothing is stamped, since a
+        null stamp would keep the entry for ever.
+        """
+        if not turn:
+            return []
+        try:
+            rows = self.db.execute(
+                "SELECT k, v FROM kv WHERE k LIKE 'task_stop_notice:%'"
+            ).fetchall()
+        except sqlite3.OperationalError:      # a store from before this
+            return []
+        out, changed = [], False
+        for r in rows:
+            k = str(r["k"])
+            try:
+                tid = int(k.rsplit(":", 1)[1])
+            except (IndexError, ValueError):
+                self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+                changed = True
+                continue
+            try:
+                rec = json.loads(r["v"] or "{}")
+            except ValueError:
+                rec = {}
+            shown = rec.get("turn")
+            if shown is not None and int(shown) != int(turn):
+                self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+                changed = True
+                continue
+            t = self.db.execute(
+                "SELECT id, title, status, delivered FROM tasks WHERE id=?",
+                (tid,)).fetchone()
+            if t is None or str(t["status"]) != "cancelled":
+                # reopened for a retry, or gone: not a stopped task any more
+                self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+                changed = True
+                continue
+            if shown is None:
+                rec["turn"] = int(turn)
+                self.db.execute("UPDATE kv SET v=? WHERE k=?",
+                                (json.dumps(rec), k))
+                changed = True
+            out.append({"id": tid, "title": str(t["title"] or ""),
+                        "delivered": bool(t["delivered"])})
+        if changed:
+            self.db.commit()
+        out.sort(key=lambda x: -x["id"])
+        return out[:self.STOP_NOTICE_MAX]
 
     # ---- memory ----
 
