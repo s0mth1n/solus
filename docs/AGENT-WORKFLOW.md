@@ -29,6 +29,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
 - **No personal data** - phone numbers, email addresses, chat logs - in code, tests, docs, issues or commit messages.
 - **Do not touch** `/opt/solus`, `/var/lib/solus`, the delivery sweep, receipts and task ledger code in `agent.py`, deploys or server work, unless an issue says otherwise.
 - **CI** compares against `backend/tests/ci_known_red.txt`: a PR adds no new reds. When CI cannot run, run the suite locally and put the result in the PR body, saying which command produced it.
+- **A generated line is regenerated at the head that will merge.** The completion sentence, the headline figure and any other line a script writes name the commit they were computed at, so a rebase orphans them. After a rebase, run the generator (`scripts/score_audit.py --completion`) at the new head and commit what it writes - never pick a side of that conflict by hand - and say in the PR that you regenerated it. A stale generated line is a red, not a doc nit: it names a commit the branch does not contain.
 
 ## When you are stuck
 
