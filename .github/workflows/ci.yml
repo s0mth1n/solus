@@ -22,7 +22,7 @@ on:
 #
 # main is NOT exempt (12-21, #351). The exemption was there so a main run could
 # finish as the record the known-red list is re-recorded from (#87), but on
-# 12-20 a burst of sixteen merges in 38 seconds created sixteen runs: at review
+# 12-20 a burst of sixteen merges in 39 seconds (01:16:55-01:17:34) created sixteen runs: at review
 # nine were still in progress, six had been cancelled and the newest was
 # pending with no jobs, queued behind its own repo's work. The exemption let
 # that superseded work survive; now a newer run on the same ref displaces the
