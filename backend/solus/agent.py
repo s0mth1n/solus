@@ -28550,11 +28550,28 @@ class Solus:
                     tag = (" (waiting to start)"
                            if t["id"] in self._waiting else "")
                     lines.append(f"- #{t['id']} {t['title']}{tag}")
-                system += ("\nRunning tasks right now (the only ones "
-                           "running, queued ones marked):\n"
-                           + "\n".join(lines) + "\n")
+                _task_block = ("\nRunning tasks right now (the only ones "
+                               "running, queued ones marked):\n"
+                               + "\n".join(lines) + "\n")
             else:
-                system += "\nRunning tasks right now: none.\n"
+                _task_block = "\nRunning tasks right now: none.\n"
+            # A STOP IS TOLD, ONCE (#215, 12-20). The row said cancelled and
+            # delivered nothing, and the model was never told which task, so
+            # asked afterwards it could only answer "something was stopped".
+            # The line belongs in THIS block because that is where the app
+            # already tells the model what the task rows say, and because
+            # rule 6 sends every question about task state here. It is built
+            # into the same segment, so it lives and dies with the block.
+            # One turn only: store.task_stop_notice stamps what it returns,
+            # and an entry stamped with another turn is dropped unseen.
+            for _s in self.store.task_stop_notice(
+                    getattr(self, "_turn_row", None)):
+                _task_block += (
+                    f"\nStopped before it finished: #{_s['id']} "
+                    f"'{_clip(_s['title'], 80)}' - he stopped it"
+                    + (", and nothing from it was delivered"
+                       if not _s["delivered"] else "") + ".\n")
+            system += _task_block
         if summ is None:
             summ = st.chat_summary(sess or CHAT_SESSION)
         if summ.get("text"):
