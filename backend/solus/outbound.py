@@ -11,7 +11,10 @@ that nothing leaves without him seeing it first:
                in the head sentence, so he approves the words he is sending.
   the ledger   every attempt is a row: sent, denied or failed, with the
                reason. "Did I tell Suresh" is answered from these rows, and
-               a failed send never reads as a sent one.
+               a failed send never reads as a sent one. A 'sent' row is the
+               transport's acceptance, not a delivery receipt: a blocked bot
+               or an unread chat reads as sent too, and nothing later
+               corrects the row (#94).
   the channel  a registry. Telegram and WhatsApp are the entries; an email
                entry is added with register() and neither the card nor the
                ledger changes. WhatsApp was the hole (row 74, main 12-17):
@@ -231,7 +234,15 @@ def card_head(name: str, channel_name: str, added: str = "") -> str:
 def ledger_add(store, person: dict, channel: str, words: str, status: str,
                added: str = "", error: str = "", card_id: str = "",
                message_id: str = "", address: str = "") -> int:
-    """One attempt, whatever happened to it."""
+    """One attempt, whatever happened to it.
+
+    status 'sent' = the transport accepted it. There is no delivery receipt:
+    a bot they blocked, a chat they muted and a chat they never open all read
+    as sent, and nothing later corrects the row - a send is written once and
+    never updated. Do not build a "did they get it" answer on this column;
+    "did I tell Suresh" is what it answers, and it answers "it was accepted"
+    (#94).
+    """
     return store.outbound_add(
         person_id=int((person or {}).get("id") or 0),
         name=str((person or {}).get("name") or ""),
@@ -262,7 +273,13 @@ def messages_for(channel: str, words: str) -> tuple[int, int]:
 
 async def deliver(app, channel: str, address: str, words: str):
     """Hand the words to the channel. A channel that cannot send raises, and
-    the caller turns that into a line that says why."""
+    the caller turns that into a line that says why.
+
+    What comes back from a send that worked is the transport's word for it:
+    the API accepted the message, which is not the same as the person reading
+    it. There is no delivery receipt, so the ledger row says exactly that
+    much and nothing more (#94).
+    """
     ch = CHANNELS.get(str(channel))
     if not ch:
         raise RuntimeError(f"no {channel} channel")

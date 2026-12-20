@@ -504,6 +504,12 @@ CREATE TABLE IF NOT EXISTS outbound (
   address TEXT,                        -- where it went (chat id, address)
   words TEXT NOT NULL,                 -- the exact words he approved
   added TEXT,                          -- what Solus had to add, verbatim
+  -- 'sent' = THE TRANSPORT ACCEPTED IT, NOT THAT THE PERSON HEARD (#94).
+  -- There is no delivery receipt: a bot they blocked, a chat they muted and
+  -- a chat they never open all read as sent, and nothing later corrects the
+  -- row - a send is written once and never updated. Never build a
+  -- "did they get it" answer on this column; "did I tell Suresh" is what it
+  -- answers, and the honest answer is "the transport took it".
   status TEXT NOT NULL,                -- sent | denied | failed
   error TEXT,                          -- why a failed send failed
   card_id TEXT,
@@ -11619,7 +11625,14 @@ class Store:
                      address: str, words: str, added: str, status: str,
                      error: str = "", card_id: str = "",
                      message_id: str = "") -> int:
-        """One attempt at reaching another person, whatever came of it."""
+        """One attempt at reaching another person, whatever came of it.
+
+        status 'sent' = the transport accepted it. There is no
+        delivery receipt: a blocked bot or an unread chat still reads as
+        sent, and nothing later corrects it (a row is written once, never
+        updated). Do not build a "did they get it" answer on this column -
+        see the outbound table's own comment (#94).
+        """
         cur = self.db.execute(
             "INSERT INTO outbound(person_id, name, channel, address, words,"
             " added, status, error, card_id, message_id, ts)"
