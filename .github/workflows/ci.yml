@@ -109,11 +109,13 @@ jobs:
         run: |
           HWM=$(sort -n "$RUNNER_TEMP/bwrap_live.txt" 2>/dev/null | tail -1)
           echo "live bwrap high-water mark: ${HWM:-unknown - the sampler never ran} (sampled every second)"
+          BUDGET=$(sysctl -n user.max_user_namespaces 2>/dev/null || echo unknown)
+          echo "user.max_user_namespaces: $BUDGET (the budget this run had)"
           if grep -q "Creating new namespace failed" "$RUNNER_TEMP/pytest.log" 2>/dev/null; then
             N=$(grep -c "Creating new namespace failed" "$RUNNER_TEMP/pytest.log")
-            echo "::warning::this runner ran out of namespaces ($N bwrap failures): the red tests in that window are runner exhaustion, not defects. Compare the failure set against a run without this line before treating any of them as a regression."
+            echo "::warning::$N bwrap namespace failures were logged in this run, and the namespace budget was $BUDGET. THAT IS NOT EVIDENCE THE RUNNER RAN OUT: on 12-20 a run with 58,121 available logged two, across 12,700 tests, so the budget was never spent. Treat the cause as unknown. Read the bwrap errors themselves and compare the failure set against a run without them before calling any of those reds a defect or a regression."
           else
-            echo "no namespace exhaustion in this run"
+            echo "no bwrap namespace failures in this run"
           fi
       - name: no failure that is not already known
         working-directory: backend
