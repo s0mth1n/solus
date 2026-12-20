@@ -6794,6 +6794,23 @@ class Solus:
             self.trace("sending_evidence_failed", err=type(e).__name__)
             return "no_record"
 
+    def _has_app_outbox(self) -> bool:
+        """Whether the app API has ever created its outbox on this install.
+
+        The table belongs to appapi.py, not to the store's schema, so asking
+        the database is the only honest way to know: a telegram-only install
+        never runs the app API and never has it (#318). A read that cannot be
+        answered is False - the outbox part of the boot is then skipped and
+        traced, never guessed at.
+        """
+        try:
+            row = self.store.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table'"
+                " AND name='app_outbox'").fetchone()
+            return bool(row)
+        except Exception:      # noqa: BLE001 - a store that cannot answer
+            return False
+
     async def _boot_recovery(self) -> None:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
@@ -7224,9 +7241,25 @@ class Solus:
             open_cards = {}
             open_names = {}
             open_ts = {}
-            for r in self.store.db.execute(
+            # THE OUTBOX IS THE APP API'S TABLE, NOT THE STORE'S (12-20,
+            # #318). app_outbox is created by appapi.py, so on a
+            # telegram-only install - app api off, which is the shape a VPS
+            # runs - it does not exist, and this read raised OperationalError
+            # on every boot. The raise escaped to the handler that wraps this
+            # whole block, so one missing table abandoned the rest of the
+            # recovery: parked tasks unannounced, interrupted turns open,
+            # pending texts unwritten. A missing table here means there are no
+            # cards to close, which is a state, not a failure.
+            if self._has_app_outbox():
+                _outbox_rows = self.store.db.execute(
                     "SELECT type, payload, ts FROM app_outbox WHERE type IN"
-                    " ('approval','approval_resolved')"):
+                    " ('approval','approval_resolved')")
+            else:
+                _outbox_rows = []
+                self.trace("boot_outbox_skipped",
+                           why="no app_outbox table: the app api has not run "
+                               "on this install")
+            for r in _outbox_rows:
                 try:
                     a = (json.loads(r["payload"]).get("approval") or {})
                 except (ValueError, TypeError):
