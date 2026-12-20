@@ -22132,9 +22132,7 @@ class Solus:
         if what:
             line = f"{what}: {label}."
         elif name:
-            line = (f"{label}. The card to {name}."
-                    if approve else
-                    f"{label}. The card to {name} will not run.")
+            line = self._card_after(pend, label, approve)
         else:
             line = f"Task: {label}."
         # verbatim: the summary is the command he just approved, and it
@@ -23645,13 +23643,47 @@ class Solus:
                   or (pend or {}).get("label") or "")
         return " ".join(raw.split())[:50]
 
+    def _card_ref(self, pend: dict) -> str:
+        """How a sentence names a card, in words that fit both kinds.
+
+        A command card is named by its command - "the card to cmd-a" reads -
+        but a send card's summary is the words he is sending, so the same
+        phrase splices a whole clause into a noun slot: "Approved. The card
+        to I'll be 10 minutes late." (issue #276). The words are quoted
+        instead, and the sentence says what happens to them.
+        """
+        name = self._card_name(pend)
+        if not name:
+            return ""
+        if str((pend or {}).get("kind") or "").lower() == "send":
+            return f'"{name}"'
+        return f"the card to {name}"
+
+    def _card_after(self, pend: dict, lead: str, granted: bool) -> str:
+        """The one sentence that says what happened to a card.
+
+        One home for the three paths that answer a card (the tap, the typed
+        reply, the link), so a send card and a command card cannot drift
+        apart in what he is told, and neither can the wording.
+        """
+        ref = self._card_ref(pend)
+        send = str((pend or {}).get("kind") or "").lower() == "send"
+        if not ref:
+            return f"{lead}. " + ("Nothing runs." if not granted
+                                  else "It will go out now.")
+        if send:
+            return (f"{lead}. {ref} will be sent." if granted
+                    else f"{lead}. {ref} will not be sent.")
+        return (f"{lead}. {ref}." if granted
+                else f"{lead}. {ref} will not run.")
+
     def _two_waiting_line(self, live, kind: str) -> str:
         """One line naming every live card and the offer, so a yes that
         would otherwise approve the wrong thing is a question instead."""
         parts = []
         for i, (_tid, p) in enumerate(live, 1):
-            parts.append(f"{i}) the card to "
-                         f"{self._card_name(p) or 'a command'}")
+            parts.append(f"{i}) "
+                         f"{self._card_ref(p) or 'the card to a command'}")
         n = len(live) + 1
         parts.append(f"{n}) {self._offer_phrase(kind)}")
         return ("Two things are waiting: " + "; ".join(parts)
@@ -23880,14 +23912,17 @@ class Solus:
         # which number; a confirmation that reads the same whichever one he
         # picked makes him re-read the question to know what he just ran.
         name = self._card_name(pend)
-        if granted:
-            line = (f"Approved by your reply. Running the card to {name}."
-                    if name else "Approved by your reply. Running it.")
-        else:
-            line = (f"Denied by your reply. The card to {name} will not run."
-                    if name else "Denied by your reply. Nothing runs.")
+        line = self._card_after(
+            pend, "Approved by your reply" if granted else "Denied by your reply",
+            granted)
+        # THE CARD IS CLOSED WITH THE ANSWER, THE SENTENCE GOES ONCE (issue
+        # #276). This edited the card to the whole sentence and then sent the
+        # same sentence as its own message, so one answer was said twice; the
+        # tap path says it once. The card gets the verdict, the chat gets the
+        # sentence.
         if pend.get("mid"):
-            await self._card_say(pend["mid"], line)
+            await self._card_say(pend["mid"],
+                                 "Approved." if granted else "Denied.")
         # AN ACK THAT WAS REFUSED IS NOT AN ACK HE GOT (12-17): the answer is
         # recorded and the card is answered either way - the tap IS the
         # approval - but the line that tells him so went out with its id
