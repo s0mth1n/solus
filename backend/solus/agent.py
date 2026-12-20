@@ -23791,6 +23791,47 @@ class Solus:
         m = _CARD_ANSWER.match(" ".join(str(text or "").split()))
         return m.group(2) if m else None
 
+    def _number_names_something(self, text: str, offer_live: bool) -> bool:
+        """Whether the number in a card-style answer names something that is
+        still waiting: a live card, or the offer the question put last.
+
+        THE BOUNDARY IS THE THING NAMED, NOT THE QUESTION'S AGE (12-20): a
+        numbered question stands for ten minutes and outlives the cards it
+        numbered - a card answered by a tap never clears the numbering, and
+        a card that expired is gone while the ask is still fresh. So the
+        number is matched against the numbering that was handed out: the id
+        it named then has to be a card that is still waiting now. Where no
+        ids were recorded the numbering was positional, so a card slot is
+        real only while a card is still waiting in it; the last slot is the
+        job. _anything_waiting() is not this test: it is true whenever the
+        offer is live, which is exactly the case the number has to survive."""
+        ask = self._live_ask()
+        if not ask:
+            return False
+        try:
+            n = int(self._numbered_answer(text) or 0)
+        except (TypeError, ValueError):
+            return False
+        if n < 1:
+            return False
+        live = [str(tid) for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)]
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        if ids:
+            if n <= len(ids):
+                return ids[n - 1] in live
+            return (ask.get("kind") == "card_offer"
+                    and n == len(ids) + 1 and offer_live)
+        total = int(ask.get("n") or 0)
+        cards = total if ask.get("kind") != "card_offer" \
+            else int(ask.get("cards") or max(total - 1, 0))
+        if n > total:
+            return False
+        if n <= cards:
+            return n <= len(live)
+        return offer_live
+
     async def _ask_again(self, ask: dict, mid) -> None:
         """The question again, saying what the answer was missing."""
         n = int(ask.get("n") or 0)
@@ -26097,7 +26138,9 @@ class Solus:
                 return
             if isinstance(text, str) and (offer or fresh) \
                     and self._numbered_answer(text) \
-                    and not self._live_ask():
+                    and not self._number_names_something(
+                        text, self._pending_offer() in
+                        ("rerun", "fresh", "text")):
                 # A NUMBER IS ONLY EVER AN ANSWER TO A CARD (12-20, #278):
                 # "yes 1" answers a card the app put up. With nothing
                 # numbered standing it is not "the word" that re-runs the
@@ -26111,9 +26154,13 @@ class Solus:
                 # number it handed him is the answer it asked for. Without
                 # this check the refusal took that number and the job it
                 # named never ran (test_two_pending's picking test, red on
-                # both heads of #313 and green on #312's branch alone). The
-                # refusal is for a number with nothing behind it, not for a
-                # number a question is waiting on.
+                # both heads of #313 and green on #312's branch alone).
+                #
+                # BUT STANDING IS NOT "ASKED RECENTLY": a fresh ask whose
+                # numbers name cards that are gone answers nothing, and
+                # spending "yes 2" on the offer because the ask is young is
+                # #278 one layer down. The number has to name a card that is
+                # still waiting, or the job the question put last.
                 await self._say(
                     "There is nothing numbered to answer, and I have not "
                     "re-run anything. If you want the interrupted turn "

@@ -93,6 +93,50 @@ def test_a_numbered_question_does_not_survive_the_restart(tmp_path):
         srv2.stop()
 
 
+def test_a_number_that_names_a_card_that_is_gone_is_not_an_answer(tmp_path):
+    """An offer live and a numbered question still on record whose numbers
+    name two cards that no longer exist: the number names nothing, so it is
+    not the word that re-runs the turn.
+
+    Measured at 57e6d5f9 - the guard then was _live_ask(), which means "a
+    question was asked in the last ten minutes", not "something numbered is
+    still standing" - and "yes 2" re-ran the interrupted turn. Reachable
+    without anyone typing a stale number: a card answered by a tap never
+    clears the numbering, and a card's expiry is shorter than the ask's
+    ten minutes."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app.store.kv_set("rerun_offer", json.dumps([4242]))
+        app.store.kv_set("rerun_offer_ts", str(time.time()))
+        app.store.kv_set("waiting_ask", json.dumps({
+            "kind": "card_offer", "n": 3, "cards": 2, "ts": time.time(),
+            "ids": ["ap-1000000021", "ap-1000000022"]}))
+        run(app.handle({"text": "yes 2", "message_id": 8}))
+        said = _texts(app)
+        assert "nothing numbered to answer" in said, said
+        assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [4242]
+    finally:
+        srv.stop()
+
+
+def test_the_number_that_names_the_job_still_runs_it(tmp_path):
+    """The other side of the same boundary: the question put the job last,
+    the job is still waiting, so its number is the answer it asked for."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app.store.kv_set("rerun_offer", json.dumps([4242]))
+        app.store.kv_set("rerun_offer_ts", str(time.time()))
+        app.store.kv_set("waiting_ask", json.dumps({
+            "kind": "card_offer", "n": 3, "cards": 2, "ts": time.time(),
+            "ids": ["ap-1000000021", "ap-1000000022"]}))
+        run(app.handle({"text": "yes 3", "message_id": 9}))
+        said = _texts(app)
+        assert "nothing numbered to answer" not in said, said
+        assert json.loads(app.store.kv_get("rerun_offer", "[]")) == []
+    finally:
+        srv.stop()
+
+
 def test_a_bare_yes_still_answers_the_offer(tmp_path):
     """The rule must not take the honest yes away: it is the number that is
     not an answer, not the word."""
