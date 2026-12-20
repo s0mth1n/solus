@@ -111,6 +111,12 @@ def test_the_stop_by_id_does_not_freeze_the_loop(tmp_path, monkeypatch):
         probe_done, stop_done = run(go())
     finally:
         srv.stop()
+        # THE JOB IS REALLY STOPPED HERE (12-20). The stop above was a stub,
+        # so nothing killed it: the job ran on until the test ended, and now
+        # that a sandboxed child carries the suite's tag (#269) the autouse
+        # guard can see it and fails the test for the leftover.
+        monkeypatch.undo()
+        bgjob.stop(jid, data_dir=data, grace=1.0)
     assert probe_done < stop_done, (
         "the loop was held for the whole stop: probe %.2fs, stop %.2fs"
         % (probe_done, stop_done))
