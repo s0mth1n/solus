@@ -7,6 +7,13 @@
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
+    "name": "a job that finished on its own is counted as stopped by the stop",
+    "file": "backend/solus/bgjob.py",
+    "find": "        if (j not in was_alive and j not in touched\n                and not carried.get(t)):\n            continue",
+    "replace": "        if False:  # mutation: every row in the registry is this stop's\n            continue",
+    "test": "tests/test_a_stop_with_jobs_is_not_slow.py::test_a_job_that_ended_on_its_own_is_not_in_the_count"
+  },
+  {
     "name": "a long message is sent as the excerpt the card showed, losing his words",
     "file": "backend/solus/tools.py",
     "find": "        mid = await _ob.deliver(app, key, address, words)",
