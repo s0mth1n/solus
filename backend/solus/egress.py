@@ -73,6 +73,24 @@ OUTBOUND = frozenset({"web_fetch", "web_search", "web_research",
                       "mail_send", "calendar_manage", "mail_draft"})
 OUTBOUND_PREFIXES = ("browser_", "phone_", "mcp__")
 
+# TOOLS THAT HAND A LOCAL FILE TO SOMETHING OUTSIDE THE BOX (12-20). The
+# outbound set is by name and by prefix, and two of these are neither:
+# drive_upload and the mailbox's send take a path and put those bytes where he
+# cannot see them. They are listed rather than made outbound wholesale,
+# because "outbound" also turns on the destination and credential reading, and
+# that is a question about what the call says, not about a file it carries.
+FILE_OUT = frozenset({"drive_upload", "mail_send", "mail_draft",
+                      "mailbox_send"})
+
+# THE ARGUMENTS THAT NAME A LOCAL FILE. A key that is not here is prose: a
+# body saying "I read out/notes.txt" is a sentence about a file, and a
+# sentence is not the file leaving. `attach` is what the mail tools call it;
+# `attachments` is what they were first written with, and a caller that
+# remembers the older spelling must not be the one that gets through.
+_FILE_ARG_KEYS = frozenset({"attach", "attaches", "attached", "attachment",
+                            "attachments", "file", "files", "path", "paths",
+                            "source", "src"})
+
 _URL = re.compile(r"(?i)\b(?:https?|ftps?|wss?)://[^\s'\"<>]+")
 _HOSTNAME = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$")
 
@@ -437,6 +455,60 @@ def inspect_shell(name: str, args, cfg=None) -> str | None:
     return None
 
 
+def _named_files(value, where="args", key=""):
+    """Every (argument, the path it names) for an argument whose name says it
+    is a local file, at any depth: a list of paths under `attach` and a list
+    of {"path": ...} objects are the same question asked two ways."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from _named_files(v, f"{where}.{k}", str(k).lower())
+    elif isinstance(value, (list, tuple)):
+        for i, v in enumerate(value):
+            yield from _named_files(v, f"{where}[{i}]", key)
+    elif isinstance(value, str) and key in _FILE_ARG_KEYS and value.strip():
+        yield where, value
+
+
+def inspect_files(name: str, args, cfg=None) -> str | None:
+    """The refusal for a call that would hand a local file to something
+    outside the box, or None.
+
+    THE DENY LIST IS CONSULTED ON THE WAY OUT, AND IT IS STRICTER THERE
+    (12-20). On the way in there are three checks with three exemptions, and
+    on a front turn all three answer yes: tools._private_guard returns None by
+    design ("the front is the owner's own context"), tools._confine_tool
+    allows everything under the data root, and tools._scratch_guard has no
+    scratch to compare against. So mail_send, mail_draft and drive_upload
+    could each name data/solus.env - the config with the keys in it - and the
+    only thing in the way was an approval card that names the file. A card is
+    a warning he has to read; this is a refusal that does not depend on him
+    spotting a name on one, and it holds when the file is named by something
+    he did not write - a message body, a page, a task brief.
+
+    The path is resolved against the data root first, because that is where
+    every file tool resolves a relative path (tools.read_path), and the
+    judgement is then deny.refuse's own, so the sentence is the deny rule's
+    rather than a second opinion written here. A symlink or a `..` is resolved
+    by that rule, not by string matching.
+    """
+    from . import deny
+    if not isinstance(args, dict):
+        return None
+    if not (is_outbound(name) or str(name or "") in FILE_OUT):
+        return None
+    root = str(getattr(cfg, "data_dir", "") or "")
+    for where, named in _named_files(args):
+        path = named
+        if root and not os.path.isabs(os.path.expanduser(path)):
+            path = os.path.join(root, path)
+        why = deny.refuse(path, cfg, data_root=root or None)
+        if why:
+            return (f"refused: this {name} call would hand {named} to "
+                    f"something outside the box ({where}). {why} Nothing was "
+                    "sent.")
+    return None
+
+
 def inspect(name: str, args, cfg=None) -> str | None:
     """The refusal for an outbound call, or None when it may leave.
 
@@ -449,6 +521,13 @@ def inspect(name: str, args, cfg=None) -> str | None:
         # git push, an scp, an npm publish or a docker push inside a command
         # was never inspected at all.
         return inspect_shell(str(name), args, cfg)
+    # A FILE THAT NO TOOL MAY READ DOES NOT LEAVE (12-20). Judged before the
+    # outbound question, because a tool that carries a file out need not be
+    # outbound by name: drive_upload is not, and a tool added next inherits
+    # this without having to remember it.
+    why = inspect_files(str(name), args, cfg)
+    if why:
+        return why
     if not is_outbound(name):
         return None
     if not isinstance(args, dict):

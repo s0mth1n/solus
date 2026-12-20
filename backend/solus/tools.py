@@ -14409,9 +14409,20 @@ def _drive_upload(args, ctx, app=None):
     read_file, then the upload. A file outside the app's own storage is
     refused with the reason the read tools use."""
     from . import gdrive
+    from . import deny as _deny
     p = read_path(ctx, str(args.get("path") or ""))
+    # THE DENY LIST ON THE WAY OUT (12-20). The three guards below are the
+    # read side's, and on a front turn every one of them says yes: the private
+    # guard is off by design there, the confinement allows the data root, and
+    # there is no scratch to compare against. So the upload names the deny
+    # rule itself, which does not care which turn it is. egress.inspect asks
+    # the same question for every call that leaves; this one asks it for the
+    # tool that has the path in hand, so the answer holds even for a caller
+    # that did not come through run_tool.
     for deny in (_confine_tool(ctx, p, write=False), _scratch_guard(ctx, p),
-                 _private_guard(ctx, p)):
+                 _private_guard(ctx, p),
+                 _deny.refuse(p, getattr(ctx, "cfg", None),
+                              data_root=ctx.data_path("."))):
         if deny:
             return deny
     a = dict(args or {})

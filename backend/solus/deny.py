@@ -66,6 +66,12 @@ _PRIVATE_FILES = {
     "secrets.key": "is the key that opens the app's secrets store",
     "config.yaml": "is the app's own config, not a task's file",
     "config.json": "is the app's own config, not a task's file",
+    # THE ENV FILE BY NAME (12-20). secret_files() derives it from where the
+    # config was loaded, which is right for the deploy and silent for a config
+    # that was built in memory: the file with every provider key in it was
+    # then not denied by anything, only unread by luck. It is the config, so
+    # it is denied wherever it sits inside the data folder.
+    "solus.env": "is the app's own env file, where the provider keys are",
     "log.jsonl": "is the app's own log, not a task's file",
     "mcp.json": "is the list of programs the app starts, not a task's file",
     "telegram_pairing.json": "is the app's own pairing file",
