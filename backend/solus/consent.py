@@ -289,6 +289,34 @@ def _clean(text) -> str:
     return t
 
 
+def _clean_lines(text) -> str:
+    """The same cleaning as _clean, with the line breaks kept.
+
+    A gate's summary is a card: the ask, then the words on their own lines,
+    then the notes after them. Collapsing it to one line threw that structure
+    away before the page ever saw it (#82), so the summary keeps its lines -
+    spaces still collapse inside a line, and runs of blank lines become one -
+    and it is redacted and scrubbed exactly as a one-line summary is.
+    """
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    kept: list = []
+    for line in raw.split("\n"):
+        line = " ".join(line.split())
+        if line or (kept and kept[-1]):
+            kept.append(line)
+    t = "\n".join(kept).strip("\n")
+    try:
+        from .redact import redact
+        t = redact(t)
+    except Exception:                      # noqa: BLE001 - never lose a gate
+        pass
+    try:
+        t = _vault.scrub(t)
+    except Exception:                      # noqa: BLE001
+        pass
+    return t
+
+
 def action_digest(*parts) -> str:
     """A stable digest of exactly what is being approved. An approval for
     one action can never clear another."""
@@ -371,19 +399,22 @@ def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
             raise ConsentError("list at least one host the secret is for")
     hlist = [str(h).strip().lower().lstrip("*.") for h in (hosts or [])
              if str(h).strip()]
+    # THE SUMMARY KEEPS ITS LINES (#82): it is the card, laid out, and the
+    # page that shows it reads the structure rather than inventing one.
+    summary_text = _clean_lines(summary)[:MAX_SUMMARY]
     with _db() as conn:
         conn.execute(
             "INSERT INTO gates (id, token_hash, kind, card, digest, summary,"
             " risk, secret_name, hosts, state, created_at, expires_at,"
             " needs_factor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (gate_id, _hash(token), kind, str(card or ""), str(digest or ""),
-             _clean(summary)[:MAX_SUMMARY], str(risk or "high"), name,
+             summary_text, str(risk or "high"), name,
              json.dumps(hlist), OPEN, now, now + life,
              1 if needs_factor else 0))
     _ledger(gate_id, "requested", Principal.system())
     return {"id": gate_id, "token": token, "kind": kind,
             "needs_factor": 1 if needs_factor else 0,
-            "summary": _clean(summary)[:MAX_SUMMARY], "card": str(card or ""),
+            "summary": summary_text, "card": str(card or ""),
             "digest": str(digest or ""), "secret_name": name, "hosts": hlist,
             "created_at": now, "expires_at": now + life,
             "link": link(token, kind)}
