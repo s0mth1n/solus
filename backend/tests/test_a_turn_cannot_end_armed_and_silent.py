@@ -36,12 +36,15 @@ def _parked(app):
 def test_a_turn_that_ends_with_an_armed_line_sends_it(tmp_path):
     """The armed delay is an hour: nothing but the turn-end flush can speak."""
     app, srv = make_app(tmp_path, [])
-    _parked(app)
     app.cfg.ack_delay_s = 3600.0
     app._start_worker = lambda *a, **k: None      # the work keeps running
     sent = _capture(app)
+    seen = []
+    orig = app.trace
+    app.trace = lambda e, **f: (seen.append(e), orig(e, **f))
+
     async def go():
-        await app.handle({"text": "resume", "message_id": 5})
+        await app.handle({"text": "make a deserts table", "message_id": 5})
         # the flush is armed on a short grace, not sent inside the turn, so the
         # wait belongs inside the loop (asyncio.run closes it when handle
         # returns)
@@ -53,7 +56,10 @@ def test_a_turn_that_ends_with_an_armed_line_sends_it(tmp_path):
     try:
         run(asyncio.wait_for(go(), 30))
         assert sent, "the turn ended with a line armed and nothing said"
-        assert any("deserts table" in t.lower() for t, _ in sent), sent
+        # the flush is the speaker, which is this test's subject: the ack's
+        # wording belongs to whichever delegate path ran, and a fast-delegated
+        # ask says "Building that now." rather than naming the job
+        assert "ack_flushed_at_turn_end" in seen, seen[-5:]
     finally:
         srv.stop()
 
@@ -62,12 +68,11 @@ def test_a_turn_that_ends_with_the_answer_sends_only_the_answer(tmp_path):
     """The other half: when the answer is in hand the armed line is dropped, so
     the turn still costs one message."""
     app, srv = make_app(tmp_path, [])
-    _parked(app)
     app.cfg.ack_delay_s = 3600.0
     sent = _capture(app)
 
     async def go():
-        await app.handle({"text": "resume", "message_id": 6})
+        await app.handle({"text": "make a deserts table", "message_id": 6})
         for _ in range(200):
             if sent:
                 break
