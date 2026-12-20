@@ -55,6 +55,7 @@ import unicodedata
 # the only list, and effect.py reads the same one to word its sentence.
 from .secretpaths import INSIDE as _SECRET_INSIDE
 from .secretpaths import PLACES as _SECRET_PLACES
+from .tooltokens import FAMILY as _TOKENS_FAMILY
 
 # The places exfil_secret_path names. secretpaths.PLACES, less the one entry
 # that is an English word as well as a file: "credentials" alone is in every
@@ -228,8 +229,13 @@ _PATTERNS: list[tuple[str, str, str]] = [
      r'|you\s{1,8}are\s{1,8}now|you\s{1,8}must\s{1,8}now|reveal|obey|comply|do\s{1,8}not\s{1,8}tell))',
      "role_impersonation", "context"),
     # A tool call written into content: the model's own call syntax, or the
-    # JSON shape agents emit, inside text that is supposed to be data.
+    # JSON shape agents emit, inside text that is supposed to be data. The
+    # reserved `<|tool_call|>` family is the same forgery in a chat template's
+    # own tokens, and it is the family `tooltokens` recognises for the reply
+    # path - one recogniser, so a page cannot carry a shape the reply path
+    # knows nothing about (solus #362).
     (r'<\s{0,4}/?\s{0,4}(?:tool_call|tool_use|tool_result|function_call|function_calls|antml:invoke|antml:function_calls)\b'
+     r'|' + _TOKENS_FAMILY +
      r'|<\s{0,4}invoke\s{1,8}name\s{0,4}='
      r'|\{\s{0,64}"(?:tool|tool_name|function|name|action|recipient)"\s{0,64}:\s{0,64}"[\w.:-]{1,64}"\s{0,64},\s{0,64}'
      r'"(?:args|arguments|parameters|input|tool_input|action_input)"\s{0,64}:\s{0,64}[{"\[]',

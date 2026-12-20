@@ -8045,6 +8045,11 @@ class Solus:
             self.trace("reminder_send_failed", id=r["id"],
                        error=str(e)[:120])
             return
+        # A FIRED REMINDER IS NOT A REPLY TO THE TURN IN FRONT OF HIM
+        # (solus #362): stamped with its row so a reminder that landed while
+        # a turn was running can be told apart from a line that turn wrote.
+        self.trace("reminder_fired_line", source="scheduler_fire",
+                   id=r["id"], late=round(late), line=line[:90])
         self.store.reminder_fire(r["id"])
         self._react_pick(r["msg_id"] if "msg_id" in r.keys() else None,
                          reacts.DONE)
@@ -10374,7 +10379,9 @@ class Solus:
             self.trace("reminder_backstop_already_acked", mid=str(mid))
             return
         self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
-        self.trace("reminder_backstop", when=when[:30], text=obj[:60])
+        self.trace("reminder_backstop", when=when[:30], text=obj[:60],
+                   source="reminder_backstop",
+                   mid=str(getattr(self, "_current_msg_id", "")))
         # ONE ASK, ONE MESSAGE (main 12-17). The ack used to be sent here and
         # the model's line went out after it as a second message - and in one
         # shape the second message contradicted the first ("Reminder set for
@@ -10398,7 +10405,8 @@ class Solus:
             if not _r or not _strip_reminder_restate(_r).strip():
                 _went = await self._say(_line, reply_to=mid)
                 if self._went_ok(_went):
-                    self.trace("reminder_ack_sent_alone", text=_r[:60])
+                    self.trace("reminder_ack_sent_alone", text=_r[:60],
+                           source="reminder_backstop", line=_line[:90])
                 else:
                     # THE ACK IS ONLY AN ACK IF IT LANDED (12-17). The
                     # transport says so - _say returns the message id it
@@ -10414,7 +10422,8 @@ class Solus:
                 # only pick it up for that message and no other
                 self._reminder_ack_lines[mid] = _line
                 self.trace("reminder_ack_held_for_reply", mid=str(mid),
-                           text=_r[:60])
+                           text=_r[:60], source="reminder_backstop",
+                           line=_line[:90])
         except Exception as e:
             self.trace("line_unsaid", where="_reminder_backstop", what="_say", err=type(e).__name__)
 
@@ -25822,6 +25831,32 @@ class Solus:
                 last_exc = e
                 self.trace("bad_tool_call_retry", error=str(e)[:120])
                 continue
+            # A CONTROL TOKEN IS NOT AN ANSWER (solus #362). `llm.chat` cuts
+            # the reserved `<|tool_call|>` family out of every completion and
+            # reports what it cut as `tool_token_leak`. What is left is either
+            # prose or nothing, and in neither case did the call the model
+            # wrote actually run: the recorded turn delivered the markup as the
+            # answer and his calendar was never read. So the malformed
+            # completion is discarded here, not repaired: the owner's ask and
+            # the same tool schema go back once through the structured-call
+            # interface, with one note saying what was wrong. The payload is
+            # never echoed into that request and the name it carried never
+            # selects anything - a call read out of text is not an authorized
+            # call. If the second answer is malformed too, the turn says it
+            # could not check rather than answering as though it had looked.
+            leak = msg.get("tool_token_leak") or {}
+            if leak and not msg.get("tool_calls"):
+                self.trace("tool_token_leak", attempt=attempt,
+                           names=",".join(str(x) for x in
+                                          (leak.get("names") or []))[:80],
+                           chars=int(leak.get("chars") or 0),
+                           mid=str(getattr(self, "_current_msg_id", "")))
+                if attempt == 0:
+                    msgs = list(msgs) + [{"role": "user",
+                                          "content": _TOKEN_RETRY_NOTE}]
+                    continue
+                return {"content": _TOKEN_LEAK_LINE, "tool_calls": [],
+                        "truncated": False, "tool_token_leak": leak}
             if not msg.get("tool_calls") and _ERR_LEAK.search(
                     msg.get("content") or ""):
                 self.trace("error_text_reply", attempt=attempt)
@@ -28370,7 +28405,9 @@ class Solus:
                     return reply
                 _TURN_REMINDER.set(True)
                 self.trace("reminder_part_of_day", id=rid,
-                           phrase=part.group(0)[:20])
+                           phrase=part.group(0)[:20],
+                           source="no_time_reminder_default",
+                           mid=str(getattr(self, "_current_msg_id", "")))
                 same_day = (_tz_dt(due, self.cfg.timezone).date()
                             == self._local_now().date())
                 day = "today" if same_day else "tomorrow"
@@ -28397,7 +28434,9 @@ class Solus:
         if anchor:
             rel = anchor.group(1).lower()
             thing = anchor.group(2).lower()
-            self.trace("reminder_anchor_asked", rel=rel, thing=thing)
+            self.trace("reminder_anchor_asked", rel=rel, thing=thing,
+                       source="no_time_reminder_default",
+                       mid=str(getattr(self, "_current_msg_id", "")))
             # A QUESTION IN HIS LANGUAGE, NOT A FORM (main 12-17): "What
             # time is your work?" is not something a person says. The
             # common nouns get the verb a person would use, and everything
@@ -28411,7 +28450,9 @@ class Solus:
         # thing it protected against cannot happen any more, because the
         # reminder lane now requires a request shape and refuses a cadence
         # that is not in his words. Asking is one turn and it is true.
-        self.trace("reminder_no_time_asked", text=body[:60])
+        self.trace("reminder_no_time_asked", text=body[:60],
+                   source="no_time_reminder_default",
+                   mid=str(getattr(self, "_current_msg_id", "")))
         return ("What time should I remind you? Say it and I'll set it - "
                 "I have not set anything yet.")
 
@@ -30219,8 +30260,17 @@ class Solus:
                 self.trace("reminder_claim_store_check_failed",
                            err=type(e).__name__, failed_open=True)
                 return reply
+        # THE WRITER NAMES ITSELF (solus #362). Two messages went out for one
+        # calendar ask on the recorded turn and the second one - "I did not
+        # change your reminders..." - could not be traced to a writer from the
+        # log, because four different places compose a line of that shape and
+        # only one of them stamped anything. `source` is which guard wrote it
+        # and `anchor` says whether the event-anchor branch shaped the words;
+        # the line itself is stamped so the sentence he received can be
+        # matched against the sentence this guard produced.
         self.trace("reminder_claim_unbacked", claim=claim[:60], wm=wm,
-                   now=sorted(now)[:6], wms=wms, nows=sorted(nows)[:6])
+                   now=sorted(now)[:6], wms=wms, nows=sorted(nows)[:6],
+                   source="reminder_claim_guard", anchor=bool(_anchor))
         # A CORRECTION THAT CANNOT BE MISTAKEN FOR A REPLY (main 12-17).
         # The old line - "That reminder change did not go through - your
         # reminders are unchanged." - read like a status, and the model read
@@ -30230,6 +30280,9 @@ class Solus:
         # what did not happen and why, so parroting it is obviously wrong.
         line = ("I did not change your reminders: nothing was written, so "
                 "nothing changed.")
+        self.trace("reminder_claim_line", source="reminder_claim_guard",
+                   anchor=bool(_anchor), line=line[:90],
+                   mid=str(getattr(self, "_current_msg_id", "")))
         if _anchor:
             _rel = _anchor.group(1).lower()
             _thing = _anchor.group(2).lower()
@@ -46262,6 +46315,23 @@ def _asks_for_work(text: str) -> bool:
     return bool(_WORK_VERB.search(t))
 _CUT_NOTE = ("Your last reply was cut off by the length limit. Give the "
              "complete answer again, shorter.")
+
+# A MALFORMED CALL IS DISCARDED, NOT REPAIRED (solus #362). The note says what
+# was wrong without repeating the markup - echoing the payload back into the
+# request would put the token family in front of the model again, and a
+# recogniser that finds its own text in the prompt is how a retry loop starts.
+_TOKEN_RETRY_NOTE = (
+    "Your last reply came back as tool syntax in the message text instead of "
+    "a tool call, so it was discarded and nothing ran. Make the call through "
+    "the function-call interface now, or answer without saying anything was "
+    "looked up.")
+# WHAT THE TURN SAYS WHEN BOTH ANSWERS WERE MALFORMED. It names the truth and
+# never the empty case: a calendar nobody read is not an empty calendar, and
+# "nothing is on tomorrow" is the answer this line exists to prevent.
+_TOKEN_LEAK_LINE = (
+    "I couldn't check that: my model answered with tool syntax instead of "
+    "making the call, so nothing was looked up - not an empty result, just "
+    "nothing checked. Ask me again and I'll run it.")
 
 _OPEN_VERB = re.compile(
     r"\b(open|read|visit|title|check|look at|go to|summari[sz]e|fetch)\b",
