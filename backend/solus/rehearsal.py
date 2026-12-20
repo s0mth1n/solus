@@ -638,6 +638,14 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log1, "solus up", proc, time.time() + 90)
         rep.check("it came up on the installed config", up,
                   log1 if up else f"{log1}, exit {proc.poll()}")
+        # THE DIGEST IS TAKEN OUT OF THIS RUN BEFORE IT CAN LAND IN IT
+        # (12-20). It fires once a day on Sundays, so leaving it in makes the
+        # whole rehearsal depend on the weekday - it was the first message
+        # after a push, and it can add a row between the two counts the reboot
+        # check compares. A check rather than a silent write: a pin that fails
+        # has to be visible, or the day quietly matters again.
+        rep.check("the spend digest is pinned off for this run",
+                  _pin_weekly_digest(datadir))
         n_sent = len(tg.sent)          # the boot line is not an answer
         tg.push(smoke.STRANGER_ID, "hello")
         tg.push(OWNER_ID, "ping")
@@ -663,10 +671,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   age is not None and age <= POLL_AGE_LIMIT_S,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
-        waited = POLL_AGE_LIMIT_S / 2
-        rep.say(f"        waiting {waited:.0f}s for the next poll stamp")
-        time.sleep(waited)
-        stamp2 = _poll_stamp(datadir)
+        rep.say("        waiting for the next poll stamp")
+        stamp2 = _wait_new_stamp(datadir, stamp1)
         rep.check("a new poll round-trip is stamped while it runs",
                   bool(stamp1 and stamp2 and stamp2 > stamp1),
                   f"{stamp1} -> {stamp2}")
@@ -727,10 +733,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   age is not None and age <= POLL_AGE_LIMIT_S,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
-        waited = POLL_AGE_LIMIT_S / 2
-        rep.say(f"        waiting {waited:.0f}s for the next poll stamp")
-        time.sleep(waited)
-        stamp2 = _poll_stamp(datadir)
+        rep.say("        waiting for the next poll stamp")
+        stamp2 = _wait_new_stamp(datadir, stamp1)
         rep.check("a new poll round-trip is stamped while it runs",
                   bool(stamp1 and stamp2 and stamp2 > stamp1),
                   f"{stamp1} -> {stamp2}")
@@ -918,6 +922,60 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 #: plus one poll - tight enough to catch a wedge, loose enough not to fire on
 #: a healthy quiet bot.
 POLL_AGE_LIMIT_S = 60.0
+#: how long a new poll stamp may take when the poller is working. The cadence
+#: measured on a plain box is ~20s, and a poll that hangs costs its own 45s
+#: read timeout before the next one can land - so a window shorter than that
+#: fails a poller that is fine (12-20).
+POLL_STAMP_WINDOW_S = 75.0
+
+
+def _wait_new_stamp(datadir: str, old, seconds: float = POLL_STAMP_WINDOW_S):
+    """The next poll stamp, or the latest one when the window passes.
+
+    A FIXED HALF-LIMIT SLEEP IS NOT A WAIT (12-20). This slept
+    POLL_AGE_LIMIT_S / 2 (30s) and then compared, which is longer than the 20s
+    cadence but shorter than the 51s a hung read costs, so a window that
+    opened just after a hang failed a poller that was working. The claim is
+    "a new round trip is stamped while it runs", and waiting for it is what
+    measures that; a poller that never stamps still fails, at the window.
+    """
+    end = time.time() + seconds
+    while time.time() < end:
+        now = _poll_stamp(datadir)
+        if now and old and now > old:
+            return now
+        time.sleep(1.0)
+    return _poll_stamp(datadir)
+
+
+def _pin_weekly_digest(datadir: str) -> bool:
+    """Mark today's spend digest as already sent, before the app sends it.
+
+    THE DAY IS NOT PART OF THIS REHEARSAL (12-20). `_weekly_digest` runs in
+    the nightly job on Sundays, once a day per store, so on a Sunday it lands
+    somewhere in the middle of the run: it was the first message after a push
+    (the check that waits for an answer read it instead), and it can land
+    between the row count taken before the reboot and the count after it,
+    which then differs by the row it wrote. Either way the result depends on
+    the weekday, and a test that depends on the day is not a flake to retry.
+    Pinning the marker takes the digest out of this run; the digest has its
+    own tests.
+    """
+    from . import usage as _usage
+    path = os.path.join(datadir, "solus.db")
+    if not os.path.exists(path):
+        return False
+    try:
+        conn = sqlite3.connect(path, timeout=10)
+        try:
+            conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?, ?)",
+                         ("weekly_digest", str(_usage.today())))
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    return True
 
 
 def _poll_stamp_from_copy(datadir: str):

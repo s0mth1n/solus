@@ -71,3 +71,57 @@ def test_nothing_at_all_says_so_without_inventing_a_message():
     tg = _Tg([])
     assert _wait(tg, seconds=0.3, what="an answer", expect=smoke.REPLY) is None
     assert "it sent instead" not in tg.wait_note, tg.wait_note
+
+
+# ---------------------------------------------------------------- the stamp
+import sqlite3
+import threading
+
+
+def _store_with_stamp(tmp_path, stamp):
+    path = tmp_path / "solus.db"
+    conn = sqlite3.connect(str(path))
+    conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+    conn.execute("INSERT INTO kv(k, v) VALUES ('tg_last_poll', ?)",
+                 (str(stamp),))
+    conn.commit()
+    conn.close()
+    return str(tmp_path)
+
+
+def test_a_stamp_that_moves_is_waited_for_rather_than_slept_past(tmp_path):
+    """30s of sleep was shorter than the 51s a hung read costs (12-20)."""
+    d = _store_with_stamp(tmp_path, 100.0)
+
+    def _move():
+        import time as _t
+        _t.sleep(1.5)
+        conn = sqlite3.connect(str(tmp_path / "solus.db"), timeout=10)
+        conn.execute("UPDATE kv SET v='120' WHERE k='tg_last_poll'")
+        conn.commit()
+        conn.close()
+
+    threading.Thread(target=_move, daemon=True).start()
+    assert rehearsal._wait_new_stamp(d, 100.0, seconds=20.0) == 120.0
+
+
+def test_a_stamp_that_never_moves_still_fails_the_check(tmp_path):
+    d = _store_with_stamp(tmp_path, 100.0)
+    got = rehearsal._wait_new_stamp(d, 100.0, seconds=1.5)
+    assert got == 100.0, got
+    assert not (got and got > 100.0)          # what the check asserts
+
+
+def test_the_digest_is_pinned_for_the_run(tmp_path):
+    """The weekday stops deciding the rehearsal's result (12-20)."""
+    from solus import usage
+    d = _store_with_stamp(tmp_path, 100.0)
+    assert rehearsal._pin_weekly_digest(d) is True
+    conn = sqlite3.connect(str(tmp_path / "solus.db"))
+    got = conn.execute("SELECT v FROM kv WHERE k='weekly_digest'").fetchone()
+    conn.close()
+    assert got is not None and got[0] == str(usage.today()), got
+
+
+def test_pinning_needs_a_store_to_pin(tmp_path):
+    assert rehearsal._pin_weekly_digest(str(tmp_path)) is False
