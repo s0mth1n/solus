@@ -107,3 +107,31 @@ def test_a_blank_run_at_the_cut_does_not_make_a_part_too_long():
         assert "".join(parts) == text, (n, [len(p) for p in parts])
         assert max(msgshape._m(p) for p in parts) <= LIMIT, (
             n, [len(p) for p in parts])
+
+
+def test_a_sentence_at_the_limit_is_not_pushed_over_it():
+    """The sentence branch had no backstop (#359 review).
+
+    ("a" * 3999 + ". ") * 2 is two sentences of 4,000 characters each. The
+    close correctly refuses to put the space on a part already at the limit,
+    but the space then rides on the next sentence, which is itself at the
+    limit: [4000, 4001]. _split_words was safe because it hard-cuts; the
+    sentence branch had nothing. The property tests missed it because their
+    sentences were 33 characters long.
+    """
+    # no trailing space: a message does not end on one, and the splitter is
+    # not asked to keep whitespace after the last word
+    text = ("a" * 3999 + ". ") * 2
+    text = text.rstrip()
+    parts = msgshape.split(text, LIMIT)
+    assert "".join(parts) == text, [len(p) for p in parts]
+    assert max(msgshape._m(p) for p in parts) <= LIMIT, [len(p) for p in parts]
+
+
+def test_a_unit_at_the_limit_does_not_get_a_leading_separator_over_it():
+    """The same shape at the top-level packer: a unit at the limit plus the
+    newline it could not fit."""
+    text = "b" * LIMIT + "\n" + "c" * LIMIT
+    parts = msgshape.split(text, LIMIT)
+    assert "".join(parts) == text, [len(p) for p in parts]
+    assert max(msgshape._m(p) for p in parts) <= LIMIT, [len(p) for p in parts]
