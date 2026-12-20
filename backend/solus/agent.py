@@ -24559,6 +24559,22 @@ class Solus:
             pend["answered"] = True
             self.trace("approval_answered_elsewhere", id=aid,
                        status=row["status"])
+            # THE OTHER SURFACE SAYS SO (issue #279). A card approved from
+            # its link was answered in the store and left on screen with live
+            # buttons, so the next tap was told "No longer waiting for an
+            # answer" about a card he was never told was over - the state
+            # _card_say's own docstring names. Whichever surface answers the
+            # gate, the card is closed with the same sentence a tap uses.
+            _mid = pend.get("mid")
+            if _mid:
+                try:
+                    await self._card_say(
+                        _mid, self._card_after(
+                            pend, "Approved" if pend.get("granted")
+                            else "Denied", bool(pend.get("granted"))))
+                except Exception as e:   # noqa: BLE001 - never lose the turn
+                    self.trace("card_edit_elsewhere_failed",
+                               err=type(e).__name__)
             ev.set()
             return
 
