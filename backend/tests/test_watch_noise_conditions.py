@@ -52,6 +52,16 @@ def page(monkeypatch):
 def _app(tmp_path):
     app, srv = make_app(tmp_path, {"front": []})
     srv.stop()
+    # NOT HIS NIGHT, AND NOT THE RUNNER'S EITHER (12-20). The condition tests
+    # below assert that a watch fire was SENT, and a fire is an autonomous
+    # line: inside his quiet hours (cfg default 23:00-07:00, Asia/Calcutta)
+    # _autonomous_say holds it and the channel gets nothing, so this file was
+    # green by day and red at night. Measured, not guessed: run 50651974739
+    # passed these four in attempt 1 (tests 16:43-17:06Z) and red them in
+    # attempt 2 (17:08-17:31Z, crossing 23:00 IST at 17:30:00Z), on a branch
+    # whose only change is a list of test names. tests/test_fixes.py carries
+    # the same guard for the same reason.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
 
     async def no_model(*a, **k):
         app.model_calls = getattr(app, "model_calls", 0) + 1
@@ -295,6 +305,30 @@ def test_text_appearing_fires_when_it_comes(tmp_path, page):
     _check(app, time.time() + 3600)
     assert len(_alerts(app)) == 1
     assert getattr(app, "model_calls", 0) == 0
+
+
+def test_a_watch_fire_is_sent_at_three_in_the_morning_too(tmp_path, page):
+    """The hour that broke CI, pinned so the runner's clock cannot decide it.
+
+    A watch fire is an autonomous line, so inside his quiet hours
+    (23:00-07:00, Asia/Calcutta) the app holds it and the channel gets
+    nothing. The four condition tests above assert a fire was SENT, which is
+    only true outside that window - run 50651974739 passed them in attempt 1
+    (tests 16:43-17:06Z) and red them in attempt 2 (17:08-17:31Z, crossing
+    23:00 IST at 17:30:00Z), on a branch whose only change is a list of test
+    names. This fires a condition at 03:00 and asks the channel, so it fails
+    without _app's quiet-window line at any hour of the day.
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    app = _app(tmp_path)
+    app._local_now = lambda now=None: datetime(
+        2026, 12, 19, 3, 0, tzinfo=ZoneInfo("Asia/Calcutta"))
+    _cond(app, page, "temperature above 35", "<p>Temperature 31 C</p>")
+    _check(app, time.time() + 1800)
+    page.text = "<p>Temperature 36 C</p>"
+    _check(app, time.time() + 3600)
+    assert len(_alerts(app)) == 1, _alerts(app)
 
 
 def test_two_prices_on_the_page_go_to_the_model_not_a_guess(tmp_path, page):
