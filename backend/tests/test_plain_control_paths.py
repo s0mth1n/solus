@@ -42,9 +42,11 @@ CONTROLS = [
     ("my schedules", "work_state", "schedules"),
     ("any failures", "work_state", "incidents"),
     ("what are you watching", "work_state", "watches"),
-    # "runs" is NOT a row of its own: the tool answers "runs" only with a
-    # job's id ("the schedules readout lists every job as #<id>"), so the
-    # plain words for it are his sentence naming a job, not a bare readout.
+    # "runs" NEEDS A JOB NAMED, and that is the row: the tool answers it only
+    # with an id ("the schedules readout lists every job as #<id>"), so the
+    # plain words are his sentence naming one. Dropping the bare readout left
+    # this the one kind with no coverage at all (review, 12-21).
+    ("what did job #3 do", "work_state", {"kind": "runs", "id": "3"}),
     ("what did you send", "work_state", "deliveries"),
     ("how much have you used today", "work_state", "usage"),
     ("show me the audit log", "work_state", "audit"),
@@ -103,8 +105,13 @@ def _answers(srv, tool_output):
     return False
 
 
+def _label(row):
+    what = row[2]
+    return f"{row[1]}:{what if isinstance(what, str) else what.get('kind')}"
+
+
 @pytest.mark.parametrize("said,how,what", CONTROLS,
-                         ids=[f"{c[1]}:{c[2]}" for c in CONTROLS])
+                         ids=[_label(c) for c in CONTROLS])
 def test_the_plain_words_reach_the_controls_own_code(tmp_path, said, how, what):
     if how == "command":
         app, srv = make_app(tmp_path, {"front": [{"content": "MODEL ANSWER"}] * 4,
@@ -122,8 +129,9 @@ def test_the_plain_words_reach_the_controls_own_code(tmp_path, said, how, what):
             f"agent._PLAIN_CONTROLS.")
         return
 
+    args_to_send = what if isinstance(what, dict) else {"kind": what}
     app, srv = make_app(tmp_path, {"front": [
-        {"tool_calls": [(how, {"kind": what})]},
+        {"tool_calls": [(how, args_to_send)]},
         {"content": "Here it is."},
     ], "worker": []})
     seen = []
@@ -149,11 +157,12 @@ def test_the_plain_words_reach_the_controls_own_code(tmp_path, said, how, what):
     name, args, out = seen[0]
     assert name == how, f"{said!r} called {name}, wanted {how}"
     try:
-        got_kind = json.loads(args or "{}").get("kind")
+        sent = json.loads(args or "{}")
     except ValueError:
-        got_kind = None
-    assert got_kind == what, (
-        f"{said!r} called {how} with kind {got_kind!r}, wanted {what!r}")
+        sent = {}
+    want = what if isinstance(what, dict) else {"kind": what}
+    assert all(sent.get(k) == v for k, v in want.items()), (
+        f"{said!r} called {how} with {sent!r}, wanted {want!r}")
     assert out and not str(out).startswith("error"), (
         f"{how}({what}) refused: {str(out)[:200]}")
     # THE ANSWER CAME FROM THE TOOL: its own output is in the model's next
