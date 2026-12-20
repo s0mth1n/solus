@@ -285,6 +285,16 @@ def test_a_correction_drops_the_fragment_its_own_splice_made(tmp_path):
     assert "I use?" not in out, out
     assert _ends_a_sentence(out), out
 
+    # THE BRACKETED ASIDE LEAVES NO DEBRIS EITHER (12-21 review): the closing
+    # bracket of an aside that went with the claim came out in front of the
+    # question fragment - "... nothing changed.) - what time?" - so a leading
+    # closer with no opener is stripped before the tail is judged.
+    aside = _guard(tmp_path, "I moved your 8am reminder (the one about the "
+                             "plumber) - what time?")
+    assert "did not change your reminders" in aside, aside
+    assert ")" not in aside, aside
+    assert "what time" not in aside, aside
+
     kept = _guard(tmp_path, "I moved your 8am reminder; the rest of the "
                             "list is unchanged.")
     assert "did not change your reminders" in kept, kept

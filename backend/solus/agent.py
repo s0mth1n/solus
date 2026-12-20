@@ -1556,7 +1556,14 @@ def _a_sentence_tail(tail: str) -> bool:
     a couple of words in it, stays; anything else was made by the splice and
     goes with the claim.
     """
-    t = (tail or "").strip(" \t-:;,\u2013\u2014")
+    # THE DEBRIS A CLOSING BRACKET LEAVES IS NOT THE START OF HIS SENTENCE
+    # (12-21 review): "I moved your 8am reminder (the one about the plumber) -
+    # what time?" came back as "... nothing changed.) - what time?" - the
+    # closing bracket of an aside that went with the claim, plus the question
+    # fragment the split created. A leading closer with no opener is debris,
+    # so it is stripped before the tail is judged, the same way a separator
+    # is.
+    t = (tail or "").strip(" \t-:;,\u2013\u2014)]}\"'\u201d\u2019")
     if not t:
         return True
     if not t.strip(")]}\"'\u201d\u2019"):
