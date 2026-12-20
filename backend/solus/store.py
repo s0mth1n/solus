@@ -496,6 +496,11 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_people_name
   ON people(name COLLATE NOCASE);
 
+-- status 'sent' means the transport ACCEPTED the words, not that the person
+-- heard them. Telegram gives a bot no delivery receipt: a bot that was
+-- blocked, a chat that is muted or one nobody opens all read as sent, and no
+-- later row ever corrects it. Do not build a "did they get it" answer on this
+-- column (20 Dec, #318).
 CREATE TABLE IF NOT EXISTS outbound (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   person_id INTEGER,
@@ -504,7 +509,7 @@ CREATE TABLE IF NOT EXISTS outbound (
   address TEXT,                        -- where it went (chat id, address)
   words TEXT NOT NULL,                 -- the exact words he approved
   added TEXT,                          -- what Solus had to add, verbatim
-  status TEXT NOT NULL,                -- sent | denied | failed
+  status TEXT NOT NULL,                -- sent (transport took it) | denied | failed
   error TEXT,                          -- why a failed send failed
   card_id TEXT,
   message_id TEXT,

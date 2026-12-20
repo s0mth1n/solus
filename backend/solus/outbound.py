@@ -127,7 +127,13 @@ def card_head(name: str, channel_name: str, added: str = "") -> str:
 def ledger_add(store, person: dict, channel: str, words: str, status: str,
                added: str = "", error: str = "", card_id: str = "",
                message_id: str = "", address: str = "") -> int:
-    """One attempt, whatever happened to it."""
+    """One attempt, whatever happened to it.
+
+    'sent' means the transport accepted the words, not that the person heard
+    them: Telegram gives a bot no delivery receipt, so a blocked bot or a chat
+    nobody opens still reads as sent, and nothing later corrects the row. A
+    "did they get it" answer cannot be built on this column (20 Dec, #318).
+    """
     return store.outbound_add(
         person_id=int((person or {}).get("id") or 0),
         name=str((person or {}).get("name") or ""),
@@ -137,7 +143,11 @@ def ledger_add(store, person: dict, channel: str, words: str, status: str,
 
 async def deliver(app, channel: str, address: str, words: str):
     """Hand the words to the channel. A channel that cannot send raises, and
-    the caller turns that into a line that says why."""
+    the caller turns that into a line that says why.
+
+    What comes back is the transport's acceptance of the words, not a receipt
+    from the person: see ledger_add, which is where the row that says "sent"
+    is written (20 Dec, #318)."""
     ch = CHANNELS.get(str(channel))
     if not ch:
         raise RuntimeError(f"no {channel} channel")
