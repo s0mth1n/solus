@@ -796,7 +796,16 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             if not any(_carriers(t) for _j, t in strays):
                 break
             time.sleep(0.05)
-    gone = {j for j, p, t in live if not _alive(p, t) and not _carriers(t)}
+    # THE ROW IS MARKED ON THE PID IT TRACKS, NOT ON THE SWEEP (main 12-20).
+    # Gating it on "no carrier left" looked stricter and was worse: a process
+    # still dying at this instant left the row unmarked, and status() then
+    # answered "gone" - a stopped job reported as a lost one. Measured on CI
+    # run 50556510148: test_bg_stopped::test_a_stopped_job_reports_stopped
+    # failed with assert 'gone' == 'stopped', and
+    # test_a_stopped_job_cancels_its_row::test_a_stop_by_id_cancels_the_same_row
+    # failed on res["stopped"] is True, both from that one line. The sweep is
+    # cleanup; the row is about the job's own process.
+    gone = {j for j, p, t in live if not _alive(p, t)}
     if gone:
         with _REG_LOCK:
             rows = _read_registry(data_dir)

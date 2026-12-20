@@ -208,3 +208,4 @@ def test_a_stop_sweeps_a_sandbox_whose_tracked_pid_is_already_gone(tmp_path):
         stray.wait(timeout=10)
         for left in _scan(token):
             _kill(left)
+
