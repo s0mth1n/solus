@@ -57,7 +57,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      # THE HISTORY IS PART OF THE SUITE'S INPUT (main 12-20). A checkout is
+      # one commit deep by default, and
+      # test_comparison_numbers.py::test_the_completion_sentence_names_the_head
+      # _it_was_computed_at reads docs/COMPARISON.md at the commit the sentence
+      # names. In a shallow clone that commit is not there, `git show` exits
+      # 128, and the test failed on every run with "no docs/COMPARISON.md at
+      # c22426aad" - a report about the document for a fact about the clone.
+      # The test now says which of the two it is; this is the half that lets it
+      # answer at all.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
