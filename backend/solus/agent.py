@@ -1504,11 +1504,43 @@ def _split_claim_pairs(sents) -> list:
     for i, s0 in enumerate(sents[:-1]):
         if not _REMINDER_MENTION.search(s0):
             continue
+        # A DENIAL IS NOT A CLAIM (row 93). The two other sites that judge a
+        # sentence - _claim_clauses and _is_claim - refuse an inability and a
+        # passive; this one refused neither, so "Nothing was set, the reminder
+        # tool says your message gives no time." was taken for the state half
+        # of a false claim. A sentence that says nothing was set is the truth,
+        # and correcting it tells him a change did not happen that he was
+        # never told had happened.
+        if _SCHED_DENIAL.search(s0) or _SCHED_UNABLE.search(s0):
+            continue
+        # A QUESTION IS NOT AN ACTION CLAIM (row 93). The action half is read
+        # from the next sentence's clauses, and "What time should I set it
+        # for?" splits into "What time should " and "I set it for?" - the
+        # second reads as "I set", so an offer to set was judged as having
+        # set. Nothing in a question asserts that anything happened.
+        if "?" in sents[i + 1]:
+            continue
         for c in _sentence_clauses(sents[i + 1]):
             act = _trim_claim(c.split(";")[0])
             if _PRONOUN_CHANGE.match(act):
                 out.append((_trim_claim(s0), act))
     return out
+
+
+def _still_a_sentence(line: str) -> bool:
+    """Is this line still a whole sentence after a piece was taken out of it?
+
+    A FRAGMENT IS NOT A CORRECTION (row 93): the echo removal cut "What time
+    should I set it for?" down to "What time should", and that is the line he
+    read - 90 characters, ending mid-sentence. The test is the one a reader
+    applies: the line still ends a sentence, and the sentence it ends still
+    has more than a couple of words in it.
+    """
+    t = (line or "").rstrip()
+    if not t or not _ENDS_SENTENCE.search(t):
+        return False
+    tail = re.split(r"(?<=[.!?])\s+", t)[-1]
+    return len(tail.split()) >= 3
 
 
 def _correct_claims(text: str, claims, correction: str,
@@ -1571,7 +1603,18 @@ def _correct_claims(text: str, claims, correction: str,
             if corrected:
                 for e in echoes:
                     if e and e in ln:
-                        ln = ln.replace(e, "", 1)
+                        # A REMOVAL THAT LEAVES A FRAGMENT IS NOT A REMOVAL
+                        # (row 93). The echo is the action half of the pair,
+                        # and it can sit inside a question: "What time should
+                        # I set it for?" minus the echo "I set it for?" is
+                        # "What time should" - the 90-character line the box
+                        # stored, cut mid-sentence. The echo goes only when
+                        # the sentence it sat in is still a sentence without
+                        # it; when it is not, the question stays whole beside
+                        # the correction, which is the honest line.
+                        _cand = ln.replace(e, "", 1)
+                        if _still_a_sentence(_cand):
+                            ln = _cand
         out.append(ln)
     return "\n".join(out).strip() if corrected else str(text or "")
 
@@ -28203,9 +28246,20 @@ class Solus:
                 reply = self._late_reply_marked(reply, reply_to)
                 _went = True
                 if not await self._speak_reply(reply, reply_to):
-                    _went = bool(await self._say(reply, reply_to=reply_to))
-                self.__dict__["_turn_sent_ok"] = bool(_went)
-                if not _went:
+                    _went = await self._say(reply, reply_to=reply_to)
+                # A DELIVERED APP-ONLY LINE IS NOT A REFUSAL (row 93). _say's
+                # value is an id first: the app-only transport answers 0
+                # because it has no id to give, and _Went carries whether the
+                # line reached him beside that 0. bool() on it reads the int,
+                # so on the box - app-only, no chat - a reply the funnel had
+                # already recorded as delivered came back as a refusal:
+                # reply_send_refused in the log, the message cleared from
+                # _acted, _turn_sent_ok False, and a line he had been shown
+                # treated as unsent. The reader for this is _went_ok, and its
+                # own docstring says a caller that needs "did it go" asks it.
+                _sent_ok = self._went_ok(_went)
+                self.__dict__["_turn_sent_ok"] = _sent_ok
+                if not _sent_ok:
                     # A REFUSED SEND IS NOT AN ANSWER (12-17). _say returns
                     # what the transport said - the id it went out with, or
                     # False when it refused - and this site used to throw the
@@ -40082,6 +40136,22 @@ _SCHED_PASSIVE = re.compile(
     r"friday|saturday|sunday))",
     re.I)
 _SCHED_UNABLE = re.compile(r"\b(?:can'?t|cannot|couldn'?t|unable)\b", re.I)
+# A DENIAL NAMES A SCHEDULE AND A VERB AND CLAIMS NOTHING (row 93): "Nothing
+# was set", "no reminder was created", "I didn't move it". The pair splitter
+# reads the state half of a false claim as a sentence that MENTIONS a
+# reminder, so without this it takes the truth for the lie - and corrects a
+# reply that already tells him nothing happened. Narrower than
+# _SCHED_PASSIVE on purpose: "your reminder was moved" IS a claim, and a
+# passive veto here would let a real one through.
+_SCHED_DENIAL = re.compile(
+    r"(?i)\b(?:nothing|none|no\s+(?:reminder|reminders|schedule|schedules|"
+    r"job|jobs|alarm|alarms|timer|timers))\b[^.!?]{0,60}?"
+    r"\b(?:was|is|are|were|has\s+been|have\s+been|got|gets|had\s+been)\b"
+    r"|\b(?:didn'?t|did\s+not|do\s+not|don'?t|doesn'?t|does\s+not|"
+    r"wasn'?t|was\s+not|weren'?t|were\s+not|hasn'?t|has\s+not|"
+    r"haven'?t|have\s+not|never)\b[^.!?]{0,40}?"
+    r"\b(?:set|scheduled|created|moved|rescheduled|changed|cancell?ed|"
+    r"removed|deleted|paused|resumed)\b")
 # spaces and tabs only: a newline after the noun is a new clause, not a
 # relative clause ("check\nI can't say when it comes back")
 _SCHED_RELATIVE = re.compile(
