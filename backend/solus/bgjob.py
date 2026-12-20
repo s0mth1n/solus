@@ -297,7 +297,7 @@ def _sessions_of(pid: int, log_path: str = "",
                 got = _stat_fields(int(name))
                 if not got:
                     continue
-                _state, ppid, _pgrp, sid, started = got
+                _state, ppid, _pgrp, _sid, _began = got
                 if ppid in mine and int(name) not in mine:
                     mine.add(int(name))
                     changed = True
@@ -305,10 +305,14 @@ def _sessions_of(pid: int, log_path: str = "",
             got = _stat_fields(one)
             if not got:
                 continue
-            _state, _ppid, _pgrp, sid, started = got
-            if sid and sid != one:
+            # NOT `started`: that name is the completeness flag below, and
+            # rebinding it here made the function return a process start time
+            # where a boolean belongs - so the flag read as complete on every
+            # row and the start-mark check never ran (review of #326).
+            _state, _ppid, _pgrp, one_sid, one_started = got
+            if one_sid and one_sid != one:
                 continue          # not a session leader; its leader is in mine
-            found[int(sid)] = int(started)
+            found[int(one_sid)] = int(one_started)
         # COMPLETE IS A POSITIVE SIGNAL, NOT A TIMER (12-20, #271 amendment).
         # The wrapper prints its start mark before it runs the command, so
         # once that mark is in the log the command's process exists and its
@@ -380,6 +384,14 @@ def _verify_gone(row: dict) -> str:
             continue
         if sid and _session_alive(sid, since):
             return "still there"
+    # A PROCESS THAT setsid'd AFTER WE LOOKED IS IN NO RECORDED SESSION (12-20,
+    # review of #326). The token sweep would have found it; the sessions
+    # cannot. Rather than call the job gone while something that may be it is
+    # running, a live token carrier makes the answer "could not verify" - the
+    # third answer, which resolves to stop_failed naming it. The token is not
+    # the proof, but it is enough to stop us from claiming one.
+    if _carriers(str(row.get("token") or "")):
+        return "could not verify"
     return "gone"
 
 
@@ -1059,7 +1071,11 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             gone.add(j)
             continue
         if verdict == "could not verify":
-            failed[j] = "could not verify the sandbox is gone"
+            # TRY FIRST, THEN SAY BOTH FACTS (12-20, review of #326). The
+            # signals below still run for this job; what failed is the
+            # verification, not the attempt, and the sentence says so.
+            failed[j] = ("signalled it, and could not verify the sandbox is "
+                         "gone")
             continue
         alive_now = _alive(p, t)
         carriers = 0 if alive_now else len(_carriers(t))
