@@ -35877,6 +35877,16 @@ class Solus:
                             ctx.declared_blocked = True
                             status, text = self._blocked_worker_result(
                                 task_id, ctx, text)
+                        elif declared == "failed":
+                            # A REPORT THAT SAYS IT FAILED IS NOT DONE (#318).
+                            # BLOCKED had this branch and FAILED did not, so a
+                            # worker that wrote STATUS: FAILED - the source
+                            # page would not load was recorded done, with its
+                            # raw line in the row and "(The worker did not
+                            # report whether it finished.)" in the sentence.
+                            # The report's own verdict only ever lowers the
+                            # row (REG-254), which is what this is.
+                            status = "failed"
                         elif declared == "partial":
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
@@ -44542,15 +44552,23 @@ def _split_status(text: str) -> tuple[str | None, str]:
     (prompt survey #5/#16). Returns (declared, text without the line).
     A trailing note on the line goes with it (never owner-visible), and
     a DONE whose own note admits unfinished work counts as PARTIAL."""
-    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)\b([^\n]*)$",
-                  text or "")
+    # FAILED IS A VERDICT THE PARSER DID NOT KNOW (#318, #334). The protocol
+    # offers DONE / PARTIAL / BLOCKED - the nudge that chases a missing STATUS
+    # line asks for exactly those three - so a worker that wrote
+    # "STATUS: FAILED - the source page would not load" was writing a fourth
+    # verdict nothing had offered it. It was recorded as done with the raw line
+    # still in its report, while BLOCKED in the same build gave a blocked row.
+    # The parser honours it now; teaching the prompt to offer it is #339, which
+    # is a separate change to the worker prompt and is not in this branch.
+    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED|FAILED)"
+                  r"\b([^\n]*)$", text or "")
     if not m:
         # the protocol asks for the status on its own line; a report that
         # types it inline at the end of its last sentence still carries the
         # run's verdict, and leaving it unrecognised shipped "STATUS: DONE"
         # to the owner while the note path called that same report
         # unfinished (dogfood 12-12, REG-704)
-        m = re.search(r"(?i)\s*\bSTATUS:\s*(DONE|PARTIAL|BLOCKED)"
+        m = re.search(r"(?i)\s*\bSTATUS:\s*(DONE|PARTIAL|BLOCKED|FAILED)"
                       r"([^\n]*?)\s*[.!]?\s*$", text or "")
     if not m:
         return None, text
@@ -44815,6 +44833,11 @@ def _one_verdict(status: str, text: str) -> tuple:
         return status, text, None
     if declared == "blocked" and status == "done":
         status = "blocked"
+    # A REPORT THAT SAYS IT FAILED IS NOT A FINISHED ROW (#318): the same
+    # lowering BLOCKED already got, for the verdict that says the work did
+    # not happen at all.
+    if declared == "failed" and status in ("done", "partial", "blocked"):
+        status = "failed"
     return status, rest, declared
 
 
