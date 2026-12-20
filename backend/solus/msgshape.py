@@ -195,6 +195,23 @@ def _close(parts: list[str], cur: str, sep: str, limit: int) -> str:
     return sep
 
 
+def _take(parts: list[str], cur: str, sep: str, nxt: str,
+          limit: int) -> str:
+    """Start the next part with `nxt`, carrying `sep` if it would not fit.
+
+    _close puts the separator on the part that ends at the cut when it fits
+    there. When it does not, the same character starts the next part - and
+    that part has to be cut back under the limit too, or the rule fixes a
+    lost space by sending a part the channel refuses (#338 follow-up).
+    """
+    cur = _close(parts, cur, sep, limit) + nxt
+    while _m(cur) > limit:
+        at = _cut_to(cur, limit)
+        parts.append(cur[:at])
+        cur = cur[at:]
+    return cur
+
+
 def _split_words(text: str, limit: int) -> list[str]:
     """Last resort before a hard cut: words, with a URL kept whole. A word
     that alone is longer than the limit (a monster URL) is cut only there,
@@ -230,15 +247,19 @@ def _split_long(text: str, limit: int) -> list[str]:
             prefix = _close(parts, cur, " ", limit) if cur else ""
             cur = ""
             words = _split_words(sentence, limit)
-            if prefix:
-                if words and _m(prefix + words[0]) <= limit:
-                    words[0] = prefix + words[0]
-                else:
-                    words.insert(0, prefix)
+            if prefix and words:
+                words[0] = prefix + words[0]
+                if _m(words[0]) > limit:
+                    at = _cut_to(words[0], limit)
+                    words[0:1] = [words[0][:at], words[0][at:]]
             parts.extend(words)
             continue
         if cur and _m(cur) + 1 + _m(sentence) > limit:
-            cur = _close(parts, cur, " ", limit) + sentence
+            # a sentence can be exactly at the limit, so the separator the
+            # close hands back cannot always ride on it: _take cuts the
+            # result back under the limit instead of sending a part the
+            # channel refuses
+            cur = _take(parts, cur, " ", sentence, limit)
         else:
             cur = f"{cur} {sentence}" if cur else sentence
     if cur:
@@ -305,7 +326,7 @@ def split(text: str, limit: int = 4000) -> list[str]:
                 # the newline the join implied goes to the part that ends
                 # here when it fits there, else it starts the next one: the
                 # same rule as the spaces above (#338 follow-up)
-                cur = _close(out, cur, "\n", limit) + rendered
+                cur = _take(out, cur, "\n", rendered, limit)
             else:
                 cur = rendered
         else:
