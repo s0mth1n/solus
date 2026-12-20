@@ -141,19 +141,36 @@ def notice(row: dict) -> str:
         else:
             head = f"#{jid} ended with exit {code}."
     bits = [head]
+    code = row.get("exit_code")
+    if (code is not None and state not in ("not_started", "stopping")
+            and "exit" not in head):
+        # THE STATUS IS PART OF THE ANSWER (#313): "finished" alone made the
+        # owner ask what code it was, and the record held it all along.
+        bits.append(f"Exit {code}.")
     if cmd:
         # "It ran" is not said about a command that never ran (main 12-19).
         bits.append(("The command was: " if state == "not_started"
                      else "It ran: ") + cmd)
     if ran and state != "not_started":
         bits.append(f"Ran for {ran}.")
+    if row.get("capped"):
+        # THE CAP IS SAID ON THIS PATH TOO (#313): render() has always said
+        # it, this note did not, so a capped job's answer looked complete.
+        bits.append(f"Its output hit the {bgjob.OUTPUT_CAP_MB} MB cap, so the "
+                    "log stops there.")
     tail = [ln for ln in (row.get("tail") or []) if ln.strip()]
     if state == "not_started":
         # the refusal is already in the line above, word for word
         tail = [ln for ln in tail
                 if ln.strip() != str(row.get("refusal") or "").strip()]
     if tail:
-        bits.append("Last lines:\n" + "\n".join(tail[-6:]))
+        shown = tail[-6:]
+        bits.append("Last lines:\n" + "\n".join(shown))
+        if len(tail) > len(shown) or int(row.get("bytes") or 0) > 65536:
+            bits.append(bgjob.more_output_note(row, len(shown)))
+    elif state != "not_started":
+        # NO OUTPUT IS A FACT TO REPORT, NOT A SECTION TO LEAVE OUT (#313)
+        bits.append(bgjob.no_output_note(row))
     return "\n".join(bits)
 
 
