@@ -1,0 +1,31 @@
+# Tests that compute a date from the PROCESS clock, one per line as path:line.
+#
+# THE RULE THIS GUARDS (12-21): the app speaks in HIS zone (cfg.timezone), and
+# a CI runner's process zone is UTC. A test that asks the process for "today"
+# asks a different question on the runner than on his phone, and a whole family
+# of them went red at midnight IST at once - the prune's age, the worker
+# prompt's date, the recall stamp, the daily notes window, the history-by-day
+# scenario. Each of those was fixed to compute the day in his zone.
+#
+# This file is the exceptions list: lines that were here before the rule and are
+# not the same bug (a test that deliberately exercises zones, a check whose
+# point is the process clock, a date whose exact value does not matter because
+# the assertion is about a one-day window). A NEW line fails the test - fix it
+# to compute in his zone, or add it here with a reason in the same commit.
+tests/test_backupcheck.py:72
+tests/test_backupcheck.py:139
+tests/test_day_fact_guard.py:103
+tests/test_day_fact_guard.py:168
+tests/test_day_fact_keeps_the_clock.py:28
+tests/test_day_fact_next_weekday.py:31
+tests/test_day_fact_qualifier.py:28
+tests/test_day_fact_real_path.py:67
+tests/test_day_timezone.py:12
+tests/test_day_timezone.py:39
+tests/test_people_due.py:121
+tests/test_people_due.py:129
+tests/test_people_due.py:283
+tests/test_prune_freshness.py:34
+tests/test_prune_freshness.py:48
+tests/test_rows.py:559
+evals/parity_checks.py:107

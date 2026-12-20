@@ -2785,7 +2785,11 @@ def test_worker_prompt_carries_todays_date(tmp_path):
         await app.workers[tid]
     run(go())
     system = srv.requests[0]["messages"][0]["content"]
-    import time as _t
+    # HIS DATE (12-21): the prompt carries his day, so asking the process for
+    # "today" asks a different question on a UTC runner.
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    _t = datetime.now(ZoneInfo(app.cfg.timezone))
     assert _t.strftime("%Y-%m-%d") in system and "out of date" in system
     srv.stop()
 
@@ -5325,11 +5329,18 @@ def test_stop_drains_queued_steer_notes(tmp_path):
 
 def test_daily_notes_load_today_and_yesterday_only(tmp_path):
     app, srv = make_app(tmp_path, [])
-    old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 5 * 86400))
-    yest = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+    # HIS DAYS (12-21): the reader loads today and yesterday in the configured
+    # zone, so a date computed with the process clock is a different day on a
+    # UTC runner and the notes land outside the window.
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    _now = datetime.now(ZoneInfo(app.cfg.timezone))
+    old = (_now - timedelta(days=5)).date().isoformat()
+    yest = (_now - timedelta(days=1)).date().isoformat()
+    today = _now.date().isoformat()
     app.store.daily_note_add("ancient chat", day=old)
     app.store.daily_note_add("yesterday chat", day=yest)
-    app.store.daily_note_add("today chat")
+    app.store.daily_note_add("today chat", day=today)
     sysmsg = app._front_messages("hello")[0]["content"]
     srv.stop()
     assert "today chat" in sysmsg and "yesterday chat" in sysmsg

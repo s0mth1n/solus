@@ -11539,7 +11539,16 @@ class Store:
         self.db.commit()
 
     def daily_note_add(self, text: str, day: str | None = None) -> None:
-        """H: one dated line per closed session (memory/YYYY-MM-DD)."""
+        """H: one dated line per closed session (memory/YYYY-MM-DD).
+
+        PASS HIS DAY. The reader (`daily_notes_recent`) loads today and
+        yesterday in HIS zone, so a note written with the default - which is
+        the process's date - lands on the wrong day on any box whose process
+        zone is not his (12-21: a note written at 00:15 IST on a UTC runner was
+        dated yesterday and vanished from "today and yesterday"). The default
+        stays for callers with no clock to ask, but every caller in the agent
+        passes `self._local_now()`.
+        """
         self.db.execute(
             "INSERT INTO daily_notes(day, text, ts) VALUES (?,?,?)",
             (day or time.strftime("%Y-%m-%d"), text[:300], time.time()))

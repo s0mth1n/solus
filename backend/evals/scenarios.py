@@ -232,7 +232,12 @@ async def history_delete_and_undo(env):
     s, r = await env.call("GET", "/v1/history/search?q=question+one")
     assert r["messages"], "restored message not searchable"
     # whole day
-    day = __import__("time").strftime("%Y-%m-%d")
+    # HIS DAY (12-21): the API deletes a day in the configured zone, so a
+    # day computed with the process clock is a different day on a UTC box
+    # and the delete removes nothing.
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    day = _dt.now(_ZI("Asia/Calcutta")).strftime("%Y-%m-%d")
     s, d = await env.call("DELETE", f"/v1/history?day={day}")
     assert s == 200 and len(d["removed"]) == len(before)
     s, h = await env.call("GET", "/v1/history")
