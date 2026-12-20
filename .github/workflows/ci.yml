@@ -166,6 +166,17 @@ jobs:
       - name: no failure that is not already known
         working-directory: backend
         run: python scripts/ci_compare.py junit.xml tests/ci_known_red.txt
+      - name: any core this run wrote
+        if: always()
+        run: |
+          ls -la /tmp/cores 2>/dev/null || echo "no cores written"
+          echo "core_pattern now: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || echo unreadable)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cores
+          path: /tmp/cores
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
