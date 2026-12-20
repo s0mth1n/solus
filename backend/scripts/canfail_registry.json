@@ -7,6 +7,13 @@
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
+    "name": "a code line longer than the room is emitted whole",
+    "file": "backend/solus/msgshape.py",
+    "find": "            if not cur and _m(render([line])) > limit:",
+    "replace": "            if False:",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
+  },
+  {
     "name": "a long message is sent as the excerpt the card showed, losing his words",
     "file": "backend/solus/tools.py",
     "find": "        mid = await _ob.deliver(app, key, address, words)",
@@ -434,6 +441,13 @@
     "test": "tests/test_a_line_that_could_not_be_said_is_named.py::test_a_line_that_could_not_be_said_is_named"
   },
   {
+    "name": "a split message loses the space at its boundary again",
+    "file": "backend/solus/msgshape.py",
+    "find": "    if cur and _m(cur) + _m(sep) <= limit:\n        parts.append(cur + sep)\n        return \"\"",
+    "replace": "    if cur and _m(cur) + _m(sep) <= limit:\n        parts.append(cur)\n        return \"\"",
+    "test": "tests/test_the_parts_are_the_message.py::test_every_sentence_boundary_is_the_same_message"
+  },
+  {
     "name": "a stated value that did not land is recorded and only counted",
     "file": "backend/solus/agent.py",
     "find": "            if _phrase:\n                await self._say(\n                    f'I did not keep what you told me about \"'\n                    f'{_phrase}\". Say it again and I will.')",
@@ -721,11 +735,32 @@
     "test": "tests/test_pool_state_survives_restart.py::test_the_failure_streak_comes_back_at_its_rung"
   },
   {
+    "name": "the fence measures its code without the markers",
+    "file": "backend/solus/msgshape.py",
+    "find": "            if not cur and _m(render([line])) > limit:",
+    "replace": "            if not cur and _m(line) > limit:",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
+  },
+  {
     "name": "the first line loses its hard cap",
     "file": "backend/solus/agent.py",
     "find": "    return out[:limit]",
     "replace": "    return out",
     "test": "tests/test_core.py::test_first_line_trims"
+  },
+  {
+    "name": "the flat guard rejects a correct fence split again",
+    "file": "backend/solus/msgshape.py",
+    "find": "    return \"\".join(t for t in toks if t)",
+    "replace": "    return \"\\n\".join(t for t in toks if t)",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_long_code_line_survives_the_whole_splitter"
+  },
+  {
+    "name": "the flat guard rstrips a fence body that ends in a space",
+    "file": "backend/solus/msgshape.py",
+    "find": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close])))",
+    "replace": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close]).rstrip()))",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_body_with_spaces_is_not_sent_to_the_fallback"
   },
   {
     "name": "the floor collapses a reply that came after a new turn",
@@ -775,6 +810,13 @@
     "find": "                if _frm.get(\"id\") in self.allowed:\n                    try:\n                        await self.answer_inline",
     "replace": "                if True:  # CANFAIL\n                    try:\n                        await self.answer_inline",
     "test": "tests/test_menu_cap_and_inline.py::test_a_stranger_gets_an_empty_list_not_the_catalog"
+  },
+  {
+    "name": "the ladder is walked by preference, not in order (firejail asked first)",
+    "file": "backend/solus/confinement.py",
+    "find": "RUNGS = (\"bwrap\", \"landlock\", \"firejail\")",
+    "replace": "RUNGS = (\"firejail\", \"landlock\", \"bwrap\")",
+    "test": "tests/test_confinement_ladder.py::test_the_ladder_is_walked_in_order_and_the_first_rung_that_holds_wins"
   },
   {
     "name": "the log redactor stops redacting",
