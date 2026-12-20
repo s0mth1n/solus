@@ -80,6 +80,26 @@ def test_the_answers_reach_the_config_the_next_boot_reads(tmp_path):
     assert "approval_mode: off" in text, text
 
 
+def test_the_zone_question_does_not_invent_a_box_reading(monkeypatch,
+                                                          tmp_path):
+    """A box that states no zone has no reading to show him (main 12-20).
+
+    firstrun._host_timezone falls back to the owner's zone so the question can
+    offer him something, but the question used to say "This box says
+    Asia/Calcutta" on a box that had said nothing at all. The guess is still
+    offered; it is no longer dressed as the box's own answer.
+    """
+    monkeypatch.setattr(firstrun, "_ZONE_FILE", str(tmp_path / "absent"))
+    monkeypatch.delenv("TZ", raising=False)
+    assert firstrun._box_timezone() == ""
+    key, q = firstrun.personal({"name": "Cormac"})
+    assert key == "timezone", (key, q)
+    assert "could not read one from this box" in q, q
+    assert "This box says" not in q, q
+    # and the guess first-run would keep on "ok" is still there to confirm
+    assert firstrun._host_timezone() == "Asia/Calcutta"
+
+
 def test_a_bad_timezone_is_asked_again_and_nothing_is_stored(tmp_path):
     app = _App()
     _through_technical(app)

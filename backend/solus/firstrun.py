@@ -61,17 +61,38 @@ def save(data_dir: str, st: dict) -> None:
     os.replace(tmp, p)
 
 
-def _host_timezone() -> str:
-    """The zone the box is in, read from the host, never asked."""
+_ZONE_FILE = "/etc/timezone"
+
+
+def _box_timezone() -> str:
+    """The zone this box states, or "" when it does not state one.
+
+    THE READING, WITH NO GUESS IN IT (main 12-20). The fallback below is the
+    owner's zone, and it used to be returned from the one function callers
+    read as the box's own answer. A box with no /etc/timezone (the CI
+    runner) then looked like a box in India, so Agent._zone_for_prompt saw a
+    configured Asia/Calcutta equal to "the box's zone" and told the model to
+    ask him which zone he is in about the zone he had set.
+    """
     try:
-        with open("/etc/timezone") as f:
+        with open(_ZONE_FILE) as f:
             z = f.read().strip()
         if z:
             return z
     except OSError:
         pass
-    tz = (os.environ.get("TZ") or "").strip()
-    return tz or "Asia/Calcutta"
+    return (os.environ.get("TZ") or "").strip()
+
+
+def _host_timezone() -> str:
+    """The zone first-run offers him: the box's if it states one, else his.
+
+    A box that cannot say its zone is not India, so this value is a guess
+    and the question that shows it says so (see personal()); anything that
+    needs to know whether the box actually said something reads
+    _box_timezone instead.
+    """
+    return _box_timezone() or "Asia/Calcutta"
 
 
 def inferred(data_dir: str) -> dict:
@@ -189,9 +210,13 @@ def personal(st: dict) -> tuple[str, str]:
         if _answered(st, key):
             continue
         if key == "timezone":
-            q = (f"Which timezone are you in? This box says "
-                 f"{_host_timezone()}; say \"ok\" to keep it, or give an "
-                 "IANA name like Asia/Calcutta or America/New_York.")
+            box = _box_timezone()
+            q = ((f"Which timezone are you in? This box says {box}; say "
+                  "\"ok\" to keep it, or give an IANA name like "
+                  "Asia/Calcutta or America/New_York.") if box else
+                 ("Which timezone are you in? I could not read one from "
+                  "this box; give an IANA name like Asia/Calcutta or "
+                  "America/New_York."))
         elif key == "quiet":
             q = ("When should I stay quiet? Hours like 23-7, \"none\" to "
                  "never hold a message, or \"ok\" for 23-7.")
