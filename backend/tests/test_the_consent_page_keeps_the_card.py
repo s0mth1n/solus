@@ -91,3 +91,59 @@ def test_a_command_keeps_a_monospace_block(tmp_path):
     card = "Okay to run this?\nexact command:\n> rm -rf ./old"
     _s, page, _g = _page(tmp_path, card)
     assert '<blockquote class="cmd">rm -rf ./old</blockquote>' in page
+
+
+# ---- the two shapes a later "tidy" would break silently ---------------
+
+PEM_BODY = "MIIEowIBAAKCAQEA7fakefakefakefakefakefakefakefakefakefake"
+PREFIXED = "sk-proj-AbCdEf0123456789xyzXYZ"
+
+
+def test_a_multiline_secret_is_scrubbed_across_its_lines(tmp_path):
+    """The scrub runs ONCE on the joined multi-line text.
+
+    A private key spans lines, and its body line carries no marker of its
+    own: a "clean each line" rewrite of _clean_lines would keep the body and
+    the redaction would be off for every secret shaped like this. The lines
+    the card was built with still have to survive the scrub.
+    """
+    card = ("Send this to Priya on Telegram?\nexact words:\n"
+            "> here is the key\n"
+            "> -----BEGIN RSA PRIVATE KEY-----\n"
+            f"> {PEM_BODY}\n"
+            "> -----END RSA PRIVATE KEY-----\n"
+            f"> and the token is OPENAI_API_KEY={PREFIXED}\n\n"
+            "I ask about this one every time: there is no exact key for it.")
+    _s, _page_text, g = _page(tmp_path, card)
+    stored = g["summary"]
+    # the card's lines are still lines
+    assert stored.split("\n")[0] == "Send this to Priya on Telegram?"
+    assert "> here is the key" in stored.split("\n")
+    assert stored.split("\n")[-1] == ("I ask about this one every time: "
+                                       "there is no exact key for it.")
+    # and neither secret is in it, in any shape
+    assert "-----BEGIN" not in stored
+    assert "PRIVATE KEY" not in stored
+    assert PEM_BODY not in stored
+    assert PREFIXED not in stored
+
+
+def test_the_long_sends_parenthesised_label_still_opens_the_block(tmp_path):
+    """`exact words (the start of them):` is the long-send label (#331).
+
+    It matches the card-label rule only through its optional parenthetical,
+    so a pattern tightened to the bare `exact words:` would quietly put the
+    long-send page back to a paragraph of prose with the words inside it.
+    """
+    card = ("Send this to Priya on Telegram?\n"
+            "exact words (the start of them):\n"
+            "> first line\n> second line\n\n"
+            "That is the start of it: 4,000 characters in all, sent as 3 "
+            "messages. Approving sends all of it, not only the part shown.")
+    _s, page, _g = _page(tmp_path, card)
+    assert ('<p class="label">exact words (the start of them):</p>'
+            in page)
+    block = page.split("<blockquote>", 1)[1].split("</blockquote>", 1)[0]
+    assert block == "first line\nsecond line"
+    after = page.split("</blockquote>", 1)[1]
+    assert '<p class="muted">That is the start of it' in after
