@@ -937,51 +937,95 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 #: a healthy quiet bot.
 POLL_AGE_LIMIT_S = 60.0
 #: How long the stamp check waits before it asks the log whether a turn
-#: explains the quiet. THE CLOCK STARTS AT THE CALL, NOT AT stamp1 (12-20,
-#: review): the accepted gap is however long the last stamp had already been
-#: idle plus this, so the figure below is the wait, not the gap. It is short on
-#: purpose - the duration is not the wedge test any more (see
-#: _wait_stamp_or_turn), so there is nothing to keep above the slowest turn
-#: anyone has seen.
+#: explains the quiet.
+#:
+#: THE WAIT IS A CONVENIENCE AND NEVER THE THING THAT FAILS A POLLER (12-20,
+#: review). 45s is below one hung read - POLL_TOTAL_S 45 plus the client's 5s
+#: backoff - so on its own it would fail a healthy poller; what decides is the
+#: log question below. It is short because there is nothing to tune: the run
+#: continues either way and the next check asks the same question. It is also
+#: counted from the call and not from stamp1, so the accepted gap is however
+#: long the last stamp had already been idle plus this.
 POLL_STAMP_WAIT_S = 45.0
 
+#: How long an open front turn excuses a quiet poller: the product's own rule
+#: for "this turn is still work" - `front_timeout` (240 by default) plus
+#: `agent.Solus.REAPER_GRACE_S` (45), the same comparison the reaper and the
+#: compression hold use. Past that the turn is a corpse, and a quiet poller
+#: beside a corpse is the wedge this check exists for. The number is pinned to
+#: those two by test_the_turn_cap_is_the_products_own_rule, so it cannot drift
+#: away from the rule it copies.
+TURN_CAP_S = 285.0
 
-def _turn_in_flight(log_path: str) -> bool:
-    """Is a turn open right now, by the app's own log?
+
+def _turn_in_flight(log_path: str, now: float | None = None) -> bool:
+    """Is a FRONT turn open right now, by the app's own log?
 
     THE POLLER AND THE TURN ARE ONE LOOP (12-20, #196): agent._poll_loop
     polls and handles in the same loop, so a quiet poller while a turn runs is
     the turn and not a wedge. The log says which - `turn_path` opens a
-    message's turn and `turn_end` closes it, both in log.jsonl - so the
-    question is answered from the product's own record rather than from a
-    duration that can only ever be a guess about the next turn.
+    message's turn and `turn_end` closes it.
+
+    ONLY THE FRONT LANE OPENS A TURN (12-20, review). delegate writes
+    `turn_path` with lane "worker" and nothing closes it, so counting any
+    turn_path would leave the poller reading as busy for the rest of the run
+    after one delegated task.
+
+    A TURN CANNOT EXCUSE A QUIET FOR EVER (12-20, review). An open line is
+    only a live turn inside TURN_CAP_S; past that it is a corpse - a process
+    killed mid-turn leaves its line behind, log.jsonl is appended and never
+    truncated at boot, and a stuck turn is one of the shapes the soak is for.
+    A "solus up" line after the last turn_path clears whatever a dead process
+    left, because a boot after that line means no turn from before it is
+    running now.
     """
-    last = ""
+    now = time.time() if now is None else now
+    opened = None
     try:
         with open(log_path, encoding="utf-8", errors="replace") as f:
             for line in f:
-                if '"turn_path"' in line:
-                    last = "path"
-                elif '"turn_end"' in line:
-                    last = "end"
+                if "turn_path" in line:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("event") == "turn_path" \
+                            and ev.get("lane") == "front":
+                        opened = ev.get("ts")
+                    continue
+                if "turn_end" in line:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("event") == "turn_end":
+                        opened = None
+                    continue
+                if "solus up" in line:
+                    # a boot after the line: nothing from before it is running
+                    opened = None
     except OSError:
         return False
-    return last == "path"
+    if opened is None:
+        return False
+    try:
+        return (now - float(opened)) <= TURN_CAP_S
+    except (TypeError, ValueError):
+        # an open line that cannot be dated is not evidence of a live turn
+        return False
 
 
 def _wait_stamp_or_turn(datadir: str, log_path: str, old,
                         seconds: float = POLL_STAMP_WAIT_S):
-    """(the newest stamp, whether a turn was in flight when the wait ended).
+    """(the newest stamp, whether a live front turn was open when it ended).
 
     A WEDGED POLLER, NOT A SLOW TURN (12-20, review). This used to be a fixed
-    wait for a new stamp, and the window had to stay above the slowest turn
+    wait for a new stamp with a window that had to stay above the slowest turn
     anyone had seen - 150s against a worst case of a 51s read timeout plus an
     87s turn, twelve seconds of margin, and the same false red the first time
     a turn ran a hundred seconds. A duration cannot test "the poller is
     wedged"; it can only test "this turn was shorter than the number I picked".
-    So the wait is short, and when it ends with no new stamp the log is asked
-    whether a turn was open - which is the only thing that makes a quiet
-    poller correct.
+    So the wait is short and the log decides, inside the turn's own cap.
     """
     end = time.time() + seconds
     while time.time() < end:

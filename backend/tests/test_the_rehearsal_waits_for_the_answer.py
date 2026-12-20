@@ -18,6 +18,7 @@ These cases pin the two halves: a message that is not the answer is not
 returned, and a wait that never sees the answer still says so - and says what
 it saw instead, so a wrong answer and a late one read differently.
 """
+import json
 import time
 
 from solus import rehearsal, smoke
@@ -89,10 +90,25 @@ def _store_with_stamp(tmp_path, stamp):
     return str(tmp_path)
 
 
-def _log(tmp_path, *events):
+def _log(tmp_path, *lines):
+    """A log.jsonl of the lines given: dicts are traced, strings are printed."""
     path = tmp_path / "agent-1.log"
-    path.write_text("".join('{"event": "%s"}\n' % e for e in events))
+    out = []
+    for ln in lines:
+        if isinstance(ln, dict):
+            out.append(json.dumps(ln) + "\n")
+        else:
+            out.append(str(ln) + "\n")
+    path.write_text("".join(out))
     return str(path)
+
+
+def _turn(lane="front", ts=None):
+    return {"ts": time.time() if ts is None else ts, "event": "turn_path",
+            "path": "chat", "lane": lane}
+
+
+_TURN_END = {"event": "turn_end", "deferred": False, "turn_ms": 10}
 
 
 def test_a_stamp_that_moves_is_waited_for(tmp_path):
@@ -116,7 +132,7 @@ def test_a_stamp_that_moves_is_waited_for(tmp_path):
 def test_no_stamp_and_no_turn_is_a_wedged_poller(tmp_path):
     """RED the way it should be red: nothing moves and nothing explains it."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", "turn_path", "turn_end")
+    log = _log(tmp_path, "solus up", _turn(), _TURN_END)
     stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
     assert stamp == 100.0 and busy is False
     assert not (stamp > 100.0 or busy)          # what the check asserts
@@ -125,16 +141,49 @@ def test_no_stamp_and_no_turn_is_a_wedged_poller(tmp_path):
 def test_no_stamp_while_a_turn_is_open_is_not_a_wedged_poller(tmp_path):
     """GREEN with a turn longer than any window: the log says why it is quiet."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", "turn_path", "turn_end", "turn_path")
+    log = _log(tmp_path, "solus up", _turn(), _TURN_END, _turn())
     stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
     assert stamp == 100.0 and busy is True
     assert (stamp > 100.0) or busy              # what the check asserts
 
 
 def test_a_turn_that_closed_is_not_in_flight(tmp_path):
-    assert rehearsal._turn_in_flight(_log(tmp_path, "turn_path", "turn_end")) is False
-    assert rehearsal._turn_in_flight(_log(tmp_path, "turn_end", "turn_path")) is True
+    assert rehearsal._turn_in_flight(
+        _log(tmp_path, "solus up", _turn(), _TURN_END)) is False
+    assert rehearsal._turn_in_flight(
+        _log(tmp_path, "solus up", _TURN_END, _turn())) is True
     assert rehearsal._turn_in_flight(str(tmp_path / "missing.log")) is False
+
+
+def test_a_worker_lane_line_never_opens_a_turn(tmp_path):
+    """delegate writes turn_path with lane "worker" and nothing closes it."""
+    log = _log(tmp_path, "solus up", _turn(), _TURN_END, _turn(lane="worker"))
+    assert rehearsal._turn_in_flight(log) is False
+
+
+def test_a_turn_past_its_cap_is_a_corpse_not_a_live_turn(tmp_path):
+    """A killed process leaves its line open; a stuck turn must not excuse a
+    quiet poller for ever (12-20, review)."""
+    old = time.time() - (rehearsal.TURN_CAP_S + 5)
+    log = _log(tmp_path, "solus up", _turn(ts=old))
+    assert rehearsal._turn_in_flight(log) is False
+    fresh = _log(tmp_path, "solus up", _turn(ts=time.time() - 5))
+    assert rehearsal._turn_in_flight(fresh) is True
+
+
+def test_a_boot_after_the_line_clears_it(tmp_path):
+    log = _log(tmp_path, _turn(), "solus up")
+    assert rehearsal._turn_in_flight(log) is False
+
+
+def test_the_turn_cap_is_the_products_own_rule():
+    """Pinned to front_timeout + REAPER_GRACE_S so the two cannot drift."""
+    import dataclasses
+    from solus.agent import Solus
+    from solus.config import Config
+    default = {f.name: f.default for f in dataclasses.fields(Config)}
+    assert rehearsal.TURN_CAP_S == float(default["front_timeout"]) \
+        + Solus.REAPER_GRACE_S
 
 
 def test_the_digest_is_pinned_for_the_run(tmp_path):
