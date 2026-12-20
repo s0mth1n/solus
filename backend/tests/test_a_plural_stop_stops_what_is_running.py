@@ -3,15 +3,23 @@ said running, and the task was not stopped.
 
 The refusal is the bug and the sentence is the symptom: the app held a task
 row reading running and denied that anything was running, so he was told to
-stop trying while the work carried on. These pin the three outcomes the issue
-asks for:
+stop trying while the work carried on. These pin the outcomes the issue asks
+for:
 
 - a plural that names what is live stops all of it (the plural path),
 - a plural whose count is not the count that is live names what is running
   and asks, rather than picking one for him,
-- a stop naming a subject that is not running says what is running.
+- a stop naming a subject that is not running says what is running,
+- and a stop never reads as though it covered a row it left waiting.
 
 Each of them was "Nothing running for that." with the work still going.
+
+WAIT ON THE STATE, NOT ON A DURATION (12-20, #201). The first version slept
+200ms after two delegates and asserted both rows were running. That is how
+long two delegates take on an idle box; on a loaded runner the second had not
+started, the assertion failed before the stop was exercised, and the red
+named the stop. Every wait here is a bound on how long the state may take,
+never a claim about how fast the box is.
 """
 import asyncio
 import time
@@ -20,6 +28,15 @@ from test_core import make_app, run
 
 DESKS = "Best standing desks under 300 dollar"
 COFFEE = "Coffee grinders under 100 dollars vs"
+
+
+async def _until(pred, tries=400, gap=0.02):
+    """Wait for the state the test needs, with a bound rather than a sleep."""
+    for _ in range(tries):
+        if pred():
+            return True
+        await asyncio.sleep(gap)
+    return False
 
 
 def _slow_worker(app, secs=30):
@@ -44,6 +61,14 @@ def _statuses(app):
     return {r["title"]: r["status"] for r in app.store.tasks()}
 
 
+def _queue_row(app, title, origin):
+    """A task row the scheduler has queued: on his list, not started."""
+    tid = app.store.task_create(title, "b", origin_msg=origin)
+    app.store.db.execute("UPDATE tasks SET status='queued' WHERE id=?", (tid,))
+    app.store.db.commit()
+    return tid
+
+
 def test_stop_both_of_those_stops_both_running_tasks(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     _slow_worker(app)
@@ -52,10 +77,10 @@ def test_stop_both_of_those_stops_both_running_tasks(tmp_path):
     async def go():
         await app.delegate(DESKS, "b", origin=1)
         await app.delegate(COFFEE, "b", origin=2)
-        await asyncio.sleep(0.2)
-        assert sorted(_statuses(app).values()) == ["running", "running"]
+        both = await _until(
+            lambda: sorted(_statuses(app).values()) == ["running", "running"])
+        assert both, _statuses(app)
         await app.handle({"text": "stop both of those", "message_id": 3})
-        await asyncio.sleep(0.2)
 
     run(go())
     st = _statuses(app)
@@ -78,9 +103,9 @@ def test_stop_both_of_those_with_one_running_names_it_and_asks(tmp_path):
 
     async def go():
         await app.delegate(DESKS, "b", origin=1)
-        await asyncio.sleep(0.2)
+        assert await _until(
+            lambda: _statuses(app).get(DESKS) == "running"), _statuses(app)
         await app.handle({"text": "stop both of those", "message_id": 2})
-        await asyncio.sleep(0.1)
 
     run(go())
     assert _statuses(app)[DESKS] == "running", _statuses(app)
@@ -99,9 +124,9 @@ def test_a_stop_naming_nothing_running_says_what_is_running(tmp_path):
 
     async def go():
         await app.delegate(DESKS, "b", origin=1)
-        await asyncio.sleep(0.2)
+        assert await _until(
+            lambda: _statuses(app).get(DESKS) == "running"), _statuses(app)
         await app.handle({"text": "stop the Mumbai task", "message_id": 2})
-        await asyncio.sleep(0.1)
 
     run(go())
     assert _statuses(app)[DESKS] == "running", _statuses(app)
@@ -118,7 +143,6 @@ def test_a_plural_stop_with_nothing_live_says_nothing_is_running(tmp_path):
 
     async def go():
         await app.handle({"text": "stop both of those", "message_id": 1})
-        await asyncio.sleep(0.1)
 
     run(go())
     assert sent and sent[-1] == "Nothing is running.", sent
@@ -139,14 +163,18 @@ def test_stop_both_of_those_with_the_second_request_not_yet_a_task(tmp_path):
 
     async def go():
         await app.delegate(DESKS, "b", origin=1)
-        await asyncio.sleep(0.2)
+        assert await _until(
+            lambda: _statuses(app).get(DESKS) == "running"), _statuses(app)
         async with app._handle_lock:
             parked = asyncio.create_task(app._safe_handle(
                 {"text": COFFEE, "message_id": 2}))
-            await asyncio.sleep(0.3)
+            # the second request is live once it is registered, whichever map
+            # holds it: waiting for that is the state, not a duration
+            registered = await _until(
+                lambda: 2 in app._tt()[0]
+                or 2 in getattr(app, "_queued_turns", {}))
+            assert registered, "the parked request never registered"
             await app.handle({"text": "stop both of those", "message_id": 3})
-            await asyncio.sleep(0.2)
-        await asyncio.sleep(0.1)
         return parked
 
     parked = run(go())
@@ -170,7 +198,6 @@ def test_stop_both_of_those_stops_two_watches(tmp_path):
 
     async def go():
         await app.handle({"text": "stop both of those", "message_id": 1})
-        await asyncio.sleep(0.1)
 
     run(go())
     assert [w for w in app.store.watch_list() if w["active"]] == []
@@ -178,14 +205,6 @@ def test_stop_both_of_those_stops_two_watches(tmp_path):
     assert sent[-1].startswith("Stopped watching "), sent
     assert "example.com/a" in sent[-1] and "example.com/b" in sent[-1], sent
     srv.stop()
-
-
-def _queue_row(app, title, origin):
-    """A task row the scheduler has queued: on his list, not started."""
-    tid = app.store.task_create(title, "b", origin_msg=origin)
-    app.store.db.execute("UPDATE tasks SET status='queued' WHERE id=?", (tid,))
-    app.store.db.commit()
-    return tid
 
 
 def test_a_plural_stop_says_what_it_left_waiting(tmp_path):
@@ -198,10 +217,10 @@ def test_a_plural_stop_says_what_it_left_waiting(tmp_path):
 
     async def go():
         await app.delegate(DESKS, "b", origin=1)
-        await asyncio.sleep(0.2)
+        assert await _until(
+            lambda: _statuses(app).get(DESKS) == "running"), _statuses(app)
         _queue_row(app, COFFEE, 2)
         await app.handle({"text": "stop those", "message_id": 3})
-        await asyncio.sleep(0.1)
 
     run(go())
     st = _statuses(app)
@@ -222,7 +241,6 @@ def test_a_plural_stop_with_only_a_queued_row_names_it(tmp_path):
 
     async def go():
         await app.handle({"text": "stop both of those", "message_id": 2})
-        await asyncio.sleep(0.1)
 
     run(go())
     assert "Nothing is running." in sent[-1], sent
