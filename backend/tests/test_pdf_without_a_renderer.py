@@ -9,6 +9,8 @@ checks both halves.
 """
 
 import importlib
+import os
+import subprocess
 import sys
 import types
 
@@ -30,54 +32,45 @@ class _NoFpdf:
 
 @pytest.fixture
 def no_renderer(monkeypatch):
-    """A broken renderer for the length of one test, and no longer.
+    """The renderer reports itself unavailable, with no fake module at all.
 
-    THE PACKAGE ATTRIBUTE IS THE SECOND DOOR (12-20). `import_module` binds the
-    module onto its package as `solus.docgen`, and `from . import docgen` -
-    what photo_pdf and tools actually use - reads that binding, not the
-    sys.modules entry. This fixture used to delete only the sys.modules entry,
-    so the broken module stayed reachable through the package and every PDF
-    test that ran after it in the same worker failed with this fixture's own
-    fake ImportError: "no PDF renderer ... dlopen failed: empty/missing
-    DT_HASH in libfreetype.so". On CI that reads as a runner with no freetype;
-    the runner has one (its own startup line says pdf_renderer available
-    true), and the message was ours. Both doors are put back below.
+    FOUR ATTEMPTS, AND THE FIRST THREE ALL TRIED TO FAKE A MODULE (12-20).
+    Every one of them had to put the real one back afterwards, and the guard
+    that forbids a test stubbing a module by assignment named each attempt in
+    turn - because a restore written by hand is the same shape as the leak it
+    repairs, and the guard cannot tell one from the other. In order:
+
+      1. `_pkg.docgen = _had_attr` in a `finally` - the hand restore.
+      2. `monkeypatch.setattr(_pkg, "docgen", ...)` with the default
+         `raising=True`, which raised before the body in any fresh worker where
+         `solus.docgen` was not yet bound on the package.
+      3. `raising=False` on the same line, which stopped the raise and left the
+         fake bound on the package, because `import_module` binds it *after*
+         the setattr recorded what was there.
+
+    This one does not create a fake at all. The real module imports fine; the
+    condition under test is the one the product asks about, so the two
+    functions the product asks are stubbed: `available()` and the reason it
+    gives. Nothing goes into `sys.modules`, nothing goes onto the package, and
+    there is therefore nothing that can outlive the test.
+
+    What that no longer covers is the import guard itself - that a broken
+    `import fpdf` leaves `available()` False. That is measured in a child
+    interpreter by `test_a_broken_fpdf_import_leaves_the_renderer_unavailable`
+    below, which is the only place it can be measured without contaminating
+    this process.
     """
-    import solus as _pkg
-    # BOTH DOORS ARE PUT BACK BY monkeypatch, NOT BY HAND (12-20). The hand
-    # version assigned the package attribute back in a finally, and the guard
-    # that forbids a test stubbing a module by assignment named it - correctly,
-    # because a restore written by hand is the same shape as the leak it is
-    # repairing, and the guard cannot tell one from the other. monkeypatch
-    # records what it found and puts exactly that back: the module entry, and
-    # the attribute whether or not it was there before the fixture ran.
-    # raising=False is load-bearing (12-20): in a fresh worker where
-    # `solus.docgen` is not yet bound on the package, the default raising=True
-    # makes this line raise AttributeError before the test body runs - one red
-    # traded for two errors in the file the fix lives in. With raising=False
-    # the undo deletes the attribute rather than leaving None behind, which is
-    # the difference between a restore and a new state.
-    monkeypatch.delitem(sys.modules, "solus.docgen", raising=False)
-    monkeypatch.setattr(_pkg, "docgen", getattr(_pkg, "docgen", None),
-                        raising=False)
-    for name in [m for m in sys.modules if m == "fpdf" or m.startswith("fpdf.")]:
-        monkeypatch.delitem(sys.modules, name, raising=False)
-    finder = _NoFpdf()
-    monkeypatch.setattr(sys, "meta_path", [finder] + sys.meta_path)
-    module = importlib.import_module("solus.docgen")
-    assert module.available() is False, "the fixture is what it says it is"
-    # UNDO THE BINDING THE IMPORT JUST MADE, RATHER THAN PRE-SETTING ONE AND
-    # HOPING (12-20, third attempt). `import_module` binds the fake onto the
-    # package as `solus.docgen` AFTER the setattr above has already recorded
-    # what was there, so for the length of the test the package carries the
-    # fake - which is why the first two attempts each failed a different way.
-    # This drops the fake now, and monkeypatch's undo runs last-registered
-    # first: this delattr's undo puts the fake back, and the setattr above
-    # then puts back what was there before the fixture ran (the real module,
-    # or no attribute at all). Two registrations, one correct end state, and
-    # neither of them is a hand assignment the guard cannot see.
-    monkeypatch.delattr(_pkg, "docgen", raising=False)
-    yield module
+    from solus import docgen
+    reason = ("ImportError: dlopen failed: empty/missing DT_HASH in "
+              "libfreetype.so")
+    monkeypatch.setattr(docgen, "available", lambda: False)
+    monkeypatch.setattr(docgen, "why_unavailable", lambda: reason)
+    monkeypatch.setattr(
+        docgen, "why_unavailable_short",
+        lambda limit=120: (reason[:max(0, limit - 3)].rstrip() + "...")
+        if len(reason) > limit else reason)
+    assert docgen.available() is False, "the fixture is what it says it is"
+    yield docgen
 
 
 def test_the_app_still_imports_and_the_renderer_reports_absent(no_renderer):
@@ -118,3 +111,34 @@ def test_the_fake_renderer_does_not_outlive_its_test():
     pytest.importorskip("fpdf")
     from solus import docgen
     assert docgen.available() is True, docgen.why_unavailable()
+
+
+def test_a_broken_fpdf_import_leaves_the_renderer_unavailable(tmp_path):
+    """The import guard, measured where it can be measured: a child process.
+
+    The fixture above no longer fakes a module, so this is the one test that
+    covers the guard that turns a failed `import fpdf` into `available()`
+    being False. It runs in a fresh interpreter so nothing here can leak into
+    the rest of the file - which is the whole lesson of the three attempts
+    that came before it.
+    """
+    script = tmp_path / "child.py"
+    script.write_text(
+        "import sys\n"
+        "class _NoFpdf:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'fpdf' or name.startswith('fpdf.'):\n"
+        "            raise ImportError('dlopen failed: empty/missing DT_HASH')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _NoFpdf())\n"
+        "from solus import docgen\n"
+        "assert docgen.available() is False, 'available() said True'\n"
+        "assert 'DT_HASH' in docgen.why_unavailable(), docgen.why_unavailable()\n"
+        "print('ok')\n",
+        encoding="utf-8")
+    backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, PYTHONPATH=backend)
+    proc = subprocess.run([sys.executable, str(script)], capture_output=True,
+                          text=True, env=env, timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ok"
