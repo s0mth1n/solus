@@ -137,3 +137,35 @@ def test_a_page_it_read_is_never_listed_as_one_it_could_not_open():
     sources.note(ctx, "https://a.test/prices", at=INSTANT)
     out = tools.not_found_text(ctx)
     assert "a.test/prices" not in out, out
+
+
+# ------------------------------- the research path's reasons, not just codes
+def test_a_research_page_says_the_reason_the_research_path_recorded():
+    """The research path records a sentence, not a code ("it did not answer
+    within 12s..."). It reaches him as that sentence rather than flattened
+    into a label that says less: a reader does not care which path the page
+    came from, only why it did not open."""
+    ctx = _ctx(search_tried=["pune metro fare"])
+    tools._mark_unusable(
+        ctx, "https://slow.test/pune",
+        "it did not answer within 12s. The site may be slow or down.")
+    out = tools.not_found_text(ctx)
+    assert "https://slow.test/pune (it did not answer within 12s)" in out, out
+
+
+def test_a_research_wall_keeps_its_reason_and_drops_the_aside():
+    ctx = _ctx(search_tried=["pune metro fare"])
+    tools._mark_unusable(
+        ctx, "https://wall.test/pune",
+        "it is a challenge or consent wall (cloudflare), not the page")
+    out = tools.not_found_text(ctx)
+    assert "(it is a challenge or consent wall)" in out, out
+
+
+def test_a_reason_too_short_to_be_a_sentence_says_nothing_usable():
+    """The fallback, kept honest: a record with no reason at all still gets a
+    clause rather than an empty bracket."""
+    ctx = _ctx(search_tried=["pune metro fare"])
+    tools._mark_unusable(ctx, "https://x.test/pune", "")
+    out = tools.not_found_text(ctx)
+    assert "https://x.test/pune (nothing usable)" in out, out

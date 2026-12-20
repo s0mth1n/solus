@@ -1020,5 +1020,12 @@
     "find": "    opened = _unopened(ctx)\n    if opened:",
     "replace": "    opened = _unopened(ctx)\n    if False:",
     "test": "tests/test_grounding_he_can_see.py::test_an_honest_no_names_the_pages_it_could_not_open"
+  },
+  {
+    "name": "a research page's own reason is flattened to a label",
+    "file": "backend/solus/tools.py",
+    "find": "        out.append((url, _why_plain(str(u.get(\"why\") or \"\"))))",
+    "replace": "        out.append((url, _WHY_PLAIN.get(str(u.get(\"why\") or \"\"), \"nothing usable\")))",
+    "test": "tests/test_grounding_he_can_see.py::test_a_research_page_says_the_reason_the_research_path_recorded"
   }
 ]

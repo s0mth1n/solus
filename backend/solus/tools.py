@@ -6182,9 +6182,28 @@ def weak_only(ctx) -> bool:
 
 NOT_FOUND = "I couldn't find a reliable answer"
 
-# what a fetch's own record calls the failure, said the way he would read it
+# the two short codes the fetch path records, said the way he would read them
 _WHY_PLAIN = {"empty": "no readable text",
               "wall": "a challenge or consent wall"}
+
+
+def _why_plain(why: str) -> str:
+    """The reason the fetch recorded, in the words it recorded it in.
+
+    Two paths write this record and they write it differently: the fetch path
+    writes a short code ("empty", "wall"), and the research path writes the
+    whole sentence it composed ("it did not answer within 12s. The site may
+    be slow or down."). A sentence is already plain words, so it is passed
+    through - a reader does not care which path the page came from, only why
+    it did not open - with its aside and its second sentence dropped so one
+    page stays one clause."""
+    why = " ".join(str(why or "").split())
+    if why in _WHY_PLAIN:
+        return _WHY_PLAIN[why]
+    head = re.split(r"\s+\(|\.\s", why)[0].strip()
+    if len(head.split()) >= 3:
+        return head if len(head) <= 90 else head[:87].rstrip(" ,;:") + "..."
+    return "nothing usable"
 
 
 def _unopened(ctx) -> list:
@@ -6207,8 +6226,7 @@ def _unopened(ctx) -> list:
         url = str(u.get("url") or "").strip()
         if not url or any(url == seen for seen, _ in out):
             continue
-        why = _WHY_PLAIN.get(str(u.get("why") or ""), "nothing usable")
-        out.append((url, why))
+        out.append((url, _why_plain(str(u.get("why") or ""))))
     return out
 
 
@@ -6610,13 +6628,18 @@ def _run_bump(ctx, name: str, n: int = 1) -> int:
 
 def _mark_unusable(ctx, url: str, why: str) -> None:
     """Remember that this URL was fetched and gave nothing usable: a row
-    citing it must not be rejected as though the run had never tried."""
+    citing it must not be rejected as though the run had never tried.
+
+    The reason is kept at a length that can hold one: the fetch path passes
+    two short codes, but the research path passes the sentence it composed
+    ("it did not answer within 12s..."), and a 20-character cut turned every
+    one of those into a fragment that said nothing when it reached him."""
     if ctx is None or not str(url or "").strip():
         return
     try:
         from . import runstate
         runstate.push(ctx, "unusable_pages", {"url": _norm_url(url),
-                                              "why": str(why)[:20]})
+                                              "why": str(why)[:120]})
     except Exception:
         pass
 
