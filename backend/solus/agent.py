@@ -30109,7 +30109,12 @@ class Solus:
         # reached him: it is not sent again and it leaves no second row. Path,
         # never name, and only within the task, so asking for the same file
         # again in a later turn still sends it.
-        if task_id and self.store.file_was_sent(str(path or ""), task_id):
+        try:
+            _already = bool(task_id) and self.store.file_was_sent(
+                str(path or ""), task_id)
+        except Exception:          # noqa: BLE001 - never block a send
+            _already = False
+        if _already:
             self.trace("relay_already_sent", id=task_id,
                        name=os.path.basename(str(path or ""))[:40])
             return True
