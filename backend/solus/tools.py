@@ -11472,6 +11472,7 @@ async def _send_person(args, ctx, app):
         return "error: there is no chat to send from"
     from . import outbound as _ob
     from . import people as _ppl
+    from .agent import ApprovalTooLong
     store = app.store
     name = " ".join(str(args.get("name") or "").split())
     words = str(args.get("words") or "").strip()
@@ -11512,6 +11513,11 @@ async def _send_person(args, ctx, app):
             label=f"message to {person['name']}", wants=head,
             needs=("target",), target=person["name"], park_front=True,
             sends_as=as_messages)
+    except ApprovalTooLong as e:
+        # a message too long for even an excerpted card: the sentence already
+        # names the limit and the way out, and wrapping it in brackets would
+        # put the count back in a parenthesis (#331)
+        return "error: " + _words(e)
     except Exception as e:            # noqa: BLE001 - say why, send nothing
         return (f"error: the card could not be shown "
                 "(" + _words(e) + "), so nothing was sent.")
