@@ -75,7 +75,12 @@ jobs:
       # poppler-utils carries pdftotext and pdftoppm. Without it every PDF
       # test dies with FileNotFoundError before it tests anything - 21 of the
       # 49 failures on a clean run at 72e472dc.
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap poppler-utils
+      # THE RENDERER IS MORE THAN POPPLER (12-20). The photo-to-PDF path draws
+      # text with Pillow, and Pillow's ImageFont dlopens libfreetype: without it
+      # eight tests died with "dlopen failed: empty/missing DT_HASH in
+      # libfreetype.so" - three test_phone, four test_photo_pdf, one
+      # test_photo_to_doc - and read as a code red on a clean main.
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap poppler-utils libfreetype6 fonts-dejavu-core
       - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
       # WHAT THE RUNNER ALLOWS, BEFORE ANYTHING ASKS FOR IT (#255). When a
       # runner is out of user namespaces, bwrap fails and four unrelated tests
