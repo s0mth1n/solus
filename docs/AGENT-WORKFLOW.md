@@ -43,7 +43,12 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
   them. A stale base then gets caught at review instead of a day later, by
   whoever notices a hundred commits of main's work showing as deletions in the
   diff.
-- **Never merge your own PR**, never push to `main`, never force-push unless an issue explicitly assigns you a history rewrite.
+- **Never merge your own PR**, never push to `main`, and never force-push `main` for any reason - not to undo a mistake, not with a lease, not ever.
+- **Rebasing your own branch needs a force, and there is exactly one allowed shape of it.** "Rebase before pushing" and "never force-push" contradict each other on a branch that has already been pushed, so the exception is written here instead of being left to judgement:
+  - `git push --force-with-lease=refs/heads/<branch>:<old head sha>` - never plain `--force`, and the lease names the old head explicitly rather than trusting whatever the remote holds now.
+  - Only on a branch that is not `main`, and only while its PR is still open.
+  - The PR gets a comment saying the rebase moved the head, so a reviewer re-reads instead of re-approving from memory: any review above covers a base it never saw.
+  - A force-push that would rewrite history someone else has built on is not this exception. That is an issue that explicitly assigns you a history rewrite.
 - If a task looks wrong, or bigger than the issue says, comment on the issue before you build.
 
 ## Commits

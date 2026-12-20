@@ -72,7 +72,11 @@ These get a comment saying why, and no work:
 ## Rules for every change
 
 - One branch per issue, cut from current origin/main. Rebase before pushing.
-  Never push main and never force-push. **Before you cut, run step zero** -
+  Never push main, and never force-push main for any reason. Rebasing your own
+  open branch is the one exception and it has a shape: `--force-with-lease`
+  naming the old head, never plain `--force`, and a PR comment saying the head
+  moved so nobody re-approves a base they never read. The full rule is in
+  [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md). **Before you cut, run step zero** -
   fetch the ref (not just `FETCH_HEAD`), check `origin/main` against the API's
   main, and check your base is still an ancestor of it. The three commands and
   the reasons are in [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md); the PR body carries
