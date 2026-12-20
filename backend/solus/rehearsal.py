@@ -922,11 +922,19 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 #: plus one poll - tight enough to catch a wedge, loose enough not to fire on
 #: a healthy quiet bot.
 POLL_AGE_LIMIT_S = 60.0
-#: how long a new poll stamp may take when the poller is working. The cadence
-#: measured on a plain box is ~20s, and a poll that hangs costs its own 45s
-#: read timeout before the next one can land - so a window shorter than that
-#: fails a poller that is fine (12-20).
-POLL_STAMP_WINDOW_S = 75.0
+#: how long a new poll stamp may take when the poller is working.
+#:
+#: MEASURED, NOT GUESSED (12-20). Idle, the cadence is 20.1s. After one hung
+#: read it is 51s: telegram.poll caps the request at POLL_TOTAL_S (45s) and
+#: then sleeps min(5 * fails, 60) before the next attempt. And after a turn,
+#: the poll loop is inside `await self._route(item)` - agent._poll_loop polls
+#: and handles in one loop - so a turn's own work is time with no stamp at
+#: all: a CI run on this branch saw 87s with no stamp, the last one 11.8s
+#: before a check that then waited 75s. So the window has to be longer than a
+#: read timeout plus a turn, and 150s is that with room. A poller that has
+#: wedged still fails here; a poller that is working is not called broken for
+#: doing a turn.
+POLL_STAMP_WINDOW_S = 150.0
 
 
 def _wait_new_stamp(datadir: str, old, seconds: float = POLL_STAMP_WINDOW_S):
