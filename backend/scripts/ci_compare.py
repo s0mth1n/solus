@@ -56,6 +56,14 @@ def main(argv: list) -> int:
         print(f"only {n} tests in the report, below the floor of {floor}:"
               " this run did not exercise the suite and cannot pass")
         return 2
+    # THE LIST'S PROVENANCE IS PRINTED WITH EVERY COMPARISON (12-20). The list
+    # drifted a whole day behind the box it grades and nothing in the log said
+    # which run it came from, so a stale list read as a gate. Its own header
+    # names the run and the sha; printing it here makes the date visible where
+    # the comparison happens.
+    for ln in Path(listed).read_text().splitlines():
+        if ln.startswith("#") and ("workflow run" in ln or " 50" in ln or "RE-RECORDED" in ln):
+            print(f"known-red list: {ln.lstrip('# ').strip()}")
     red, ok_red = failures(junit), known(listed)
     new = sorted(red - ok_red)
     fixed = sorted(ok_red - red)

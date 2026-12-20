@@ -1,27 +1,26 @@
 # Tests red on main on the box CI actually uses, recorded from workflow run
-# 50505193418 (ubuntu-latest, non-root, bubblewrap, network, Python 3.11).
-# ci_compare.py fails a PR only on a failure not listed here.
+# 50609378753 at 74856faa (ubuntu-latest, non-root, bubblewrap, network,
+# Python 3.11). ci_compare.py fails a PR only on a failure not listed here,
+# and prints this header with every comparison so the list's date is visible
+# in the log rather than something a reader has to go and check.
 #
-# PRUNED 12-19: of the 70 node lines this file carried, 54 (52 distinct tests)
-# passed on that run, so they were removed. A list that excuses a passing test
-# will excuse the next real regression in it. Every line kept below still
-# failed on that run, and the two duplicate lines in the old file are gone with
-# them. Re-record this list from a CI run, not from a root box: the root box's
-# own failures are the other half of the picture and they are not the gate.
+# RE-RECORDED 12-20 from that run: the previous list was recorded from run
+# 50505193418 and had drifted completely - not one of its lines was still red,
+# and none of main's twelve reds was on it, so the step failed on main's own
+# reds in every run and the gate carried no information at all. Re-record from
+# a run on the box CI uses, never from a root box.
 #
 # Remove a line when its test passes; never add one to hide a real regression -
 # say why in the PR when you do.
-tests/test_comparison_numbers.py::test_a_marker_that_vanishes_is_a_red
-tests/test_comparison_numbers.py::test_the_marker_sentence_counts_the_markers_in_the_file
-tests/test_no_test_grabs_the_ambient_loop.py::test_no_test_grabs_the_ambient_event_loop
-tests/test_comparison_numbers.py::test_a_row_that_gains_a_test_moves_the_completion_count
-tests/test_comparison_numbers.py::test_the_board_row_count_is_the_table_row_count
-tests/test_comparison_numbers.py::test_the_completion_count_is_the_table_s
-tests/test_comparison_numbers.py::test_the_completion_sentence_names_the_head_it_was_computed_at
-tests/test_comparison_numbers.py::test_the_evidence_sentence_counts_the_rows_that_carry_a_marker
-tests/test_comparison_numbers.py::test_the_weight_distribution_is_the_declared_one
-tests/test_score_audit.py::test_every_marker_sits_on_a_matrix_row_and_names_that_row
-tests/test_score_audit.py::test_every_matrix_row_has_nine_cells
-tests/test_score_audit.py::test_the_headline_agrees_with_the_table
-tests/test_score_audit.py::test_the_marker_check_still_bites
-tests/test_score_audit.py::test_the_matrix_keeps_its_rows_and_its_weight
+tests/test_a_stop_reaches_the_command.py::test_never_mind_stops_the_work_and_says_what_it_stopped
+tests/test_browser_redaction.py::test_a_typed_value_does_not_come_back_in_a_later_read
+tests/test_phone.py::test_price_guard_bounces_under_three_model_pages
+tests/test_phone.py::test_price_guard_passes_with_three_model_pages
+tests/test_phone.py::test_substituted_document_is_announced
+tests/test_photo_pdf.py::test_a_page_whose_read_comes_back_empty_does_not_lose_the_others
+tests/test_photo_pdf.py::test_a_photo_that_is_not_a_page_is_left_out_and_named
+tests/test_photo_pdf.py::test_three_pages_come_back_in_the_order_they_were_sent
+tests/test_photo_pdf.py::test_two_pages_become_one_pdf_in_order
+tests/test_photo_to_doc.py::test_make_this_a_pdf_returns_a_pdf
+tests/test_two_jobs_cannot_write_each_others_folder.py::test_under_the_landlock_wall_two_jobs_share_no_writable_folder
+tests/test_write_ledger.py::test_a_code_snippet_is_recorded_too
