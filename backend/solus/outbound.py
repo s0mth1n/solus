@@ -55,6 +55,28 @@ def _wa_digits(person) -> str:
                    if ch.isdigit())[:15]
 
 
+def _telegram_messages(text: str) -> int:
+    """How many Telegram messages send_to will use for these words.
+
+    The transport's own splitter, called rather than reimplemented: a card
+    that promised two messages over a transport that sends three is a number
+    he cannot check, which is the complaint in #331 (12-20).
+    """
+    from .telegram import _split
+    return max(1, len(_split(str(text or ""))))
+
+
+def _telegram_carries() -> int:
+    """The most messages one send_to call will carry.
+
+    Past this the tail is left behind in silence (telegram.send_to takes the
+    first burst and drops the rest), so a message this long is refused with
+    the file route instead of arriving in pieces with an end missing.
+    """
+    from .telegram import MAX_CHUNKS
+    return max(1, int(MAX_CHUNKS))
+
+
 async def _whatsapp(app, address: str, words: str):
     """WhatsApp reaches a NUMBER, not a chat.
 
@@ -81,6 +103,9 @@ CHANNELS: dict[str, dict] = {
         "why_not": "no Telegram chat on their record, so they have not "
                    "started the bot",
         "send": _telegram,
+        # the count the card states and the cap it refuses past (#331)
+        "chunks": _telegram_messages,
+        "max_chunks": _telegram_carries,
     },
     "whatsapp": {
         "name": "WhatsApp",
@@ -133,6 +158,24 @@ def ledger_add(store, person: dict, channel: str, words: str, status: str,
         name=str((person or {}).get("name") or ""),
         channel=channel, address=address, words=words, added=added,
         status=status, error=error, card_id=card_id, message_id=message_id)
+
+
+def messages_for(channel: str, words: str) -> tuple[int, int]:
+    """(the messages this send takes, the most one send will carry).
+
+    A channel with no splitter carries the words as one message: nothing here
+    can say what it would take, and a guessed number on a card is exactly the
+    unaccountable figure #331 is about. The caller compares the two and
+    refuses a send the channel cannot finish.
+    """
+    ch = CHANNELS.get(str(channel)) or {}
+    count, cap = ch.get("chunks"), ch.get("max_chunks")
+    if count is None:
+        return 1, 1
+    try:
+        return max(1, int(count(str(words or "")))), max(1, int(cap()))
+    except Exception:      # noqa: BLE001 - a count is never worth a raise
+        return 1, 1
 
 
 async def deliver(app, channel: str, address: str, words: str):

@@ -11493,13 +11493,25 @@ async def _send_person(args, ctx, app):
     if not key:
         return (f"error: I have no way to reach {person['name']}: {address}. "
                 "Nothing was sent and no card was shown.")
+    # A MESSAGE THE CHANNEL WILL NOT FINISH IS REFUSED BEFORE THE CARD (#331,
+    # 12-20): send_to carries MAX_CHUNKS messages and leaves the rest behind
+    # without saying so, so a message past that would arrive with its end
+    # missing. He gets the file route instead of a number, and no card offers
+    # a send that cannot happen.
+    as_messages, carries = _ob.messages_for(key, words)
+    if as_messages > carries:
+        return (f"error: that message is {len(words):,} characters, which is "
+                f"{as_messages} {channel_name} messages, and one send carries "
+                f"{carries}. Nothing was sent. Put the words in a file and "
+                "send him the file, or cut the message down and try again.")
     added = " ".join(str(args.get("added") or "").split())
     head = _ob.card_head(person["name"], channel_name, added)
     try:
         ok = await app._ask_approval(
             app._new_request_id(), words, "", kind="send",
             label=f"message to {person['name']}", wants=head,
-            needs=("target",), target=person["name"], park_front=True)
+            needs=("target",), target=person["name"], park_front=True,
+            sends_as=as_messages)
     except Exception as e:            # noqa: BLE001 - say why, send nothing
         return (f"error: the card could not be shown "
                 "(" + _words(e) + "), so nothing was sent.")
