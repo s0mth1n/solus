@@ -12337,6 +12337,17 @@ async def _set_reminder(args, ctx, app):
                     _line += f", and noted that {_noted[:120]}"
             except Exception:
                 pass
+            # THE WRITER NAMES ITSELF (solus #362). Four places compose a
+            # line about a reminder and this was the one that stamped
+            # nothing, so a reminder sentence that reached his screen could
+            # not be traced back to the writer that wrote it - and the
+            # measurement that would settle it has to be able to exclude
+            # every candidate, not three of four. Source-only: the line is
+            # unchanged and so is when it goes out.
+            if hasattr(app, "trace"):
+                app.trace("reminder_ack_line", source="set_reminder_tool",
+                          line=_line[:90],
+                          mid=str(getattr(app, "_current_msg_id", "")))
             # THE FUNNEL, LIKE EVERY OTHER LINE HE GETS (main 12-16): this
             # ack called app.tg.send directly, so it skipped every guard and
             # left no delivery row - a reminder he is waiting for had no

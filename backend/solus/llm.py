@@ -19,6 +19,7 @@ import time
 
 from .providerenv import label_for as _label_for
 from . import redact as _redact
+from . import tooltokens as _tokens
 
 import httpx
 
@@ -1377,16 +1378,27 @@ class LLM:
                 t1, t2 = WORKER_PREF.set(aux["provider"]), WORKER_MODEL.set(
                     aux.get("model_id") or None)
                 try:
-                    return await self._chat(messages, tools, max_tokens,
-                                            needs_vision, light, background,
-                                            _on_delta, hedge=hedge,
-                                            pin_head=pin_head)
+                    out = await self._chat(messages, tools, max_tokens,
+                                           needs_vision, light, background,
+                                           _on_delta, hedge=hedge,
+                                           pin_head=pin_head)
                 finally:
                     WORKER_PREF.reset(t1); WORKER_MODEL.reset(t2)
-            return await self._chat(messages, tools, max_tokens,
-                                    needs_vision, light, background,
-                                    _on_delta, hedge=hedge,
-                                    pin_head=pin_head)
+            else:
+                out = await self._chat(messages, tools, max_tokens,
+                                       needs_vision, light, background,
+                                       _on_delta, hedge=hedge,
+                                       pin_head=pin_head)
+            # THE LAST DOOR EVERY COMPLETION LEAVES BY (solus #362). The three
+            # compatible parsers cut the reserved-token family where they
+            # assemble the reply; this is the same cut for the native shapes
+            # (Anthropic, Gemini), which never pass through them, and it is
+            # idempotent, so a reply already cut here costs one search.
+            content, _leak = _control_tokens_out(out.get("content") or "")
+            if _leak:
+                out = dict(out, content=content)
+                out["tool_token_leak"] = _leak
+            return out
         finally:
             LIGHT_TURN.reset(tok)
 
@@ -3287,9 +3299,13 @@ class LLM:
             raise _BadResponse(f"{p.name} malformed: {json.dumps(data)[:200]}") from e
         content = msg.get("content") or ""
         calls = msg.get("tool_calls") or []
+        # A RESERVED-TOKEN CALL IS CUT BEFORE ANYTHING ELSE LOOKS AT IT
+        # (solus #362): it is not an answer, and the recovery below only
+        # knows the XML shapes.
+        content, _tok_leak = _control_tokens_out(content)
         if not calls and _LEAK_MARK.search(content):
             content, calls = recover_leaked_calls(content)
-        if is_void_text(content) and not calls:
+        if is_void_text(content) and not calls and not _tok_leak:
             # a reasoning model can spend a small cap on thinking and
             # answer 200 with nothing; the caller must not treat that as
             # a provider failure
@@ -3302,6 +3318,8 @@ class LLM:
                and not calls)
         res = {"content": content, "tool_calls": calls,
                "truncated": cut, "usage": data.get("usage") or {}}
+        if _tok_leak:
+            res["tool_token_leak"] = _tok_leak
         rs = _reasoning_of(msg)
         if rs:
             res["reasoning"] = rs
@@ -3353,9 +3371,10 @@ class LLM:
                 finish = choice["finish_reason"]
         content = "".join(parts)
         out_calls = [calls[i] for i in sorted(calls)]
+        content, _tok_leak = _control_tokens_out(content)
         if not out_calls and _LEAK_MARK.search(content):
             content, out_calls = recover_leaked_calls(content)
-        if is_void_text(content) and not out_calls:
+        if is_void_text(content) and not out_calls and not _tok_leak:
             _e = _EmptyCompletion(f"{p.name} returned an empty completion")
             # this parser keeps the reasoning in its own list; what the
             # budget went to is what the sentence he reads needs
@@ -3368,9 +3387,12 @@ class LLM:
                 cb("sse_body_as_answer", provider=p.name, chunks=len(parts))
             except Exception:
                 pass
-        return {"content": content, "tool_calls": out_calls,
+        _res = {"content": content, "tool_calls": out_calls,
                 "truncated": (finish == "length" and not out_calls),
                 "usage": usage or {}}
+        if _tok_leak:
+            _res["tool_token_leak"] = _tok_leak
+        return _res
 
     async def _call_stream(self, p: Provider, messages: list,
                            tools: list | None, max_tokens: int | None,
@@ -3404,6 +3426,16 @@ class LLM:
         usage: dict = {}
         finish = ""
         n_chunks, dkeys, shapes = 0, {}, []
+        # A CONTROL TOKEN IS NEVER STREAMED (solus #362). The app draws each
+        # delta as it lands, so a filter on the assembled reply is too late by
+        # construction: the characters are already on his screen. `_held` is
+        # the tail of the stream that could still become a token (`<`, `<|`,
+        # `<|tool_ca`), kept back until the next chunk either completes it or
+        # rules it out; `_tok_leak` is set the moment one completes, and from
+        # then on nothing more of this completion is shown, because what
+        # follows a token is the payload of a malformed call, not prose.
+        _held = ""
+        _tok_leak: dict = {}
         async with self._client.stream(
                 "POST", p.base_url.rstrip("/") + "/chat/completions",
                 headers=p.auth_headers() | {"Content-Type": "application/json"},
@@ -3463,6 +3495,10 @@ class LLM:
                         f"{p.name} malformed: non-SSE body") from e
                 piece = msg.get("content") or ""
                 calls = msg.get("tool_calls") or []
+                # SHOWN AFTER THE CHECK, NOT BEFORE (solus #362): the delta
+                # callback draws on the app's screen, so the token family is
+                # cut here rather than after the whole reply is assembled.
+                piece, _tok_leak = _control_tokens_out(piece)
                 if piece:
                     try:
                         on_delta(piece)
@@ -3470,7 +3506,7 @@ class LLM:
                         pass      # a UI callback never kills a reply
                 if not calls and _LEAK_MARK.search(piece):
                     piece, calls = recover_leaked_calls(piece)
-                if not piece.strip() and not calls:
+                if not piece.strip() and not calls and not _tok_leak:
                     _e = _EmptyCompletion(
                         f"{p.name} returned an empty completion")
                     # what the budget went to, so the sentence he reads can
@@ -3481,6 +3517,8 @@ class LLM:
                        and not calls)
                 res = {"content": piece, "tool_calls": calls,
                        "truncated": cut, "usage": data.get("usage") or {}}
+                if _tok_leak:
+                    res["tool_token_leak"] = _tok_leak
                 rs = _reasoning_of(msg)
                 if rs:
                     res["reasoning"] = rs
@@ -3552,10 +3590,24 @@ class LLM:
                     if len(t_think) == 1:
                         t_think.append(time.monotonic())
                     parts.append(piece)
-                    try:
-                        on_delta(piece)
-                    except Exception:
-                        pass          # a UI callback never kills a reply
+                    if not _tok_leak:
+                        _emit, _held, _hit = _tokens.hold(_held + piece)
+                        if _emit:
+                            try:
+                                on_delta(_emit)
+                            except Exception:
+                                pass      # a UI callback never kills a reply
+                        if _hit and _tokens.structured(_held):
+                            # A CALL, not a quotation (solus #376): the held
+                            # region carries an argument or a close token, so
+                            # the rest of this completion is payload and stays
+                            # off the screen. A bare token is held and then
+                            # released at the end of the stream as the prose
+                            # it is.
+                            _tok_leak = {"names": [
+                                c["name"] for c in
+                                _tokens.calls(_held)][:4],
+                                "chars": len(piece)}
                 for tc in delta.get("tool_calls") or []:
                     i = int(tc.get("index") or 0)
                     slot = calls.setdefault(
@@ -3584,15 +3636,30 @@ class LLM:
             except Exception:
                 pass
         content = "".join(parts)
+        # THE REST OF A SAFE STREAM IS THE TAIL THAT WAS BEING HELD (solus
+        # #362): a `<` at the end of the last chunk is ordinary text once no
+        # chunk follows it, so it is shown now. When a token was seen nothing
+        # more is shown: the held tail is the start of the envelope.
+        if _held and not _tok_leak:
+            try:
+                on_delta(_held)
+            except Exception:
+                pass              # a UI callback never kills a reply
+        _held = ""
+        content, _leak_now = _control_tokens_out(content)
+        if _leak_now:
+            _tok_leak = _tok_leak or _leak_now
         tool_calls = [calls[i] for i in sorted(calls)]
         if not tool_calls and _LEAK_MARK.search(content):
             content, tool_calls = recover_leaked_calls(content)
-        if not content.strip() and not tool_calls:
+        if not content.strip() and not tool_calls and not _tok_leak:
             raise _EmptyCompletion(f"{p.name} returned an empty "
                                    "completion")
         cut = finish == "length" and not tool_calls
         res = {"content": content, "tool_calls": tool_calls,
                "truncated": cut, "usage": usage}
+        if _tok_leak:
+            res["tool_token_leak"] = _tok_leak
         if thoughts:
             res["reasoning"] = "".join(thoughts)[:REASONING_MAX]
             if t_think:
@@ -3674,6 +3741,31 @@ def _usage_of(out: dict, p) -> dict:
 
 
 _LEAK_MARK = re.compile(r"<\s*(?:tool_call|[^<>]*invoke\s+name=)", re.I)
+
+
+def _control_tokens_out(content: str) -> tuple[str, dict]:
+    """(text, what was cut) for a completion written in reserved tokens.
+
+    THE OTHER WIRE FORMAT (solus #362). `_LEAK_MARK` and
+    `recover_leaked_calls` cover a call printed as `<tool_call>{json}` or as
+    an `<invoke name=...>` block. A provider whose chat template uses the
+    reserved `<|tool_call|>` family prints a call that neither pattern can
+    see, so this is the one place that recognises it - through
+    `tooltokens`, shared with the threat scan and with the agent's reply
+    path - and the shape it cannot parse is CUT rather than delivered.
+
+    The second value is what the caller hands up as `tool_token_leak`: the
+    names the envelope tried to call and how much text went with them. Those
+    names are for the trace and for the sentence a person reads. They are
+    never dispatched from here: a call read out of text is not an authorized
+    call, and the reply path retries through the structured interface
+    instead (`Agent._chat_inner`).
+    """
+    clean, names = _tokens.strip(content)
+    if clean == content and not names:
+        return content, {}
+    return clean, {"names": names[:4],
+                   "chars": max(0, len(content) - len(clean))}
 _TC_BLOCK = re.compile(r"<tool_call>(.*?)</tool_call>", re.S | re.I)
 _INVOKE = re.compile(
     r"<[^<>]*invoke\s+name=[\"']([^\"']+)[\"'][^<>]*>(.*?)"
