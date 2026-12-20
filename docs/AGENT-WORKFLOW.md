@@ -28,6 +28,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
 - **Never real credentials.** Test with fakes.
 - **No personal data** - phone numbers, email addresses, chat logs - in code, tests, docs, issues or commit messages.
 - **Do not touch** `/opt/solus`, `/var/lib/solus`, the delivery sweep, receipts and task ledger code in `agent.py`, deploys or server work, unless an issue says otherwise.
+- **The board's counts are computed, never typed.** Every number on docs/COMPARISON.md - rows, scored rows, points, the maximum, the headline, the completion sentence - comes from `backend/scripts/board_counts.py`, which reads them out of the table and refuses rather than guessing when a row cannot be read. Do not edit one by hand; regenerate it, and if the check disagrees with the file, the file is wrong.
 - **CI** compares against `backend/tests/ci_known_red.txt`: a PR adds no new reds. When CI cannot run, run the suite locally and put the result in the PR body, saying which command produced it.
 
 ## When you are stuck
