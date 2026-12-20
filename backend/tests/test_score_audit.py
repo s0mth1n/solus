@@ -1392,3 +1392,23 @@ def test_a_row_with_nine_cells_parses():
     ok = "| 57 | x | y | z | w | Tie | 0 not relevant | gap | D |"
     got = A.rows_of("\n".join([_HEAD, ok]))
     assert len(got) == 1 and got[0][0] == "57"
+
+
+def test_a_document_that_carries_no_weight_is_a_sentence_not_a_division():
+    """A zero total weight is answered, not raised (20 Dec, #290 review).
+
+    The closing-figure check divides by the weight; a document that carries
+    none raised ZeroDivisionError out of `_verify` instead of returning the
+    problems it found, which is a check that stops the run with a traceback.
+    The guard needs a test behind it or reverting it changes no outcome.
+    """
+    out, rows = _out()
+    behind = A._behind_with_markers(rows, _lines(), out)
+    nums = A._numbers(out, behind)
+    text = A._render(out, rows, behind, nums)
+    zeroed = text.replace(
+        "carrying weight {}, which is".format(nums["weight"]),
+        "carrying weight 0, which is")
+    assert zeroed != text, "the document no longer states its total weight"
+    problems = A._verify(zeroed, nums)
+    assert problems, "a document that carries no weight verified as fine"
