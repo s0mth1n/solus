@@ -6360,7 +6360,8 @@ class Solus:
         self._import_task = asyncio.ensure_future(waimport.drive(
             self.store, chat, self.cfg, emit=self._emit_app))
 
-    async def _say_why_it_restarted(self, prev_exit: str, last: float) -> None:
+    async def _say_why_it_restarted(self, prev_exit: str,
+                                    gap: float | None = None) -> None:
         """One line for a restart the owner did not ask for.
 
         A quick restart used to say nothing at all: the downtime line needs
@@ -6372,24 +6373,31 @@ class Solus:
         THE RECORD, NOT THE ABSENCE OF A NOTE (main 12-17). A SIGBUS kills the
         process outright, so no note is ever written - and the absence of a
         note used to be read as "the host took me down", a cause nobody had
-        established. On his box it said that while systemd had recorded a core
-        dump and this process logged crashed: false. A note is still the best
-        evidence when there is one; otherwise the service manager's record of
-        the last exit says what happened, and when that cannot be read the line
-        says so and names no cause."""
+        established. A note is still the best evidence when there is one;
+        otherwise the service manager's record of the last exit says what
+        happened.
+
+        THE BOX'S OWN RECORD IS A RECORD TOO (#297, 12-21). `prev_exit` says
+        "killed" when the last run wrote no clean-stop marker, and that is
+        what this boot knows for certain. The service manager is the more
+        specific source and is used where it exists, but its absence is not
+        ignorance: on a Termux install there is no systemctl at all, and the
+        line said "I could not find out why" over a record in the same boot
+        that said killed. The cause is read once here, and it is the same
+        cause whatever the length of the gap - a long outage has its own
+        line, and that line now carries this one's cause.
+        """
         if prev_exit != "killed":
             return
-        from . import crashnote, unitrecord
+        from . import crashnote
         now = time.time()
         note = crashnote.read(self.cfg.data_dir)
         crashnote.clear(self.cfg.data_dir)
-        if not note and last and (now - float(last)) >= 300:
-            # a long outage has its own line, and that line already says the
-            # host killed it: two messages about one restart is the noise
-            # this row exists to remove
-            self.trace("restart_left_to_downtime_line",
-                       down_s=round(now - float(last)))
-            return
+        # THE GAP, ALREADY VALIDATED (#297, 12-21): every caller passes an
+        # elapsed count or None - the recovery computes it once and the tests
+        # pass one directly. There is no epoch path here any more, so this
+        # method subtracts nothing and cannot disagree with the boot trace.
+        down_s = float(gap) if gap is not None else 0.0
         try:
             stamps = [float(x) for x in
                       json.loads(self.store.kv_get("restart_ts", "[]"))]
@@ -6404,6 +6412,23 @@ class Solus:
         if not self._kv_set("restart_ts", json.dumps(stamps[-50:])):
             self.trace("restart_history_lost")
         hour = [t for t in stamps if now - t < 3600]
+        # WHAT THE RECORD SAYS, READ BEFORE THE LINE IS CHOSEN (#297): the
+        # long gap below speaks its own sentence, and it has to carry this
+        # cause rather than leave it unsaid.
+        cause, sentence = self._restart_cause(note, gap, len(hour))
+        # THE CACHE IS NOT THE RESOLVER (12-21). It used to be stored under the
+        # method's own name, so a second boot call on the same instance would
+        # find a string where it expected the method. One boot per instance
+        # meant it never bit; a name of its own means it cannot.
+        self._restart_cause_kind = cause
+        self._restart_cause_sentence = sentence
+        if not note and gap is not None and down_s >= 300:
+            # a long outage has its own line, and that line carries the
+            # cause: two messages about one restart is the noise this row
+            # exists to remove
+            self.trace("restart_left_to_downtime_line", cause=cause,
+                       down_s=round(down_s))
+            return
         # one line per quarter hour: a crash loop is worth one explanation,
         # not twelve, and the streak count is inside the line when it is
         # still climbing
@@ -6414,19 +6439,22 @@ class Solus:
         if said_at and now - said_at < 900 and len(hour) < 3:
             self.trace("restart_silent", in_hour=len(hour))
             return
-        if note and float(note.get("ts") or 0) >= float(last or 0) - 1:
-            text = crashnote.line(note, len(hour))
-            cause = "note"
+        from . import backonline as _bo
+        if down_s > 0:
+            text = sentence + " I was down for " + _bo.phrase(down_s) + "."
         else:
-            # WHAT THE SERVICE MANAGER RECORDED (main 12-17): Result,
-            # ExecMainCode and ExecMainStatus describe the last main process
-            # to exit and keep that value until the next one does, which is
-            # what a boot needs. Unreadable is an answer too: no cause is
-            # claimed, and the line says it could not find out.
-            rec = unitrecord.read()
-            cause = unitrecord.cause(rec)["kind"]
-            text = unitrecord.line(rec, len(hour))
-        self._restart_cause = cause
+            # IT KNOWS IT WAS KILLED AND NOT FOR HOW LONG (#297): the record
+            # carries no readable time, so the line says that rather than
+            # inventing a duration out of epoch zero.
+            if getattr(self, "_boot_gap_reason", "") == "implausible":
+                # READABLE BUT NOT BELIEVABLE (#297 review): the stamp parsed
+                # and is simply too old to trust, so the line says that rather
+                # than claiming the record carried no readable time.
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record's time is too old to trust.")
+            else:
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record carries no readable time.")
         try:
             _went = await self._say(text, proactive=True)
             if self._went_ok(_went):
@@ -6441,6 +6469,33 @@ class Solus:
                            cause=cause)
         except Exception as e:  # noqa: BLE001 - boot never dies on a line
             self.trace("restart_line_failed", err=type(e).__name__)
+
+    def _restart_cause(self, note, gap: float | None,
+                       restarts: int) -> tuple[str, str]:
+        """(the cause the record states, the sentence that says it).
+
+        Three sources, most specific first: a crash note the dying process
+        left (a fault it could catch), the service manager's record of the
+        last exit (which names the signal), and this box's own record, which
+        says the last run did not shut down. The third used to be read as no
+        information at all (#297); it is information, and on a Termux install
+        it is the only kind there is.
+        """
+        from . import crashnote, unitrecord
+        # THE NOTE IS THIS BOOT'S OR IT IS NOTHING (#297): a note is read and
+        # cleared at boot, so its presence already means the last run left it.
+        # When the gap is known the timestamp has to clear the last pulse, and
+        # when the gap is unknown the note's own presence is the evidence -
+        # there is no figure to compare against, and inventing one is the bug.
+        _pulse = (time.time() - float(gap)) if gap is not None else None
+        if note and (_pulse is None
+                     or float(note.get("ts") or 0) >= _pulse - 1):
+            return "note", crashnote.line(note, restarts)
+        rec = unitrecord.read()
+        c = unitrecord.cause(rec)
+        if c["kind"] != "unknown":
+            return c["kind"], unitrecord.line(rec, restarts)
+        return "killed", unitrecord.killed_line(restarts)
 
     def _sending_evidence(self, row) -> str:
         """Why a turn caught mid-send is being closed as answered.
@@ -6504,8 +6559,13 @@ class Solus:
         cut = []
         too_old = 0
         gave_up = 0
+        # WHAT THE KILL ACTUALLY CUT OFF (#297): this counted only background
+        # tasks, so a hard kill during a chat turn wrote interrupted: 0 over
+        # a turn row the same boot was about to close as interrupted.
+        _turns_cut = 0
         try:
             for row in self.store.turns_open():
+                _turns_cut += 1
                 if row["stage"] == "sending":
                     # ASK THE RECORD, DO NOT GUESS (12-17). This used to close
                     # the row as "answered" on the assumption that a reply
@@ -6739,17 +6799,57 @@ class Solus:
         # is written by the same shutdown, read once here, and removed, so a
         # stop two boots ago can never pass for this one (main 12-17).
         try:
-            last = float(self.store.kv_get("alive_ts") or 0)
+            _raw_alive = self.store.kv_get("alive_ts")
             clean = self.store.kv_get("clean_exit") == "1"
             self.store.kv_set("clean_exit", "0")
         except Exception:
-            last, clean = 0.0, False
+            _raw_alive, clean = None, False
+        # ONE VALIDATED GAP, FOUR CONSUMERS (#297, 12-21). The record's pulse
+        # is read once and validated once: a stamp that parses but is not a
+        # time ("1000" is 1970) used to be subtracted in four places and said
+        # to him as a figure. None means unknown, and nothing below invents a
+        # number from it.
+        from . import backonline as _bo_gap
+        # THE PULSE AND THE GAP ARE DIFFERENT UNITS (#297 review, 12-21). The
+        # clean-shutdown marker is an epoch timestamp and the downtime is an
+        # elapsed count; comparing the marker against the gap made an old
+        # marker from a previous boot look current, so a killed boot could be
+        # labelled clean. Both are kept, and each comparison uses its own.
+        self._boot_pulse = _bo_gap.valid_pulse(_raw_alive)
+        self._boot_gap_reason = _bo_gap.gap_reason(_raw_alive)
+        self._boot_gap = (_bo_gap.gap_since(_raw_alive)
+                          if self._boot_pulse is not None else None)
+        # the pulse's presence is its own question: "was there a previous run"
+        # is not "how long was the gap"
+        last = float(self._boot_pulse) if self._boot_pulse is not None else 0.0
         try:
             from . import crashnote as _crashnote
             _mark = _crashnote.read_clean(self.cfg.data_dir)
             _crashnote.clear_clean(self.cfg.data_dir)
-            if _mark and float(_mark.get("ts") or 0) >= float(last or 0) - 1:
-                clean = True
+            # EPOCH AGAINST EPOCH (#297 review): the marker's timestamp is
+            # compared with the last pulse's timestamp, not with a duration.
+            # A pulse that cannot be read is not a time, so the marker is
+            # taken as the evidence it is and the case is traced rather than
+            # compared against a number that means nothing.
+            if _mark:
+                # crashnote.read_clean already returns None when the stamp is
+                # missing, so the only case left is a stamp that is present and
+                # unreadable - parsed in its own try, because a raise here used
+                # to be swallowed by the surrounding one and the marker was
+                # silently ignored (#297 review).
+                try:
+                    _mt = float(_mark.get("ts"))
+                except (TypeError, ValueError):
+                    _mt = 0.0
+                    self.trace("clean_marker_unreadable_ts")
+                if _mt <= 0:
+                    # A NEGATIVE OR ZERO STAMP IS REJECTED OUT LOUD (#297
+                    # review): it parsed, so it is not the non-numeric case,
+                    # and passing silently left the comment claiming a trace
+                    # that never happened.
+                    self.trace("clean_marker_ts_rejected", ts=_mt)
+                elif self._boot_pulse is None or _mt >= float(self._boot_pulse) - 1:
+                    clean = True
         except Exception:       # noqa: BLE001 - the store flag still stands
             pass
         if getattr(self.store, "recovered_from", None):
@@ -6778,16 +6878,18 @@ class Solus:
             except Exception as e:
                 self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
         await self._cap_blind_check()
-        prev_exit = ("first" if not last else
+        prev_exit = ("first" if not str(_raw_alive or "").strip() else
                      "clean" if clean else "killed")
         # THE PID SAYS WHICH BOOT THIS IS (B12, 12-19): two boots 22s apart
         # on the phone were either the app's own restart (same process) or a
         # new process after Android killed the old one, and the line could not
         # tell them apart.
-        self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
+        self.trace("boot", interrupted=len(lost) + _turns_cut,
+                   rss_mb=_rss_mb(),
                    prev_exit=prev_exit, pid=os.getpid(),
-                   down_s=(round(time.time() - last) if last else None))
-        await self._say_why_it_restarted(prev_exit, last)
+                   down_s=(round(self._boot_gap)
+                           if self._boot_gap is not None else None))
+        await self._say_why_it_restarted(prev_exit, self._boot_gap)
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
             if ck:
@@ -7005,11 +7107,11 @@ class Solus:
                 # record established, and "I could not read why" is a
                 # complete answer when it established nothing.
                 from . import unitrecord as _ur
-                _kind = getattr(self, "_restart_cause", "") or \
+                _kind = getattr(self, "_restart_cause_kind", "") or \
                     _ur.cause(_ur.read())["kind"]
                 text += ("\n" + _ur.short_line(_kind) +
                          " anything cut off is listed above.")
-            if last and (time.time() - last) >= 300:
+            if self._boot_gap is not None and self._boot_gap >= 300:
                 # HOW LONG IT WAS AWAY, in the same line that says what was
                 # cut off: one message about coming back, not two. A long
                 # outage leads with the summary - counts, not a replay -
@@ -7017,7 +7119,7 @@ class Solus:
                 # (main 12-16).
                 try:
                     from . import backonline as _bo
-                    _gap = time.time() - last
+                    _gap = float(self._boot_gap)
                     if _gap >= _bo.LONG_OUTAGE_S:
                         text = _bo.boot_line(
                             _gap,
@@ -7112,19 +7214,20 @@ class Solus:
 
         # NOTHING WAS CUT OFF, BUT IT WAS STILL AWAY (main 12-16): the gap
         # gets one line of its own, with what came in while it was down.
-        try:                    # `last` is a message text by this point
-            _alive = float(self.store.kv_get("alive_ts") or 0)
-        except (TypeError, ValueError):
-            _alive = 0.0
-        down_s = (time.time() - _alive) if _alive else 0.0
-        if _alive and down_s >= 300 and not (lost or dropped):
+        # THE SAME VALIDATED GAP (#297, 12-21): `last` is message text by this
+        # point, and the second read of alive_ts is what made a second
+        # subtraction look necessary - so an ordinary boot could still report
+        # the 1970 gap after the interrupted branch was fixed.
+        down_s = float(self._boot_gap) if self._boot_gap is not None else 0.0
+        if self._boot_gap is not None and down_s >= 300 \
+                and not (lost or dropped):
             try:
                 from . import backonline
                 _scheds = [str(r["text"] or "")[:60]
                            for r in self.store.schedules_due(time.time())]
                 _line = backonline.boot_line(
-                    down_s, messages=_pend_seen,
-                    schedules=_scheds)
+                    down_s, messages=_pend_seen, schedules=_scheds,
+                    cause=getattr(self, "_restart_cause_sentence", ""))
                 if await self._say(_line, proactive=True):
                     self.store.add_message(CHAT_SESSION, "assistant", _line)
                 self.trace("boot_downtime_said", down_s=int(down_s),
