@@ -789,6 +789,34 @@ def _mem_total_mb() -> int:
     return 0
 
 
+def _child_pythonpath(sys_path, pkg_dir: str) -> str:
+    """The PYTHONPATH a worker child gets: the package root, never the package.
+
+    A CHILD THAT CAN SHADOW THE STDLIB IS A LANDMINE (main 12-19). The child
+    is `python -m solus.workerd`, and its PYTHONPATH used to be the package
+    root plus the parent's whole sys.path. pytest puts the package directory
+    on sys.path, so on CI the child inherited it - ahead of the stdlib, where
+    the package's own `secrets.py` answered `import secrets` and died on its
+    relative import: twelve worker tests failed as "its process died
+    mid-run", which reads as a resource problem and is not one.
+
+    The package root is what the child needs (`import solus`); the package
+    directory itself is a second, dangerous way in. So it is dropped here,
+    by the condition and not by the name that collides today: any entry that
+    is the package directory goes, whatever stdlib module the package
+    happens to own.
+    """
+    keep = [os.path.dirname(pkg_dir)]
+    for p in sys_path:
+        if not p:
+            continue
+        a = os.path.abspath(p)
+        if a == pkg_dir:
+            continue
+        keep.append(a)
+    return os.pathsep.join(dict.fromkeys(keep))
+
+
 def _sem(n: int) -> asyncio.Semaphore:
     return asyncio.Semaphore(n if n and n > 0 else UNCAPPED)
 
@@ -33520,10 +33548,8 @@ class Solus:
             env["SOLUS_WORKSPACE_ROOT"] = shellrun.workspace_root()
         except Exception:  # noqa: BLE001
             pass
-        pkg_root = os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__)))
-        env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(
-            [pkg_root] + [os.path.abspath(p) for p in sys.path if p]))
+        env["PYTHONPATH"] = _child_pythonpath(
+            sys.path, os.path.dirname(os.path.abspath(__file__)))
         if max_steps is not None:
             env["SOLUS_WORKER_MAX_STEPS"] = str(max_steps)
         mem_mb = int(getattr(self.cfg, "worker_mem_mb", 384) or 384)
