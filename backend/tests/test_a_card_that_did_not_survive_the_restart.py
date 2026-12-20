@@ -1,0 +1,82 @@
+"""A card open at a restart is gone, and the chat says so.
+
+Measured on `e34f973f` (issue #278), live on Telegram: a card was open, the
+process was killed, and after the restart the chat said only "I restarted
+before I started: ... Say the word and I'll start it." Nothing about the
+card. He answered "yes 1" - the only card he had ever been shown - and the
+interrupted turn was replayed instead, with a fresh card and a fresh consent
+link behind it.
+
+The card itself cannot survive: the process that would act on a tap is gone,
+so the record is closed as interrupted at boot. What must survive is the
+truth in the chat - the card he is looking at is not open any more - and the
+rule that a number is only ever an answer to a card, never the word that
+re-runs a turn.
+
+These go through a real restart: two apps, one data dir, nothing carried in
+memory from the first.
+"""
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from test_core import make_app, run
+
+
+def _texts(app):
+    return " ".join(t for k, t in app.tg.sent if k == "text")
+
+
+def test_a_card_open_at_the_restart_says_it_is_gone(tmp_path):
+    from solus import appapi
+    words = "message Priya to say I'll be 10 minutes late"
+    app1, srv1 = make_app(tmp_path, [])
+    appapi.register(app1).emit(
+        "approval", approval={"id": "ap-1000000011", "summary": words})
+    srv1.stop()
+    # the process dies here. Everything the second app knows comes from the
+    # data dir, which is the whole point of the defect.
+    app2, srv2 = make_app(tmp_path, [])
+    try:
+        run(app2._boot_recovery())
+        said = _texts(app2)
+        assert "not open any more" in said, said
+        assert "message Priya" in said, said
+        assert "Nothing was sent" in said, said
+    finally:
+        srv2.stop()
+
+
+def test_a_number_is_not_the_word_that_reruns_the_turn(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        # the restart offered to re-run something, and no card is open
+        app.store.kv_set("rerun_offer", json.dumps([4242]))
+        app.store.kv_set("rerun_offer_ts", str(time.time()))
+        run(app.handle({"text": "yes 1", "message_id": 5}))
+        said = _texts(app)
+        assert "nothing numbered to answer" in said, said
+        assert "not re-run anything" in said, said
+        # the offer is still on record: nothing was spent on it
+        assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [4242]
+    finally:
+        srv.stop()
+
+
+def test_a_bare_yes_still_answers_the_offer(tmp_path):
+    """The rule must not take the honest yes away: it is the number that is
+    not an answer, not the word."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app.store.kv_set("rerun_offer", json.dumps([4242]))
+        app.store.kv_set("rerun_offer_ts", str(time.time()))
+        run(app.handle({"text": "yes", "message_id": 6}))
+        said = _texts(app)
+        assert "nothing numbered to answer" not in said, said
+        assert json.loads(app.store.kv_get("rerun_offer", "[]")) == []
+    finally:
+        srv.stop()

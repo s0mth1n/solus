@@ -6659,6 +6659,7 @@ class Solus:
             # as interrupted so a replaying app closes them instead of
             # leaving a tappable card that 404s
             open_cards = {}
+            open_names = {}
             for r in self.store.db.execute(
                     "SELECT type, payload FROM app_outbox WHERE type IN"
                     " ('approval','approval_resolved')"):
@@ -6671,13 +6672,46 @@ class Solus:
                     continue
                 if r["type"] == "approval":
                     open_cards[cid] = True
+                    _nm = " ".join(str(a.get("summary")
+                                        or a.get("title")
+                                        or a.get("label") or "").split())
+                    if _nm:
+                        open_names[cid] = _nm[:60]
                 else:
                     open_cards.pop(cid, None)
+                    open_names.pop(cid, None)
             for cid in open_cards:
                 self._emit_app("approval_resolved",
                                approval={"id": cid, "status": "interrupted"})
             if open_cards:
                 self.trace("approvals_closed_at_boot", n=len(open_cards))
+                # A CARD THAT DID NOT SURVIVE SAYS SO (12-20, #278): the
+                # card was closed as interrupted and nothing in the chat
+                # mentioned it, so the number he was holding read as an
+                # answer to whatever the restart offered next. The card's
+                # own words are what he can recognise.
+                _names = [open_names[c] for c in open_cards
+                          if c in open_names]
+                try:
+                    if _names:
+                        _what = (f'The card about "{_names[0]}"'
+                                 if len(_names) == 1 else
+                                 f'The {len(_names)} cards, including '
+                                 f'"{_names[0]}",')
+                        await self._say(
+                            f"{_what} is not open any more. The app "
+                            "restarted, and a card cannot be tapped once "
+                            "the process that put it up is gone. Ask me "
+                            "again and I'll put a fresh one up. Nothing "
+                            "was sent.")
+                    else:
+                        await self._say(
+                            "The card you were looking at is not open any "
+                            "more - the app restarted. Ask me again and "
+                            "I'll put a fresh one up. Nothing was sent.")
+                except Exception as e:
+                    self.trace("line_unsaid", where="_boot_recovery",
+                               what="card_closed", err=type(e).__name__)
         except Exception as e:
             self.trace("line_unsaid", where="_boot_recovery", what="_emit_app", err=type(e).__name__)
         try:
@@ -23732,6 +23766,15 @@ class Solus:
         await self._ask_again(ask, mid)
         return True
 
+    @staticmethod
+    def _numbered_answer(text):
+        """The number in a card-style answer ("yes 2", "no 1"), or None.
+
+        A plain "1" is a pick from a numbered list and is not this: this is
+        the shape a card's own buttons and questions teach him to type."""
+        m = _CARD_ANSWER.match(" ".join(str(text or "").split()))
+        return m.group(2) if m else None
+
     async def _ask_again(self, ask: dict, mid) -> None:
         """The question again, saying what the answer was missing."""
         n = int(ask.get("n") or 0)
@@ -26035,6 +26078,24 @@ class Solus:
                                     reply_to=self._current_msg_id)
                 self._dup_silence = True
                 self._delegated_this_turn = True
+                return
+            if isinstance(text, str) and (offer or fresh) \
+                    and self._numbered_answer(text):
+                # A NUMBER IS ONLY EVER AN ANSWER TO A CARD (12-20, #278):
+                # "yes 1" answers a card the app put up. With none open it
+                # is not "the word" that re-runs the interrupted turn. The
+                # number he was holding was never an answer to anything, and
+                # spending it as consent to replay is consent he never gave.
+                await self._say(
+                    "There is no card open, so there is nothing numbered to "
+                    "answer, and I have not re-run anything. If you want "
+                    "the interrupted turn re-run, say yes on its own.",
+                    reply_to=self._current_msg_id)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                       msg_id=reply_to)
+                self._dup_silence = True
+                self._delegated_this_turn = True
+                self.trace("numbered_answer_with_no_card", text=text[:40])
                 return
             if fresh and isinstance(text, str) and (
                     self._is_yes(text) or _FRESH_YES.match(text)
