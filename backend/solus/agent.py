@@ -6158,7 +6158,13 @@ class Solus:
         """Z: nightly retention prune body, now one job on the scheduler
         table. Also the weekly secret audit, the paraphrase probe and the
         dream pass - each with its own guard, as before."""
-        today = time.strftime("%Y-%m-%d")
+        # HIS DATE, NOT THE PROCESS'S (12-21). time.strftime reads the
+        # process's zone, so on a UTC box this recorded the 20th while his
+        # clock already said the 21st - and the status line that reads it
+        # back counts in his zone. Both ends in one zone or the age is a day
+        # out, which is what made tests/test_prune_freshness.py red on every
+        # CI run after midnight IST.
+        today = self._local_now().strftime("%Y-%m-%d")
         _rollup.flush(self.store)       # survey 16: day counts into kv
         _rollup.prune(self.store)
         # THE DAY FOLD (row 111): yesterday, summarised with its sources
@@ -6173,7 +6179,7 @@ class Solus:
         try:
             res = self.store.prune(out_dir=os.path.join(
                 self.cfg.data_dir, "out"))
-            self._kv_set("last_prune", today)
+            self._record_prune_date(today)
             self.trace("nightly_prune", **res)
             # THE PHOTO CACHE'S OWN LIFETIME (12-17), in the one job that
             # already holds every other retention: age, count and bytes per
@@ -9614,6 +9620,17 @@ class Solus:
                                       tz).astimezone(tz) if tz else \
             datetime.fromtimestamp(ts if ts is not None else time.time())
 
+    def _record_prune_date(self, day: str | None = None) -> str:
+        """Record the date the prune ran, in HIS zone (#prune, 12-21).
+
+        The night job used time.strftime, which is the process's date. On a box
+        whose process zone is not his, that records the wrong day - and the
+        status line reads it back in his zone, so the age came out a day out.
+        """
+        day = day or self._local_now().strftime("%Y-%m-%d")
+        self._kv_set("last_prune", day)
+        return day
+
     def prune_line(self) -> str:
         """The last retention prune, said against when it should have run.
 
@@ -9631,9 +9648,16 @@ class Solus:
         if not last:
             return "prune: no run recorded"
         try:
-            ran = time.strptime(last, "%Y-%m-%d")
-            days = int((time.mktime(self._local_now().timetuple())
-                        - time.mktime(ran)) // 86400)
+            # DATES, NOT EPOCH SECONDS (12-21). This counted with time.mktime on
+            # both ends: mktime reads a struct_time in the PROCESS's zone while
+            # _local_now() produced one in the CONFIGURED zone, so on a UTC CI
+            # box against timezone: Asia/Calcutta the age was a day too large
+            # after midnight IST. Comparing calendar dates has no zone in it at
+            # all. A stored value carrying a time - "2026-12-17T18:42:00Z" - is
+            # read as its date, which is the day the prune ran.
+            from datetime import datetime as _dt
+            ran_day = _dt.strptime(str(last)[:10], "%Y-%m-%d").date()
+            days = (self._local_now().date() - ran_day).days
         except (ValueError, TypeError, OverflowError):
             return f"prune: last run unreadable ({last[:20]})"
         if days <= 1:
