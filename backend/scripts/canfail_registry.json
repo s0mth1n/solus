@@ -7,6 +7,20 @@
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
+    "name": "a long message is sent as the excerpt the card showed, losing his words",
+    "file": "backend/solus/tools.py",
+    "find": "        mid = await _ob.deliver(app, key, address, words)",
+    "replace": "        mid = await _ob.deliver(app, key, address, words[:1500])",
+    "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
+  },
+  {
+    "name": "a message too long for one card is refused instead of excerpted",
+    "file": "backend/solus/agent.py",
+    "find": "            if (kind or \"\").lower() != \"send\":",
+    "replace": "            if True:",
+    "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
+  },
+  {
     "name": "a URL where a file belongs is read as an upload source",
     "file": "backend/solus/egress.py",
     "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",

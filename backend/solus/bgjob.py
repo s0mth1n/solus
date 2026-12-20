@@ -305,6 +305,68 @@ def _carriers(token: str) -> list:
     return found
 
 
+def _scan_tokens(tokens) -> dict:
+    """One pass over /proc: for each token, the pids whose command line has it.
+
+    The same scan _carriers does, for several jobs at once. A stop over ten
+    jobs must not walk /proc ten times, and the retry below must not multiply
+    that by the number of jobs.
+    """
+    want = [t for t in tokens if t]
+    out: dict = {t: [] for t in want}
+    if not want:
+        return out
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return out
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid == os.getpid():
+            continue
+        if _state(pid) == b"Z":
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmd = f.read()
+        except (OSError, ValueError):
+            continue
+        for token in want:
+            if _carries(cmd, token):
+                out[token].append(pid)
+    return out
+
+
+def _carriers_settled(tokens, tries: int = 2, gap: float = 0.05) -> dict:
+    """_scan_tokens, taken again after a moment when a token looks absent.
+
+    AN EMPTY COMMAND LINE IS NOT AN ABSENT PROCESS (12-20). A process that is
+    mid-exec has an empty /proc/<pid>/cmdline for an instant - the launcher
+    execs into bwrap, bwrap execs its init - so a stop that samples inside
+    that window sees nothing alive and nothing carrying the token, signals
+    nothing at all, and the job runs on to the end. That is the teardown that
+    found a bwrap and a sleep still going after the stop, and the CI red where
+    a job this stop killed read 'gone' (12-20, #305). The window is
+    milliseconds, so a second look covers it, and the union of the scans is
+    the answer: a pid seen once was there.
+    """
+    merged: dict = {}
+    for attempt in range(max(1, tries)):
+        for token, pids in _scan_tokens(tokens).items():
+            seen = merged.setdefault(token, [])
+            for pid in pids:
+                if pid not in seen:
+                    seen.append(pid)
+        if attempt + 1 >= max(1, tries):
+            break
+        if all(merged.get(t) for t in tokens if t):
+            break
+        time.sleep(gap)
+    return merged
+
+
 def _head(path: str, limit: int = 4096) -> str:
     """The first bytes of a job's log: where the wrapper's start mark and the
     sandbox's own refusal are. The tail is the wrong end for both."""
@@ -713,8 +775,13 @@ def mark_ended(data_dir: str, jid: str, reason: str,
         return dict(row)
 
 
-def _signal(pid: int, sig) -> None:
+def _signal(pid: int, sig) -> bool:
     """Signal the job's whole session, or the process when the group is gone.
+
+    True when a signal was DELIVERED, False when there was nothing to signal
+    or the kernel refused it. The stop path needs the difference: a job whose
+    signal landed and whose processes are now gone is a job this stop
+    stopped, and one nothing was delivered to is not (12-20).
 
     A DROPPED JOB IS ANOTHER USER (main 12-18). The app runs as the user that
     holds the keys; a sandboxed job runs as the shell user. kill(2) then
@@ -731,15 +798,16 @@ def _signal(pid: int, sig) -> None:
                 os.killpg(pid, sig)
             else:
                 os.kill(pid, sig)
-            return
+            return True
         except ProcessLookupError:
             continue
         except PermissionError:
             if _signal_as_shell(pid, sig, group):
-                return
+                return True
             continue
         except OSError:
             continue
+    return False
 
 
 def _signal_as_shell(pid: int, sig, group: bool) -> bool:
@@ -788,16 +856,29 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     # process had already gone ended on its own, and counting it would inflate
     # the number he reads - the one lie an emergency stop may not tell.
     live = [(j, p, t) for j, p, t in targets if _alive(p, t)]
-    for _, pid, _token in live:
-        _signal(pid, signal.SIGTERM)
+    # WHAT THIS STOP ACTUALLY SIGNALLED (12-20). `was_alive` is one sample of
+    # /proc/<pid>/cmdline taken before any signal goes out, and that sample can
+    # miss a process that is mid-exec: the tracked pid is bwrap, the launcher
+    # execs into it, and for that instant its cmdline is empty. The sweep below
+    # still finds the sandbox by token and kills it - so the job really was
+    # stopped, while `was_alive` says this stop did nothing, the row is left
+    # saying "running", and status() reads the killed job as 'gone'/'lost'.
+    # That is the CI red `assert 'gone' == 'stopped'` (12-20, #305) and it is
+    # the one sentence a stop may not get wrong. A delivered signal is the
+    # record of what this stop did, so it is kept beside the sample.
+    touched: set = set()
+    for j, pid, _token in live:
+        if _signal(pid, signal.SIGTERM):
+            touched.add(j)
     deadline = time.monotonic() + max(0.0, float(grace))
     while time.monotonic() < deadline:
         if not any(_alive(pid, tok) for _, pid, tok in targets):
             break
         time.sleep(0.05)
     left = [(j, p, t) for j, p, t in live if _alive(p, t)]
-    for _, pid, _token in left:
-        _signal(pid, signal.SIGKILL)
+    for j, pid, _token in left:
+        if _signal(pid, signal.SIGKILL):
+            touched.add(j)
     deadline = time.monotonic() + 1.0
     while left and time.monotonic() < deadline:
         left = [(j, p, t) for j, p, t in left if _alive(p, t)]
@@ -816,12 +897,14 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     # live left exactly that shape unswept: the stop looked done and the
     # original defect was still there.
     for sig, wait in ((signal.SIGTERM, 1.0), (signal.SIGKILL, 1.0)):
-        strays = [(j, t) for j, _p, t in targets if _carriers(t)]
+        carried = _carriers_settled([t for _j, _p, t in targets])
+        strays = [(j, t) for j, _p, t in targets if carried.get(t)]
         if not strays:
             break
-        for _j, token in strays:
-            for pid in _carriers(token):
-                _signal(pid, sig)
+        for j, token in strays:
+            for pid in carried.get(token) or []:
+                if _signal(pid, sig):
+                    touched.add(j)
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
             if not any(_carriers(t) for _j, t in strays):
@@ -837,9 +920,14 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     gone = set()
     stopping = set()
     was_alive = {j for j, _p, _t in live}
+    # ONE SETTLED SCAN FOR THE WHOLE STOP (12-20, review). The retry belongs to
+    # the stop, not to each job: asking per job inside the loop below cost the
+    # retry once per job (measured: 1 job 121ms, 5 jobs 317ms, 10 jobs 582ms,
+    # with every job already finished). One scan answers for all of them.
+    carried = _carriers_settled([t for _j, _p, t in targets])
     for j, p, t in targets:
         alive_now = _alive(p, t)
-        carriers = 0 if alive_now else len(_carriers(t))
+        carriers = 0 if alive_now else len(carried.get(t) or [])
         # WHAT THE STOP SAW, AS A TRACE LINE (main 12-20). The stop path has
         # cost three nights of this, and the first question about any stop
         # that read wrong is "what did it see" - so the numbers are recorded
@@ -853,7 +941,9 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             continue
         if carriers:
             stopping.add(j)
-        elif j in was_alive:
+        elif j in was_alive or j in touched:
+            # a job this stop signalled and whose processes are now gone is
+            # stopped, whichever sample first saw it (12-20)
             gone.add(j)
     if gone or stopping:
         with _REG_LOCK:
