@@ -96,3 +96,52 @@ def test_a_stopped_job_stays_stopped_even_if_it_leaves_an_exit_code(
     assert "Stopped." in note, note
     assert "Finished." not in note, note
     assert "SIGTERM" not in note, note
+
+
+def test_a_stop_that_lands_while_the_pid_is_unreadable_still_stops_the_row(
+        tmp_path):
+    """The stop's own record of what it signalled, not one sample of liveness.
+
+    THE CI RED (12-20, #305). The tracked pid is bwrap and the launcher execs
+    into it, so for an instant /proc/<pid>/cmdline is empty. A stop that
+    samples inside that window sees nothing alive, so the group signal never
+    goes out - and the token sweep, taken a moment later, finds the sandbox and
+    kills it anyway. The job was stopped; `was_alive` says this stop did
+    nothing; the row is left saying "running"; and status() reads the job it
+    just killed as 'gone'/'lost'. That is `assert 'gone' == 'stopped'` on CI,
+    which is the one sentence a stop may not get wrong.
+
+    The window is reproduced here by making the first liveness sample of the
+    tracked pid miss, which is exactly what the exec window does.
+    """
+    d = str(tmp_path)
+    rec = bgjob.start("sleep 30", data_dir=d, cwd=_ws(d))
+    jid = rec["id"]
+    _wait_status(jid, d, "running")
+    real = bgjob._alive
+    missed = {"done": False}
+
+    def _alive_with_one_miss(pid, token):
+        if pid == int(rec["pid"]) and not missed["done"]:
+            missed["done"] = True
+            return False              # the exec window: cmdline is empty
+        return real(pid, token)
+
+    bgjob._alive = _alive_with_one_miss
+    try:
+        bgjob.stop(jid, data_dir=d)
+    finally:
+        bgjob._alive = real
+    assert missed["done"], "the first sample did not miss: the test proved nothing"
+
+    st = _wait_status(jid, d, "stopped", seconds=10.0)
+    assert st["status"] == "stopped", (
+        "a job this stop killed reads %r: %r" % (st.get("status"), st))
+    note = bgjob.render(st)
+    assert "Stopped." in note, note
+    # and the command really is gone: the row is not claiming a stop that did
+    # not happen
+    end = time.time() + 5
+    while time.time() < end and bgjob._carriers(rec["token"]):
+        time.sleep(0.05)
+    assert bgjob._carriers(rec["token"]) == []
