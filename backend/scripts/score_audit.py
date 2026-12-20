@@ -2968,7 +2968,10 @@ def _verify(text: str, nums: dict) -> list:
         if nums.get("got") is not None and abs(points - nums["got"]) > 0.001:
             bad.append(f"the document says {points} points, the run computed "
                        f"{nums['got']}")
-    if None not in (score, weight, hyp, delta, behind_w):
+    # a document with no weight at all cannot close anything: dividing by it
+    # raised ZeroDivisionError instead of a sentence, which is a check that
+    # stops the run with a traceback (20 Dec, #290)
+    if None not in (score, weight, hyp, delta, behind_w) and weight:
         want = round(score + 0.5 * behind_w / weight * 100.0, 1)
         if abs(want - hyp) > 0.05:
             bad.append(f"closing every behind row comes to {want}, the "

@@ -568,6 +568,10 @@ def test_a_named_row_leaves_the_open_list_but_is_not_a_merge():
 # ---- the audit document is the tool's own output ----------------------
 
 _MATRIX = (
+    # the header rows_of now requires: a matrix table opens with "#" and a
+    # Verdict column, and a fixture without one reads as no rows at all
+    # (20 Dec, #290: every _out() test scored 0 of 0)
+    "| # | Feature | Solus | other | now | Verdict | Weight | note | Claim |\n"
     "| 1 | Feature one | built it | other | yes | Tie | 2 useful. | note "
     "| C <!--claim: row_1 \\| code=solus/store.py::superseded_by --> |\n"
     "| 2 | Feature two | absent | other | yes | Hermes ahead | 3 core. "
