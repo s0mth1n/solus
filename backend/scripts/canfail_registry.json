@@ -777,6 +777,13 @@
     "test": "tests/test_menu_cap_and_inline.py::test_a_stranger_gets_an_empty_list_not_the_catalog"
   },
   {
+    "name": "the ladder is walked by preference, not in order (firejail asked first)",
+    "file": "backend/solus/confinement.py",
+    "find": "RUNGS = (\"bwrap\", \"landlock\", \"firejail\")",
+    "replace": "RUNGS = (\"firejail\", \"landlock\", \"bwrap\")",
+    "test": "tests/test_confinement_ladder.py::test_the_ladder_is_walked_in_order_and_the_first_rung_that_holds_wins"
+  },
+  {
     "name": "the log redactor stops redacting",
     "file": "backend/solus/redact.py",
     "find": "def redact(text: str) -> str:\n    if not text:\n        return text",
