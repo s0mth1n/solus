@@ -54,7 +54,10 @@ def test_a_fronted_day_is_stored_and_he_is_told(tmp_path, monkeypatch):
         assert len(facts) == 1, (text, facts)
         row = facts[0]
         assert words in row, (text, row)
-        assert row.endswith(_next_weekday_on(day, date.today())), (text, row)
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        _his_today = datetime.now(ZoneInfo(app.cfg.timezone)).date()
+        assert row.endswith(_next_weekday_on(day, _his_today)), (text, row)
         assert re.search(r"on [A-Z][a-z]+day \d{1,2} \w{3} \d{4}$", row), row
         assert row.count(" is ") <= 1, row
         said = [b for k, b in app.tg.sent if k == "text"]
@@ -89,5 +92,8 @@ def test_a_hedge_in_front_of_a_fronted_day_keeps_the_hedge(tmp_path, monkeypatch
         assert len(rows) == 1, (text, rows)
         row, status = rows[0]
         assert "dentist" in row, (text, row)
-        assert row.endswith(_next_weekday_on(day, date.today())), (text, row)
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        _his_today = datetime.now(ZoneInfo(app.cfg.timezone)).date()
+        assert row.endswith(_next_weekday_on(day, _his_today)), (text, row)
         assert status == "tentative", (text, status)

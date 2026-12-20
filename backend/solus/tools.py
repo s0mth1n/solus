@@ -3645,7 +3645,11 @@ def _recall_reads(args, ctx, app):
         if len(w) < 3 or w in seen:
             continue
         seen.add(w)
-        past += ctx.store.history_search(w)[:3]
+        # A PAST LINE IS AN EXCERPT, NOT HIS TESTIMONY (#294 review):
+        # excerpt=True names it as a past conversation excerpt with its
+        # authorship unverified, inside the same data-only envelope. What a
+        # past line can do is inform an answer; it can never authorise one.
+        past += ctx.store.history_search(w, excerpt=True)[:3]
         rems += ctx.store.reminders_find(w)
     hits += [f"past chat: {h}" for h in dict.fromkeys(past)][:5]
     hits += [f"reminder: {r}" for r in dict.fromkeys(rems)][:5]
@@ -4122,8 +4126,13 @@ async def _shell(args, ctx, app):
         # A COMMAND'S OUTPUT IS THE WORLD'S TOO (12-17): stdout can carry a
         # page's text or another program's words, so it is wrapped as data and
         # can never read as an instruction from the app.
-        out = wrap_untrusted(_bounded_preview(raw, 8000, app, "shell"),
-                             "shell output")
+        # AN EMPTY OUTPUT IS NOT A BLOCK (#318). wrap_untrusted always
+        # returns a block, so `if out else head` below never took the head
+        # branch: a command that printed nothing arrived as an <untrusted>
+        # block with a blank body, which cannot be told apart from output
+        # that was never captured.
+        _body = _bounded_preview(raw, 8000, app, "shell")
+        out = wrap_untrusted(_body, "shell output") if _body.strip() else ""
     # AND THE EFFECT IS CHECKED WHERE HIS FILES ARE (main 12-12). A command
     # that meant to remove something inside his folder and did not is
     # answered with the truth, from the unsandboxed parent, whatever the exit
@@ -4172,7 +4181,10 @@ async def _shell(args, ctx, app):
                    detail=f"exit {rc}", source="shell")
     except Exception:                   # noqa: BLE001 - a record, not state
         pass
-    return f"{head}\n{out}" if out else head
+    if out:
+        return f"{head}\n{out}"
+    # a bare head would leave the model guessing whether anything came out
+    return f"{head}\nThe command printed nothing."
 
 
 def _bg_data_dir(ctx) -> str:

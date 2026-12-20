@@ -32,7 +32,12 @@ def test_recall_lines_carry_a_date(tmp_path):
     rid = st.remember("fact", "dentist is Dr Rao", source="app")
     _age(st, rid, 3)
     out = st.recall("dentist")[0]
-    want = time.strftime("%Y-%m-%d", time.localtime(time.time() - 3 * DAY))
+    # HIS DATE (12-21): the stamp is written in his zone, so a date computed
+    # with the process clock is a day out on a UTC runner.
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    want = (datetime.now(ZoneInfo("Asia/Calcutta"))
+            - timedelta(days=3)).date().isoformat()
     # a line now says where it came from after the date (solus/recall-source,
     # 12-16): "dentist is Dr Rao [2026-12-13] (you told me)"
     assert f"[{want}]" in out and out.startswith("dentist is Dr Rao")
