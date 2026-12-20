@@ -156,7 +156,12 @@ def test_the_boxes_own_guess_is_offered_and_one_word_keeps_it(tmp_path):
     app = _App()
     _through_technical(app)
     out = firstrun.turn(app, "Cormac")
-    assert "This box says" in out, out
+    # THE GUESS IS NAMED, NOT THE SENTENCE (main 12-20): this asserted the
+    # literal "This box says", which a box with no /etc/timezone cannot say
+    # honestly, so the test was about the box's wording rather than about the
+    # offer. What row 105 needs is the guess named and one word keeping it.
+    assert firstrun._host_timezone() in out, out
+    assert "say \"ok\" to keep" in out, out
     firstrun.turn(app, "ok")
     firstrun.turn(app, "ok")
     st = firstrun.load(app.cfg.data_dir)

@@ -210,12 +210,20 @@ def personal(st: dict) -> tuple[str, str]:
         if _answered(st, key):
             continue
         if key == "timezone":
+            # THE GUESS IS STILL OFFERED WHEN THE BOX CANNOT SAY ONE (main
+            # 12-20). Row 105 says ask, and asking is not the same as
+            # ignoring the box: one word keeps the guess. Dropping it on a
+            # box with no /etc/timezone made him type an IANA name where
+            # every other box takes "ok", so the guess stays and only its
+            # provenance changes - the box said it, or I am assuming it.
             box = _box_timezone()
+            guess = _host_timezone()
             q = ((f"Which timezone are you in? This box says {box}; say "
                   "\"ok\" to keep it, or give an IANA name like "
                   "Asia/Calcutta or America/New_York.") if box else
                  ("Which timezone are you in? I could not read one from "
-                  "this box; give an IANA name like Asia/Calcutta or "
+                  f"this box; I would assume {guess} - say \"ok\" to keep "
+                  "that, or give an IANA name like Asia/Calcutta or "
                   "America/New_York."))
         elif key == "quiet":
             q = ("When should I stay quiet? Hours like 23-7, \"none\" to "
