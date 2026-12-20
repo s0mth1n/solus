@@ -21507,11 +21507,12 @@ def test_a_tool_refusal_is_what_he_reads_verbatim_not_the_workers_paraphrase(tmp
     # The path is shortened for him ("scratch-out"), so the sentence is
     # compared by its words, not byte for byte.
     sent = " ".join(str(b) for k, b in app.tg.sent if k == "text").strip()
-    assert sent.startswith("I can only work inside my own space"), sent
+    # THE SENTENCE STATES THE RULE NOW (#337), not a claim about the box
+    assert sent.startswith("I can't touch that from here:"), sent
     assert sent.endswith("Nothing was run and nothing was changed."), sent
     assert "accessible data directory" not in sent, sent
     assert "resume" not in sent.lower() and "status report" not in sent, sent
-    assert "I can only work inside my own space" in text, text
+    assert "outside the places I'm allowed to reach" in text, text
     assert "accessible data directory" not in text, text
     assert "sandbox is not available" not in text, text
 
@@ -21798,7 +21799,8 @@ def test_the_refusal_quotes_a_path_not_a_fragment_of_the_workers_scratch(tmp_pat
     out = run(tools._shell({"command": "rm -rf ../../../cap/scratch-out"},
                            ctx, App()))
     assert "can't touch" in out, out
-    quoted = out.split("can't touch that: ")[1].split(" is outside it")[0]
+    # the sentence's shape changed with #337; the path it quotes is the point
+    quoted = out.split("from here: ")[1].split(" is outside")[0]
     assert quoted.startswith("/"), out
     assert ".." not in quoted, out
 

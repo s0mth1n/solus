@@ -237,10 +237,12 @@ def run(language: str, code: str, cwd: str, *,
     bad = paths_outside(code, cwd, confined=confined)
     if bad:
         tok, real = bad[0]
-        text = ("I can only work inside my own space, so I can't run code "
-                f"that touches that: {_display_path(real)} is outside it.")
-        if tok != real:
-            text += f" You wrote {_display_path(tok)}."
+        # the same rule, the same words (#337): a code run is refused by the
+        # places it may reach, not by a claim about the machine
+        from . import shellrun as _sr
+        text = _sr.outside_line(real, tok if tok != real else "",
+                                action="run code that touches that",
+                                shown=_display_path(real))
         raise CodeError(text + " Nothing was run and nothing was changed.",
                         "path")
     try:
