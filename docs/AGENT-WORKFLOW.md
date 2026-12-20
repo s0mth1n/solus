@@ -45,6 +45,18 @@ Then move on to the next issue. Do not guess your way past a blocker, do not wor
 - An issue labelled `question` wants an opinion, not a build: reply with your pick, why, and the risks, and build nothing. The other side makes the call.
 - When you need a decision, open an issue labelled `agent-handoff` and `question` with the options, and keep working on other issues while you wait.
 
+## Problems that keep repeating
+
+Some defects come back in a new shape because the shape was never the problem. Those are tracked in one place, not in a comment each time they appear.
+
+- **One issue per repeating problem**, labelled `recurring` and `agent-handoff`, titled `Recurring: <short name>`. Search `label:recurring` before opening anything - a second issue for the same problem splits the evidence and doubles the reading.
+- **The body carries the count**, with the list of appearances and an identifier for each: an issue number, a PR and the sha it was held at, a test name, a run id. A count you cannot source is worse than a smaller honest one.
+- **On every repeat, edit the body**: bump the count and swap in the newest example. Never comment on the old issues and never open a duplicate.
+- **The newest example names the exact thing** - the PR, the test, the run - not the area it lives in.
+- **It closes only when a merged PR fixes it with a test that stops it coming back.** A fix without that test leaves the issue open, and the issue says what is missing.
+
+The ones open now are under `label:recurring`. That list is the queue: a repeat that is not on it is a repeat nobody is counting.
+
 ## Done means
 
 - The tests for what you touched pass, and the PR body says what you ran.
