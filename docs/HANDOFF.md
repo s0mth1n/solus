@@ -104,8 +104,9 @@ These get a comment saying why, and no work:
     prints it, so running it and then reading that line compares the file with
     what has just rewritten it: a check that cannot fail. Run the generator
     last-before-commit at the head that will merge, commit the file, then
-    push. If a branch rebases after that, the sentence names a commit that is
-    no longer the head, and it has to be regenerated again (#245).
+    push. If the head moves after that - another commit, or a merge from main - the
+    sentence names a commit that is no longer the head, and it has to be
+    regenerated again (#245).
   - **A guard carries its own canfail: a case where the thing it exists to
     catch is present, and the guard must say so.** A check that walks a tree
     and matches nothing passes, and looks exactly like a clean tree. The
