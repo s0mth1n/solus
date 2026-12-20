@@ -138,7 +138,17 @@ def test_killed_boot_with_no_readable_record_names_no_cause(tmp_path,
         "why": "systemctl is not on this box"})
     msgs = _boot(tmp_path, "killed")
     assert len(msgs) == 1
-    assert "could not read why I stopped" in msgs[0], msgs[0]
+    # IT KNOWS IT WAS KILLED AND NOT FOR HOW LONG (#297, 12-21): the record
+    # carries no readable time, so the line names the kill and states no
+    # duration. It used to subtract the unreadable stamp as epoch zero and say
+    # "I was down for 20807 days 19 hours", which is a figure he would read as
+    # real. The old assertion here expected "could not read why I stopped",
+    # which the code stopped saying when the kill itself became the cause.
+    assert "killed" in msgs[0].lower(), msgs[0]
+    # no figure at all: the gap is unknown, and the line does not state one
+    assert "I was down for" not in msgs[0], msgs[0]
+    assert "days" not in msgs[0], msgs[0]
+    assert "20807" not in msgs[0], msgs[0]
     assert "host" not in msgs[0], msgs[0]
 
 
