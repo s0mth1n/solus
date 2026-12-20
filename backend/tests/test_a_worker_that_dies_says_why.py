@@ -132,7 +132,7 @@ def test_a_cap_below_the_baseline_really_kills_the_child(tmp_path):
     if base <= 0:
         import pytest
         pytest.skip("address space cannot be measured on this box")
-    cap = max(2, base // 4)
+    cap = max(2, base // 10)
 
     def pre():
         import resource
@@ -207,7 +207,7 @@ def test_a_worker_that_dies_at_spawn_leaves_a_log_and_says_why(tmp_path,
     log = tmp_path / "worker-logs" / f"task-{tid}.log"
     assert log.exists(), os.listdir(tmp_path)
     assert "No module named" in log.read_text()
-    died = _events(app, "worker_proc_died")
+    died = _events(app, "worker_proc_ended")
     assert died and died[-1]["rc"] == 1, died
     assert died[-1]["log"] == str(log)
     assert died[-1]["secs"] < 30
@@ -391,3 +391,43 @@ def test_the_doctor_says_which_ceilings_this_box_really_has(tmp_path):
         assert "address-space cap is applied here" in by["worker_mem"]["message"]
     finally:
         srv.stop()
+
+
+def test_a_worker_that_writes_to_stderr_has_it_in_the_log(tmp_path,
+                                                          monkeypatch):
+    """The redirect is real, on a clean exit too (main 12-20).
+
+    The phone's task-8 and task-9 logs were both 0 bytes and that was read as
+    a lost redirect. It is not one: a healthy worker writes JSON on stdout and
+    nothing on stderr, so an empty log is the correct result. This proves the
+    file IS the child's stderr by making a child say something on it and
+    reading the file back - and it exits 0, so the same run shows the event
+    saying clean.
+    """
+    shim = tmp_path / "siteshim"
+    shim.mkdir()
+    (shim / "sitecustomize.py").write_text(
+        "import sys\n"
+        "sys.stderr.write('worker says hello on stderr\\n')\n"
+        "sys.stderr.flush()\n")
+    app, srv = _app(tmp_path, {"worker": [{"content": "it ran and said so"}]})
+    tid = app.store.task_create("say hello", "run echo hello")
+    # the shim rides in front of the real path, so the worker still imports
+    # (read the real path BEFORE patching the function that builds it)
+    real = _child_path()
+    monkeypatch.setattr(A, "_child_pythonpath",
+                        lambda p, d: str(shim) + os.pathsep + real)
+
+    async def go():
+        await app._worker_subprocess(tid, "say hello", "run echo hello")
+
+    try:
+        run(go())
+    finally:
+        srv.stop()
+    log = (tmp_path / "worker-logs" / f"task-{tid}.log").read_text()
+    assert "worker says hello on stderr" in log, log[-400:]
+    ended = _events(app, "worker_proc_ended")
+    assert ended, "no worker_proc_ended event"
+    assert ended[-1]["rc"] == 0 and ended[-1]["clean"] is True, ended[-1]
+    assert ended[-1]["tail"] == "worker says hello on stderr", ended[-1]
