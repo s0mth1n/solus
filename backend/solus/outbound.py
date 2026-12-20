@@ -66,6 +66,20 @@ def _telegram_messages(text: str) -> int:
     return max(1, len(_split(str(text or ""))))
 
 
+def _whatsapp_messages(text: str) -> int:
+    """How many WhatsApp messages its send will use for these words.
+
+    WhatsApp's own splitter and its own limit, for the same reason the
+    Telegram count comes from Telegram's: a card that said "one message"
+    over a transport that sends two is the number he cannot check, which is
+    the complaint in #331. Nothing here special-cases a channel; each entry
+    in the registry answers for itself.
+    """
+    from .msgshape import split as _shape_split
+    from .whatsapp import TEXT_LIMIT
+    return max(1, len(_shape_split(str(text or ""), TEXT_LIMIT)))
+
+
 def _telegram_carries() -> int:
     """The most messages one send_to call will carry.
 
@@ -113,6 +127,9 @@ CHANNELS: dict[str, dict] = {
         "why_not": "no WhatsApp number on their record, so nothing can be "
                    "sent to them there",
         "send": _whatsapp,
+        # no "max_chunks": its send posts every chunk it splits into, so
+        # nothing is refused for length on this channel
+        "chunks": _whatsapp_messages,
     },
 }
 
@@ -173,7 +190,10 @@ def messages_for(channel: str, words: str) -> tuple[int, int]:
     if count is None:
         return 1, 1
     try:
-        return max(1, int(count(str(words or "")))), max(1, int(cap()))
+        n = max(1, int(count(str(words or ""))))
+        # a channel that declares no cap carries every chunk it splits into,
+        # so nothing is refused for length there
+        return n, (max(1, int(cap())) if cap else n)
     except Exception:      # noqa: BLE001 - a count is never worth a raise
         return 1, 1
 

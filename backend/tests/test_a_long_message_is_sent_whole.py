@@ -150,6 +150,17 @@ def test_the_card_counts_the_messages_the_transport_really_sends(tmp_path):
     """
     words = _words(6239)
     assert ob.messages_for("telegram", words) == (2, T.MAX_CHUNKS)
+    # THE COUNT COMES FROM THE TRANSPORT THAT WILL CARRY IT, on every channel
+    # with a send path. WhatsApp splits this same message in two at its own
+    # limit (whatsapp.TEXT_LIMIT); a card that said "one message" there would
+    # be the same unaccountable figure on the other channel (#337 review).
+    from solus import whatsapp as W
+    from solus.msgshape import split as _shape_split
+    assert ob.messages_for("whatsapp", words) == (
+        len(_shape_split(words, W.TEXT_LIMIT)),
+        len(_shape_split(words, W.TEXT_LIMIT)))
+    assert ob.messages_for("whatsapp", words)[0] > 1, (
+        "WhatsApp carries this in more than one message; the card said one")
 
     app, srv, pid = _app(tmp_path)
     try:
