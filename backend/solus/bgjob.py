@@ -1155,6 +1155,18 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
         # start time is gone. A row whose sessions were never settled cannot
         # say that, and answers stop_failed with its reason instead of
         # claiming a stop it did not verify.
+        # A JOB THAT HAD ALREADY ENDED IS NOT COUNTED (main 12-20). The
+        # verdict says the sandbox is gone, which is true of a job that
+        # finished on its own before the stop landed - counting it would
+        # inflate the number he reads, the one lie an emergency stop may not
+        # tell. Only a job this stop actually touched can be counted.
+        # It participated if it was alive when the stop landed, if a signal
+        # was delivered to it, or if its sandbox is still carrying something.
+        # A job that finished on its own has none of those, and is not this
+        # stop's to count.
+        if (j not in was_alive and j not in touched
+                and not carried.get(t)):
+            continue
         if verdict == "gone":
             gone.add(j)
             continue
