@@ -23678,3 +23678,23 @@ def test_start_with_another_config_says_which_run_is_live(tmp_path):
     finally:
         embed.stop()
         srv.stop()
+
+
+def test_a_copy_back_never_writes_to_a_target_that_is_not_a_regular_file(tmp_path):
+    """main 12-19: /dev/null swallows a write and reports success, so only the
+    read-back caught it - the last line of defence, and a fifo would hang the
+    write instead. The target is refused before a byte is written, with its
+    own sentence and its own trace, so the refusal is about the target rather
+    than about what happened to come back."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    tid = app.store.task_create(
+        "Change notes.md", "edit\n\nReplaces: /dev/null", origin_msg=1)
+    edited = tmp_path / "scratch" / "null"
+    edited.parent.mkdir()
+    edited.write_text("new content the worker produced\n")
+    out = app._apply_replacement(tid, {"task_id": tid, "ok": True,
+                                       "files": [str(edited)]})
+    srv.stop()
+    assert out["ok"] is False, out
+    assert "not a regular file" in out["text"], out
+    assert "was not changed" in out["text"], out

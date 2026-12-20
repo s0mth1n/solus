@@ -11263,6 +11263,18 @@ class Solus:
                         text=("The changed file did not come back as " + base
                               + ", so " + base + " was not changed."))
         src = cand[0]
+        # A TARGET THAT IS NOT A REGULAR FILE IS REFUSED BEFORE THE WRITE
+        # (main 12-19). /dev/null swallows a write and reports success, so the
+        # read-back below is the only thing that caught it - the right answer,
+        # but the last line of defence, and a fifo would hang the write rather
+        # than fail it. His delivered files are regular files (a symlink to
+        # one still is: isfile follows the link); anything else is refused
+        # here, with its own sentence, before a byte is written.
+        if os.path.exists(target) and not os.path.isfile(target):
+            self.trace("replacement_not_a_regular_file", id=tid, name=base)
+            return dict(res, ok=False, files=[],
+                        text=(base + " is not a regular file, so it was not "
+                              "changed."))
         try:
             before = open(target, "rb").read() if os.path.exists(target) else b""
             data = open(src, "rb").read()
