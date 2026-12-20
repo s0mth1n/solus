@@ -21583,6 +21583,8 @@ class Solus:
             running = self.store.running_tasks()
             mid = item.get("message_id")
             targets = []
+            _stopped_watches: list = []
+            _waiting: list = []
             # "stop the weather one, keep bitcoin": the words after
             # keep/leave/except name what stays, not what stops
             keep_words: set = set()
@@ -21598,6 +21600,71 @@ class Solus:
             pend_ids = [m for m, tt in self._tt()[0].items()
                         if m != mid and not tt.done()]
             pend_hit = []
+            # "STOP BOTH OF THOSE" IS A STOP, NOT A DENIAL (#190). A plural
+            # that names no subject resolves against what is live - running
+            # tasks, turns still being planned, parked turns - instead of
+            # being read as words to match against a title. When the count it
+            # carries ("both") is not the count that is live, it says what is
+            # running and asks rather than picking one for him.
+            _plural_word = bool(re.search(r"\b(?:both|those|these|them)\b",
+                                          stop_text, re.I))
+            _plural = (not everything and not _withdrawn
+                       and subj <= _STOP_PLURAL
+                       and (bool(subj) or _plural_word))
+            if _plural:
+                # ONE TURN IS ONE THING, WHICHEVER MAP HOLDS IT (measured on
+                # the reported shape: one task running, one parked turn, and
+                # the parked turn sat in both maps - so "both" counted three,
+                # the sentence named it twice and the stop asked instead of
+                # stopping). Keyed by the message id both maps share.
+                _queued_turns = getattr(self, "_queued_turns", {})
+                _pend = list(pend_ids)
+                for m, q in _queued_turns.items():
+                    if m != mid and q and m not in _pend:
+                        _pend.append(m)
+                # A WATCH IS ON THE LIST HE READS, SO IT IS LIVE HERE (12-20):
+                # "what are you working on?" says "Watching: ... every 1h",
+                # and a plural that could not see the watches answered
+                # "Nothing is running." with two of them named a message
+                # earlier. The set this counts is the set the list shows.
+                _watches = [w for w in self.store.watch_list() if w["active"]]
+                # a row that is queued is on his list and is NOT counted as
+                # live here: counting it would promise a stop this path does
+                # not make. It is named in the sentence instead (#195).
+                try:
+                    _waiting = self.store.db.execute(
+                        "SELECT id, title FROM tasks WHERE status='queued'"
+                    ).fetchall()
+                except Exception:      # noqa: BLE001 - never block a stop
+                    _waiting = []
+                _live_names = ([_clip(t["title"], 50) for t in running]
+                               + [_clip(self._tt()[1].get(m)
+                                        or _queued_turns.get(m) or "", 50)
+                                  for m in _pend]
+                               + [_clip(w["url"], 50) for w in _watches])
+                _wants = 2 if re.search(r"\bboth\b|\btwo\b", stop_text,
+                                        re.I) else len(_live_names)
+                if not _live_names:
+                    line = "Nothing is running."
+                    _wl = _waiting_line(_waiting)
+                    if _wl:
+                        line += " " + _wl
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    return True
+                if len(_live_names) != _wants:
+                    line = _stop_offer_line(_live_names)
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    self.trace("plain_stop_plural_unplaced",
+                               n=len(_live_names))
+                    return True
+                for w in _watches:
+                    self.store.watch_cancel(w["id"])
+                _stopped_watches.extend(_watches)
+                everything = True
             if subj and not everything:
                 named = [t for t in running if subj & _words(
                     f"{t['title']} {_original_brief(t['brief'])}")
@@ -21661,7 +21728,19 @@ class Solus:
                                                    "assistant", line)
                             await self._send_and_record(line, reply_to=mid)
                             return True
-                        await self._send_and_record("Nothing running for that.")
+                        # A STOP THAT CANNOT PLACE ITS SUBJECT SAYS WHAT IS
+                        # RUNNING (#190). "Nothing running for that." denied
+                        # the rows the app was holding: one task running,
+                        # told there was nothing to stop, and it carried on.
+                        line = _stop_offer_line(
+                            [_clip(t["title"], 50) for t in running]
+                            + [_clip(self._tt()[1].get(m) or "", 50)
+                               for m in pend_ids])
+                        self.store.add_message(CHAT_SESSION, "user", text)
+                        self.store.add_message(CHAT_SESSION, "assistant",
+                                               line)
+                        await self._send_and_record(line, reply_to=mid)
+                        self.trace("plain_stop_unplaced", n=len(running))
                         return True
             elif everything:
                 targets = list(running)
@@ -21743,15 +21822,29 @@ class Solus:
                 for q in list(self._queued):
                     q.cancel()
                     dropped += 1
-            if not targets and not dropped:
+            if not targets and not dropped and not _stopped_watches:
                 await self._send_and_record("Nothing is running.")
                 return True
             self._pending("clear")
             names = [_clip(t["title"], 50) for t in targets]
-            if dropped and not names:
+            if dropped and not names and not _stopped_watches:
                 msg = "Stopped. Nothing got started from that request."
             else:
-                msg = "Stopped: " + "; ".join(names) + "."
+                msg = "Stopped: " + "; ".join(names) + "." if names else ""
+            if _stopped_watches:
+                _wl = ", ".join(_clip(w["url"], 50)
+                                for w in _stopped_watches)
+                msg = ((msg + " ") if msg else "") + "Stopped watching " \
+                    + _wl + "."
+                self.trace("plain_stop_plural_watches",
+                           n=len(_stopped_watches))
+            if _waiting:
+                _wait_line = _waiting_line(_waiting)
+                if _wait_line:
+                    # the stop is told what it did not touch, in the same
+                    # breath as what it did (#195)
+                    msg = ((msg + " ") if msg else "") + _wait_line
+                    self.trace("plain_stop_left_waiting", n=len(_waiting))
             kept = [_clip(t["title"], 40) for t in running
                     if t not in targets]
             if names and keep_words and kept:
@@ -40703,6 +40796,43 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+# "STOP BOTH OF THOSE" NAMES NO SUBJECT AND MEANS WHAT IS LIVE (#190). The
+# demonstratives are not words to match against a title, and a plural stop
+# that carried them fell through every branch to "Nothing running for that."
+# while a row said running.
+_STOP_PLURAL = frozenset({"both", "those", "these", "them"})
+
+
+def _waiting_line(rows) -> str:
+    """What a stop leaves waiting: a task row that has not started, named.
+
+    A queued row is on the list he reads and this stop does not touch it
+    (#195 decides whether it should). Until that is decided the sentence says
+    so, because "Stopped:" about a row that starts later is the same false
+    claim as #190's sentence, one status over."""
+    titles = [n for n in (_clip(r["title"], 50) for r in rows) if n]
+    if not titles:
+        return ""
+    if len(titles) == 1:
+        return "One thing is still waiting to start: " + titles[0] + "."
+    return "Still waiting to start: " + "; ".join(titles) + "."
+
+
+def _stop_offer_line(names: list[str]) -> str:
+    """What a stop says when it cannot work out what to stop: the things that
+    are live, named, and the question that lets him pick.
+
+    "Nothing running for that." was a sentence about the app's own state that
+    the app's own rows contradicted - one task running, told there was
+    nothing, and the work carried on (#190). The count is read from the list
+    it names, so the sentence cannot disagree with what is live."""
+    names = [n for n in names if n]
+    if not names:
+        return "Nothing is running."
+    if len(names) == 1:
+        return f"One thing is running: {names[0]}. Stop that?"
+    return ("More than one thing is live: " + "; ".join(names)
+            + ". Stop which?")
 # a comparison/recommendation ask needs an ANSWER with one pick, not a
 # menu from the small front model (parent ruling 12-09: the model that can
 # answer is the one that answers, the front only relays)
