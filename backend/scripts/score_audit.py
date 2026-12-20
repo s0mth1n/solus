@@ -61,12 +61,42 @@ def cells(line: str) -> list:
     return [c.strip() for c in re.split(r"(?<!\\)\|", body[1:-1])]
 
 
+_MATRIX_HEAD = "#"
+
+
 def rows_of(text: str) -> list:
+    """The matrix's rows, and a refusal for a row that cannot be read.
+
+    A ROW WITH THE WRONG NUMBER OF CELLS IS NOT A ROW (12-19). This used to
+    keep only the lines whose cell count was exactly COLS, so a row with a
+    stray pipe - or one whose claim marker had lost its opener and become a
+    cell - left the matrix without a word. Row 57 left with eight cells and
+    row 144 with ten, and a row that leaves takes its weight out of the
+    denominator while the score moves for a reason nobody can see. Same class
+    as a verdict points_of cannot read: the run stops and names the row.
+    """
     out = []
-    for line in text.splitlines():
+    in_matrix = False
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip().startswith("|"):
+            in_matrix = False
+            continue
         c = cells(line)
-        if len(c) == COLS and c[0].isdigit():
-            out.append(c)
+        if not c:
+            continue
+        if c[0] == _MATRIX_HEAD and "Verdict" in c:
+            # the matrix is several tables, one per category; every one of
+            # them opens with this header, and no other table in the doc does
+            in_matrix = True
+            continue
+        if not (in_matrix and c[0].isdigit()):
+            continue
+        if len(c) != COLS:
+            raise ValueError(
+                f"line {n}, row {c[0]}: {len(c)} cells where the matrix has "
+                f"{COLS} - a row that cannot be read must not leave the "
+                f"matrix quietly")
+        out.append(c)
     return out
 
 
@@ -2397,7 +2427,11 @@ def main() -> int:
     text = open(DOC, encoding="utf-8").read()
     global _TEST_CACHE_FILE
     _TEST_CACHE_FILE = a.test_cache
-    rows = rows_of(text)
+    try:
+        rows = rows_of(text)
+    except ValueError as e:
+        print(f"refusing to score: {e}")
+        return 2
     cache: dict = {}
     audited = {}
     lines_by_row = {}
@@ -2934,7 +2968,10 @@ def _verify(text: str, nums: dict) -> list:
         if nums.get("got") is not None and abs(points - nums["got"]) > 0.001:
             bad.append(f"the document says {points} points, the run computed "
                        f"{nums['got']}")
-    if None not in (score, weight, hyp, delta, behind_w):
+    # a document with no weight at all cannot close anything: dividing by it
+    # raised ZeroDivisionError instead of a sentence, which is a check that
+    # stops the run with a traceback (20 Dec, #290)
+    if None not in (score, weight, hyp, delta, behind_w) and weight:
         want = round(score + 0.5 * behind_w / weight * 100.0, 1)
         if abs(want - hyp) > 0.05:
             bad.append(f"closing every behind row comes to {want}, the "
