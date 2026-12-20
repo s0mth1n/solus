@@ -40,6 +40,8 @@
 | tests/test_delegate_dedupe.py|day arithmetic read datetime.now(). That passes while the real date
 | tests/test_oneshot_tz.py|used datetime.now(), so two hours before it crossed midnight and "the
 
+| tests/test_the_prune_age_is_counted_in_one_zone.py|- the night job recorded the date with `time.strftime("%Y-%m-%d")`, which is
+
 ## harmless as written
 # test_prune_freshness.py stores this and then asserts the string it stored, so
 # the process clock cannot move the assertion. The four-days line in the same
