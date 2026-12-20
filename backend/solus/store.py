@@ -2540,6 +2540,61 @@ that this these those it its again back before earlier remember recall
 anything something everything please could would should can will shall
 """.split())
 
+#: What a word is compared as: no edge punctuation, lower case. A question
+#: typed with a "?" is the same word as the one in the row without it.
+_SEARCH_EDGE = ".,!?;:\"'()[]{}"
+
+
+def _plain(word) -> str:
+    return str(word).strip(_SEARCH_EDGE).lower()
+
+
+def history_search_words(query: str) -> list:
+    """The words a history search looks for, in the order it looks for them.
+
+    ONE DEFINITION, TWO READERS (#341, 12-20): the clause is built from this
+    list and the tool names the same list when it says where it looked. A
+    sentence built from a second reading of the query can name a word the
+    search never used (#243's review), and a word whose edge punctuation was
+    never stripped is searched as "plumber?", which matches nothing.
+
+    The question's frame is dropped (#157), the first six content words are
+    kept, and a query made only of frame falls back to its own words so the
+    clause is never empty.
+    """
+    words = [w for w in (_plain(raw) for raw in str(query or "").split())
+             if len(w) > 2]
+    content = [w for w in words if w not in _SEARCH_FRAME][:6]
+    return content or words[:4]
+
+
+#: The words a line opens with when it is asking something rather than
+#: saying it (#341). Read only by _is_ask, and only with the rule below: an
+#: ask that carries nothing the question did not is the question coming back.
+_SEARCH_ASK = frozenset("""
+what when where who whom whose why how which did does do is are was were can
+could would should will shall have has had
+""".split())
+
+
+def _search_words(text) -> set:
+    """The words a stored line carries that are its own, not the question's
+    frame: what a hit has to add to the words it was found by (#341)."""
+    return {w for w in (_plain(raw) for raw in str(text or "").split())
+            if len(w) > 2 and w not in _SEARCH_FRAME}
+
+
+def _is_ask(text) -> bool:
+    """Whether a stored line asks something instead of saying it."""
+    s = str(text or "").strip()
+    if s.endswith("?"):
+        return True
+    for raw in s.split():
+        w = _plain(raw)
+        if w:
+            return w in _SEARCH_ASK
+    return False
+
 
 
 class Store:
@@ -10824,6 +10879,12 @@ class Store:
             "AND id=?", (session, rid)).fetchone()
         return dict(r) if r else None
 
+    @staticmethod
+    def history_words(query: str) -> list:
+        """The words `history_search` will look for, for the sentence that
+        names them: one definition, two readers (#341)."""
+        return history_search_words(query)
+
     def history_search(self, query: str, limit: int = 6,
                        days: int = 365, *, include_metadata: bool = False,
                        archived_only: bool = False) -> list:
@@ -10834,7 +10895,6 @@ class Store:
         `archived_only` narrows message rows for the archive command; summary
         notes remain part of the search in either mode.
         """
-        words = [w for w in query.split() if len(w) > 2]
         # THE QUESTION'S FRAME IS NOT A WORD HE SAID (#157, 12-19). This
         # clause ANDed the first four words of the question, so "what did I
         # say about the plumber" required all four of them and the row that
@@ -10844,13 +10904,21 @@ class Store:
         # does not have no longer hides the words it does. The cap is applied
         # after the frame is gone, or a subject at the end of a question is
         # the first thing the cap throws away.
-        content = [w for w in words
-                   if w.strip(".,!?;:\"'").lower()
-                   not in _SEARCH_FRAME][:6]
-        if not content:
-            content = words[:4]   # only frame words: search them as they are
+        #
+        # THE QUESTION THAT PROMPTED THE SEARCH IS NOT A HIT (#341, 12-20).
+        # Matching any one word made the search find something for a question
+        # whose subject he never mentioned: "boat insurance premium" came
+        # back with "what did I say about the boat" - the question that asked
+        # for the search - in the same framing as a hit, and nothing said the
+        # other two words appear nowhere. The relevance rule is: a row is a
+        # hit when it carries at least one of the words searched, unless it
+        # is an ask that carries nothing the query did not - the question
+        # coming back, not an answer to it. A hit that carries only some of
+        # the words is named as such by the tool (#341's other half).
+        content = history_search_words(query)
         if not content:
             return []
+        wanted = set(content)
 
         def esc(w):  # LIKE escaping with "!" so no backslash games
             return w.replace("!", "!!").replace("%", "!%").replace(
@@ -10889,16 +10957,31 @@ class Store:
                 f"FROM messages WHERE {live_own} UNION ALL "
                 "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
+        # The SQL keeps rows that carry any one word; the rule above is
+        # applied below, so the fetch is wider than the answer it has to
+        # fill - a page of candidates that the rule then narrows.
         rows = self.db.execute(
             f"SELECT source, id, session, role, content, ts, ({score}) AS hits "
             f"FROM ({message_rows}) "
             f"WHERE ({clause}) AND ts >= ? "
             f"ORDER BY hits DESC, ts DESC LIMIT ?",
-            params).fetchall()
+            params[:-1] + [max(1, int(limit)) * 4]).fetchall()
         out = []
+        kept = 0
         for r in rows:
+            if kept >= limit:
+                break
             day = _ds.owner_str(r["ts"], "%Y-%m-%d")
             text = r["content"] if isinstance(r["content"], str) else ""
+            # THE QUESTION THAT PROMPTED THE SEARCH IS NOT AN ANSWER (#341).
+            # An ask that carries every one of its words from the query adds
+            # nothing he did not just say, and as the newest match it was
+            # ranking above the row the question is about. A statement is not
+            # held to this: "100% sure about this" is the row he wants even
+            # though every word in it came from the query.
+            if not (_search_words(text) - wanted) and _is_ask(text):
+                continue
+            kept += 1
             quote = neutralize_boundaries(self.redact_text(text[:300]))
             if include_metadata:
                 out.append({"source": ("archived conversation"
