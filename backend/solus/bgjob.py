@@ -227,6 +227,112 @@ _ID_CHARS = frozenset(b"0123456789abcdefghijklmnopqrstuvwxyz"
                       b"ABCDEFGHIJKLMNOPQRSTUVWXYZ_-")
 
 
+def _stat_fields(pid: int):
+    """(state, ppid, pgrp, sid, starttime) from /proc/<pid>/stat, or None.
+
+    ONE READ, BECAUSE THESE FACTS GO TOGETHER (12-20, #271 design). A pid on
+    its own is not an identity: it is reused. The kernel's start time (field
+    22) is, so a pid and its start time are read in the same breath and
+    compared together everywhere - see _is_job.
+    """
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as f:
+            said = f.read()
+    except (OSError, ValueError):
+        return None
+    close = said.rfind(b")")
+    if close < 0:
+        return None
+    rest = said[close + 1:].split()
+    if len(rest) < 20:
+        return None
+    try:
+        return (rest[0], int(rest[1]), int(rest[2]), int(rest[3]),
+                int(rest[19]))
+    except (IndexError, ValueError):
+        return None
+
+
+def _is_job(pid: int, starttime: int) -> bool:
+    """Is this still the process we started, and not a reused pid?
+
+    THE PID AND ITS START TIME, TOGETHER (12-20, #271 design). The pid alone
+    is a number the kernel hands out again; the pair is an identity, and it is
+    the only thing here that survives our not being the parent any more. A
+    zombie is not the job either: it holds nothing and cannot be signalled.
+    """
+    got = _stat_fields(pid)
+    if not got:
+        return False
+    state, _ppid, _pgrp, _sid, started = got
+    return state != b"Z" and int(started) == int(starttime)
+
+
+def _sessions_of(pid: int, timeout: float = 0.25) -> list:
+    """The sessions the job's own processes are in, recorded at spawn.
+
+    THE SESSION THAT HOLDS THE COMMAND IS NOT THE ONE WE RECORDED (12-20,
+    #271 design). bwrap is started with --new-session, and the init it
+    re-execs inside the sandbox calls setsid again, so the command lives in a
+    session of its own: measured, the tracked pid 1012 is session 1012 and the
+    command is 1035 in session 1021, a child of 1012. That child is only
+    findable while 1012 is alive - once it dies the child is reparented to
+    init and the tree is gone - so it is recorded now, not looked for later.
+
+    Each session is recorded with the start time of the process that leads it,
+    so a session id reused later fails the same test a pid does.
+    """
+    found = {}
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        mine = {int(pid)}
+        changed = True
+        while changed:
+            changed = False
+            for name in os.listdir("/proc"):
+                if not name.isdigit():
+                    continue
+                got = _stat_fields(int(name))
+                if not got:
+                    continue
+                _state, ppid, _pgrp, sid, started = got
+                if ppid in mine and int(name) not in mine:
+                    mine.add(int(name))
+                    changed = True
+        for one in mine:
+            got = _stat_fields(one)
+            if not got:
+                continue
+            _state, _ppid, _pgrp, sid, started = got
+            if sid and sid != one:
+                continue          # not a session leader; its leader is in mine
+            found[int(sid)] = int(started)
+        # a second look, because a loaded runner forks the inner init later
+        if time.monotonic() >= deadline or len(found) > 1:
+            break
+        time.sleep(0.02)
+    return [{"sid": sid, "leader_starttime": started}
+            for sid, started in sorted(found.items())]
+
+
+def _cgroup_usable() -> bool:
+    """Can a per-job cgroup be made and killed here? Asked once.
+
+    Measured on this box: cgroup v2 is mounted read-write at /sys/fs/cgroup,
+    but the root is not writable by us (mkdir answers Permission denied), so
+    this answers False and the session path is the one that runs. Recorded per
+    job so a stop never has to ask the box again, and so a job says which
+    mechanism was available when it started.
+    """
+    root = "/sys/fs/cgroup"
+    try:
+        return (os.path.isdir(root)
+                and os.path.exists(os.path.join(root, "cgroup.controllers"))
+                and os.access(root, os.W_OK))
+    except OSError:
+        return False
+
+
 def _carries(cmd: bytes, token: str) -> bool:
     """Does this command line carry this token - and not a longer one?
 
@@ -569,7 +675,19 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
                              stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL,
                              preexec_fn=pre)
-    rows[jid].update(pid=p.pid, status="running")
+    # THE KERNEL'S IDENTITY, RECORDED AT SPAWN (12-20, #271 design). A pid is
+    # reused; the pid with its start time is not. The sessions are recorded
+    # now because the one holding the command is only findable while the
+    # leader is alive, and the mechanism is recorded so a stop does not have
+    # to ask the box again.
+    _leader = _stat_fields(p.pid)
+    rows[jid].update(
+        pid=p.pid, status="running",
+        leader_starttime=(_leader[4] if _leader else None),
+        leader_sid=(_leader[3] if _leader else None),
+        leader_pgid=(_leader[2] if _leader else None),
+        sessions=_sessions_of(p.pid),
+        mechanism="cgroup" if _cgroup_usable() else "session")
     _write_registry(data_dir, rows)
     return dict(rows[jid])
 
