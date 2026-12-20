@@ -178,3 +178,55 @@ def test_stop_both_of_those_stops_two_watches(tmp_path):
     assert sent[-1].startswith("Stopped watching "), sent
     assert "example.com/a" in sent[-1] and "example.com/b" in sent[-1], sent
     srv.stop()
+
+
+def _queue_row(app, title, origin):
+    """A task row the scheduler has queued: on his list, not started."""
+    tid = app.store.task_create(title, "b", origin_msg=origin)
+    app.store.db.execute("UPDATE tasks SET status='queued' WHERE id=?", (tid,))
+    app.store.db.commit()
+    return tid
+
+
+def test_a_plural_stop_says_what_it_left_waiting(tmp_path):
+    """A queued row is on the list he reads and this stop does not touch it.
+    "Stopped: <the running one>." alone would be a stop claiming work it left
+    running, which is #190's claim one status over."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    _slow_worker(app)
+    sent = _capture(app)
+
+    async def go():
+        await app.delegate(DESKS, "b", origin=1)
+        await asyncio.sleep(0.2)
+        _queue_row(app, COFFEE, 2)
+        await app.handle({"text": "stop those", "message_id": 3})
+        await asyncio.sleep(0.1)
+
+    run(go())
+    st = _statuses(app)
+    assert st[DESKS] == "cancelled", st
+    assert st[COFFEE] == "queued", st
+    assert sent[-1].startswith("Stopped: " + DESKS), sent
+    assert "still waiting to start" in sent[-1], sent
+    assert "Coffee" in sent[-1], sent
+    srv.stop()
+
+
+def test_a_plural_stop_with_only_a_queued_row_names_it(tmp_path):
+    """"Nothing is running." is true of the running set and false about his
+    list if a row is waiting, so the waiting row is named with it."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    sent = _capture(app)
+    _queue_row(app, COFFEE, 1)
+
+    async def go():
+        await app.handle({"text": "stop both of those", "message_id": 2})
+        await asyncio.sleep(0.1)
+
+    run(go())
+    assert "Nothing is running." in sent[-1], sent
+    assert "still waiting to start" in sent[-1], sent
+    assert "Coffee" in sent[-1], sent
+    assert _statuses(app)[COFFEE] == "queued", _statuses(app)
+    srv.stop()

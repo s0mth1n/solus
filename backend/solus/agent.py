@@ -21522,6 +21522,7 @@ class Solus:
             mid = item.get("message_id")
             targets = []
             _stopped_watches: list = []
+            _waiting: list = []
             # "stop the weather one, keep bitcoin": the words after
             # keep/leave/except name what stays, not what stops
             keep_words: set = set()
@@ -21565,6 +21566,15 @@ class Solus:
                 # "Nothing is running." with two of them named a message
                 # earlier. The set this counts is the set the list shows.
                 _watches = [w for w in self.store.watch_list() if w["active"]]
+                # a row that is queued is on his list and is NOT counted as
+                # live here: counting it would promise a stop this path does
+                # not make. It is named in the sentence instead (#195).
+                try:
+                    _waiting = self.store.db.execute(
+                        "SELECT id, title FROM tasks WHERE status='queued'"
+                    ).fetchall()
+                except Exception:      # noqa: BLE001 - never block a stop
+                    _waiting = []
                 _live_names = ([_clip(t["title"], 50) for t in running]
                                + [_clip(self._tt()[1].get(m)
                                         or _queued_turns.get(m) or "", 50)
@@ -21573,9 +21583,13 @@ class Solus:
                 _wants = 2 if re.search(r"\bboth\b|\btwo\b", stop_text,
                                         re.I) else len(_live_names)
                 if not _live_names:
+                    line = "Nothing is running."
+                    _wl = _waiting_line(_waiting)
+                    if _wl:
+                        line += " " + _wl
                     self.store.add_message(CHAT_SESSION, "user", text)
-                    await self._send_and_record("Nothing is running.",
-                                                reply_to=mid)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
                     return True
                 if len(_live_names) != _wants:
                     line = _stop_offer_line(_live_names)
@@ -21746,6 +21760,13 @@ class Solus:
                     + _wl + "."
                 self.trace("plain_stop_plural_watches",
                            n=len(_stopped_watches))
+            if _waiting:
+                _wait_line = _waiting_line(_waiting)
+                if _wait_line:
+                    # the stop is told what it did not touch, in the same
+                    # breath as what it did (#195)
+                    msg = ((msg + " ") if msg else "") + _wait_line
+                    self.trace("plain_stop_left_waiting", n=len(_waiting))
             kept = [_clip(t["title"], 40) for t in running
                     if t not in targets]
             if names and keep_words and kept:
@@ -40554,6 +40575,21 @@ _APPOINTMENT_WORDS = frozenset({
 # that carried them fell through every branch to "Nothing running for that."
 # while a row said running.
 _STOP_PLURAL = frozenset({"both", "those", "these", "them"})
+
+
+def _waiting_line(rows) -> str:
+    """What a stop leaves waiting: a task row that has not started, named.
+
+    A queued row is on the list he reads and this stop does not touch it
+    (#195 decides whether it should). Until that is decided the sentence says
+    so, because "Stopped:" about a row that starts later is the same false
+    claim as #190's sentence, one status over."""
+    titles = [n for n in (_clip(r["title"], 50) for r in rows) if n]
+    if not titles:
+        return ""
+    if len(titles) == 1:
+        return "One thing is still waiting to start: " + titles[0] + "."
+    return "Still waiting to start: " + "; ".join(titles) + "."
 
 
 def _stop_offer_line(names: list[str]) -> str:
