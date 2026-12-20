@@ -9,6 +9,7 @@ publish; a clean run prints the report the publish step cites.
     python3 scripts/secrets_scan.py                 # scan the repo
     python3 scripts/secrets_scan.py --env-file /etc/solus/solus.env
     python3 scripts/secrets_scan.py --dir PATH      # scan another tree
+    python3 scripts/secrets_scan.py --compare main  # findings against a ref
 
 Exit 0 = clean, 1 = findings. The report NEVER prints a matched value:
 file, line number and the pattern label only.
@@ -140,17 +141,54 @@ def scan(root: str, literals: list) -> list:
     return findings
 
 
+def _scan_ref(ref: str, literals) -> set:
+    """The findings at a git ref, as path:line:label, scanned in a throwaway
+    worktree so the comparison is the same scan and not a second opinion."""
+    import tempfile
+    root = os.path.dirname(BACKEND)
+    tmp = tempfile.mkdtemp(prefix="secrets-scan-")
+    try:
+        subprocess.run(["git", "-C", root, "worktree", "add", "-q", "--detach",
+                        tmp, ref], check=True, capture_output=True)
+        return {(os.path.relpath(p, tmp), ln, lab) for p, ln, lab in scan(tmp, literals)}
+    except subprocess.CalledProcessError:
+        return set()
+    finally:
+        subprocess.run(["git", "-C", root, "worktree", "remove", "--force", tmp],
+                       capture_output=True)
+
+
 def main() -> int:
     args = sys.argv[1:]
     root = os.path.dirname(BACKEND)
     env_file = None
+    compare = None
     if "--dir" in args:
         root = args[args.index("--dir") + 1]
     if "--env-file" in args:
         env_file = args[args.index("--env-file") + 1]
+    if "--compare" in args:
+        compare = args[args.index("--compare") + 1]
     literals = _literals(env_file)
     findings = scan(root, literals)
     files = len(_tracked(root))
+    if compare:
+        # A COUNT ON A BRANCH ONLY MEANS SOMETHING AGAINST THE COUNT ON MAIN
+        # (12-20). The fixtures carry fake keys on purpose, so a branch that
+        # adds none still reports the same N findings as main; the question a
+        # Ready block needs answered is whether this branch added any.
+        base = _scan_ref(compare, literals)
+        mine = {(os.path.relpath(p, root), ln, lab) for p, ln, lab in findings}
+        new = sorted(mine - base)
+        if new:
+            print(f"secrets-scan: {len(findings)} finding(s) in {files} files - "
+                  f"{len(new)} NEW against {compare}")
+            for path, line, label in new[:50]:
+                print(f"  {path}:{line}: {label}")
+            return 1
+        print(f"secrets-scan: {len(findings)} finding(s) in {files} files - "
+              f"same as {compare} ({len(base)}), none from this branch")
+        return 0
     if findings:
         print(f"secrets-scan: {len(findings)} finding(s) in {files} "
               f"files - publish BLOCKED")
