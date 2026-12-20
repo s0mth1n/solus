@@ -8,7 +8,7 @@ Probed on main 12-19 before the change:
 - "favourite colour" against "favorite color" made two live rows;
 - "25k" against "25,000" retired the first row as if it had been replaced;
 - "25000 a month" against "monthly rent ... 27000" left both live;
-- "I live in Pune" then "I live in Bangalore now" left both live until the
+- "I live in Exampletown" then "I live in Bangalore now" left both live until the
   light model (when there is one) got round to it.
 The negatives at the bottom are the pairs that have to stay two rows.
 """
@@ -98,10 +98,10 @@ def test_a_changed_amount_supersedes_with_history(tmp_path):
 
 def test_now_on_a_new_place_retires_the_old_place(tmp_path):
     st = Store(str(tmp_path))
-    _say(st, "I live in Pune", "I live in Bangalore now")
+    _say(st, "I live in Exampletown", "I live in Bangalore now")
     assert _live(st) == ["I live in Bangalore now"]
     old = _all(st)[0]
-    assert old["text"] == "I live in Pune" and old["valid_to"]
+    assert old["text"] == "I live in Exampletown" and old["valid_to"]
 
 
 def test_a_cued_change_reaches_a_fact_from_months_ago(tmp_path):
@@ -122,11 +122,11 @@ def test_a_changed_word_after_is_with_now_supersedes(tmp_path):
 # ---- the pairs that stay two rows ----------------------------------------
 
 def test_without_a_change_cue_a_new_place_is_not_a_replacement(tmp_path):
-    # "I lived in Pune" and "I live in Bangalore" may both be true of
+    # "I lived in Exampletown" and "I live in Bangalore" may both be true of
     # different times he has not told us about; without his "now" the
     # light model decides, not a word match
     st = Store(str(tmp_path))
-    _say(st, "I have a flat in Pune", "I have a flat in Goa")
+    _say(st, "I have a flat in Exampletown", "I have a flat in Goa")
     assert len(_live(st)) == 2
 
 
@@ -144,10 +144,10 @@ def test_also_with_now_adds_rather_than_replaces(tmp_path):
 
 def test_a_tool_write_with_now_never_retires_his_row(tmp_path):
     st = Store(str(tmp_path))
-    st.remember("fact", "I live in Pune", source="chat", source_message_id=1)
+    st.remember("fact", "I live in Exampletown", source="chat", source_message_id=1)
     st.remember("fact", "I live in Bangalore now", source="tool",
                 source_message_id=2)
-    assert "I live in Pune" in _live(st)
+    assert "I live in Exampletown" in _live(st)
 
 
 def test_two_people_with_one_name_stay_two(tmp_path):

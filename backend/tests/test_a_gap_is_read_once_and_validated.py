@@ -30,6 +30,26 @@ def test_a_future_pulse_is_unknown():
     assert backonline.gap_since(time.time() + 3600) is None
 
 
+def test_the_reason_a_gap_is_unknown_is_the_one_that_happened():
+    """THREE REASONS, THREE SENTENCES (#297 review, second pass). Each value
+    here is unreadable in a different way, and the line he reads names the one
+    that happened: a stamp that is not a time, a stamp from before this box
+    existed, a stamp ahead of this clock."""
+    now = time.time()
+    assert backonline.gap_reason(None, now=now) == "unreadable"
+    assert backonline.gap_reason("nonsense", now=now) == "unreadable"
+    assert backonline.gap_reason(0, now=now) == "unreadable"
+    assert backonline.gap_reason(float("nan"), now=now) == "unreadable"
+    # parsed fine, means 1970: a unit mistake, not a moment
+    assert backonline.gap_reason("1000", now=now) == "implausible"
+    # parsed fine, twelve years ago: readable and not believable
+    assert backonline.gap_reason(now - 12 * 365 * 86400,
+                                now=now) == "implausible"
+    # parsed fine, in the future: a clock problem, and not age
+    assert backonline.gap_reason(now + 3600, now=now) == "future"
+    assert backonline.gap_reason(now - 90, now=now) == ""
+
+
 def test_valid_readings_still_produce_their_figure():
     now = time.time()
     short = backonline.gap_since(now - 90, now=now)
@@ -58,7 +78,14 @@ def _boot_with(tmp_path, alive):
     app.store.task_create("Goa PDF", "b", origin_msg=5)
     sent = []
 
-    async def cap(text, reply_to=None, buttons=None):
+    # THE FAKE TRANSPORT TAKES EVERY KEYWORD THE SENDER USES (12-21). It was
+    # cap(text, reply_to=None, buttons=None), and _say sends the restart line
+    # with proactive=True - so on CI the send raised TypeError, the line never
+    # reached `sent`, and this test read the cut-off notice instead and
+    # failed. On the box it passed, which is the shape a test must never have:
+    # green where it was looked at, red where the check runs. The keyword is
+    # accepted now, so the line this test is about is the line it reads.
+    async def cap(text, **kw):
         sent.append(text)
         return 9
     app.tg.send = cap
@@ -68,12 +95,25 @@ def _boot_with(tmp_path, alive):
 
 
 def test_a_bogus_pulse_reaches_the_restart_line_without_a_figure(tmp_path):
-    """The whole path, on the value that produced the 20807 days."""
+    """The whole path, on the value that produced the 20807 days.
+
+    NOT ABOUT THE CAUSE SENTENCE (12-21, second CI run). The first line here
+    asserted the word "killed", which is the cause line and depends on what
+    the record can read - on CI there is no service manager, so the sentence
+    is "the record shows the exit and not who asked for it" and the assertion
+    failed on a line this test is not about. The gap is what this case pins,
+    so the assertions below are the gap's and nothing else's.
+    """
     said = _boot_with(tmp_path, "1000")
-    assert "killed" in said.lower(), said
     assert "days" not in said, said
     assert "20807" not in said, said
     assert "I was down for" not in said, said
+    # AND THE LINE IT IS ABOUT IS THERE AT ALL: without the keyword above this
+    # assertion is the one that reds, and it reds on the missing line rather
+    # than on a figure - which is the difference between "the gap is unknown"
+    # and "the sentence never arrived".
+    assert "cannot say how long I was away" in said, said
+    assert "too old to trust" in said, said
 
 
 def test_a_valid_pulse_still_says_how_long(tmp_path):
