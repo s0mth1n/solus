@@ -25,3 +25,16 @@ tests/test_score_audit.py::test_every_matrix_row_has_nine_cells
 tests/test_score_audit.py::test_the_headline_agrees_with_the_table
 tests/test_score_audit.py::test_the_marker_check_still_bites
 tests/test_score_audit.py::test_the_matrix_keeps_its_rows_and_its_weight
+
+# Added 12-20 from run 50643069638 (main 9255af73, the CI box): the
+# leaking-fixture family, eight tests, all red on main itself. #213 fixes the
+# cause; remove these lines in the commit that lands it, and do not re-run them
+# to prove they are main's - the run above is the record.
+tests/test_photo_pdf.py::test_a_page_whose_read_comes_back_empty_does_not_lose_the_others
+tests/test_photo_pdf.py::test_a_photo_that_is_not_a_page_is_left_out_and_named
+tests/test_photo_pdf.py::test_three_pages_come_back_in_the_order_they_were_sent
+tests/test_photo_pdf.py::test_two_pages_become_one_pdf_in_order
+tests/test_photo_to_doc.py::test_make_this_a_pdf_returns_a_pdf
+tests/test_phone.py::test_price_guard_bounces_under_three_model_pages
+tests/test_phone.py::test_price_guard_passes_with_three_model_pages
+tests/test_phone.py::test_substituted_document_is_announced
