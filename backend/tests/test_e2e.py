@@ -81,7 +81,11 @@ def test_full_loop(tmp_path, monkeypatch):
     import os
     os.environ["K1"] = "x"
     os.environ["TG"] = "x"
-    cfg = Config(telegram_token_env="TG", allowed_users=[42],
+    # THE SWITCH IS WHAT STARTS A POLLER (issue #295): these cases drive the
+    # real long poll against a fake Telegram, so the box has to be one with
+    # Telegram on - before the guard they passed on a config whose switch was
+    # off, which is the bug the guard closes.
+    cfg = Config(telegram_token_env="TG", allowed_users=[42], telegram_on=True,
                  providers=[Provider(name="p1", base_url=llm_srv.url,
                                      api_key_env="K1", model="m")],
                  data_dir=str(tmp_path), reminder_poll=1,
@@ -129,7 +133,11 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
     import os
     os.environ["K1"] = "x"
     os.environ["TG"] = "x"
-    cfg = Config(telegram_token_env="TG", allowed_users=[42],
+    # THE SWITCH IS WHAT STARTS A POLLER (issue #295): these cases drive the
+    # real long poll against a fake Telegram, so the box has to be one with
+    # Telegram on - before the guard they passed on a config whose switch was
+    # off, which is the bug the guard closes.
+    cfg = Config(telegram_token_env="TG", allowed_users=[42], telegram_on=True,
                  providers=[Provider(name="p1", base_url=llm_srv.url,
                                      api_key_env="K1", model="m")],
                  data_dir=str(tmp_path), reminder_poll=1, auto_memory=False,
@@ -193,7 +201,11 @@ def test_app_api_opens_before_boot_recovery(tmp_path):
     from solus.appapi import AppAPI
     os.environ["K1"] = "x"
     os.environ["TG"] = "x"
-    cfg = Config(telegram_token_env="TG", allowed_users=[42],
+    # THE SWITCH IS WHAT STARTS A POLLER (issue #295): these cases drive the
+    # real long poll against a fake Telegram, so the box has to be one with
+    # Telegram on - before the guard they passed on a config whose switch was
+    # off, which is the bug the guard closes.
+    cfg = Config(telegram_token_env="TG", allowed_users=[42], telegram_on=True,
                  providers=[Provider(name="p1", base_url="http://127.0.0.1:9",
                                      api_key_env="K1", model="m")],
                  data_dir=str(tmp_path), reminder_poll=1,
