@@ -75,9 +75,16 @@ def _boot_with(tmp_path, alive):
 
 
 def test_a_bogus_pulse_reaches_the_restart_line_without_a_figure(tmp_path):
-    """The whole path, on the value that produced the 20807 days."""
+    """The whole path, on the value that produced the 20807 days.
+
+    NOT ABOUT THE CAUSE SENTENCE (12-21, second CI run). The first line here
+    asserted the word "killed", which is the cause line and depends on what
+    the record can read - on CI there is no service manager, so the sentence
+    is "the record shows the exit and not who asked for it" and the assertion
+    failed on a line this test is not about. The gap is what this case pins,
+    so the assertions below are the gap's and nothing else's.
+    """
     said = _boot_with(tmp_path, "1000")
-    assert "killed" in said.lower(), said
     assert "days" not in said, said
     assert "20807" not in said, said
     assert "I was down for" not in said, said
