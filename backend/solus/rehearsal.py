@@ -1240,7 +1240,14 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log2, "solus up", proc, time.time() + 90)
         n_sent = len(tg.sent)
         tg.push(OWNER_ID, "what was the code word?")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        # THE UPGRADED APP HAS TO ANSWER, NOT SAY SOMETHING (12-20, review).
+        # This check is named "it answers after the upgrade" and it took any
+        # message: the boot being timed prints "backup: none has been taken
+        # yet" (this rehearsal never takes one), so a boot line satisfied it
+        # and an upgrade that came up mute would pass. Same class as the
+        # digest, a different message.
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent,
+                            expect=smoke.REPLY)
         rep.check("it answers after the upgrade", up and reply is not None,
                   (reply or "")[:80])
         rep.check("health ok after the upgrade",
