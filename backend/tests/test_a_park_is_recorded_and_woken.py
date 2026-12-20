@@ -159,3 +159,28 @@ def test_a_park_that_survives_every_boot_gives_up_out_loud(tmp_path):
         assert _records(app) == [], _records(app)
     finally:
         srv.stop()
+
+
+def test_every_park_left_behind_is_said_at_boot_not_only_the_newest(tmp_path):
+    """Five waits left by the last process are five asks, and five lines.
+
+    A cap on the lines here would leave the fourth and fifth to be woken by
+    the sweep with no words at all, which is the silence this file is about.
+    The number of them is bounded by PARK_MAX, so there is no unbounded drum
+    to guard against: this pins that the bound is the only one.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "hi there"}]})
+    try:
+        asks = [f"ask number {n}" for n in range(1, A.PARK_MAX + 1)]
+        app.store.kv_set(A.PARK_KV, json.dumps([
+            {"id": f"p{n}", "text": ask, "photo_id": "", "message_id": n,
+             "reason": "every model is rate-limited",
+             "parked_at": time.time() - 60, "due": time.time() + 600,
+             "tries": 1, "boots": 0}
+            for n, ask in enumerate(asks, start=1)]))
+        run(app._boot_recovery())
+        said = _texts(app)
+        for ask in asks:
+            assert any(ask in t for t in said), (ask, said)
+    finally:
+        srv.stop()

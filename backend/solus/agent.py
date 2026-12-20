@@ -14348,13 +14348,19 @@ class Solus:
         the chat rather than only in this file. A park that has now outlived
         PARK_MAX_BOOTS restarts is not a wait: it ends with a line that says so
         and is closed, which is the same shape the turn-cut counter uses.
+
+        EVERY record is spoken for, not the newest few. A cap on the lines
+        here would leave the fourth and fifth park to be woken by the sweep
+        with no words at all, which is the silence this whole change is about,
+        and the number of them is bounded already by PARK_MAX. Each one is a
+        different ask of his; a boot that has five of them owes five lines.
         """
         recs = self._parks()
         if not recs:
             return 0
         now = time.time()
         said, arm = 0, []
-        for r in recs[:3]:
+        for r in recs:
             rid = str(r.get("id") or "")
             text = str(r.get("text") or "").strip()
             if not rid or not text:
