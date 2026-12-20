@@ -20,6 +20,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 from . import mcpshape
 from . import sandbox as _sandbox
@@ -405,76 +406,67 @@ def kill_running() -> int:
     # owner had been told everything stopped (measured 30.5s for sleep 30).
     # The generation moves first; run() compares it after it registers.
     _STOP_GEN += 1
+    live = [pid for pid, p in list(_LIVE.items()) if p.poll() is None]
+    # THE WHOLE TREE OF EACH COMMAND, READ BEFORE ANY SIGNAL (12-20, #88):
+    # the pid the registry holds is the launcher, and the sandbox's init is in
+    # a group of its own. See _command_tree.
+    trees = _command_tree(live)
     stopped = 0
     unstopped = []
-    for pid, p in list(_LIVE.items()):
-        if p.poll() is not None:
-            continue
-        gone = False
+    for pid in live:
+        p = _LIVE[pid]
+        members = trees.get(pid) or []
+        sessions = {m["sid"] for m in members}
         for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(pid, sig)
-            except (ProcessLookupError, PermissionError):
-                # the group is already gone, or it is not ours to signal:
-                # the process itself is the only evidence left, so ask it
-                # rather than assuming the kill worked
-                try:
-                    p.wait(timeout=2)
-                    gone = True
-                except subprocess.TimeoutExpired:
-                    gone = False
+            _signal_tree(members, sig)
+            if _wait_tree(members, p, 2.0):
                 break
-            try:
-                p.wait(timeout=2)
-                gone = True
-                break
-            except subprocess.TimeoutExpired:
-                continue
-        if gone or p.poll() is not None:
-            stopped += 1
-        else:
+        # A COMMAND IS STOPPED WHEN THE KERNEL SHOWS NOTHING OF IT (12-20):
+        # the root's group dying is not the command dying, which is the whole
+        # of #88. A survivor is named instead of counted.
+        if _survivors(members, sessions):
             unstopped.append(pid)
+        else:
+            stopped += 1
     _UNSTOPPED = unstopped
     return stopped
 
 
-def _kill_pids(pids: list) -> int:
-    """TERM then KILL, one process group each; count what is confirmed gone."""
+def _kill_pids(pids: list, trees: dict | None = None) -> int:
+    """TERM then KILL, the whole tree of each; count what is confirmed gone.
+
+    THE TREE, NOT THE PID (12-20, #88). This used to signal the group of the
+    pid the registry holds, and a sandboxed command is not in that group: bwrap
+    re-execs itself inside the sandbox with setsid, so the command sits in a
+    session of its own, reparented to init the moment the launcher dies. A stop
+    that signalled the launcher's group therefore reported "stopped" over a
+    command that was still running, which is the defect #88 counts seven times.
+    The tree is read before the signal (see _command_tree) and every group in
+    it is signalled; the session is asked afterwards for anything forked since.
+
+    THE COUNT IS THE KERNEL'S ANSWER, NOT THE REGISTRY'S (12-20). A pid is
+    counted as stopped only when nothing of its command is left, so a survivor
+    is left out of the number rather than counted and mentioned later.
+    """
     stopped = 0
+    if trees is None:
+        trees = _command_tree(pids)
     for pid in pids:
         p = _LIVE.get(pid)
-        if p is None:
-            # A MISSING REGISTRY ENTRY IS NOT A DEAD PROCESS (12-20). This
-            # counts the pid as stopped without killing anything, and run()
+        members = trees.get(pid) or []
+        sessions = {m["sid"] for m in members}
+        if members:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                _signal_tree(members, sig)
+                if _wait_tree(members, p, 2.0):
+                    break
+        if _survivors(members, sessions):
+            # A MISSING REGISTRY ENTRY IS NOT A DEAD PROCESS (12-20): run()
             # pops the entry in a `finally` that also runs when its wait timed
-            # out - so the number below is a claim about the registry, not
-            # about the process tree. On the runner a stop reported n=1 while
-            # a bwrap and its `sleep 30` were still alive a second later, in
-            # tests/test_a_stop_reaches_the_command.py. The process facts ride
-            # beside this count in kill_scopes_detail, which is what the stop
-            # traces; anyone reading n=1 as proof the sandbox is gone is
-            # reading it wrong.
-            stopped += 1          # already gone and already unregistered
+            # out, so the tree is the evidence now, not the entry. What is
+            # still there is left out of the count and named by the caller.
             continue
-        gone = False
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(pid, sig)
-            except (ProcessLookupError, PermissionError):
-                try:
-                    p.wait(timeout=2)
-                    gone = True
-                except subprocess.TimeoutExpired:
-                    gone = False
-                break
-            try:
-                p.wait(timeout=2)
-                gone = True
-                break
-            except subprocess.TimeoutExpired:
-                continue
-        if gone or p.poll() is not None:
-            stopped += 1
+        stopped += 1
     return stopped
 
 
@@ -500,20 +492,44 @@ def kill_scopes_detail(scopes) -> dict:
     traces that record: the next occurrence explains itself instead of needing
     a reproduction.
     """
+    global _UNSTOPPED
     wanted = {str(s) for s in scopes if s}
     if not wanted:
-        return {"n": 0, "pids": []}
+        return {"n": 0, "pids": [], "unstopped": []}
     for scope in wanted:
         _SCOPE_GEN[scope] = _SCOPE_GEN.get(scope, 0) + 1
         _STOPPED_SCOPES.add(scope)
     pids = [pid for pid, tag in list(_SCOPE.items()) if tag in wanted]
-    record = [{"pid": pid, "cmdline": _proc_cmdline(pid),
-               "tracked": pid in _LIVE} for pid in pids]
-    n = _kill_pids(pids)
+    # READ ONCE, BEFORE THE KILL, AND PASSED DOWN (12-20, #88): the record
+    # below and the count have to be about the same processes, and after the
+    # signal the tree is gone.
+    trees = _command_tree(pids)
+    record = []
+    for pid in pids:
+        members = trees.get(pid) or []
+        record.append({"pid": pid, "cmdline": _proc_cmdline(pid),
+                       "tracked": pid in _LIVE,
+                       "processes": len(members),
+                       "session": members[0]["sid"] if members else 0})
+    n = _kill_pids(pids, trees=trees)
+    unstopped = []
     for r in record:
-        r["alive_after"] = os.path.exists(f"/proc/{r['pid']}")
-        r["state_after"] = _proc_state(r["pid"]) if r["alive_after"] else ""
-    return {"n": n, "pids": record}
+        members = trees.get(r["pid"]) or []
+        left = _survivors(members, {m["sid"] for m in members})
+        # alive_after MEANS THE COMMAND, NOT THE PID (12-20, #88): the pid
+        # the registry holds can be gone while its command runs, which is the
+        # shape that made a stop read as done.
+        r["alive_after"] = bool(left)
+        r["survivors"] = left
+        r["state_after"] = _proc_state(r["pid"]) if left else ""
+        if left:
+            unstopped.append(r["pid"])
+    # WHAT WOULD NOT STOP IS NAMED WHERE THE REPLY READS IT (12-20):
+    # last_unstopped() is the one place a stop's sentence looks for what it
+    # could not confirm, so a stop by scope fills it too instead of leaving
+    # that sentence blind to the commands it just failed to kill.
+    _UNSTOPPED = unstopped
+    return {"n": n, "pids": record, "unstopped": unstopped}
 
 
 def kill_scopes(scopes) -> int:
@@ -573,6 +589,191 @@ def _proc_state(pid: int) -> str:
 
 
 _STATE: dict = {}
+
+
+def _proc_identity(pid: int):
+    """What the kernel says about one pid, or None when it is gone.
+
+    THE START TIME IS HALF THE IDENTITY (12-20, #88). A pid is reused, and a
+    stop that signals a recycled pid kills somebody else's command; the start
+    time is the field that does not change for the life of a process, so every
+    pid this module records is kept with the one it had when it was read.
+    Field 22 of /proc/<pid>/stat, found after the LAST ')' because the comm
+    field may itself hold spaces and parentheses.
+    """
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as fh:
+            raw = fh.read().decode(errors="replace")
+    except (OSError, ValueError):
+        return None
+    try:
+        f = raw.rsplit(")", 1)[1].split()
+        return {"pid": int(pid), "state": f[0][:1], "ppid": int(f[1]),
+                "pgrp": int(f[2]), "sid": int(f[3]),
+                "starttime": int(f[19])}
+    except (IndexError, ValueError):
+        return None
+
+
+def _command_tree(roots) -> dict:
+    """Every live process under each root, read once, BEFORE any signal.
+
+    A SANDBOX IS NOT ONE PROCESS (12-20, #88). bwrap is started with
+    --new-session and re-execs itself inside the sandbox with setsid again, so
+    the command runs in a session and a group of its own: killpg on the pid the
+    registry holds reaches the launcher and not the work. That is the stop that
+    reported "stopped" over a command that kept running - the teardown errors
+    on #88 name a live bwrap and its `sleep 30` after one.
+
+    AND THE TREE IS ONLY THERE BEFORE THE KILL. The moment the launcher dies
+    its children are reparented to init and the parent link is gone, so a tree
+    read after the signal is a tree of one. Reading it first is what turns "the
+    pid I know" into "the processes that are actually there".
+    """
+    wanted: list = []
+    for root in roots:
+        try:
+            pid = int(root)
+        except (TypeError, ValueError):
+            continue
+        if pid not in wanted:
+            wanted.append(pid)
+    out: dict = {pid: [] for pid in wanted}
+    if not wanted:
+        return out
+    procs: dict = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return out
+    for name in names:
+        if not name.isdigit():
+            continue
+        ident = _proc_identity(int(name))
+        if ident is not None:
+            procs[ident["pid"]] = ident
+    children: dict = {}
+    for ident in procs.values():
+        children.setdefault(ident["ppid"], []).append(ident["pid"])
+    for root in wanted:
+        seen: set = set()
+        queue = [root]
+        while queue:
+            pid = queue.pop()
+            if pid in seen:
+                continue
+            seen.add(pid)
+            ident = procs.get(pid)
+            if ident is None:
+                continue
+            out[root].append(ident)
+            queue.extend(children.get(pid, []))
+    return out
+
+
+def _in_sessions(sessions) -> list:
+    """Every live process in these sessions, as the kernel lists them now.
+
+    THE TREE IS A PHOTOGRAPH; A COMMAND CAN FORK AFTER IT IS TAKEN. The session
+    is the one fact that does not change for the work a command started: every
+    child inherits it, and only a process that calls setsid leaves it. So the
+    stop asks twice - by descent, and by session - which is the sentence #88
+    closes on: nothing carrying the job's tag or session is alive after it.
+    """
+    want = {int(s) for s in sessions if s}
+    if not want:
+        return []
+    mine = os.getpid()
+    found: list = []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return found
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid == mine:
+            continue
+        ident = _proc_identity(pid)
+        if ident is None or ident["state"] == "Z":
+            continue
+        if ident["sid"] in want:
+            found.append(pid)
+    return found
+
+
+def _survivors(members, sessions) -> list:
+    """What the kernel still shows of one command: its processes, and its
+    session.
+
+    A ZOMBIE IS NOT A SURVIVOR (review 12-20): it has exited and is waiting to
+    be reaped, and counting it only lengthens the window in which a stop looks
+    unfinished. A pid whose start time has changed is a different process that
+    was given the same number, so it is not this command either.
+    """
+    left: list = []
+    for m in members:
+        now = _proc_identity(m["pid"])
+        if now is None or now["state"] == "Z":
+            continue
+        if now["starttime"] != m["starttime"]:
+            continue
+        left.append(now["pid"])
+    for pid in _in_sessions(sessions):
+        if pid not in left:
+            left.append(pid)
+    return left
+
+
+def _signal_tree(members, sig) -> bool:
+    """Signal every group in the tree; True when a signal was delivered.
+
+    THE GROUP OF EACH MEMBER, NOT ONLY THE ROOT'S (12-20, #88): the sandbox's
+    init is its own group leader, so the root's group is not the command's.
+    A pid is checked against its start time first, so a pid recycled since the
+    read cannot put this stop on somebody else's process, and a group the
+    kernel answers ProcessLookupError for is left alone - the wait after it is
+    what decides whether the command is gone.
+    """
+    hit = False
+    mine = os.getpgrp()
+    for m in members:
+        if m["pgrp"] == mine or m["pgrp"] == os.getpid():
+            continue          # never signal our own group
+        now = _proc_identity(m["pid"])
+        if now is None or now["starttime"] != m["starttime"]:
+            continue
+        try:
+            os.killpg(m["pgrp"], sig)
+            hit = True
+        except (ProcessLookupError, PermissionError):
+            continue          # nothing delivered; the wait decides
+        except OSError:
+            continue
+    return hit
+
+
+def _wait_tree(members, p, seconds: float) -> bool:
+    """Wait, bounded, for the tree's own processes to go; True when they have.
+
+    The Popen is waited on when there is one, so the root is reaped rather than
+    left a zombie. The session is not polled here - it is the final question
+    the caller asks once, because walking /proc every 20ms for two seconds is
+    the stop becoming the slow thing it exists to avoid.
+    """
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        if p is not None:
+            try:
+                p.wait(timeout=0.05)
+            except subprocess.TimeoutExpired:
+                pass
+        if not _survivors(members, ()):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
 
 
 def sandbox_state() -> dict:
