@@ -46016,12 +46016,12 @@ _TITLE_CLAUSE = re.compile(
     r"\b")
 _DANGLING = re.compile(
     r"\s+(as|a|an|the|in|of|for|to|with|and|or|on|at|by|from|about|into|"
-    r"include|including|includes|incl)$", re.I)
+    r"include|including|includes|incl|vs|versus)$", re.I)
 
 
 _DANGLE = re.compile(
     r"(?i)[\s,;:-]+(write|make|create|save|build|draft|put|give|send|a|an|"
-    r"the|one|of|to|and|or|for|with|me|my|in|on|as|"
+    r"the|one|of|to|and|or|for|with|me|my|in|on|as|vs|versus|"
     r"into|about|that|which|some|up|\d+)$")
 
 
@@ -47713,6 +47713,14 @@ _TITLE_LEAD = re.compile(
 _TITLE_ART = re.compile(r"(?i)\b(?:a|an|the)\b\s*")
 
 
+# A plural after a number is the quantity itself, not a label to fold:
+# "under 300 dollars" became "under 300 dollar", which reads as a word cut
+# in half rather than as a label (issue #191).
+_PLURAL_AFTER_COUNT = re.compile(
+    r"(?i)\b(?:\d[\d,.]*|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|hundred|thousand|lakh|crore)\s+[A-Za-z]{2,}s$")
+
+
 _PLURAL_KEEP = re.compile(
     r"(?i)\b(?:all|every|each|these|those|both|many|several|any|none|no|"
     r"compare|compares|comparing|comparison|vs|versus|sort|sorts|sorting|"
@@ -47735,7 +47743,8 @@ def _canonical_title(title: str) -> str:
     # a plural that is quantified, enumerated, compared or the object of a
     # bulk verb is the point of the ask: "Sort all my photos" must not
     # become "Sort all my photo" (live 12-09)
-    if not (_PLURAL_KEEP.search(t) or _PLURAL_KEEP.search(title or "")):
+    if not (_PLURAL_KEEP.search(t) or _PLURAL_KEEP.search(title or "")
+            or _PLURAL_AFTER_COUNT.search(t)):
         t = re.sub(r"\b([A-Za-z]{2,}[^s])s\b(?=\s*$)", r"\1", t)
     t = re.sub(r"\s{2,}", " ", t).strip(" ,.-:")
     if not t:
@@ -48353,8 +48362,63 @@ def _say_title(raw, limit: int = 60) -> str:
     return _milestone_phrase(_ask_text(str(raw or "")), limit)
 
 
+_COMPARE_LEAD = re.compile(
+    r"(?i)^\s*(?:(?:also|and|please|pls)\s+)*compare\s+")
+# the earliest comparison word splits the ask: "compare restic and borg with
+# prices" compares restic with borg, and the price is a qualifier
+_COMPARE_SPLIT = re.compile(r"(?i)\s+(?:and|with|against|versus|vs\.?)\s+")
+_COMPARE_TAIL = re.compile(
+    r"(?i)(?:^|\s+)(?:and|then|so|which|that|where|while|to|for|write|"
+    r"include|make|send|put|tell|say|explain|recommend|pick|choose|decide|"
+    r"show)\b.*$")
+# a second side that is only a function word is the phrase's own "and", not
+# the thing being compared ("goes on and on")
+_COMPARE_BARE = frozenset(
+    "on it me them this that these those so up out off in at to for and or "
+    "with the a an".split())
+
+
+def _compare_title(t: str) -> str:
+    """Both sides of a comparison, read from the whole ask.
+
+    A compare ask names two things and then says what to do with them, and
+    the sixty-character cut kept one side plus a bare "vs": "Standing desks I
+    was looking at vs" (issue #191). The sides are read before anything is
+    cut, and only the second side is shortened when the pair is too long.
+    """
+    lead = _COMPARE_LEAD.match(t)
+    if not lead:
+        return ""
+    rest = t[lead.end():]
+    m = _COMPARE_SPLIT.search(rest)
+    if not m:
+        return ""
+    left = re.sub(r"(?i)^(?:the|a|an)\s+", "",
+                  rest[:m.start()].strip(" ,.;:"))
+    left = left[:1].upper() + left[1:]
+    right = _COMPARE_TAIL.sub("", rest[m.end():].strip(" ,.;:"))
+    right = _DANGLING.sub("", right).strip(" ,.-:")
+    if not left:
+        return ""
+    if not right or right.lower() in _COMPARE_BARE:
+        return _title_cut(left, 60)
+    room = 60 - len(left) - len(" vs ")
+    if room < 8:
+        return _title_cut(left, 60)
+    if len(right) > room:
+        cut = right[:room]
+        right = cut.rsplit(" ", 1)[0] if " " in cut else cut
+        right = _DANGLING.sub("", right).strip(" ,.-:")
+    if not right:
+        return left
+    return f"{left} vs {right}"
+
+
 def _title_from(text: str) -> str:
     t = re.sub(r"\s+", " ", _ask_text(text)).strip()
+    compared = _compare_title(t)
+    if compared:
+        return compared
     return (t[:60].rsplit(" ", 1)[0] if len(t) > 60 else t) or "task"
 
 
