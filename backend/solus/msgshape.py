@@ -195,6 +195,21 @@ def _close(parts: list[str], cur: str, sep: str, limit: int) -> str:
     return sep
 
 
+def _fit(parts: list[str], cur: str, limit: int) -> str:
+    """Cut `cur` back under the limit, appending the parts that fall off.
+
+    THE ONE PLACE THE CUT-BACK RULE LIVES (#362 review). It was written twice
+    - once for the sentence branch and once for the words branch - and two
+    copies of one rule is how a fix half-lands: a change made to one of them
+    is a change the other never sees.
+    """
+    while _m(cur) > limit:
+        at = _cut_to(cur, limit)
+        parts.append(cur[:at])
+        cur = cur[at:]
+    return cur
+
+
 def _take(parts: list[str], cur: str, sep: str, nxt: str,
           limit: int) -> str:
     """Start the next part with `nxt`, carrying `sep` if it would not fit.
@@ -204,12 +219,7 @@ def _take(parts: list[str], cur: str, sep: str, nxt: str,
     that part has to be cut back under the limit too, or the rule fixes a
     lost space by sending a part the channel refuses (#338 follow-up).
     """
-    cur = _close(parts, cur, sep, limit) + nxt
-    while _m(cur) > limit:
-        at = _cut_to(cur, limit)
-        parts.append(cur[:at])
-        cur = cur[at:]
-    return cur
+    return _fit(parts, _close(parts, cur, sep, limit) + nxt, limit)
 
 
 def _split_words(text: str, limit: int) -> list[str]:
@@ -227,13 +237,15 @@ def _split_words(text: str, limit: int) -> list[str]:
             out.append(word)
             continue
         if cur and _m(cur) + 1 + _m(word) > limit:
-            cur = _close(out, cur, " ", limit) + word
+            # the same cut-back rule the sentences use, from the one place
+            # it lives: the separator goes to one side of the cut and the
+            # part that takes it is measured again
+            cur = _take(out, cur, " ", word, limit)
         else:
             cur = f"{cur} {word}" if cur else word
-        while _m(cur) > limit:
-            _at = _cut_to(cur, limit)
-            out.append(cur[:_at])
-            cur = cur[_at:]
+            # a word that alone is past the limit has nowhere to break, so
+            # it is cut - through the same helper _take uses
+            cur = _fit(out, cur, limit)
     if cur:
         out.append(cur)
     return out
@@ -267,22 +279,54 @@ def _split_long(text: str, limit: int) -> list[str]:
     return parts
 
 
-def _split_fence(unit: dict, limit: int) -> list[str]:
+def _fence_part(lang: str, lines: list[str]) -> str:
+    """The exact string a part of a fence will be, markers and all."""
+    return "```" + lang + "\n" + "\n".join(lines) + "\n```"
+
+
+def _split_fence(unit: dict, limit: int,
+                 cut: list | None = None) -> list[str]:
     """A fenced block longer than the limit: cut at line boundaries and
-    give every part its own opening and closing fence."""
+    give every part its own opening and closing fence.
+
+    A PART IS MEASURED AS THE STRING IT EMITS (#362). The old reserve was
+    computed from the markers and a running total, so the arithmetic and the
+    part it was meant to bound could disagree - a 3,990-character line came
+    out as a 4,004-character part, past WhatsApp's 4,000, where nothing
+    re-splits it. Here every candidate part is rendered and measured, so the
+    number checked is the number sent.
+
+    A line that cannot fit in a part of its own is cut, and every piece keeps
+    its own fence: a code line split without one is not code any more.
+    """
     lang = unit["lang"]
-    reserve = _m("```" + lang) + _m("\n```") + 2
+    # what a part can hold once its own markers are paid for
+    room = limit - _m(_fence_part(lang, [""]))
     parts, cur = [], []
-    size = 0
     for line in unit["lines"]:
-        if cur and size + 1 + _m(line) > limit - reserve:
-            parts.append(cur)
-            cur, size = [], 0
-        cur.append(line)
-        size += _m(line) + 1
-    if cur or not parts:
-        parts.append(cur)
-    return ["```" + lang + "\n" + "\n".join(p) + "\n```" for p in parts]
+        if _m(_fence_part(lang, cur + [line])) <= limit:
+            cur.append(line)
+            continue
+        if cur:
+            parts.append(_fence_part(lang, cur))
+            cur = []
+        if _m(_fence_part(lang, [line])) <= limit:
+            cur = [line]
+            continue
+        if room <= 0:
+            # the fence alone does not fit this channel: there is no part to
+            # fence, so the text goes to the plain cut and the caller's
+            # completeness check is what speaks for it
+            return _split_words(_fence_part(lang, [line]), limit)
+        if cut is not None:
+            cut.append(1)       # a code line was cut in two (#362)
+        for piece in _split_words(line, room):
+            parts.append(_fence_part(lang, [piece]))
+    if cur:
+        parts.append(_fence_part(lang, cur))
+    if not parts:
+        parts.append(_fence_part(lang, []))
+    return parts
 
 
 def split(text: str, limit: int = 4000) -> list[str]:
@@ -295,6 +339,7 @@ def split(text: str, limit: int = 4000) -> list[str]:
     if _m(text) <= limit:
         return [text]
     out: list[str] = []
+    cuts: list = []
     cur = ""
     for unit in _units(text.split("\n")):
         rendered = _render(unit)
@@ -316,7 +361,7 @@ def split(text: str, limit: int = 4000) -> list[str]:
                 out.append(cur.rstrip("\n"))
                 cur = ""
             if unit["kind"] == "fence":
-                out.extend(_split_fence(unit, limit))
+                out.extend(_split_fence(unit, limit, cuts))
             else:
                 out.extend(_split_long(rendered, limit))
             continue
@@ -338,7 +383,17 @@ def split(text: str, limit: int = 4000) -> list[str]:
     # exactly one part. If any path above lost a line, the plain split is
     # used instead - it drops nothing, whatever the shape of the text.
     if _flat("\n".join(out)) != _flat(text):
-        return carry_marks(_split_long(text, limit))
+        # A CUT CODE LINE IS THE ONE SHAPE CHANGE ALLOWED (#362): the pieces
+        # are separate code blocks, so the body gains a line break the source
+        # did not have, and _flat sees that as a change because it compares a
+        # fence line by line. Nothing was lost - the pieces still hold every
+        # character of the line - so the check is run a second time with line
+        # breaks ignored, and only when a code line was actually cut. Any
+        # other difference is still the unsafe fallback below.
+        lost = not (cuts and _flat("\n".join(out)).replace("\n", "")
+                    == _flat(text).replace("\n", ""))
+        if lost:
+            return carry_marks(_split_long(text, limit))
     # the carry runs last, after the check above: closing and reopening a
     # marker is the one change that is meant to alter the parts
     return carry_marks(out)
