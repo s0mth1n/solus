@@ -25,6 +25,9 @@ from test_core import make_app, run
 def _app(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     monkeypatch.setattr(type(app), "POLL_BACKOFF", (0.01,) * 5)
+    # the retry pause is real in the product and zero here: a test that waits
+    # on real time is a test that gets slower with every retry it adds
+    monkeypatch.setattr(type(app), "TURN_RETRY_PAUSE", 0.0)
     app.tg = Telegram("tok", [42], app.store)
     app.tg._offset = 0
     return app, srv

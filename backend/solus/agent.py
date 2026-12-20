@@ -7088,11 +7088,11 @@ class Solus:
                         self.store.telegram_update_handled, _update_id):
                     self.trace("duplicate_telegram_update_dropped",
                                update_id=_update_id)
-                    # ITS OWN OFFSET (#242): the answer for this one exists
-                    # already, so the offset may move past it even though no
-                    # turn ran now. Left uncommitted it would be re-fetched on
-                    # every poll for ever.
-                    self.tg.commit_offset(upto=_update_id + 1)
+                    # ITS OWN OFFSET (#242), THROUGH THE GUARD: the answer
+                    # for this one exists already, so the offset may move past
+                    # it - but never past an update that has none, which is
+                    # what _commit_upto is for.
+                    self._commit_upto(_update_id)
                     continue
                 if _update_id is not None and self._in_flight(_update_id):
                     # THE RECEIPT IS WRITTEN WHEN THE TURN ENDS, and the poller
@@ -7139,6 +7139,12 @@ class Solus:
     #: retrying it for ever is a loop against the model and the provider.
     TURN_TRIES = 3
 
+    #: how long to wait before a retry. Three tries in the same millisecond
+    #: are one try against an error that needs a second to clear, so the
+    #: bound is only worth its name with a pause in it. A test sets this to
+    #: zero, so nothing in the suite waits on real time.
+    TURN_RETRY_PAUSE = 1.0
+
     def _commit_upto(self, _update_id) -> None:
         """Commit this update's offset, never past one still unanswered.
 
@@ -7175,7 +7181,7 @@ class Solus:
             pass
         self._commit_upto(_update_id)
 
-    def _turn_failed(self, item, _update_id) -> None:
+    async def _turn_failed(self, item, _update_id) -> None:
         """One failed turn: put it back at the head of the queue, or give up.
 
         A failure used to end the poll loop, which replayed the whole batch.
@@ -7197,6 +7203,10 @@ class Solus:
             # finally on every path, and this puts it back for the retry, so a
             # redelivery during it is dropped rather than answered beside it.
             self.__dict__.setdefault("_inflight", set()).add(_update_id)
+        try:
+            await asyncio.sleep(max(0.0, float(self.TURN_RETRY_PAUSE)))
+        except asyncio.CancelledError:
+            raise
         self.__dict__.setdefault("_retry", []).insert(0, (item, _update_id))
 
     async def _next_update(self):
@@ -7249,7 +7259,7 @@ class Solus:
                 if queued:
                     q.task_done()
             if not answered:
-                self._turn_failed(item, _update_id)
+                await self._turn_failed(item, _update_id)
                 continue
             # THE RECEIPT, THE COMMIT AND THE MARK, IN THAT ORDER, AND THE
             # MARK ALWAYS LIFTS: a receipt that could not be written used to
@@ -7281,7 +7291,7 @@ class Solus:
                     self.__dict__.setdefault("_turn_tries", {}).pop(
                         _update_id, None)
             if receipt_failed:
-                self._turn_failed(item, _update_id)
+                await self._turn_failed(item, _update_id)
                 continue
 
     def _check_poll_stall(self) -> None:
