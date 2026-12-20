@@ -9529,20 +9529,24 @@ class Solus:
         his.
 
         Nothing in the code can know his zone. First run writes the BOX's zone
-        into the config (firstrun._host_timezone, the box's /etc/timezone), and
-        a UTC box is a valid IANA zone, so doctor's only timezone warning never
-        fires for it. So when the configured zone is missing, unreadable, or the
-        box's own, the prompt says so and tells the model to ask before relying
-        on a date or time, rather than answering off the box's clock (nod,
-        src/runtime/time-context.ts: "User time zone: unknown, so ask before
-        relying on local time")."""
+        into the config (firstrun._host_timezone: the box's /etc/timezone, or
+        the owner's zone when the box states none, which he confirms in
+        setup), and a UTC box is a valid IANA zone, so doctor's only timezone
+        warning never fires for it. So when the configured zone is missing,
+        unreadable, or the box's own, the prompt says so and tells the model to
+        ask before relying on a date or time, rather than answering off the
+        box's clock (nod, src/runtime/time-context.ts: "User time zone:
+        unknown, so ask before relying on local time")."""
         cfg_zone = str(getattr(self.cfg, "timezone", "") or "").strip()
         host = _host_zone()
         key = _zone_key(cfg_zone)
         if not key:
-            shown = host or "the box's zone"
-            return (f"{shown} (inferred from the box, none configured: say you "
-                    "are assuming it and ask him which zone he is in)")
+            if host:
+                return (f"{host} (inferred from the box, none configured: say "
+                        "you are assuming it and ask him which zone he is in)")
+            return ("an unknown zone (none configured, and this box does not "
+                    "state one: say you are assuming a zone and ask him which "
+                    "one he is in)")
         if host and key == _zone_key(host):
             return (f"{cfg_zone} (inferred from the box: say you are assuming "
                     "it and ask him which zone he is in)")
@@ -49149,11 +49153,18 @@ def _zone_key(name: str) -> str:
 
 
 def _host_zone() -> str:
-    """The zone the box is in, from the one place that already answers it:
-    first-run infers the same value and writes it to the config."""
+    """The zone the box states, or "" when it does not state one.
+
+    THE READING, NOT FIRST-RUN'S GUESS (main 12-20): _host_timezone falls
+    back to Asia/Calcutta on a box that cannot say its zone, and comparing a
+    configured zone against that fallback is how a zone he set came to be
+    described to the model as "inferred from the box". _zone_for_prompt may
+    only say a zone was inferred when the box actually said it, so it asks
+    for the reading.
+    """
     try:
-        from .firstrun import _host_timezone
-        return str(_host_timezone() or "")
+        from .firstrun import _box_timezone
+        return str(_box_timezone() or "")
     except Exception:                 # noqa: BLE001 - a note, not state
         return ""
 

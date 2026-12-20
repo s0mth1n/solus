@@ -80,6 +80,37 @@ def test_the_answers_reach_the_config_the_next_boot_reads(tmp_path):
     assert "approval_mode: off" in text, text
 
 
+def test_the_zone_question_does_not_invent_a_box_reading(monkeypatch,
+                                                          tmp_path):
+    """A box that states no zone has no reading to show him (main 12-20).
+
+    firstrun._host_timezone falls back to the owner's zone so the question can
+    offer him something, but the question used to say "This box says
+    Asia/Calcutta" on a box that had said nothing at all. The guess is still
+    offered; it is no longer dressed as the box's own answer.
+    """
+    monkeypatch.setattr(firstrun, "_ZONE_FILE", str(tmp_path / "absent"))
+    monkeypatch.delenv("TZ", raising=False)
+    assert firstrun._box_timezone() == ""
+    key, q = firstrun.personal({"name": "Cormac"})
+    assert key == "timezone", (key, q)
+    assert "could not read one from this box" in q, q
+    assert "This box says" not in q, q
+    # THE OFFER IS THE POINT, NOT THE APOLOGY (main 12-20). The sentence that
+    # names the guess is what makes "ok" one word here as it is on a box that
+    # states a zone; without it the wording could go away and every test in
+    # this file would still pass, which is what the reviewer found on #350.
+    #
+    # THE WHOLE SENTENCE, NOT THE VALUE (main 12-20, second look): "Asia/
+    # Calcutta" is in this question's own examples, so asserting that the
+    # guess appears in it passed even when the sentence named a different
+    # zone - he would be shown UTC and "ok" would keep Asia/Calcutta. The
+    # guess has to be the one in the offer.
+    assert f"I would assume {firstrun._host_timezone()} -" in q, q
+    # and the guess first-run would keep on "ok" is still there to confirm
+    assert firstrun._host_timezone() == "Asia/Calcutta"
+
+
 def test_a_bad_timezone_is_asked_again_and_nothing_is_stored(tmp_path):
     app = _App()
     _through_technical(app)
@@ -136,7 +167,12 @@ def test_the_boxes_own_guess_is_offered_and_one_word_keeps_it(tmp_path):
     app = _App()
     _through_technical(app)
     out = firstrun.turn(app, "Cormac")
-    assert "This box says" in out, out
+    # THE GUESS IS NAMED, NOT THE SENTENCE (main 12-20): this asserted the
+    # literal "This box says", which a box with no /etc/timezone cannot say
+    # honestly, so the test was about the box's wording rather than about the
+    # offer. What row 105 needs is the guess named and one word keeping it.
+    assert firstrun._host_timezone() in out, out
+    assert "say \"ok\" to keep" in out, out
     firstrun.turn(app, "ok")
     firstrun.turn(app, "ok")
     st = firstrun.load(app.cfg.data_dir)

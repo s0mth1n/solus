@@ -13,9 +13,9 @@ from solus.config import Config
 
 @pytest.fixture(autouse=True)
 def _fresh_run():
-    """A store-less context shares one run state per process (runstate keys
-    it on id(None)), so a neighbour's fetches and searches would count here.
-    Each test starts from an empty one."""
+    """A store-less context gets its own run state (12-20), so a neighbour's
+    fetches and searches cannot count here; the pops stay as a belt for the
+    pre-12-20 key that a stale process might still hold."""
     from solus import runstate
     runstate._SHARED.pop(("addr", id(None)), None)
     yield
