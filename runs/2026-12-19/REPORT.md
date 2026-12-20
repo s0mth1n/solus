@@ -1,5 +1,7 @@
 # Full suite and deploy rehearsal, 2026-12-19
 
+Note: personal names in this captured output were replaced with placeholders before publication. Nothing else in the run output was edited.
+
 Both runs are at `bd49a237` ("One ack per ask is a property, not the promise in it"), which was origin/main when the clone was taken. Nothing in the repo was changed for either run. main has moved on since (to `b6e0dc0f` when this branch was cut); this branch is cut from `bd49a237` so the outputs match the tree they ran against.
 
 Files next to this one:
