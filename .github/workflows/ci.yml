@@ -98,11 +98,25 @@ jobs:
       # go red with nothing in the log saying why - three runs of this suite
       # reported 55, 54 and 51 failures with different sets. These two lines
       # are the budget the suite is spending.
-      - name: the namespace budget this runner has
+      # WHAT THE RUNNER IS, NOT ONLY WHAT ITS NAMESPACE BUDGET IS (#87). Three
+      # tests have now passed on a local box and red on a runner on the same
+      # code in one night, and the six shards of one commit disagreed about
+      # which tests were red. The difference that matters is the machine, so
+      # the machine is recorded beside the failures: cores and affinity (a
+      # different core count moves every ordering), memory, the clock's zone,
+      # and whether there is a tty. None of this changes the suite; it is what
+      # a red has to be read against.
+      - name: what this runner is, and the namespace budget it has
         run: |
           echo "user.max_user_namespaces: $(sysctl -n user.max_user_namespaces 2>/dev/null || echo unknown)"
           echo "kernel.pid_max: $(sysctl -n kernel.pid_max 2>/dev/null || echo unknown)"
           echo "process limit: $(ulimit -u)"
+          echo "nproc: $(nproc)"
+          python3 -c "import os; print('cpu_count:', os.cpu_count(), 'affinity:', len(os.sched_getaffinity(0)))"
+          grep -m1 'model name' /proc/cpuinfo || true
+          free -m | head -2
+          echo "TZ=${TZ:-unset} HOME=$HOME"
+          test -t 0 && echo "stdin is a tty" || echo "stdin is not a tty"
       - name: the suite (shard ${{ matrix.shard }} of 6)
         working-directory: backend
         run: |
