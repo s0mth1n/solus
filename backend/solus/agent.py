@@ -23832,6 +23832,54 @@ class Solus:
             return n <= len(live)
         return offer_live
 
+    def _refusal_line(self, which: str) -> str:
+        """What to say when the number names nothing that is waiting.
+
+        A REFUSAL NAMES WHAT IS AVAILABLE TOO (12-20): "there is nothing
+        numbered to answer" is false the moment one card is waiting at 1, and
+        the next thing he does is look for the number that works. The numbers
+        named are the ones the question handed out - a card keeps the number
+        it was given, the job keeps its own - so nothing is renumbered under
+        him and the number he typed is not claimed for something else."""
+        ask = self._live_ask()
+        if not ask:
+            # no numbering was ever handed out: nothing is "no longer
+            # waiting", and the offer's own word is the route
+            return ("There is nothing numbered to answer, and I have not "
+                    "re-run anything. If you want the interrupted turn "
+                    "re-run, say yes on its own.")
+        live = {str(tid): p for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)}
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        slots = ids if ids else list(live)
+        parts = []
+        for i, tid in enumerate(slots, 1):
+            if tid in live:
+                parts.append(f"{i}) {self._card_name(live[tid]) or 'card'}")
+        offer_kind = self._pending_offer()
+        if offer_kind in ("rerun", "fresh", "text") \
+                and ask.get("kind") == "card_offer":
+            parts.append(f"{len(slots) + 1}) {self._offer_phrase(offer_kind)}")
+        try:
+            _n = int(which)
+        except (TypeError, ValueError):
+            _n = 0
+        _what = (f"Card {which}" if 1 <= _n <= len(slots)
+                 else "That number")
+        if not parts:
+            return (f"{_what} is not waiting any more, and nothing else is "
+                    "waiting. Nothing was re-run. If you want the "
+                    "interrupted turn re-run, say yes on its own.")
+        _nums = [part.split(")")[0] for part in parts]
+        _tail = (f"Say 'yes {_nums[0]}' or 'no {_nums[0]}'."
+                 if len(_nums) == 1 else
+                 "Say 'yes ' and one of " + ", ".join(_nums)
+                 + " to approve a card or run the job, or 'no ' and one of "
+                 + ", ".join(_nums) + " to decline it.")
+        return (f"{_what} is not waiting any more. Nothing was re-run. "
+                "Still waiting: " + "; ".join(parts) + ". " + _tail)
+
     async def _ask_again(self, ask: dict, mid) -> None:
         """The question again, saying what the answer was missing."""
         n = int(ask.get("n") or 0)
@@ -26162,9 +26210,7 @@ class Solus:
                 # #278 one layer down. The number has to name a card that is
                 # still waiting, or the job the question put last.
                 await self._say(
-                    "There is nothing numbered to answer, and I have not "
-                    "re-run anything. If you want the interrupted turn "
-                    "re-run, say yes on its own.",
+                    self._refusal_line(self._numbered_answer(text)),
                     reply_to=self._current_msg_id)
                 self.store.add_message(CHAT_SESSION, "user", text,
                                        msg_id=reply_to)

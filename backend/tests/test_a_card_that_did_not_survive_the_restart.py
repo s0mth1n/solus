@@ -113,7 +113,8 @@ def test_a_number_that_names_a_card_that_is_gone_is_not_an_answer(tmp_path):
             "ids": ["ap-1000000021", "ap-1000000022"]}))
         run(app.handle({"text": "yes 2", "message_id": 8}))
         said = _texts(app)
-        assert "nothing numbered to answer" in said, said
+        assert "Card 2 is not waiting any more" in said, said
+        assert "3) rerunning" in said, said
         assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [4242]
     finally:
         srv.stop()
