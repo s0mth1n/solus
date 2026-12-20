@@ -1053,7 +1053,7 @@ class Telegram:
             out.append(item)
         return out
 
-    def commit_offset(self) -> None:
+    def commit_offset(self, upto: int | None = None) -> None:
         """Save how far this client has been carried, once the batch it
         returned has actually been handled.
 
@@ -1061,12 +1061,20 @@ class Telegram:
         message left the offset already past it and the provider would
         never send it again: the ask was lost, not redelivered (main
         12-16). The agent calls this after routing the batch, and a crash
-        before it means the whole batch comes back."""
-        if self._store:
-            try:
-                self._store.kv_set("tg_offset", str(self._offset))
-            except Exception:  # noqa: BLE001 - never break a poll on this
-                pass
+        before it means the whole batch comes back.
+
+        `upto` names the offset of the update whose answer has just gone out
+        (#242). Turns are answered off the poll loop now, so committing the
+        client's own offset would move it past messages still queued behind
+        the one that was answered. With no argument it is the client's
+        offset, which is what a whole-batch caller means."""
+        if not self._store:
+            return
+        try:
+            self._store.kv_set("tg_offset", str(int(self._offset if upto is None
+                                                    else upto)))
+        except Exception:  # noqa: BLE001 - never break a poll on this
+            pass
 
     def rollback_offset(self) -> None:
         """Forget an advance the handler never got through.

@@ -66,6 +66,12 @@ def test_duplicate_update_after_409_is_not_routed_twice(tmp_path, monkeypatch):
         async def exercise():
             task = asyncio.create_task(app._poll_loop())
             await asyncio.wait_for(next_poll.wait(), timeout=2)
+            # THE COMMIT IS ITS OWN STEP AFTER THE RECEIPT (#242), so wait for
+            # it rather than assuming it landed with the receipt.
+            for _ in range(200):
+                if app.store.kv_get("tg_offset") == "72":
+                    break
+                await asyncio.sleep(0.01)
             task.cancel()
             try:
                 await task
@@ -106,8 +112,9 @@ def test_interrupted_batch_replays_unfinished_updates_in_order(tmp_path,
             second_done.set()
 
     app.tg.poll = poll
-    app.tg.commit_offset = lambda: app.store.kv_set(
-        "tg_offset", str(app.tg._offset))
+    # the commit names the update it is about (#242), so the fake takes it
+    app.tg.commit_offset = lambda upto=None: app.store.kv_set(
+        "tg_offset", str(app.tg._offset if upto is None else upto))
     app.tg.rollback_offset = lambda: setattr(
         app.tg, "_offset", int(app.store.kv_get("tg_offset", "0") or 0))
     app._route = route

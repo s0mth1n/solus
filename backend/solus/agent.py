@@ -7088,20 +7088,119 @@ class Solus:
                         self.store.telegram_update_handled, _update_id):
                     self.trace("duplicate_telegram_update_dropped",
                                update_id=_update_id)
+                    # ITS OWN OFFSET (#242): the answer for this one exists
+                    # already, so the offset may move past it even though no
+                    # turn ran now. Left uncommitted it would be re-fetched on
+                    # every poll for ever.
+                    self.tg.commit_offset(upto=_update_id + 1)
                     continue
-                await self._route(item)
-                if _update_id is not None:
-                    await asyncio.to_thread(
-                        self.store.record_telegram_update_handled,
-                        _update_id)
-            # THE OFFSET MOVES ONLY NOW (main 12-16): a crash while handling
-            # this batch leaves it uncommitted, so the provider sends the
-            # batch again; receipts skip completed updates while unfinished
-            # ones replay in order. Saved inside poll(), a crash lost the ask.
+                if _update_id is not None and self._in_flight(_update_id):
+                    # THE RECEIPT IS WRITTEN WHEN THE TURN ENDS, and the poller
+                    # keeps polling during a turn now, so a batch delivered
+                    # again can name an update that is queued or being
+                    # answered right now: its receipt does not exist yet, and
+                    # the set is what stops the second copy (#242).
+                    self.trace("duplicate_update_in_flight_dropped",
+                               update_id=_update_id)
+                    continue
+                await self._hand(item, _update_id)
+
+    def _in_flight(self, _update_id) -> bool:
+        """Is this update queued, or being answered right now?
+
+        The receipt only exists once the turn has ended, and the poll loop
+        keeps polling during a turn now, so the provider can hand the same
+        update over again in between. Its receipt is not there yet, so the
+        receipt check cannot answer this one: this set does."""
+        return _update_id in self.__dict__.setdefault("_inflight", set())
+
+    async def _hand(self, item: dict, _update_id) -> None:
+        """Put one update in front of the turn queue, without holding the poll.
+
+        The loop used to await the whole turn on this line, so nothing he sent
+        during one was seen until it ended: a two-minute turn was two minutes
+        in which the poller asked Telegram nothing at all, and his rule is
+        that this chat is always free (#242). The turn is the consumer's work
+        now; this only hands it over and returns to polling.
+        """
+        q = self.__dict__.get("_inbound")
+        if q is None:
+            q = self.__dict__["_inbound"] = asyncio.Queue()
+        if _update_id is not None:
+            self.__dict__.setdefault("_inflight", set()).add(_update_id)
+        await q.put((item, _update_id))
+        task = self.__dict__.get("_inbound_task")
+        if task is None or task.done():
+            self.__dict__["_inbound_task"] = self._hold_task(
+                "loop:inbound", self._inbound_worker())
+
+    async def _inbound_worker(self) -> None:
+        """One turn at a time, in order, off the poll loop.
+
+        Serial on purpose: turns were serial before this change and everything
+        that assumes one reply is being composed at a time still holds.
+
+        THE RECEIPT AND THE OFFSET MOVE WITH THE TURN, and only for a turn
+        that answered. The receipt is written where it was always written, when
+        the turn ends, and the offset committed is that update's own - never
+        the highest id seen, so a message queued behind it is never skipped.
+        A turn that failed or was cancelled writes neither and rolls the
+        client's offset back, so the batch comes back and the receipts skip
+        what was already answered.
+        """
+        q = self.__dict__["_inbound"]
+        while not self._stopping:
+            item, _update_id = await q.get()
+            self.__dict__["_turn_busy"] = True
+            answered = False
             try:
+                await self._route(item)
+                answered = True
+            except asyncio.CancelledError:
+                # A TURN CUT OFF MID-ANSWER IS NOT IN FLIGHT ANY MORE, and it
+                # has no receipt, so the update must be routable again.
+                if _update_id is not None:
+                    self.__dict__.setdefault("_inflight", set()).discard(
+                        _update_id)
+                raise
+            except Exception as e:      # noqa: BLE001 - one turn, not the loop
+                self.trace("turn_failed", err=type(e).__name__)
+            finally:
+                self.__dict__["_turn_busy"] = False
+                q.task_done()
+            # THE IN-FLIGHT MARK LIFTS ONLY WHEN THE RECEIPT EXISTS (#242):
+            # clearing it here, before the receipt is written, leaves a window
+            # in which neither check can see the update and a redelivery is
+            # answered twice.
+            if not answered:
+                if _update_id is not None:
+                    self.__dict__.setdefault("_inflight", set()).discard(
+                        _update_id)
+                # NOTHING IS RECORDED FOR A TURN THAT DID NOT FINISH: the
+                # batch comes back and this one is routed again, which is the
+                # whole reason the receipt is written here and not at the
+                # start.
+                try:
+                    self.tg.rollback_offset()
+                except AttributeError:
+                    pass
+                continue
+            if _update_id is not None:
+                await asyncio.to_thread(
+                    self.store.record_telegram_update_handled, _update_id)
+                # THE COMMIT SITS AFTER THE ANSWER, on its own line, and names
+                # the update it is about (#242): the reply is out, the receipt
+                # says so, and only then may the provider be told not to send
+                # it again.
+                self.tg.commit_offset(upto=_update_id + 1)
+                self.__dict__.setdefault("_inflight", set()).discard(
+                    _update_id)
+            elif q.empty():
+                # NO UPDATE ID MEANS THE CALLER IS NOT THE POLLER, so there is
+                # no update to name and the client's own offset is the only one
+                # there is - and it may only move when nothing is queued
+                # behind this turn, which is the batch rule as it was.
                 self.tg.commit_offset()
-            except AttributeError:          # a client without offsets
-                pass
 
     def _check_poll_stall(self) -> None:
         """No completed getUpdates round-trip for POLL_STALL_S: the poll is
