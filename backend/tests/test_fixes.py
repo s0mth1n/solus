@@ -4276,22 +4276,36 @@ def test_park_pauses_the_task_and_reacts_sleepy(tmp_path):
                     "message_id": 3}))
     srv.stop()
     assert (3, "😴") in app.tg.reacts
-    assert any(t.startswith("Parked Deserts table") for t, _ in sent)
+    assert any(t.startswith('Parked: "Deserts table"') for t, _ in sent)
     assert app.store.task_get(tid)["status"] == "cancelled"
 
 
 def test_resume_restarts_the_parked_task(tmp_path):
+    """THE PARKED ROW IS THE JOB THAT RUNS (#290, 12-20).
+
+    This asserted two rows: the parked one left cancelled and a second row
+    carrying the brief. That is the duplicate #290 files, pinned as the
+    expectation - the resumed job was a new row, so its history and its folder
+    did not carry over, and the row he parked was never the row that ran. One
+    row now, the same id, reopened with its brief intact.
+    """
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}],
                                    "front": []})
-    app.store.task_create("Deserts table", "make a deserts table")
+    tid = app.store.task_create("Deserts table", "make a deserts table")
+    sent = _capture(app)
     run(app.handle({"text": "park the deserts table for now",
                     "message_id": 3}))
+    assert app.store.task_get(tid)["status"] == "cancelled"
     run(app.handle({"text": "resume the deserts table", "message_id": 4}))
     srv.stop()
     rows = app.store.db.execute(
-        "SELECT title, brief FROM tasks ORDER BY id").fetchall()
-    assert len(rows) == 2
-    assert rows[-1]["brief"] == "make a deserts table"
+        "SELECT id, title, brief, status FROM tasks ORDER BY id").fetchall()
+    assert len(rows) == 1, [dict(r) for r in rows]
+    assert rows[0]["id"] == tid
+    assert rows[0]["brief"] == "make a deserts table"
+    assert rows[0]["status"] != "cancelled"
+    # and the resume said so, naming the job
+    assert any("back up" in t and "Deserts table" in t for t, _ in sent), sent
 
 
 def test_done_with_nothing_bounces_back_once(tmp_path):
@@ -4618,14 +4632,15 @@ def test_bare_resume_resumes_the_only_parked_task(tmp_path):
 def test_a_resumed_task_that_answers_first_never_sends_the_start_line(tmp_path):
     """The other half of the deferred line: the answer arrived, so the start
     line is dropped rather than queued behind it - one message, not two."""
+    # THE FIXTURE IS AN ASK THAT DELEGATES, NOT A RESUME (#290, 12-20): a
+    # resume is answered by the product itself now - it moves the parked row
+    # and says so - so it no longer arms the start line this test is about.
+    # What is asserted below is unchanged.
     app, srv = make_app(tmp_path, [])
-    app.store.kv_set("parked_tasks", json.dumps(
-        [{"title": "Deserts table", "brief": "make a deserts table",
-          "origin": 1, "ts": 1.0}]))
     sent = _capture(app)
 
     async def go():
-        await app.handle({"text": "resume", "message_id": 6})
+        await app.handle({"text": "make a deserts table", "message_id": 6})
         for _ in range(200):
             if sent:
                 break
