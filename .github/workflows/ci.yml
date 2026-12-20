@@ -9,6 +9,19 @@ on:
   schedule:
     - cron: "30 21 * * *"   # nightly, 03:00 IST
 
+# A SUPERSEDED PUSH CANCELS THE RUN IT REPLACES (#101, the cancel lever).
+# Before this, every push started a run that held the only tests slot for
+# around 24 minutes, and the lane behind it read "queued" - which looks the
+# same as broken. One group per branch, so a newer push on the same branch
+# cancels the run it replaces instead of queueing behind it.
+#
+# main is exempt on purpose: a main run is the record the known-red list is
+# re-recorded from (#87), so it is allowed to finish even if main moves under
+# it. Cancelling a main run would delete the evidence, not the wait.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   docs:
     runs-on: ubuntu-latest
