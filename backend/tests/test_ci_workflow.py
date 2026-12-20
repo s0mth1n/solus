@@ -59,3 +59,33 @@ def test_a_report_at_the_floor_is_compared(tmp_path):
     listed = tmp_path / "k.txt"
     listed.write_text("")
     assert ci_compare.main(["x", str(junit), str(listed), "2"]) == 0
+
+
+def test_the_install_is_cached_and_the_key_names_every_requirements_file():
+    """#101, the cache lever: a pip cache whose key covers both requirements
+    files, in both jobs that install.
+
+    Bites: drop `requirements-dev.txt` from the tests job's key and that job
+    serves a cache built before a dev pin moved, so a new dependency is
+    silently missing; drop a cache step and the assertion that both jobs carry
+    one fails.
+    """
+    import yaml
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+
+    def cache_keys(job):
+        steps = (wf["jobs"][job].get("steps") or [])
+        return [str((s.get("with") or {}).get("key") or "")
+                for s in steps
+                if str(s.get("uses", "")).startswith("actions/cache")]
+
+    for job in ("docs", "tests"):
+        keys = cache_keys(job)
+        assert keys, f"the {job} job installs and has no pip cache"
+        key = keys[0]
+        assert "hashFiles(" in key, f"{job} cache key does not hash a file: {key!r}"
+        assert "requirements.txt" in key, f"{job} cache key ignores requirements.txt: {key!r}"
+    tests_key = cache_keys("tests")[0]
+    assert "requirements-dev.txt" in tests_key, (
+        f"the tests job's cache key does not name requirements-dev.txt: {tests_key!r}")

@@ -17,6 +17,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      # THE INSTALL IS CACHED (#101, the cache lever). Measured on run
+      # 50607000735: 14s of a ~1500s job, so this is the smallest of the three
+      # levers, and it is taken because it cannot hide a failure - a miss just
+      # installs. The key is the requirements file and the interpreter, so a
+      # moved pin is a new key rather than a stale wheel.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py311-${{ hashFiles('backend/requirements.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py311-
       - run: pip install -r backend/requirements.txt
       - name: every marked claim in the docs holds
         run: backend/scripts/docs-check.sh
@@ -76,6 +87,15 @@ jobs:
       # test dies with FileNotFoundError before it tests anything - 21 of the
       # 49 failures on a clean run at 72e472dc.
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap poppler-utils
+      # Same cache, keyed on BOTH files: this job installs the runtime and the
+      # dev requirements, and a key that named only one of them would keep
+      # serving a cache built before a dev pin moved.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py311-${{ hashFiles('backend/requirements.txt','backend/requirements-dev.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py311-
       - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
       # WHAT THE RUNNER ALLOWS, BEFORE ANYTHING ASKS FOR IT (#255). When a
       # runner is out of user namespaces, bwrap fails and four unrelated tests
