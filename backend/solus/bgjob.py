@@ -922,13 +922,28 @@ def render_list(rows: list) -> str:
     if not rows:
         return "Nothing has been started in the background."
     live = [r for r in rows if r.get("status") in ("running", "starting")]
-    out = [f"{len(live)} running." if live else "Nothing is running."]
+    going = [r for r in rows if r.get("status") == "stopping"]
+    if live:
+        head = f"{len(live)} running."
+    elif going:
+        # SOMETHING IS STILL THERE, SO "NOTHING IS RUNNING" IS NOT TRUE
+        # (12-20, review). A job being stopped has a sandbox still shutting
+        # down; the listing says so instead of reporting an empty box.
+        head = "Nothing is running; %d still shutting down." % len(going)
+    else:
+        head = "Nothing is running."
+    out = [head]
     for r in rows:
         state = r.get("status")
         if state in ("running", "starting"):
             when = f"running for {_ago(r.get('started'))}"
         elif state == "stopped":
             when = "stopped by him"
+        elif state == "stopping":
+            # IT WAS STOPPED AND IS NOT GONE YET (12-20, review). This used to
+            # fall through to "gone without an exit status" while the command
+            # was still running.
+            when = "stopped, and its sandbox is still shutting down"
         elif state == "not_started":
             when = "did not start"
         elif r.get("exit_code") is not None:
@@ -1083,7 +1098,14 @@ def render(res: dict) -> str:
                      "exit status (the box may have restarted)."),
             "lost": "It is not running any more, and it did not leave an "
                     "exit status (the box may have restarted).",
-            "stopped": "Stopped."}.get(state)
+            "stopped": "Stopped.",
+            # BEING KILLED IS NOT AN ENDING (12-20, review). Every reader of
+            # the state is part of adding one: this said nothing about a job
+            # that was stopped and whose sandbox is still shutting down, so it
+            # fell through to the sentences below and read as a job that never
+            # finished.
+            "stopping": ("Stopping: it was told to stop and its sandbox is "
+                         "still shutting down.")}.get(state)
     if head is None and state == "not_started":
         # THE SENTENCE FOR A JOB THAT NEVER RAN (main 12-19). "Not running any
         # more, and it did not leave an exit status" told the model the job
