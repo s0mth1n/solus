@@ -431,3 +431,37 @@ def test_a_worker_that_writes_to_stderr_has_it_in_the_log(tmp_path,
     assert ended, "no worker_proc_ended event"
     assert ended[-1]["rc"] == 0 and ended[-1]["clean"] is True, ended[-1]
     assert ended[-1]["tail"] == "worker says hello on stderr", ended[-1]
+
+
+def test_the_address_space_cap_leaves_room_for_threads_and_tools(tmp_path):
+    """#321 review (12-21). Capped at worker_mem_mb, a 4-core glibc box ran
+    out of address space at 98 MB resident: the PDF renderer failed with
+    MemoryError and the next tool with "can't start new thread", because the
+    startup measurement sees one thread and no renderer. The kernel cap is a
+    backstop a gigabyte above what the interpreter needs; the resident watch
+    is the ceiling. A worker under the default config must start threads and
+    write a file."""
+    base = A.child_vmsize_mb({"PYTHONPATH": _child_path()})
+    if base <= 0:
+        import pytest
+        pytest.skip("address space cannot be measured on this box")
+    app, srv = _app(tmp_path, {"worker": [
+        {"tool_calls": [("shell", {"command": "echo hello"})]},
+        {"content": "the echo said hello"}]}, mem_mb=384)
+    tid = app.store.task_create("say hello", "run echo hello")
+
+    async def go():
+        import asyncio
+        await app._worker_subprocess(tid, "say hello", "run echo hello")
+        return await asyncio.wait_for(app.results.get(), 20)
+
+    try:
+        res = run(go())
+    finally:
+        srv.stop()
+    ceiling = _events(app, "worker_mem_ceiling")
+    assert ceiling and ceiling[-1]["mode"] == "address-space+resident"
+    assert ceiling[-1]["as_mb"] >= base + 1024, ceiling[-1]
+    assert ceiling[-1]["mb"] == 384
+    assert res["ok"], res
+    assert "can't start new thread" not in str(res)

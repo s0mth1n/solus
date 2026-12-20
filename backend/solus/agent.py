@@ -35836,7 +35836,21 @@ class Solus:
         # from a child of this interpreter, never guessed from a platform
         # name, and the decision is traced, so a box with no address-space cap
         # says so instead of looking bounded.
-        as_cap, as_why = worker_as_cap_mb(mem_mb, await _child_vmsize_mb(env))
+        _vms = await _child_vmsize_mb(env)
+        as_cap, as_why = worker_as_cap_mb(mem_mb, _vms)
+        if as_cap:
+            # THE ADDRESS-SPACE CAP IS A BACKSTOP, NOT THE CEILING (#321 review,
+            # 12-21). The startup measurement sees one thread and no renderer;
+            # the running worker adds the resident watch, executor threads
+            # (8 MB of stack each, and a 64 MB malloc arena each on glibc) and
+            # whatever a tool maps, all counted against RLIMIT_AS. Capped at
+            # worker_mem_mb, a 4-core glibc box ran out of address space at
+            # 98 MB resident: the PDF renderer failed with MemoryError and the
+            # next tool with "can't start new thread". The resident watch is
+            # the ceiling that measures what the worker holds; the kernel cap
+            # stays as a backstop with a gigabyte of room for threads and
+            # mappings above what the interpreter needs to start.
+            as_cap = max(as_cap, _vms + 1024)
         self.trace("worker_mem_ceiling", id=task_id,
                    mode=("address-space+resident" if as_cap else "resident"),
                    mb=mem_mb, as_mb=as_cap, why=as_why)
