@@ -497,6 +497,17 @@ def failure_line(tool: str, rec: dict | None = None) -> str:
     reads the same as one the reply carried."""
     who = str((rec or {}).get("who") or "").strip()
     words = str((rec or {}).get("words") or "").strip()
+    # A SEND IN DOUBT IS NOT A SEND THAT DID NOT GO (#245). The tool result
+    # already says so, and this line used to contradict it with "was not
+    # sent" - the last sentence of a reply, telling him to send it again over
+    # a message that may already be at the other end.
+    from . import outbound as _ob
+    if _ob.in_doubt(str((rec or {}).get("why") or "")):
+        if who:
+            return (f"The message to {who} may have gone: the send stopped "
+                    "part way, so check before sending it again.")
+        return ("The message may have gone: the send stopped part way, so "
+                "check before sending it again.")
     if words:
         # THE WORDS GO WITH THE FAILURE (#356 review). When the send was to
         # him there is no message that failed to reach someone else: the only

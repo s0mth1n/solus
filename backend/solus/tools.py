@@ -11568,10 +11568,11 @@ async def _send_person(args, ctx, app):
         err = f"{type(e).__name__}: {e}"[:200]
         _ob.ledger_add(store, person, key, words, "failed", added=added,
                        error=err, address=address)
-        # the ledger above keeps the class; what he reads is the sentence
-        return (f"error: could not send to {person['name']} on "
-                f"{channel_name}: {_words(e)}. Nothing was sent. Tell him, and say "
-                "retry if he wants it tried again.")
+        # the ledger above keeps the class; what he reads is the sentence,
+        # and it carries the doubt the transport already computed (#245): a
+        # timeout may be at the other end, and "nothing was sent" over that is
+        # an instruction to send it twice.
+        return _ob.failed(person["name"], channel_name, _words(e), err)
     row = _ob.ledger_add(store, person, key, words, "sent", added=added,
                          address=address, message_id=str(mid or ""))
     _ppl.add_fact(store, int(person["id"]), "sent", words,

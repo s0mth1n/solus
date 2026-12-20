@@ -267,3 +267,37 @@ async def deliver(app, channel: str, address: str, words: str):
     if not ch:
         raise RuntimeError(f"no {channel} channel")
     return await ch["send"](app, address, words)
+
+
+def failed(name: str, channel: str, why: str, err: str) -> str:
+    """What a failed send to a person says.
+
+    A failed send is not always a send that never left (#245). The transport
+    already knows when it does not know - telegram.may_have_landed is true for
+    a timeout, a reset and anything it cannot recognise, and false only for a
+    failure that provably never opened a connection or was refused outright -
+    and it writes that doubt onto the delivery row. The tool result did not
+    read it: it said "Nothing was sent" and offered a retry, over a request
+    that may already be at the other end. That sentence is an instruction to
+    send it again, and the person gets it twice.
+
+    One composer, so every place that has to say this says the same thing.
+    """
+    from . import telegram as _tg
+    head = f"error: could not send to {name} on {channel}: {why}"
+    if _tg.may_have_landed(err):
+        return (head + ". Part or all of it " + DOUBT + ", so do not send it "
+                "again until he has heard this and asked for it. Tell him "
+                "that.")
+    return (head + ". Nothing was sent. Tell him, and say retry if he wants "
+            "it tried again.")
+
+
+#: The words a send in doubt carries, and the one test of them, kept together
+#: so a caller cannot write the sentence without the test reading it.
+DOUBT = "may already be there"
+
+
+def in_doubt(said: str) -> bool:
+    """Whether this sentence is the one a send in doubt produces."""
+    return DOUBT in str(said or "")
