@@ -271,7 +271,7 @@ def test_the_prompt_stays_within_its_budget():
     # over common by construction, so it moves with it.
     # 18129 (12-21): common's +61 over base for the four tools, and
     # this line is 128 over common by construction.
-    assert len(hinglish) < 18129    # 18064 measured, 128 over common
+    assert len(hinglish) < 18129    # 18119 measured, 128 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
