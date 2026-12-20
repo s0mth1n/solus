@@ -2579,7 +2579,8 @@ could would should will shall have has had
 
 def _search_words(text) -> set:
     """The words a stored line carries that are its own, not the question's
-    frame: what a hit has to add to the words it was found by (#341)."""
+    frame. Read only against an ask: an ask that adds none of them is the
+    question coming back (#341). A statement is never held to this."""
     return {w for w in (_plain(raw) for raw in str(text or "").split())
             if len(w) > 2 and w not in _SEARCH_FRAME}
 
@@ -10879,6 +10880,19 @@ class Store:
             "AND id=?", (session, rid)).fetchone()
         return dict(r) if r else None
 
+    def history_row_for_ask(self, text: str):
+        """The live row of the message just written for this ask, by its
+        newest verbatim match: the id a history search excludes (#341).
+        None when there is no ask or it was not stored, so the caller can
+        say it has no id rather than guess one."""
+        want = " ".join(str(text or "").split())
+        if not want:
+            return None
+        r = self.db.execute(
+            "SELECT id FROM messages WHERE session='chat' AND role='user' "
+            "AND content=? ORDER BY id DESC LIMIT 1", (want,)).fetchone()
+        return int(r["id"]) if r else None
+
     @staticmethod
     def history_words(query: str) -> list:
         """The words `history_search` will look for, for the sentence that
@@ -10888,15 +10902,17 @@ class Store:
     def history_search(self, query: str, limit: int = 6,
                        days: int = 365, *, include_metadata: bool = False,
                        archived_only: bool = False,
-                       exclude: str = "") -> list:
+                       exclude: str = "", exclude_id=None) -> list:
         """Search live/archive chat and summary notes through one policy.
 
         `include_metadata` adds source/session/role/timestamp fields while
         preserving the same match, age, excerpt and redaction rules.
         `archived_only` narrows message rows for the archive command; summary
         notes remain part of the search in either mode.
-        `exclude` is the ask this search answers: the message that prompted
-        it is never one of its own results (#341).
+        `exclude_id` is the live row of the ask this search answers, and
+        `exclude` its text for a caller that has no id: the message that
+        prompted the search is never one of its own results (#341). The id is
+        the exact form - the text matches an older verbatim repeat too.
         """
         # THE QUESTION'S FRAME IS NOT A WORD HE SAID (#157, 12-19). This
         # clause ANDed the first four words of the question, so "what did I
@@ -10988,8 +11004,11 @@ class Store:
             # whole ask - "what did I say about the boat insurance premium" -
             # carries words the query did not, so the rule above keeps it; it
             # is still the question, handed back as evidence.
-            if exclude and (" ".join(text.split()).casefold()
-                            == " ".join(exclude.split()).casefold()):
+            if exclude_id is not None and r["source"] == "live":
+                if int(r["id"]) == int(exclude_id):
+                    continue
+            elif exclude and (" ".join(text.split()).casefold()
+                              == " ".join(exclude.split()).casefold()):
                 continue
             kept += 1
             quote = neutralize_boundaries(self.redact_text(text[:300]))

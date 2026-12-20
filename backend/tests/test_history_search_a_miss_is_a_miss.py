@@ -147,3 +147,15 @@ def test_a_turn_that_calls_it_three_times_ends_on_a_miss(tmp_path):
         assert all("no matching messages" in t for t in tool), tool
     finally:
         srv.stop()
+
+
+def test_the_exclusion_is_the_row_not_the_words(tmp_path):
+    """Two rows with the same words, one of them the ask: only the ask goes.
+    A text match would hide the older copy too."""
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    first = st.add_message("chat", "user", "the boat is called Zanzibar")
+    second = st.add_message("chat", "user", "the boat is called Zanzibar")
+    hits = st.history_search("boat zanzibar", exclude_id=second)
+    assert len(hits) == 1, hits
+    assert f"#{first}" in hits[0], hits[0]

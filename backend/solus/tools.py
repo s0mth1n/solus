@@ -12329,8 +12329,14 @@ def _history_search(args, ctx, app):
                 "look for - words of two letters or fewer, and question "
                 "framing like 'what' and 'did', are not searched - so nothing "
                 "was searched. Nothing was changed.")
+    # THE ASK IS EXCLUDED BY ITS ID WHEN THERE IS ONE (12-20): the text form
+    # would also hide an older verbatim repeat of the same question, which is
+    # a genuine row. A caller with no id (a worker turn) falls back to text.
+    ask_id = ctx.store.history_row_for_ask(
+        str(getattr(ctx, "owner_ask", "") or ""))
     hits = ctx.store.history_search(
-        query, exclude=str(getattr(ctx, "owner_ask", "") or ""))
+        query, exclude_id=ask_id,
+        exclude="" if ask_id else str(getattr(ctx, "owner_ask", "") or ""))
     if not hits:
         return ("no matching messages: searched the live conversation and "
                 "the archive for " + ", ".join(repr(w) for w in words)
