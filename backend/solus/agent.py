@@ -34242,6 +34242,13 @@ class Solus:
         except OSError:
             log_path, errf = "", None      # no log, but the spawn happens
         started = time.monotonic()
+        # A FAILED SPAWN CLOSES ITS LOG AND SAYS NOTHING ELSE (12-20): this
+        # used to be `except BaseException: ...; raise`, and a re-raise inside
+        # a function the silence audit walks is an end signal nothing has
+        # registered (tests/test_silence_audit.py, "agent.py ... raise"). The
+        # exception propagates through the finally exactly as before; the
+        # handler only ever closed the file.
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable, "-m", "solus.workerd", str(task_id),
@@ -34252,10 +34259,9 @@ class Solus:
                         else asyncio.subprocess.PIPE),
                 pass_fds=((_claim_fd,) if _claim_fd is not None else ()),
                 preexec_fn=_limits)
-        except BaseException:
-            if errf is not None:
+        finally:
+            if proc is None and errf is not None:
                 errf.close()
-            raise
         self.trace("worker_proc_start", id=task_id, pid=proc.pid,
                    log=log_path)
         try:
