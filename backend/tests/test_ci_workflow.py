@@ -61,15 +61,19 @@ def test_a_report_at_the_floor_is_compared(tmp_path):
     assert ci_compare.main(["x", str(junit), str(listed), "2"]) == 0
 
 
-def test_a_superseded_push_cancels_its_run_and_main_never_does():
-    """#101, the cancel lever: a second push to a branch cancels the run the
-    first one started instead of queueing behind it, and main is exempt.
+def test_a_superseded_push_cancels_its_run_on_every_ref():
+    """#101 and #351, the cancel lever: a second push cancels the run the first
+    one started instead of queueing behind it - **on main too** (12-21).
+
+    The main exemption is gone because sixteen merges in forty seconds started
+    sixteen full suites at once and the newest sat pending behind them; the
+    verdicts from that night measured the load, not the tree.
 
     Bites three ways, each watched:
     - delete the `concurrency` block: the group lookup is None and the first
       assertion fails;
-    - set `cancel-in-progress: true`: the main exemption is gone and the last
-      assertion fails;
+    - restore `${{ github.ref != 'refs/heads/main' }}`: the main assertion
+      fails while the branch assertion still holds - the old exemption, caught;
     - key the group on the workflow alone (no `github.ref`): two branches
       would share one group, so a push on one cancels a run on the other, and
       the group assertion fails.
@@ -84,16 +88,17 @@ def test_a_superseded_push_cancels_its_run_and_main_never_does():
     assert "github.ref" in group, (
         f"the concurrency group does not name the ref ({group!r}): branches "
         "would share one slot and cancel each other's runs")
-    cancel = str(conc.get("cancel-in-progress") or "")
-    # THE RULE, NOT THE WORDS IN IT (review 12-20). This assertion used to be
-    # `"refs/heads/main" in cancel`, which the inverse expression satisfies
-    # too: `github.ref == 'refs/heads/main'` cancels main and keeps branches,
-    # and the old check stayed green on it. So the expression is evaluated for
-    # two refs and the answers have to be the rule's: main is never cancelled,
-    # a branch is.
-    assert _cancels(cancel, "refs/heads/main") is False, (
-        f"a push to main would be cancelled by {cancel!r}: main's run is the "
-        "record the known-red list is re-recorded from")
+    # THE PARSED VALUE, not its spelling (review, #351): `true` in YAML comes
+    # back as the boolean, and stringifying it gives "True", which the reader
+    # below would refuse - the check has to read what the file means.
+    cancel = conc.get("cancel-in-progress")
+    # THE RULE, NOT THE WORDS IN IT (review 12-20), AND THE RULE CHANGED
+    # (#351, 12-21). The parsed value is evaluated for both refs and the
+    # answers have to be the rule's: a superseded run is cancelled on main and
+    # on a branch alike.
+    assert _cancels(cancel, "refs/heads/main") is True, (
+        f"a superseded push to main would NOT be cancelled by {cancel!r}: "
+        "sixteen concurrent main suites is what made the night unreadable")
     assert _cancels(cancel, "refs/heads/topic") is True, (
         f"a superseded push on a branch would NOT be cancelled by {cancel!r}")
 
@@ -107,11 +112,13 @@ def _cancels(expression: str, ref: str) -> bool:
     than guessing: a test that cannot read the expression is not evidence
     about it.
     """
-    body = expression.strip()
+    if isinstance(expression, bool):
+        return expression
+    body = str(expression).strip()
     if body.startswith("${{") and body.endswith("}}"):
         body = body[3:-2].strip()
-    if body in ("true", "false"):
-        return body == "true"
+    if body.lower() in ("true", "false"):
+        return body.lower() == "true"
 
     def value(side: str) -> str:
         side = side.strip()

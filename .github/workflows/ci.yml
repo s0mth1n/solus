@@ -20,12 +20,18 @@ on:
 # same as broken. One group per branch, so a newer push on the same branch
 # cancels the run it replaces instead of queueing behind it.
 #
-# main is exempt on purpose: a main run is the record the known-red list is
-# re-recorded from (#87), so it is allowed to finish even if main moves under
-# it. Cancelling a main run would delete the evidence, not the wait.
+# main is NOT exempt (12-21, #351). The exemption was there so a main run could
+# finish as the record the known-red list is re-recorded from (#87), but on
+# 12-20 sixteen merges in forty seconds started sixteen full suites at once,
+# and the newest run sat pending with no jobs while the older ones held the
+# queue. The verdicts from that night describe the load, not the tree, so the
+# superseded work is what gets cancelled now: a newer run on the same ref
+# displaces the older pending or running one. The record is not lost - a run
+# that COMPLETES still writes its junit, and the re-enable counts two completed
+# clean runs, never a cancelled one.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 jobs:
   docs:
