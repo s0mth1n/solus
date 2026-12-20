@@ -73,6 +73,17 @@ def vkey(v: str) -> tuple:
 # how old the release table may be before it stops being evidence for a pin:
 # a fixture nobody has regenerated is describing releases that have moved on,
 # and it goes on vouching for whatever the file says today
+#
+# A dated consequence, said here so whoever meets it knows what it is: the
+# fixture was read on 2026-12-20, so this file goes RED on 2027-06-18 for
+# everyone - not because anything broke, but because the table will then be
+# older than this limit. The fix is one command, not an investigation:
+#
+#     python3 backend/scripts/platform_audit.py --write
+#
+# which re-reads PyPI and stamps a new `queried_at`. Nothing else in the test
+# changes. A canfail entry dates the table to last year on purpose and
+# requires that red, so the red is a proven behaviour, not an accident.
 MAX_AGE_DAYS = 180
 
 
