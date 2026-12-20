@@ -742,6 +742,15 @@ class Telegram:
 
     async def poll(self) -> list[dict]:
         """Long-poll once; returns normalized incoming messages."""
+        # A READ THAT NEVER RETURNS LEAVES NO TRACE (12-20). The poll age says
+        # how long the loop has been quiet, never what it is quiet on, and the
+        # process can die before anything summarizes - the SIGBUS (#282) lands
+        # ten seconds into a healthy boot. So the read is written to the log
+        # before it starts and again when it ends: an unanswered "started" line
+        # is the read that was still outstanding, with the time it began.
+        _t0 = time.monotonic()
+        print(f"[telegram] getUpdates started offset={self._offset} "
+              f"mono={_t0:.1f}", flush=True)
         try:
             # A TOTAL DEADLINE, NOT PER-OPERATION TIMEOUTS (main 12-16): a
             # read that never returns never raises, so a hung TLS connection
@@ -770,8 +779,14 @@ class Telegram:
                                           connect=15.0),
                 ),
                 timeout=self.POLL_TOTAL_S)
+            print(f"[telegram] getUpdates answered in "
+                  f"{time.monotonic() - _t0:.1f}s offset={self._offset}",
+                  flush=True)
         except (asyncio.TimeoutError, httpx.HTTPError, RuntimeError) as e:
             self._fails += 1
+            print(f"[telegram] getUpdates failed after "
+                  f"{time.monotonic() - _t0:.1f}s offset={self._offset}: "
+                  f"{type(e).__name__}", flush=True)
             # A REFUSAL THAT NEVER HEALS IS NOT A BLIP (12-19). Every failure
             # used to be swallowed here in silence, so a revoked token or a
             # second process on the same bot left no log line, the supervisor

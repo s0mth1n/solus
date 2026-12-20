@@ -6785,7 +6785,20 @@ class Solus:
                     self.trace("line_unsaid", where="_boot_recovery",
                                what="card_closed", err=type(e).__name__)
         except Exception as e:
-            self.trace("line_unsaid", where="_boot_recovery", what="_emit_app", err=type(e).__name__)
+            # A STORE FAILURE AT BOOT IS NOT A LINE THAT WAS NOT SAID (12-20).
+            # This recorded what="_emit_app" for anything the whole recovery
+            # block raised, so a kv_set that failed here was logged as a line
+            # that could not be spoken - which sent the next reader to the
+            # wrong function, and is why the first silent death left no reason
+            # in any log. The failing frame is named instead: file, line and
+            # function of the call that actually raised.
+            import traceback as _tb
+            _frames = _tb.extract_tb(e.__traceback__)
+            _at = (f"{os.path.basename(_frames[-1].filename)}:"
+                   f"{_frames[-1].lineno} {_frames[-1].name}"
+                   if _frames else "unknown")
+            self.trace("boot_recovery_failed", where="_boot_recovery",
+                       at=_at, err=f"{type(e).__name__}: {e}"[:200])
         try:
             # an approval spent but never written: finish it, never let the
             # card's closure be the last word on it (REG-670)

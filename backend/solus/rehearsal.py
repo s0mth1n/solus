@@ -767,11 +767,45 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         procs.append(proc)
         up = _wait_for(log2, "solus up", proc, time.time() + 90)
         rep.check("it came back up", up, log2)
+        # HEALTH RIGHT AFTER A RESTART IS A RACE, NOT A VERDICT (12-20). The
+        # first cut sampled --health once, three seconds after the new process
+        # started, and failed 2 of 4 local runs on two things that belong to
+        # the process that had just died: a pulse the new one had not written
+        # yet, and seventeen loop rows the dead one left in the store. So the
+        # facts that are true the instant the new process is up are asked
+        # first, and the pulse gets a bounded wait after them instead of a
+        # sample - the same rule as the stop test and the clock-as-card test:
+        # a check that samples a machine right after an event asserts the
+        # machine.
         h2 = _health(py, cfg_stub, prefix, child_env)
-        new_pid = (h2.get("process") or {}).get("pid")
-        rep.check("health is up again, on a new pid",
-                  h2.get("ok") is True and new_pid and new_pid != first_pid,
-                  f"pid {first_pid} -> {new_pid}")
+        proc2 = h2.get("process") or {}
+        store2 = h2.get("store") or {}
+        chan2 = h2.get("channel") or {}
+        new_pid = proc2.get("pid")
+        live = bool(proc2.get("state") == "up" and new_pid
+                    and new_pid != first_pid
+                    and proc2.get("lock") == "held"
+                    and store2.get("ok") is True
+                    and chan2.get("ok") is True)
+        rep.check("the new process is up, holding its store and its channel",
+                  live,
+                  f"pid {first_pid} -> {new_pid}, state {proc2.get('state')}, "
+                  f"lock {proc2.get('lock')}, store {store2.get('ok')}, "
+                  f"channel {chan2.get('ok')}")
+        deadline = time.time() + PULSE_WAIT_S
+        problems: list = []
+        while True:
+            problems = h2.get("problems") or []
+            if h2.get("ok") is True or time.time() >= deadline:
+                break
+            time.sleep(1.0)
+            h2 = _health(py, cfg_stub, prefix, child_env)
+        rep.check("health says ok once the new process has written its pulse",
+                  h2.get("ok") is True,
+                  ("ok" if h2.get("ok") is True
+                   else f"the pulse did not arrive within {PULSE_WAIT_S}s")
+                  + (f"; health still reports: {'; '.join(problems[:3])}"
+                     if problems and h2.get("ok") is not True else ""))
 
         # ---------------------------------------- 7. nothing was lost
         rep.step(7, 7, "what it knew before the reboot, it still knows")
@@ -936,6 +970,7 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 #: plus one poll - tight enough to catch a wedge, loose enough not to fire on
 #: a healthy quiet bot.
 POLL_AGE_LIMIT_S = 60.0
+PULSE_WAIT_S = 60            # a fresh process writes its first pulse on its own schedule
 #: How long the stamp check waits before it asks the log whether a turn
 #: explains the quiet.
 #:
