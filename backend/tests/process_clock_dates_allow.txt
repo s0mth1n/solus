@@ -1,4 +1,4 @@
-# Lines that compute a date from the PROCESS clock, keyed by the line's TEXT.
+# Lines that compute a date from the PROCESS clock, keyed by FILE and TEXT.
 #
 # THE RULE (12-21): the app speaks in HIS zone (cfg.timezone); a CI runner's
 # process zone is UTC. A line that asks the process for "today" asks a different
@@ -7,42 +7,42 @@
 # daily-notes window and the history-by-day scenario. Each was fixed to compute
 # the day in his zone.
 #
+# KEYED ON FILE **AND** TEXT, never on path:line and never on text alone.
+# A line number is a moving target, so a real use landing later on a freed
+# number would pass; and text alone is a permission slip for every other file,
+# so a new test containing the same line would pass too. Both were review's
+# findings and both are closed by the key being the pair.
+#
 # ENTRIES BEGIN WITH "| ". The marker is not decoration: an entry can itself be
 # a comment line, so "skip anything starting with #" would silently drop exactly
 # the prose entries this file exists to record.
 #
-# KEYED ON TEXT, NOT path:line: a line number is a moving target, and a real use
-# landing later on a number an entry used to occupy would pass silently. If a
-# line's text changes it is a new line and has to be looked at again.
-#
-# Three sections, for the reader: code that is a known latent copy of the bug
-# (issue #346), prose that only mentions the pattern, and one line that is
-# harmless as written.
+# Three sections: code that is a known latent copy of the bug (issue #346),
+# prose that only mentions the pattern, and one line that is harmless as written.
 
 ## code - latent, issue #346, one midnight each
-| time.localtime(time.time() - 86400))
-| time.localtime(time.time() - 10 * 86400))
-| assert row.endswith(_next_weekday_on("friday", date.today())), row
-| else datetime.date.today())
-| else datetime.date.today())
-| else datetime.date.today())
-| + _next_weekday_on("friday", datetime.date.today()))
-| today = _dt.date.today()
-| _today = datetime.date.today()
-| today = datetime.date.today()
-| today = datetime.date.today()
-| solus/day-timezone changed this line from time.strftime("%Y-%m-%d") to
-| assert day.date() >= datetime.date.today(), (
+| evals/parity_checks.py|assert day.date() >= datetime.date.today(), (
+| tests/test_backupcheck.py|time.localtime(time.time() - 10 * 86400))
+| tests/test_backupcheck.py|time.localtime(time.time() - 86400))
+| tests/test_day_fact_guard.py|assert row.endswith(_next_weekday_on("friday", date.today())), row
+| tests/test_day_fact_keeps_the_clock.py|else datetime.date.today())
+| tests/test_day_fact_next_weekday.py|else datetime.date.today())
+| tests/test_day_fact_qualifier.py|else datetime.date.today())
+| tests/test_day_fact_real_path.py|+ _next_weekday_on("friday", datetime.date.today()))
+| tests/test_day_timezone.py|today = _dt.date.today()
+| tests/test_people_due.py|_today = datetime.date.today()
+| tests/test_people_due.py|today = datetime.date.today()
+| tests/test_rows.py|solus/day-timezone changed this line from time.strftime("%Y-%m-%d") to
 
 ## prose - mentions the pattern, computes nothing
-| # "the coming Friday" from date.today() - both the box's clock - so it
-| from: `_local_now()`, the configured zone, never `date.today()`.
-| day arithmetic read datetime.now(). That passes while the real date
-| used datetime.now(), so two hours before it crossed midnight and "the
+| tests/test_day_fact_guard.py|# "the coming Friday" from date.today() - both the box's clock - so it
+| tests/test_day_timezone.py|from: `_local_now()`, the configured zone, never `date.today()`.
+| tests/test_delegate_dedupe.py|day arithmetic read datetime.now(). That passes while the real date
+| tests/test_oneshot_tz.py|used datetime.now(), so two hours before it crossed midnight and "the
 
 ## harmless as written
 # test_prune_freshness.py stores this and then asserts the string it stored, so
 # the process clock cannot move the assertion. The four-days line in the same
 # file IS the bug and is NOT listed here: it is #343's, and it clears when #343
 # lands - which is also why this branch's guard is red until then.
-| today = time.strftime("%Y-%m-%d")
+| tests/test_prune_freshness.py|today = time.strftime("%Y-%m-%d")

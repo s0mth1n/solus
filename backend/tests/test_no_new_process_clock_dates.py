@@ -7,68 +7,97 @@ recall stamp, the daily-notes window and the history-by-day scenario - and every
 one of them had been green on his phone, where the two zones agree.
 
 That family going red once is a bug. Twice would be a decision. The lines that
-still do it are listed, by their text, in `process_clock_dates_allow.txt`, and
-any new one fails this test with its file and line.
+still do it are listed in `process_clock_dates_allow.txt`, and any new one fails
+here with its file and line.
 
-The forms that count are the ones someone would actually write: `date.today()`,
-`datetime.date.today()`, `time.localtime(time.time())`, `time.strftime` with a
-date format, and - added after review found the hole - `datetime.now()` with no
-argument, `datetime.today()`, and `time.strftime("%Y%m%d")`. A call that passes
-a zone (`datetime.now(ZoneInfo(...))`) is not matched: it asked the right clock.
+Two guards, because a name-based check has two ways round it:
+
+1. the forms someone actually writes - `date.today()`, `datetime.date.today()`,
+   `time.localtime(time.time())`, `time.strftime` with a date format,
+   `datetime.now()`, `datetime.today()` and `time.strftime("%Y%m%d")`. A call
+   that passes a zone is not matched: it asked the right clock.
+2. an **aliased** import of `datetime` or `time` (`from datetime import
+   datetime as dt`), because `dt.now().date()` then matches nothing and the
+   alias is itself the signal that someone is working around the names.
+
+Entries are keyed on FILE **and TEXT**. A line number is a moving target, and
+text alone would let the same line in another file pass.
 """
 import pathlib
 import re
 
 HERE = pathlib.Path(__file__).resolve().parent
 BACKEND = HERE.parent
-ALLOW = HERE / "process_clock_dates_allow.txt"
+DATES = HERE / "process_clock_dates_allow.txt"
+ALIASES = HERE / "process_clock_aliases_allow.txt"
 
 PATTERNS = (
     re.compile(r"time\.localtime\(time\.time\(\)"),
     re.compile(r"\bdate\.today\(\)"),
-    re.compile(r'datetime\.today\(\s*\)'),
-    re.compile(r'datetime\.now\(\s*\)'),
+    re.compile(r"datetime\.today\(\s*\)"),
+    re.compile(r"datetime\.now\(\s*\)"),
     re.compile(r'time\.strftime\("%Y-%m-%d"\)'),
     re.compile(r'time\.strftime\("%Y%m%d"\)'),
 )
+ALIAS = re.compile(
+    r"^\s*(import\s+(datetime|time)\s+as\s+\w+"
+    r"|from\s+(datetime|time)\s+import\s+\w+\s+as\s+\w+)")
 
 
-def _allowed() -> set:
-    """Entries are the lines beginning with `| `.
+def _entries(path: pathlib.Path) -> set:
+    """Entries are the lines beginning with `| `, as (file, text).
 
     The marker is not decoration: an entry can itself be a comment line, so
     "ignore anything starting with #" would silently drop exactly the prose
-    entries this file exists to record. That mistake made the guard flag a line
-    it had already been told about.
+    entries the file exists to record.
     """
     out = set()
-    for line in ALLOW.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("| "):
-            out.add(line[2:])
+            where, _, text = line[2:].partition("|")
+            out.add((where.strip(), text.strip()))
     return out
 
 
-def _found() -> list:
-    hits = []
+def _scan():
+    dates, aliases = [], []
     for d in ("tests", "evals"):
         for p in sorted((BACKEND / d).rglob("*.py")):
             if p.name == pathlib.Path(__file__).name:
                 continue          # this file names the patterns, it does not use them
+            rel = str(p.relative_to(BACKEND))
             for i, line in enumerate(
                     p.read_text(errors="ignore").splitlines(), 1):
+                text = line.strip()
                 if any(pt.search(line) for pt in PATTERNS):
-                    hits.append((f"{p.relative_to(BACKEND)}:{i}", line.strip()))
-    return hits
+                    dates.append((rel, text, f"{rel}:{i}"))
+                if ALIAS.search(line):
+                    aliases.append((rel, text, f"{rel}:{i}"))
+    return dates, aliases
 
 
 def test_no_new_date_is_computed_from_the_process_clock():
-    allowed = _allowed()
-    new = [loc for loc, text in _found() if text not in allowed]
+    allowed = _entries(DATES)
+    dates, _ = _scan()
+    new = [loc for rel, text, loc in dates if (rel, text) not in allowed]
     assert not new, (
         "these compute a date from the PROCESS clock, which is not his zone - "
         "on a CI runner that is a different day after midnight IST:\n  "
         + "\n  ".join(new)
         + "\n\nCompute it in his zone (datetime.now(ZoneInfo(cfg.timezone))) or, "
-          "if it is deliberate, add the line's TEXT to "
+          "if it is deliberate, add the file and the line's TEXT to "
           "tests/process_clock_dates_allow.txt with the reason in the commit.")
+
+
+def test_no_new_aliased_clock_import():
+    allowed = _entries(ALIASES)
+    _, aliases = _scan()
+    new = [loc for rel, text, loc in aliases if (rel, text) not in allowed]
+    assert not new, (
+        "these alias datetime or time, which walks past the date guard in one "
+        "rename (dt.now().date() matches nothing):\n  "
+        + "\n  ".join(new)
+        + "\n\nImport the module by name, or if the alias is deliberate add the "
+          "file and the line's TEXT to tests/process_clock_aliases_allow.txt "
+          "with the reason in the commit.")

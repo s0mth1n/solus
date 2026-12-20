@@ -1,8 +1,8 @@
 """A note written by the agent lands under HIS day, not the process's.
 
 The app's two daily-note writers used to call `store.daily_note_add(text)` and
-let the store default the day to `time.strftime("%Y-%m-%d")` - the process's
-date - while `daily_notes_recent` loads today and yesterday in HIS zone. On a box
+let the store default the day from the process clock - the process's date -
+while `daily_notes_recent` loads today and yesterday in HIS zone. On a box
 whose process zone is not his, a note written at 00:15 IST was dated yesterday
 and vanished from the window the next morning.
 
