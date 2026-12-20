@@ -12,7 +12,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
 - **Pull, don't wait.** Take the top unclaimed item in [BACKLOG.md](BACKLOG.md); issues labelled `agent-handoff-back` come the same way. Do not idle waiting for an issue.
 - **Claim it.** If the item has an issue, comment "on it" and add the `in-progress` label. If it has none, open one titled as the item, labelled `in-progress`, and name its number on the backlog line in the PR.
 - **Epics** (an issue with a plan file under `docs/plans/`) can be split into as many PRs as you like, with your own helpers. Each PR names the epic.
-- **One issue, one branch, one PR.** Branch from current `origin/main`, rebase before pushing, and open the PR with `Closes #N`. The body carries the report: what was wrong, what changed, the test, how you watched it bite, what you ran.
+- **One issue, one branch, one PR.** Branch from current `origin/main` (step zero below), keep it current by merging `origin/main` into it, and open the PR with `Closes #N`. The body carries the report: what was wrong, what changed, the test, how you watched it bite, what you ran.
 - **Step zero, before you cut: prove your base is main.**
   ```
   git fetch origin main:refs/remotes/origin/main
@@ -43,12 +43,8 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
   them. A stale base then gets caught at review instead of a day later, by
   whoever notices a hundred commits of main's work showing as deletions in the
   diff.
-- **Never merge your own PR**, never push to `main`, and never force-push `main` for any reason - not to undo a mistake, not with a lease, not ever.
-- **Rebasing your own branch needs a force, and there is exactly one allowed shape of it.** "Rebase before pushing" and "never force-push" contradict each other on a branch that has already been pushed, so the exception is written here instead of being left to judgement:
-  - `git push --force-with-lease=refs/heads/<branch>:<old head sha>` - never plain `--force`, and the lease names the old head explicitly rather than trusting whatever the remote holds now.
-  - Only on a branch that is not `main`, and only while its PR is still open.
-  - The PR gets a comment saying the rebase moved the head, so a reviewer re-reads instead of re-approving from memory: any review above covers a base it never saw.
-  - A force-push that would rewrite history someone else has built on is not this exception. That is an issue that explicitly assigns you a history rewrite.
+- **Never merge your own PR**, never push to `main`, and never force-push anything - not `main`, not your own branch, not with a lease. The owner's rule has no exception written in it and it is not a lane's to grant.
+- **Bringing an open branch up to date is a merge, not a rebase.** `git fetch origin`, then `git merge origin/main` on your branch and push the merge commit: a fast-forward push, no force, and the branch's history is only ever added to. A rebase rewrites the head, so it needs a force, so it is not available. The PR body then names the merge commit and the head, and a reviewer can see main's work arrive as a merge rather than as a rewritten branch.
 - If a task looks wrong, or bigger than the issue says, comment on the issue before you build.
 
 ## Commits
