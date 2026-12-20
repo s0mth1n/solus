@@ -21521,6 +21521,7 @@ class Solus:
             running = self.store.running_tasks()
             mid = item.get("message_id")
             targets = []
+            _stopped_watches: list = []
             # "stop the weather one, keep bitcoin": the words after
             # keep/leave/except name what stays, not what stops
             keep_words: set = set()
@@ -21548,13 +21549,27 @@ class Solus:
                        and subj <= _STOP_PLURAL
                        and (bool(subj) or _plural_word))
             if _plural:
+                # ONE TURN IS ONE THING, WHICHEVER MAP HOLDS IT (measured on
+                # the reported shape: one task running, one parked turn, and
+                # the parked turn sat in both maps - so "both" counted three,
+                # the sentence named it twice and the stop asked instead of
+                # stopping). Keyed by the message id both maps share.
+                _queued_turns = getattr(self, "_queued_turns", {})
+                _pend = list(pend_ids)
+                for m, q in _queued_turns.items():
+                    if m != mid and q and m not in _pend:
+                        _pend.append(m)
+                # A WATCH IS ON THE LIST HE READS, SO IT IS LIVE HERE (12-20):
+                # "what are you working on?" says "Watching: ... every 1h",
+                # and a plural that could not see the watches answered
+                # "Nothing is running." with two of them named a message
+                # earlier. The set this counts is the set the list shows.
+                _watches = [w for w in self.store.watch_list() if w["active"]]
                 _live_names = ([_clip(t["title"], 50) for t in running]
-                               + [_clip(self._tt()[1].get(m) or "", 50)
-                                  for m in pend_ids]
-                               + [_clip(q, 50) for m, q in
-                                  getattr(self, "_queued_turns",
-                                          {}).items()
-                                  if m != mid and q])
+                               + [_clip(self._tt()[1].get(m)
+                                        or _queued_turns.get(m) or "", 50)
+                                  for m in _pend]
+                               + [_clip(w["url"], 50) for w in _watches])
                 _wants = 2 if re.search(r"\bboth\b|\btwo\b", stop_text,
                                         re.I) else len(_live_names)
                 if not _live_names:
@@ -21570,6 +21585,9 @@ class Solus:
                     self.trace("plain_stop_plural_unplaced",
                                n=len(_live_names))
                     return True
+                for w in _watches:
+                    self.store.watch_cancel(w["id"])
+                _stopped_watches.extend(_watches)
                 everything = True
             if subj and not everything:
                 named = [t for t in running if subj & _words(
@@ -21712,15 +21730,22 @@ class Solus:
                 for q in list(self._queued):
                     q.cancel()
                     dropped += 1
-            if not targets and not dropped:
+            if not targets and not dropped and not _stopped_watches:
                 await self._send_and_record("Nothing is running.")
                 return True
             self._pending("clear")
             names = [_clip(t["title"], 50) for t in targets]
-            if dropped and not names:
+            if dropped and not names and not _stopped_watches:
                 msg = "Stopped. Nothing got started from that request."
             else:
-                msg = "Stopped: " + "; ".join(names) + "."
+                msg = "Stopped: " + "; ".join(names) + "." if names else ""
+            if _stopped_watches:
+                _wl = ", ".join(_clip(w["url"], 50)
+                                for w in _stopped_watches)
+                msg = ((msg + " ") if msg else "") + "Stopped watching " \
+                    + _wl + "."
+                self.trace("plain_stop_plural_watches",
+                           n=len(_stopped_watches))
             kept = [_clip(t["title"], 40) for t in running
                     if t not in targets]
             if names and keep_words and kept:

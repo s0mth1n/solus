@@ -14,6 +14,7 @@ asks for:
 Each of them was "Nothing running for that." with the work still going.
 """
 import asyncio
+import time
 
 from test_core import make_app, run
 
@@ -121,4 +122,59 @@ def test_a_plural_stop_with_nothing_live_says_nothing_is_running(tmp_path):
 
     run(go())
     assert sent and sent[-1] == "Nothing is running.", sent
+    srv.stop()
+
+
+def test_stop_both_of_those_with_the_second_request_not_yet_a_task(tmp_path):
+    """The shape it was reported in: one task running and the second request of
+    the same breath still parked, not a task row yet. "both" is two things and
+    both stop - the running task and the turn that had not started."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    _slow_worker(app)
+    sent = _capture(app)
+
+    async def hang(msgs, **kw):
+        await asyncio.sleep(30)
+    app.llm.chat = hang
+
+    async def go():
+        await app.delegate(DESKS, "b", origin=1)
+        await asyncio.sleep(0.2)
+        async with app._handle_lock:
+            parked = asyncio.create_task(app._safe_handle(
+                {"text": COFFEE, "message_id": 2}))
+            await asyncio.sleep(0.3)
+            await app.handle({"text": "stop both of those", "message_id": 3})
+            await asyncio.sleep(0.2)
+        await asyncio.sleep(0.1)
+        return parked
+
+    parked = run(go())
+    assert _statuses(app)[DESKS] == "cancelled", _statuses(app)
+    assert sent[-1] == "Stopped: " + DESKS + ".", sent
+    assert 2 in app._cancelled_msgs, "the parked request was not dropped"
+    parked.cancel()
+    srv.stop()
+
+
+def test_stop_both_of_those_stops_two_watches(tmp_path):
+    """A watch is on the list he reads - "Watching: ... every 1h" - so a plural
+    stop counts it and stops it. Two watches and no task used to answer
+    "Nothing is running." while both kept watching."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    sent = _capture(app)
+    app.store.watch_add("https://example.com/a", "changed", None,
+                        3600, time.time())
+    app.store.watch_add("https://example.com/b", "changed", None,
+                        3600, time.time())
+
+    async def go():
+        await app.handle({"text": "stop both of those", "message_id": 1})
+        await asyncio.sleep(0.1)
+
+    run(go())
+    assert [w for w in app.store.watch_list() if w["active"]] == []
+    assert "Nothing is running." not in sent, sent
+    assert sent[-1].startswith("Stopped watching "), sent
+    assert "example.com/a" in sent[-1] and "example.com/b" in sent[-1], sent
     srv.stop()
