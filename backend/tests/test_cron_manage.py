@@ -950,3 +950,68 @@ def test_deleting_a_job_that_was_already_gone_does_not_say_deleted(
                        {"schedule_id": sid, "action": "delete"}, ctx))
     assert "already gone" in out and not out.startswith("deleted"), out
     assert "will not fire again" in out, out
+
+
+def _tick(app, seconds=1.0):
+    """One pass of the real scheduler."""
+    async def go():
+        t = asyncio.create_task(app._schedule_loop())
+        await asyncio.sleep(seconds)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+    run(go())
+
+
+def test_skipped_repeat_notice_survives_failed_delivery_and_restart(
+        tmp_path):
+    """A skip he was never told about is not a skip he knows about (#286).
+
+    The skip branch advances `next_due` and records the skipped slot before it
+    attempts the notice, so a notice that never lands left a spent slot and a
+    silence. Here the first dispatch is refused before acceptance, the process
+    restarts on the same store, and the notice is owed to him exactly once.
+    """
+    now = time.time()
+    app, srv = make_app(tmp_path, [])
+    # the hour the suite runs at is not this test's subject
+    app.cfg.quiet_start = app.cfg.quiet_end = app._local_now().hour
+    # a 1-hour job whose slot is two days old: outside the 24h catch-up window,
+    # so it is skipped rather than run late
+    sid = app.store.schedule_add(3600, now - 2 * 86400, "water the plants")
+
+    async def refuse(t, reply_to=None, buttons=None, chat_id=None):
+        return None
+    app.tg.send = refuse
+    _tick(app)
+    # the slot is spent and the job did not run
+    assert app.store.schedule_get(sid)["next_due"] > now
+    assert [r for r in app.store.schedule_runs(sid, 5)
+            if "missed" in (r["status"] or "")], app.store.schedule_runs(sid, 5)
+    # nothing reached him, and the notice is on record rather than lost
+    assert not [b for k, b in app.tg.sent
+                if k == "text" and "missed" in b], app.tg.sent
+    owed = [n for n in app.store.skip_notices() if n.get("state") != "delivered"]
+    assert len(owed) == 1, app.store.skip_notices()
+    srv.stop()
+
+    # the box comes back on the same store, with delivery working
+    app2, srv2 = make_app(tmp_path, [])
+    app2.cfg.quiet_start = app2.cfg.quiet_end = app2._local_now().hour
+    _tick(app2)
+    delivered = [n["text"] for n in app2.store.skip_notices()
+                 if n.get("state") == "delivered"]
+    assert len(delivered) == 1, app2.store.skip_notices()
+    said = [b for k, b in app2.tg.sent if k == "text" and "missed" in b]
+    assert said == delivered, (said, delivered)
+    assert "water the plants" in said[0], said[0]
+    assert "too old to run now" in said[0], said[0]
+    # it never ran for that slot
+    assert [r for r in app2.store.schedule_runs(sid, 5)
+            if (r["status"] or "").startswith("ran")] == []
+    assert app2.store.schedule_get(sid)["next_due"] > time.time()
+    # and a second pass repeats nothing
+    _tick(app2)
+    again = [n["text"] for n in app2.store.skip_notices()
+             if n.get("state") == "delivered"]
+    assert again == delivered, again
+    srv2.stop()
