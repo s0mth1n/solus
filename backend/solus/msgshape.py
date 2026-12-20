@@ -277,20 +277,50 @@ def _split_long(text: str, limit: int) -> list[str]:
 
 def _split_fence(unit: dict, limit: int) -> list[str]:
     """A fenced block longer than the limit: cut at line boundaries and
-    give every part its own opening and closing fence."""
+    give every part its own opening and closing fence.
+
+    EVERY CANDIDATE PART IS RENDERED AND MEASURED (#362). The old code
+    computed a `reserve` and subtracted it, and both halves were wrong: the
+    markers were counted off by hand and the check was skipped for the first
+    line of a part, so a 3,990-character line inside a ```python fence came
+    out as a 4,004-character part and a 5,000-character one as 5,014 - over
+    WhatsApp's body cap, which does not re-split what it is handed. Counting
+    the markers correctly would be right today and wrong the moment anyone
+    changes how a fence is emitted, so what is measured is the string that
+    will actually be sent.
+    """
     lang = unit["lang"]
-    reserve = _m("```" + lang) + _m("\n```") + 2
-    parts, cur = [], []
-    size = 0
+
+    def render(lines: list[str]) -> str:
+        return "```" + lang + "\n" + "\n".join(lines) + "\n```"
+
+    parts: list[list[str]] = []
+    cur: list[str] = []
     for line in unit["lines"]:
-        if cur and size + 1 + _m(line) > limit - reserve:
-            parts.append(cur)
-            cur, size = [], 0
-        cur.append(line)
-        size += _m(line) + 1
+        while True:
+            if cur and _m(render(cur + [line])) > limit:
+                parts.append(cur)
+                cur = []
+                continue
+            if not cur and _m(render([line])) > limit:
+                # a line with no break in it, longer than the part it has to
+                # live in: cut it as late as the rendered part still fits,
+                # and keep the rest for the next part
+                best, lo, hi = 1, 1, len(line)
+                while lo <= hi:
+                    mid = (lo + hi) // 2
+                    if _m(render([line[:mid]])) <= limit:
+                        best, lo = mid, mid + 1
+                    else:
+                        hi = mid - 1
+                parts.append([line[:best]])
+                line = line[best:]
+                continue
+            cur.append(line)
+            break
     if cur or not parts:
         parts.append(cur)
-    return ["```" + lang + "\n" + "\n".join(p) + "\n```" for p in parts]
+    return [render(p) for p in parts]
 
 
 def split(text: str, limit: int = 4000) -> list[str]:
@@ -501,10 +531,36 @@ def _flat(text: str) -> str:
             continue
         close = next((j for j in range(i + 1, n) if is_fence(lines[j])), n)
         flush()
-        toks.append("\n".join(lines[i + 1:close]).rstrip())
+        # A CUT INSIDE A CODE LINE ADDS A NEWLINE THE SOURCE DOES NOT HAVE
+        # (#362). Every part of a long fence carries its own markers, so the
+        # parts joined back together are several fence blocks where the
+        # source had one, and a line cut in two becomes two lines. Comparing
+        # the code with its newlines removed keeps what this check is for -
+        # a character lost or gained - without failing a split that is
+        # correct and sending it down the unfenced fallback instead.
+        #
+        # WHAT THIS GIVES UP: the reflow check no longer runs on code. It was
+        # about the prose path (12-16, code joined onto one line); fences are
+        # their own units there, so nothing on the prose path can reflow a
+        # fence, and the shape of code is pinned by
+        # tests/test_a_fence_part_fits_its_limit.py instead. A boundary
+        # marker the guard could see would have kept the old check and given
+        # the guard one more thing to understand, which is one more thing to
+        # get wrong.
+        # NO rstrip (#362): a fence body can end in a space - a cut lands
+        # right after one whenever the next character does not fit - and
+        # stripping it made the comparison one character short, which sent
+        # the correct split to the fallback. Only the newlines a part
+        # boundary introduces are ignored, and nothing else.
+        toks.append(re.sub(r"\n", "", "\n".join(lines[i + 1:close])))
         i = close + 1
     flush()
-    return "\n".join(t for t in toks if t)
+    # JOINED WITH NOTHING, NOT WITH A NEWLINE (#362): a part boundary is not
+    # a character. Every part of a long fence carries its own markers, so the
+    # parts joined back together are several fence blocks where the source
+    # had one - a newline between tokens here is a difference the split
+    # introduced, and it sent a correct split down the unfenced fallback.
+    return "".join(t for t in toks if t)
 
 
 def for_whatsapp(text: str) -> str:
