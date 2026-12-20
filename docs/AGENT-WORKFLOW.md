@@ -45,6 +45,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
   diff.
 - **Never merge your own PR**, never push to `main`, and never force-push anything - not `main`, not your own branch, not with a lease. The owner's rule has no exception written in it and it is not a lane's to grant.
 - **Bringing an open branch up to date is a merge, not a rebase.** `git fetch origin`, then `git merge origin/main` on your branch and push the merge commit: a fast-forward push, no force, and the branch's history is only ever added to. A rebase rewrites the head, so it needs a force, so it is not available. The PR body then names the merge commit and the head, and a reviewer can see main's work arrive as a merge rather than as a rewritten branch.
+- **No lane rebases any more.** The old rule said "rebase before pushing" and "never force-push" in the same breath, which cannot both hold on a branch that has already been pushed. The exception drafted to reconcile them is withdrawn rather than granted: a rule that needs an exception to work is a rule to replace, not to patch. There is one way to bring a branch up to date, and it is the merge above - so every branch's history is added to, never rewritten, and a reviewer reads one shape.
 - If a task looks wrong, or bigger than the issue says, comment on the issue before you build.
 
 ## Commits
