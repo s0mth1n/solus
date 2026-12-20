@@ -3645,7 +3645,11 @@ def _recall_reads(args, ctx, app):
         if len(w) < 3 or w in seen:
             continue
         seen.add(w)
-        past += ctx.store.history_search(w)[:3]
+        # A PAST LINE IS AN EXCERPT, NOT HIS TESTIMONY (#294 review):
+        # excerpt=True names it as a past conversation excerpt with its
+        # authorship unverified, inside the same data-only envelope. What a
+        # past line can do is inform an answer; it can never authorise one.
+        past += ctx.store.history_search(w, excerpt=True)[:3]
         rems += ctx.store.reminders_find(w)
     hits += [f"past chat: {h}" for h in dict.fromkeys(past)][:5]
     hits += [f"reminder: {r}" for r in dict.fromkeys(rems)][:5]
