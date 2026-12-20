@@ -66,6 +66,17 @@ def no_renderer(monkeypatch):
     monkeypatch.setattr(sys, "meta_path", [finder] + sys.meta_path)
     module = importlib.import_module("solus.docgen")
     assert module.available() is False, "the fixture is what it says it is"
+    # UNDO THE BINDING THE IMPORT JUST MADE, RATHER THAN PRE-SETTING ONE AND
+    # HOPING (12-20, third attempt). `import_module` binds the fake onto the
+    # package as `solus.docgen` AFTER the setattr above has already recorded
+    # what was there, so for the length of the test the package carries the
+    # fake - which is why the first two attempts each failed a different way.
+    # This drops the fake now, and monkeypatch's undo runs last-registered
+    # first: this delattr's undo puts the fake back, and the setattr above
+    # then puts back what was there before the fixture ran (the real module,
+    # or no attribute at all). Two registrations, one correct end state, and
+    # neither of them is a hand assignment the guard cannot see.
+    monkeypatch.delattr(_pkg, "docgen", raising=False)
     yield module
 
 
