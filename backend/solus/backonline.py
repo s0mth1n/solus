@@ -14,6 +14,88 @@ LONG_OUTAGE_S = 6 * 3600
 MANY_MESSAGES = 4
 #: a missed slot younger than this is run late instead of given up on
 CATCHUP_WINDOW_S = 24 * 3600
+#: a downtime longer than this is not a downtime: it is a unit mistake or a
+#: wrong stamp, and the gap is reported as unknown instead (#297)
+MAX_GAP_S = 10 * 365 * 24 * 3600
+
+
+def valid_pulse(last_pulse, now: float | None = None) -> float | None:
+    """The last pulse as an epoch second, or None when the record cannot say.
+
+    Kept separate from `gap_since` on purpose (#297 review): the clean-shutdown
+    marker is an epoch timestamp and the downtime is an elapsed count, and
+    comparing one against the other is how an old marker from a previous boot
+    came to look current. Callers that compare timestamps take this; callers
+    that only need a duration take the gap.
+    """
+    import math
+    import time as _t
+    try:
+        v = float(last_pulse)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v):
+        return None
+    now = _t.time() if now is None else float(now)
+    if v <= 1e9 or v > now + 60:
+        return None
+    return v
+
+
+def gap_reason(last_pulse, now: float | None = None) -> str:
+    """Why a gap is unknown: "" when it is known, else "unreadable" or
+    "implausible".
+
+    A STAMP THAT IS READABLE BUT NOT BELIEVABLE IS NOT AN UNREADABLE ONE
+    (#297 review, 12-21): a twelve-year-old pulse parses perfectly, and telling
+    him "the record carries no readable time" about it is a false statement
+    about the record - the same fault this row exists to close.
+    """
+    import math
+    import time as _t
+    now = _t.time() if now is None else float(now)
+    try:
+        v = float(last_pulse)
+    except (TypeError, ValueError):
+        return "unreadable"
+    if not math.isfinite(v):
+        return "unreadable"
+    if v <= 1e9 or v > now + 60:
+        return "implausible" if v > 0 else "unreadable"
+    if now - v > MAX_GAP_S:
+        return "implausible"
+    return ""
+
+
+def gap_since(last_pulse, now: float | None = None) -> float | None:
+    """How long the box was away, or None when the record cannot say (#297).
+
+    ONE VALIDATED VALUE, FOUR CONSUMERS. The subtraction used to happen in
+    four places - the restart line, the boot trace, the interrupted-work
+    notice and the no-interruption branch - and each trusted whatever the
+    record held. `alive_ts="1000"` parses perfectly and means 1970, so the
+    line told him "I was down for 20807 days 19 hours": arithmetic that is
+    correct on a value that is not a time.
+
+    None means unknown, and no consumer may invent a figure from it. A value
+    that does not parse, is not finite, is not an epoch (past 1e9, i.e. 2001)
+    or sits in the future is not a moment this box was alive.
+    """
+    import time as _t
+    now = _t.time() if now is None else float(now)
+    v = valid_pulse(last_pulse, now=now)
+    if v is None:
+        return None
+    gap = now - v
+    if gap < 0:
+        return None
+    # A PLAUSIBILITY BOUND (#297 review): a gap longer than ten years is not a
+    # downtime, it is a unit mistake or a wrong stamp - and returning it would
+    # send the boot down the long-outage branch and suppress the short line
+    # rather than print an absurd figure.
+    if gap > MAX_GAP_S:
+        return None
+    return gap
 
 
 def phrase(seconds: float) -> str:
@@ -36,7 +118,8 @@ def _count(n: int, one: str, many: str) -> str:
 
 def boot_line(down_s: float, messages: list[str] | None = None,
               schedules: list[str] | None = None,
-              tasks: list[str] | None = None) -> str:
+              tasks: list[str] | None = None,
+              cause: str = "") -> str:
     """One line for coming back: how long, and what was missed.
 
     Short outages name what was missed; a long one counts it. Everything
@@ -45,7 +128,21 @@ def boot_line(down_s: float, messages: list[str] | None = None,
     messages = list(messages or [])
     schedules = list(schedules or [])
     tasks = list(tasks or [])
-    head = f"I was down for {phrase(down_s)}."
+    if float(down_s or 0) > 0:
+        head = f"I was down for {phrase(down_s)}."
+    else:
+        # NO FIGURE WITHOUT A READABLE TIME (#297): a zero gap here means the
+        # record could not say when the last run ended, which is not the same
+        # thing as "no time at all".
+        head = "I was away, and the record carries no readable time to say how long."
+    # THE CAUSE DOES NOT CHANGE WITH THE GAP (#297): a kill after 20 seconds
+    # and a kill after 21 minutes are the same event, and the line for the
+    # long one used to report only the gap - so the same SIGKILL was
+    # explained as "I could not find out why" when the box came back quickly
+    # and as a plain downtime report when it came back late. Whatever the
+    # record says goes on the front of either line.
+    if str(cause or "").strip():
+        head = str(cause).strip() + " " + head
     long = float(down_s) >= LONG_OUTAGE_S
     parts = []
     if messages:
