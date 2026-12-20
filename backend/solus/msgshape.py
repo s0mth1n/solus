@@ -177,6 +177,24 @@ def _split_sentences(text: str) -> list[str]:
     return [p for p in SENTENCE_RE.split(text) if p]
 
 
+def _close(parts: list[str], cur: str, sep: str, limit: int) -> str:
+    """Close `cur` at a cut and return what the next part must start with.
+
+    THE SEPARATOR GOES TO ONE SIDE, AND FITS ON THAT SIDE (#338 follow-up).
+    The join that built `cur` implied `sep` between it and whatever comes
+    next; a close that dropped it lost a character per boundary. But a part
+    already at the limit cannot take it, and a part longer than the limit is
+    a send that fails - worse than the typo it fixes. So when it does not
+    fit, the same character starts the next part instead: nothing is lost,
+    nothing is doubled, and no part is over the limit.
+    """
+    if cur and _m(cur) + _m(sep) <= limit:
+        parts.append(cur + sep)
+        return ""
+    parts.append(cur)
+    return sep
+
+
 def _split_words(text: str, limit: int) -> list[str]:
     """Last resort before a hard cut: words, with a URL kept whole. A word
     that alone is longer than the limit (a monster URL) is cut only there,
@@ -192,12 +210,7 @@ def _split_words(text: str, limit: int) -> list[str]:
             out.append(word)
             continue
         if cur and _m(cur) + 1 + _m(word) > limit:
-            # THE SEPARATOR BELONGS TO THE PART THAT ENDS HERE (#338
-            # follow-up): the join below writes a space between words, and a
-            # close that dropped it sent every split message one character
-            # short of what he approved.
-            out.append(cur + " ")
-            cur = word
+            cur = _close(out, cur, " ", limit) + word
         else:
             cur = f"{cur} {word}" if cur else word
         while _m(cur) > limit:
@@ -214,14 +227,18 @@ def _split_long(text: str, limit: int) -> list[str]:
     parts, cur = [], ""
     for sentence in _split_sentences(text):
         if _m(sentence) > limit:
-            if cur:
-                parts.append(cur + " ")
-                cur = ""
-            parts.extend(_split_words(sentence, limit))
+            prefix = _close(parts, cur, " ", limit) if cur else ""
+            cur = ""
+            words = _split_words(sentence, limit)
+            if prefix:
+                if words and _m(prefix + words[0]) <= limit:
+                    words[0] = prefix + words[0]
+                else:
+                    words.insert(0, prefix)
+            parts.extend(words)
             continue
         if cur and _m(cur) + 1 + _m(sentence) > limit:
-            parts.append(cur + " ")
-            cur = sentence
+            cur = _close(parts, cur, " ", limit) + sentence
         else:
             cur = f"{cur} {sentence}" if cur else sentence
     if cur:
@@ -262,7 +279,16 @@ def split(text: str, limit: int = 4000) -> list[str]:
         rendered = _render(unit)
         if unit["kind"] == "blank":
             if cur:
-                cur += "\n"
+                # A BLANK RUN IS PART OF THE PART IT FOLLOWS, and it counts
+                # against the limit (#338 follow-up): every blank line used
+                # to ride on a part already at the limit, so the closing
+                # separator plus the run pushed it past the channel's cap and
+                # the send failed.
+                if _m(cur) + 1 > limit:
+                    out.append(cur)
+                    cur = "\n"
+                else:
+                    cur += "\n"
             continue
         if _m(rendered) > limit:
             if cur.strip():
@@ -276,11 +302,12 @@ def split(text: str, limit: int = 4000) -> list[str]:
         joined = f"{cur}\n{rendered}" if cur else rendered
         if _m(joined) > limit:
             if cur.strip():
-                # the newline the join implied stays with the part that ends
-                # here, the same rule as the spaces above: a cut that drops
-                # it loses a character per boundary (#338 follow-up)
-                out.append(cur + "\n")
-            cur = rendered
+                # the newline the join implied goes to the part that ends
+                # here when it fits there, else it starts the next one: the
+                # same rule as the spaces above (#338 follow-up)
+                cur = _close(out, cur, "\n", limit) + rendered
+            else:
+                cur = rendered
         else:
             cur = joined
     if cur.strip():
@@ -417,9 +444,14 @@ def carry_marks(parts: list[str]) -> list[str]:
 def _flat(text: str) -> str:
     """The content of a text, for the "nothing was lost" check.
 
-    Prose is compared with its whitespace dropped, so a part that reflows
-    words - the same words on different lines - is not counted as a change,
-    and a part that reopens a fence adds markers the source does not have.
+    IT IS NOT A COMPLETENESS CHECK (#338 follow-up). Prose is compared with
+    its whitespace dropped, on purpose: a part that reflows words - the same
+    words on different lines - is not counted as a change, and a part that
+    reopens a fence adds markers the source does not have. The cost is that a
+    separator lost at a cut is invisible here, which is how a space went
+    missing at every boundary while this guard stayed quiet. The character
+    property is pinned by tests/test_the_parts_are_the_message.py; this
+    function only asks whether the words survived.
     A fence is compared line by line: code joined onto one line has lost
     its shape with every character still there, and the old whitespace-blind
     comparison could not see it (12-16)."""
