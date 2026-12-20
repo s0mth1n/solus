@@ -99,7 +99,12 @@ def rows_or_refuse(doc):
     if bad:
         raise CannotCompute("a matrix row is not %d cells, so no total can be "
                             "trusted: %s" % (A.COLS, "; ".join(bad[:5])))
-    rows = A.rows_of(doc)
+    try:
+        rows = A.rows_of(doc)
+    except ValueError as e:
+        # rows_of refuses a row that cannot be read (12-19) with ValueError;
+        # here that is a document we could not compute from, not a crash.
+        raise CannotCompute(str(e))
     if not rows:
         raise CannotCompute("no matrix rows found: the table's shape changed")
     return rows

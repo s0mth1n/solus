@@ -34,8 +34,8 @@ def _fixture(points="1.0", weight="2", scored="1", rows="2", evidence="1",
           "Not comparable | 0 not relevant. | a note | D |")
     if break_row:
         r1 = r1[:-2] + "| an extra cell |"
-    head = ("| Row | Feature | Solus | Peers | Comparable | Verdict | Fit | "
-            "Note | Tag |")
+    head = ("| # | Feature | Solus | Best other (evidence) | Instinct | "
+            "Verdict | Fit for Solus | Gap and fix | Ev |")
     sep = "|---|---|---|---|---|---|---|---|---|"
     doc = [
         "# The board", "",
@@ -46,7 +46,13 @@ def _fixture(points="1.0", weight="2", scored="1", rows="2", evidence="1",
         f"there are {markers} claim markers across {marker_rows} rows", "",
         head, sep, r1, r2, "",
     ]
-    rows_parsed = A.rows_of("\n".join(doc))
+    try:
+        rows_parsed = A.rows_of("\n".join(doc))
+    except ValueError:
+        # the break_row fixture is deliberately unreadable: rows_of refuses it
+        # (12-19), which is the point of that test, and no parsed rows are
+        # needed to write the document the checker is handed.
+        rows_parsed = []
     raw = {}
     for line in doc:
         c = A.cells(line)
