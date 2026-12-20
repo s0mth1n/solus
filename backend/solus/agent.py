@@ -1543,6 +1543,32 @@ def _still_a_sentence(line: str) -> bool:
     return len(tail.split()) >= 3
 
 
+def _a_sentence_tail(tail: str) -> bool:
+    """Is what is left beside a correction still a sentence of his?
+
+    A FRAGMENT THE SPLICE CREATED IS NOT HIS WORDS (row 93, 12-21 review). The
+    claim is judged per clause, and a clause split at a subject pronoun can
+    carry the start of his question with it: "I didn't set a reminder - what
+    time should I use?" split at "I" into the claim and "I use?". Replacing
+    the claim and appending the rest gave "I did not change your reminders: ...
+    nothing changed. I use?" - a correction with half a question stuck on the
+    end of it. An empty tail, or one that still ends a sentence with more than
+    a couple of words in it, stays; anything else was made by the splice and
+    goes with the claim.
+    """
+    t = (tail or "").strip(" \t-:;,\u2013\u2014")
+    if not t:
+        return True
+    if not t.strip(")]}\"'\u201d\u2019"):
+        # THE BRACKETS AND QUOTES STAY: a tail that is only the punctuation
+        # closing his sentence carries no words of its own, and cutting it
+        # leaves "The reminder stands as it was (" with the bracket gone.
+        return True
+    if not _ENDS_SENTENCE.search(t):
+        return False
+    return len(t.split()) >= 3
+
+
 def _correct_claims(text: str, claims, correction: str,
                     echoes=()) -> str:
     """The reply with OUR claiming clause replaced, and every other word kept.
@@ -1589,7 +1615,10 @@ def _correct_claims(text: str, claims, correction: str,
                         and ln[pos - 1] in _QUOTE_CHARS \
                         and ln[end] in _QUOTE_CHARS:
                     pos, end = pos - 1, end + 1
-                ln = ln[:pos] + ins + ln[end:]
+                _tail = ln[end:]
+                ln = ln[:pos] + ins + _tail
+                if ins and not _a_sentence_tail(_tail):
+                    ln = (ln[:pos] + ins).rstrip()
                 if not ins:
                     # a removed copy leaves the space it stood in: "and then
                     #  again" (gate 6, cosmetic but visible)
@@ -30256,7 +30285,8 @@ class Solus:
                 return False
             for c in _sentence_clauses(s):
                 if not c.strip() or _SCHED_UNABLE.search(c) \
-                        or _SCHED_PASSIVE.search(c):
+                        or _SCHED_PASSIVE.search(c) \
+                        or _SCHED_DENIAL.search(c):
                     continue
                 if _REMINDER_CLAIM.search(c) or _SCHED_CLAIM.search(c):
                     return True
@@ -30288,8 +30318,18 @@ class Solus:
             out = []
             for _s in sents:
                 for _c in _sentence_clauses(_s):
+                    # A DENIAL IS NOT A CLAIM, AT EVERY SITE (row 93, 12-21
+                    # review). The pairs splitter learned this and the other
+                    # two did not, so "I didn't set a reminder - what time
+                    # should I use?" was read as a claim about setting one and
+                    # corrected into "I did not change your reminders: ...
+                    # nothing changed. I use?" - a false correction of an
+                    # honest denial, plus a fragment. The veto is the same
+                    # regex the splitter uses, so the three sites cannot
+                    # disagree about what a denial is.
                     if not _c.strip() or _SCHED_UNABLE.search(_c) \
-                            or _SCHED_PASSIVE.search(_c):
+                            or _SCHED_PASSIVE.search(_c) \
+                            or _SCHED_DENIAL.search(_c):
                         continue
                     if _REMINDER_CLAIM.search(_c) or _SCHED_CLAIM.search(_c):
                         # A SEMICOLON ENDS THE CLAIM: "I moved it; the rest of

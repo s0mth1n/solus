@@ -42,6 +42,8 @@ splice and leaves the sentence whole.
 """
 import asyncio
 import sys
+
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -223,3 +225,68 @@ def test_a_correction_never_leaves_the_line_without_a_sentence_end():
     assert not out.rstrip().endswith("should"), out
     assert "What time should I set it for?" in out, (
         "the question he still needs answered was cut: " + out)
+
+
+DENIALS = [
+    "I didn't set a reminder - what time should I use?",
+    "I did not set a reminder - what time should I use?",
+    "I wasn't able to set a reminder, what time should I use?",
+    "No reminder was set - what time should I use?",
+    "I didn't set a reminder.",
+]
+
+
+def _guard(tmp_path, reply, turn="remind me to call the plumber"):
+    """One reply through the claim guard, with nothing in the store."""
+    from solus import agent as ag
+    app, srv = make_app(tmp_path, [])
+    app.cfg.timezone = "Asia/Calcutta"
+    app._local_now = lambda ts=None: (NOW if ts is None
+                                      else datetime.fromtimestamp(ts, IST))
+    app._turn_reminder_snap, app._turn_sched_snap = {}, {}
+    app._turn_reminder_wm = app._turn_sched_wm = 0
+    app._reminder_defer_used = True
+    tok = ag._TURN_TEXT.set(turn)
+    try:
+        out = app._back_reminder_claim(reply)
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    return out
+
+
+@pytest.mark.parametrize("reply", DENIALS, ids=range(len(DENIALS)))
+def test_a_denial_in_contractions_is_not_corrected(tmp_path, reply):
+    """THE REVIEW'S SECOND TURN, at the guard (12-21).
+
+    "I didn't set a reminder - what time should I use?" came back as "I did
+    not change your reminders: nothing was written, so nothing changed. I
+    use?" - a false correction of an honest denial, and a fragment stuck on
+    the end of it. The pairs splitter learned that a denial is not a claim;
+    the two other sites that judge a sentence did not, and this shape reached
+    them. All three read the same denial regex now.
+    """
+    assert _guard(tmp_path, reply) == reply
+
+
+def test_a_correction_drops_the_fragment_its_own_splice_made(tmp_path):
+    """AND THE FRAGMENT GOES EVEN WHEN THE CLAIM IS REAL (12-21).
+
+    The claim is judged per clause and a clause can carry the start of his
+    question: "I moved your 8am reminder - what time should I use?" split at
+    "I" leaves "I use?" beside the claim. With a row behind it the claim is
+    false and is corrected - and the half question the split created goes with
+    it, rather than being appended to the correction. What is NOT dropped is a
+    tail that still reads as a sentence of his.
+    """
+    out = _guard(tmp_path, "I moved your 8am reminder - what time should "
+                           "I use?")
+    assert "did not change your reminders" in out, out
+    assert "I use?" not in out, out
+    assert _ends_a_sentence(out), out
+
+    kept = _guard(tmp_path, "I moved your 8am reminder; the rest of the "
+                            "list is unchanged.")
+    assert "did not change your reminders" in kept, kept
+    assert "the rest of the list is unchanged." in kept, (
+        "a tail that is still a sentence is his, and stays: " + kept)
