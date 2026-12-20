@@ -114,7 +114,13 @@ def test_without_the_token_sweep_it_outlives_the_stop(tmp_path, monkeypatch):
     jid, data, token, _pid = _start(tmp_path)
     stray = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token],
                              start_new_session=True)
-    monkeypatch.setattr(bgjob, "_carriers", lambda tok: [])
+    # PATCH WHAT THE STOP CALLS (12-20, review). The sweep moved from
+    # _carriers to _carriers_settled/_scan_tokens, so patching _carriers left
+    # the sweep running and this canfail proved nothing: it passed for the
+    # reason the test above passes. The scan is the one place the token is
+    # looked for, so neutering it is neutering the sweep.
+    monkeypatch.setattr(bgjob, "_scan_tokens",
+                        lambda tokens: {t: [] for t in tokens if t})
     try:
         bgjob.stop(jid, data_dir=data, grace=1.0)
         assert _scan(token), (
