@@ -97,6 +97,37 @@ def day_in(tz: str, ts: float | None = None) -> str:
         zone = None
     return datetime.fromtimestamp(ts, zone).strftime("%Y-%m-%d")
 
+
+def date_in(tz: str, ts: float | None = None) -> date:
+    """The calendar day in his zone, as a date, for the callers that compare
+    days instead of printing them.
+
+    day_in is the same decision with a string at the end. A caller that needs
+    a date used to reach for `datetime.now(usage.TZ).date()` instead, and that
+    is a SECOND holder of the owner's zone: usage.configure runs inside the
+    app's boot, so every writer that never booted the app (an import, a
+    script, a tool that builds its own Store) had usage.TZ as None and got the
+    BOX's day - at 01:00 his time a fact saying "yesterday" was pinned to the
+    day before his (store._remember, main 12-20)."""
+    import time as _t
+    ts = _t.time() if ts is None else float(ts)
+    from zoneinfo import ZoneInfo
+    try:
+        zone = ZoneInfo(str(tz)) if tz else None
+    except Exception:
+        # the same refusal day_in makes: a zone that was SET and cannot be
+        # read is a config error, and guessing would move his day
+        if str(tz or "").strip():
+            raise
+        zone = None
+    return datetime.fromtimestamp(ts, zone).date()
+
+
+def owner_date(ts: float | None = None) -> date:
+    """His calendar day as a date, from the zone set at boot."""
+    return date_in(_ZONE, ts)
+
+
 _WD = ["monday", "tuesday", "wednesday", "thursday", "friday",
        "saturday", "sunday"]
 _MON = {m: i + 1 for i, m in enumerate(

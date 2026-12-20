@@ -3093,10 +3093,36 @@ class Solus:
             # where the claim's own close is the honest one: the line may have
             # gone, nothing says it landed, and the row is closed so no later
             # pass speaks for it again.
-            if self.store.kv_get(f"delivery_sending:{row['id']}"):
-                self._delivery_close_unconfirmed(
-                    row["id"], text,
-                    "the pass that spoke for it did not come back")
+            #
+            # A CLAIM THAT CANNOT BE READ IS NOT AN UNCLAIMED ROW (main
+            # 12-20). This read was bare while the marker's read below was
+            # guarded, and it is now the first read on every row: a store that
+            # raised on it took the WHOLE sweep down, every row behind it
+            # included, and the failure arrived as "the sweep did nothing"
+            # rather than "one row could not be read". Unknown is not a retry
+            # here either - an unreadable claim counts as a claim, the row is
+            # closed unconfirmed with the doubt named in the record, and the
+            # sweep carries on to the next row.
+            try:
+                _claimed = bool(self.store.kv_get(
+                    f"delivery_sending:{row['id']}"))
+                _why = "the pass that spoke for it did not come back"
+            except Exception as e:      # noqa: BLE001 - unknown is not a retry
+                _claimed = True
+                _why = ("the record of whether a send began could not be "
+                        "read")
+                self.trace("delivery_claim_unreadable", id=row["id"],
+                           err=type(e).__name__)
+            if _claimed:
+                # the close is the row's own set-aside, and it is the one
+                # thing between this row and the next: a store that refuses
+                # its writes as well must not turn one unreadable row back
+                # into a sweep that stops
+                try:
+                    self._delivery_close_unconfirmed(row["id"], text, _why)
+                except Exception as e:  # noqa: BLE001 - one row, not the sweep
+                    self.trace("delivery_claim_close_failed", id=row["id"],
+                               err=type(e).__name__)
                 continue
             # A SEND WHOSE OUTCOME WAS NEVER RECORDED IS NOT RETRIED
             # (main 12-19). The marker is written before the send and cleared
@@ -13700,7 +13726,8 @@ class Solus:
                         "is not on your side yet. Ask me again and I'll send "
                         "the missing part.", reply_to=reply_to)
                 if _all_sent:
-                    self._record_file_sent(name, path, reply_to)
+                    self._record_file_sent(name, path, reply_to,
+                                           task_id=task_id)
                     # THE PARTS ARE SCRATCH, NOT A SECOND COPY (12-16). They
                     # exist to get the file through the channel and the
                     # channel has it now; leaving them means a 51MB file
@@ -13748,7 +13775,8 @@ class Solus:
                     except Exception as e:      # noqa: BLE001
                         self.trace("line_unsaid", where="_deliver_files", what="_say", err=type(e).__name__)
                     sent.append(path)
-                    self._record_file_sent(name, path, reply_to)
+                    self._record_file_sent(name, path, reply_to,
+                                           task_id=task_id)
                     self.trace("deliver_step", step="attached",
                                name=name[:40])
             except FileNotFoundError:
@@ -28524,11 +28552,28 @@ class Solus:
                     tag = (" (waiting to start)"
                            if t["id"] in self._waiting else "")
                     lines.append(f"- #{t['id']} {t['title']}{tag}")
-                system += ("\nRunning tasks right now (the only ones "
-                           "running, queued ones marked):\n"
-                           + "\n".join(lines) + "\n")
+                _task_block = ("\nRunning tasks right now (the only ones "
+                               "running, queued ones marked):\n"
+                               + "\n".join(lines) + "\n")
             else:
-                system += "\nRunning tasks right now: none.\n"
+                _task_block = "\nRunning tasks right now: none.\n"
+            # A STOP IS TOLD, ONCE (#215, 12-20). The row said cancelled and
+            # delivered nothing, and the model was never told which task, so
+            # asked afterwards it could only answer "something was stopped".
+            # The line belongs in THIS block because that is where the app
+            # already tells the model what the task rows say, and because
+            # rule 6 sends every question about task state here. It is built
+            # into the same segment, so it lives and dies with the block.
+            # One turn only: store.task_stop_notice stamps what it returns,
+            # and an entry stamped with another turn is dropped unseen.
+            for _s in self.store.task_stop_notice(
+                    getattr(self, "_turn_row", None)):
+                _task_block += (
+                    f"\nStopped before it finished: #{_s['id']} "
+                    f"'{_clip(_s['title'], 80)}' - he stopped it"
+                    + (", and nothing from it was delivered"
+                       if not _s["delivered"] else "") + ".\n")
+            system += _task_block
         if summ is None:
             summ = st.chat_summary(sess or CHAT_SESSION)
         if summ.get("text"):
@@ -30269,6 +30314,22 @@ class Solus:
 
     async def _say_document(self, path, caption="", guard_key=None,
                             task_id=None, **kw):
+        # ONE FILE, ONE SEND, ONE ROW, WHICHEVER PATH RUNS FIRST (main 12-20).
+        # This relays a worker's own send_document; the delivery of the task's
+        # files sends the same file from the other side. The record is the
+        # arbiter for both, so a file already recorded for this task has
+        # reached him: it is not sent again and it leaves no second row. Path,
+        # never name, and only within the task, so asking for the same file
+        # again in a later turn still sends it.
+        try:
+            _already = bool(task_id) and self.store.file_was_sent(
+                str(path or ""), task_id)
+        except Exception:          # noqa: BLE001 - never block a send
+            _already = False
+        if _already:
+            self.trace("relay_already_sent", id=task_id,
+                       name=os.path.basename(str(path or ""))[:40])
+            return True
         # the file the caption rides on is the file the caption may name
         sent = await self.tg.send_document(
             path, caption=self._caption(caption, guard_key, files=(path,)), **kw)
