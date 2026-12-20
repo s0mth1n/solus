@@ -249,3 +249,112 @@ def test_boot_does_not_announce_a_resume_it_will_refuse(tmp_path):
         assert app.store.task_get(tid)["status"] == "failed"
     finally:
         srv.stop()
+
+
+# --- the bound, one case per field ------------------------------------------
+# The tests above hold the shape and the cross-field rule. These hold the
+# bound: every field in the checkpoint has one, so that "this checkpoint is
+# valid" is a decidable question. Without them a tree can be well formed,
+# agree with its own inflight list, and still be a state this build would
+# never have written - refused by code nothing exercised.
+
+
+def _over_bound_cases(tid):
+    """One case per bound the reader holds, each breaking exactly that rule.
+
+    Built from a checkpoint that checks out, then mutated, because `build`
+    truncates a body to the bound and so cannot produce an over-bound one.
+    """
+    from solus import checkpoint
+    good = checkpoint.build(tid, _tree(tid))
+
+    def case(mutate):
+        """A builder: a fresh copy of the good checkpoint with one rule broken."""
+        def build():
+            ck = json.loads(json.dumps(good))
+            mutate(ck)
+            return ck
+        return build
+
+    def long_content(ck):
+        ck["messages"][0]["content"] = "x" * (checkpoint.MAX_CONTENT + 1)
+
+    def unknown_role(ck):
+        ck["messages"][0]["role"] = "oracle"
+
+    def long_call_id(ck):
+        ck["messages"][1]["tool_calls"][0]["id"] = "c" * (checkpoint.MAX_ID + 1)
+
+    def long_tool_name(ck):
+        ck["messages"][1]["tool_calls"][0]["function"]["name"] = (
+            "m" * (checkpoint.MAX_NAME + 1))
+
+    def too_many_calls(ck):
+        ck["messages"][1]["tool_calls"] = [
+            {"id": "c%d" % i, "type": "function",
+             "function": {"name": "speak", "arguments": "{}"}}
+            for i in range(checkpoint.MAX_TOOL_CALLS + 1)]
+
+    def too_many_messages(ck):
+        ck["messages"] = [{"role": "user", "content": "x"}] * (
+            checkpoint.MAX_MESSAGES + 1)
+
+    def long_inflight(ck):
+        ck["inflight"] = ["s" * (checkpoint.MAX_NAME + 1)]
+
+    return [
+        ("a body over the content bound", case(long_content),
+         "carries a body this build"),
+        ("a role this build does not write", case(unknown_role), "has role"),
+        ("a tool call id over the id bound", case(long_call_id),
+         "tool call with no id"),
+        ("a tool name over the name bound", case(long_tool_name),
+         "tool call with no name"),
+        ("more tool calls than the bound", case(too_many_calls),
+         "more tool calls"),
+        ("more messages than the bound", case(too_many_messages), "over the"),
+        ("an inflight entry over the name bound", case(long_inflight),
+         "in flight"),
+    ]
+
+
+def test_a_field_over_its_bound_is_refused_and_the_reason_names_the_rule(
+        tmp_path):
+    """The reader returns null, not a half-parsed object, and says which
+    field broke which rule. One case per bound."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        tid = app.store.task_create("Write to Priya", "say hi to priya")
+    finally:
+        srv.stop()
+    from solus import checkpoint
+    cases = _over_bound_cases(tid)
+    assert len(cases) == 7, len(cases)
+    for why, mutate, expect in cases:
+        got, reason = checkpoint.check(json.dumps(mutate()), tid)
+        assert got is None, (why, "the reader accepted it")
+        assert isinstance(reason, str) and reason, (why, reason)
+        assert expect in reason, (why, reason)
+
+
+def test_the_worker_stops_when_a_field_is_over_its_bound(tmp_path):
+    """The end-to-end half, on a bound break rather than a shape break: a
+    body this build could never have written stops the task, nothing is
+    replayed, and the owner is told."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        tid = app.store.task_create("Write to Priya", "say hi to priya")
+    finally:
+        srv.stop()
+    from solus import checkpoint
+    ck = checkpoint.build(tid, _tree(tid))
+    ck["messages"][0]["content"] = "x" * (checkpoint.MAX_CONTENT + 1)
+    # the reader first, so a reader that stopped holding the bound fails here
+    # naming the rule rather than somewhere inside the worker
+    app.store.kv_set(f"task_ckpt_{tid}", json.dumps(ck))
+    read, why = app._ckpt_read(tid)
+    assert read is None, "the reader accepted a body over the bound"
+    assert "carries a body this build" in why, why
+    got = _refused(tmp_path, tid, json.dumps(ck))
+    _assert_refused(got, "a body over the content bound")
+    assert "carries a body this build" in got["trace"], got["trace"][-400:]

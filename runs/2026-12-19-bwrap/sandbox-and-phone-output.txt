@@ -1,0 +1,9 @@
+$ python3 -m pytest -q -rfE tests/test_code_exec.py tests/test_landlock*.py tests/test_sandbox_*.py tests/test_shell_identity*.py tests/test_shell_isolation.py tests/test_shell_network*.py tests/test_shell_approval_binding.py
+........................................................................ [ 43%]
+.....................s.................................................. [ 86%]
+......................                                                   [100%]
+165 passed, 1 skipped in 11.23s
+
+$ python3 -m pytest -q -rfE tests/test_phone.py tests/test_phone_regress.py
+.......................................................................  [100%]
+71 passed in 37.63s

@@ -17,6 +17,9 @@ import secrets
 import stat
 
 from .carddisplay import escape_unsafe as _display_path
+# the secret-name rule in words, from the module that enforces it (row 33):
+# the schema and the refusal are one sentence, so they cannot drift apart
+from .consent import NAME_RULE as _SECRET_NAME_RULE
 import re
 import sqlite3
 import time
@@ -203,6 +206,37 @@ _NEED_ACCESS_FN = _fn(
                        "permission"]},
      "label": {"type": "string"}, "scope": {"type": "string"},
      "why": {"type": "string"}}, ["kind", "label"])
+
+
+# TOOLS THE FRONT MUST NOT RUN ITSELF (12-19, rule 1 of docs/plans/workers.md:
+# "the front turn answers and delegates, and never does a slow thing itself").
+#
+# The front bounds a call at `cap_t = max(5, min(120, front_timeout/2))`
+# (agent._front_tool). A tool whose own bound is far past that cannot be run
+# inside it honestly: the cap cuts a legitimate run and, because the work
+# carries on in a thread, tells the model the result is unknown. Being capped
+# is therefore not the fix - the call is handed to a worker instead, which is
+# the other half of what the plan allows ("moves to the worker, or runs on the
+# front with a hard cap and a hand-off").
+#
+# execute_code clamps itself at 600s (tools.py:4372, cited by _SELF_BOUNDED in
+# agent.py). shell is not here on purpose: it parks on an approval card whose
+# own ten-minute clock governs, and that is the exemption #291 owns.
+FRONT_SLOW = frozenset({"execute_code"})
+
+
+def slow_handoff_line(name: str) -> str:
+    """What the model is told when a front call belongs to a worker.
+
+    It has to be plain and actionable - the front answers in words and starts
+    the job - and it must not read as a failure, because nothing failed: the
+    call was never run.
+    """
+    what = {"execute_code": "run code"}.get(name, "do that work")
+    return (f"not run here: {what} can take longer than a front turn can "
+            "hold, so it is a job and not a quick answer. Start it with "
+            "delegate_task (say plainly what to do) and answer him in one "
+            "line; the result comes back into the chat when it is done.")
 
 
 FRONT_TOOLS = [
@@ -647,7 +681,10 @@ WORKER_TOOLS = [
         "secret a short NAME and the hosts it is for. You never see the "
         "value: once he saves it, write {{secret:NAME}} where it belongs and "
         "the code fills it in on those hosts only.",
-        {"name": {"type": "string"},
+        {"name": {"type": "string", "description": _SECRET_NAME_RULE +
+                   ". Name it the way he would say it but joined up: "
+                   "hdfc_netbanking, not \"HDFC netbanking\". This is the "
+                   "name you write later as {{secret:NAME}}."},
          "hosts": {"type": "array", "items": {"type": "string"}},
          "why": {"type": "string"}}, ["name", "hosts"]),
     _fn("generate_password", "Make a strong new password for a login and "
@@ -656,7 +693,8 @@ WORKER_TOOLS = [
         "NAME needs hosts. An existing NAME is a change and the old value is "
         "gone, so when changing a site's password fill its current-password "
         "field with {{secret:NAME}} BEFORE calling this.",
-        {"name": {"type": "string"},
+        {"name": {"type": "string", "description": _SECRET_NAME_RULE +
+                   ". An existing name changes that item's password."},
          "hosts": {"type": "array", "items": {"type": "string"}},
          "length": {"type": "integer"},
          "why": {"type": "string"}}, ["name"]),
@@ -3309,7 +3347,14 @@ def _owner_asked_to_drop(ctx, query: str) -> bool:
 
 
 def _forget(args, ctx, app):
-    q = args["query"]
+    q = str(args.get("query") or "").strip()
+    if not q:
+        # THE CALL THAT COULD NOT BE USED (12-19): a model that sent
+        # {"what": ...} raised KeyError here and the turn went on to answer
+        # "there was nothing in memory on that to delete" over a search that
+        # never ran. memory_pin refuses the same way, and the claim records
+        # not ok, so both tools answer one failure with one sentence.
+        return "error: forget needs the words to match"
     # A PIN IS HIS, AND SO IS THE INSTRUCTION TO DROP IT (main 12-17). The
     # store keeps pinned rows safe from a model-called forget, which is
     # right: a model that misreads a turn must not wipe what he asked to
@@ -9996,8 +10041,11 @@ def _pdf(args, ctx, app):
         # the renderer check is last: a brief that forbids files and a
         # brief that asks for text are refused the same way on every box,
         # and the two statements mean different things (live 12-09)
-        ctx.trace("pdf_renderer_missing")
-        return ("error: no pdf renderer on this box: write the document with "
+        ctx.trace("pdf_renderer_missing", why=_dg.why_unavailable())
+        return ("error: no pdf renderer on this box"
+                + (f" ({_dg.why_unavailable_short()})"
+                   if _dg.why_unavailable() else "")
+                + ": write the document with "
                 "write_file as a .txt file, and say in your final report "
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")

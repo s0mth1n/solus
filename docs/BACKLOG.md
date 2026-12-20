@@ -30,7 +30,7 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 - **Wakes itself:** on a deadline, at a pivot point while a fallback still works, and on a follow-up ladder. Partly (reminders, schedules). Done when: an outcome with a deadline wakes before it with the fallback named.
 - **Knows whose move it is** (his, the world's, its own) and chases accordingly. Open.
 - **Slows down when he goes quiet,** and says before letting something go. Open.
-- **Watches look everywhere and always end.** Partly (watch, watch_stop). Done when: waiting on a person watches every channel they could use, by person and subject. Every watch ends on its condition, 14 quiet days, or the outcome closing. "I'll keep an eye on it" is never said without a watch armed.
+- **Watches look everywhere and always end.** Partly (watch, watch_stop; a watch now ends after 14 quiet days, tests/test_a_watch_ends_when_it_goes_quiet.py). Claimed: #315. Done when: waiting on a person watches every channel they could use, by person and subject. Every watch ends on its condition, 14 quiet days, or the outcome closing. "I'll keep an eye on it" is never said without a watch armed.
 - **Quiet hours and pacing.** Partly (heartbeat quiet hours). Done when: unprompted messages are counted and capped per day, non-urgent finds wait for the brief, and pacing follows what he reacts to.
 
 ## 4. Grounding
@@ -53,7 +53,7 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 - **Remembers rules, preferences, people and projects, and searches before asking.** Built (rows 16-20, recall rule 4).
 - **Labels its source: told, inferred or read.** Partly. Done when: every memory row carries one of the three, rules come only from his own words, and a test shows a mail can't create a rule.
 - **Superseded facts answer with the new value, and the old one keeps its source.** Built (row 16).
-- **"Forget X" deletes it.** Built (forget tool). Verify that it reaches every store.
+- **"Forget X" deletes it.** Built and verified 12-19 (#234): it reaches every store a fact lives in - memory rows, chat history and search, summaries and their versions, the memory files, the memory-history folder, and the same after a restart - while a kept fact stays and is named in the reply. tests/test_forget_real.py, test_forget_scrub.py, test_forget_silence.py, test_keep_forget.py, 29 passed.
 - **No judgements about him, his health, or other people's private lives.** Open as a check.
 
 ## 7. Doing

@@ -17,9 +17,12 @@ or comes back to the owner.
 
 ## How work moves (from 19 Dec)
 
+**Every instruction for an agent lives in one file: [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md).** It covers how to pick work, how to claim it, the commit identity, what every change owes a test, the `blocked` rule and the `question` rule. This section is the short version; where the two disagree, AGENT-WORKFLOW.md wins.
+
 Instinct doesn't wait for issues. **It takes the top unclaimed item in [BACKLOG.md](BACKLOG.md)**, claims it, builds it, opens a PR, and takes the next one.
 
 - **Claim:** if the item has an issue, comment "on it" and add the `in-progress` label. If not, open one titled as the item, labelled `in-progress`, and put its number on the backlog line in the PR.
+  - **A claim comment without the label is still a claim.** The label is bookkeeping and it catches up on the integration lane's next pass, so a missing label never means an issue is unclaimed. Read the comments, not the label, before deciding something is free to take. If you can add the label, add it; if you cannot, the comment is enough and nobody should read the gap as permission to start the same work.
 - **Epics** (an issue with a plan file under docs/plans/) can be split into as many PRs as you like, with your own helpers. Each PR names the epic.
 - **CI** runs on every push and PR (.github/workflows/ci.yml). A PR is ready for review when CI is green.
 - **Claude** ranks the backlog, reviews, and merges. Anything off-limits below, or anything that needs the owner, comes back as a comment on the issue.
@@ -72,6 +75,39 @@ These get a comment saying why, and no work:
   Never push main and never force-push.
 - Every change has a test that fails without it. Show this by taking the change
   out, watching the test go red, and putting it back.
+  - **A bite is only a bite if the base you revert to is the base the PR merges
+    into.** A revert against an old main looks exactly like a passing negative:
+    the file you reverted may already have changed for other reasons, and the
+    test stays green for a reason that has nothing to do with your change. Fetch
+    `origin/main` before you revert, and where main has moved under a file the
+    PR touches, **mutate the head** - break the one line the change added -
+    rather than reverting the whole file, which can become an ImportError and
+    prove nothing.
+  - **"Already in main" is answered by ancestry, never by a diff.**
+    `git merge-base --is-ancestor <head> origin/main` is the question "is this
+    work in main", and it costs nothing. `git diff origin/main..<branch>` is
+    not: a branch that is merely **behind** main shows main's own work as
+    deletions, so a clean no-op and a branch carrying the whole night can look
+    like the same 60 files. Two branches were called no-ops that way in one
+    evening, and a branch that only repaired one board row was called a
+    sixty-file merge.
+  - **A generated line is regenerated at the head that will merge, and never
+    read back from the file the generator just wrote.** `score_audit.py
+    --completion` rewrites the board's completion sentence in place *and*
+    prints it, so running it and then reading that line compares the file with
+    what has just rewritten it: a check that cannot fail. Run the generator
+    last-before-commit at the head that will merge, commit the file, then
+    push. If a branch rebases after that, the sentence names a commit that is
+    no longer the head, and it has to be regenerated again (#245).
+  - **A guard carries its own canfail: a case where the thing it exists to
+    catch is present, and the guard must say so.** A check that walks a tree
+    and matches nothing passes, and looks exactly like a clean tree. The
+    canfail is what tells those apart, and it is the only part of a guard that
+    can fail for the right reason on the day it is written - the first version
+    of #268's guard compared `args[0]` (the index of the argument, not the
+    path), which would have matched nothing and passed for ever; its canfail
+    caught it, not its author. Same shape for #264 (a shadow that must be
+    seen) and #257 (a body that must be refused).
 - Don't weaken a test to make it pass unless the test is stale and you can
   show it.
 - Commits are authored as `s0mth1n <227421947+s0mth1n@users.noreply.github.com>` (the clone's `user.email`; the account's noreply address, so attribution survives without a personal address in the history).

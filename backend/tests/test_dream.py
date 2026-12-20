@@ -74,8 +74,18 @@ def test_dream_adds_tentative_and_drops_only_tentative(tmp_path):
                                  {"id": 999, **ev}]})
     chat, calls = chatter(reply)
     r = run(dr.dream(st, chat, today="2026-12-06"))
+    # A DROP THE PASS COULD NOT MAKE IS NAMED (#45, 12-19). The proposal asked
+    # for two drops it was not allowed to make - a confirmed row and an id
+    # that does not exist - and the answer says so instead of reporting a
+    # clean pass. `dropped` still counts only the rows that were retired.
     assert r == {"ran": True, "added": 1, "dropped": 1, "retired": 0,
-                 "people": 0}
+                 "people": 0, "lost": 2, "lost_ops": [
+                     {"op": "drop", "id": ids["confirmed thing stays"],
+                      "why": f"row {ids['confirmed thing stays']} is not a "
+                             "tentative row this pass can drop"},
+                     {"op": "drop", "id": 999,
+                      "why": "row 999 is not a tentative row this pass can "
+                             "drop"}]}
     rows = {x["text"]: x["status"] for x in
             st.db.execute("SELECT text, status FROM memory")}
     assert rows["confirmed thing stays"] == "confirmed"
@@ -140,7 +150,7 @@ def test_garbage_reply_changes_nothing(tmp_path):
     chat, _ = chatter("I could not decide.")
     r = run(dr.dream(st, chat, today="d1"))
     assert r == {"ran": True, "added": 0, "dropped": 0, "retired": 0,
-                 "people": 0}
+                 "people": 0, "lost": 0, "lost_ops": []}
     assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 1
 
 

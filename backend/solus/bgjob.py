@@ -163,6 +163,40 @@ def _write_registry(data_dir: str, rows: dict) -> None:
             pass
 
 
+#: WHO FINISHES THE TASK ROW OF A JOB THIS FILE STOPS (issue #235).
+#:
+#: A detached job outlives the worker that started it - that is what detached
+#: means - so the sweep in stop_all() over live workers never saw its row: the
+#: job was killed, the registry said "stopped", and the task still read running
+#: with result None, a task the app would show as never moving. The finish
+#: belongs where both stop paths meet, which is stop_many(); this file has no
+#: store and must not grow one, so the app that owns the store registers the one
+#: function that can finish a row, and stop() calls it for every job it actually
+#: stopped. Keyed by data dir because one process can hold more than one app
+#: (the tests do), and a closer must never finish a row in another app's store.
+_CLOSERS: dict = {}
+
+
+def set_task_closer(data_dir: str, fn) -> None:
+    """Register who finishes the task row of a job stopped in this data dir."""
+    _CLOSERS[os.path.realpath(str(data_dir))] = fn
+
+
+def _close_stopped(data_dir: str, row: dict) -> None:
+    """Tell whoever owns the store that this job is over.
+
+    A stop reports how much it stopped; a closer that raises must not turn
+    that answer into an exception.
+    """
+    fn = _CLOSERS.get(os.path.realpath(str(data_dir)))
+    if fn is None:
+        return
+    try:
+        fn(dict(row))
+    except Exception:               # noqa: BLE001 - a closer never blocks a stop
+        pass
+
+
 def _log_dir(data_dir: str) -> str:
     d = os.path.join(str(data_dir), "bg")
     os.makedirs(d, exist_ok=True)
@@ -678,6 +712,13 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
                 if jid in rows:
                     rows[jid]["status"] = "stopped"
             _write_registry(data_dir, rows)
+        # A JOB THAT STOPPED OWNS A ROW THAT IS OVER (issue #235). This is the
+        # one place both stop paths pass through - stop_all()'s sweep and a
+        # stop by id - so the row cannot be finished on one and left running
+        # on the other. Only the jobs CONFIRMED gone are closed: a job whose
+        # process outlived the grace was not stopped, and its row is not over.
+        for jid in gone:
+            _close_stopped(data_dir, rows.get(jid) or {})
     return len(gone)
 
 

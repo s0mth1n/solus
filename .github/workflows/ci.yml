@@ -1,6 +1,8 @@
 name: ci
 
 on:
+  workflow_dispatch:   # a push is not the only way to start a run: a flaky failure
+                       # or a billing outage leaves nobody able to re-run it otherwise
   push:
     branches: [main]
   pull_request:
@@ -19,6 +21,24 @@ jobs:
       - name: every marked claim in the docs holds
         run: backend/scripts/docs-check.sh
 
+  body:
+    # A PR body that names an issue says whether it closes it: GitHub closes
+    # from the body, so a "Closes #N" that lives in a comment leaves the issue
+    # open behind a merged fix, which happened four times in one night (12-19).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: the body says what it closes
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > /tmp/body.txt
+          python backend/scripts/pr_body_check.py /tmp/body.txt
+
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -27,11 +47,49 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      # poppler-utils carries pdftotext and pdftoppm. Without it every PDF
+      # test dies with FileNotFoundError before it tests anything - 21 of the
+      # 49 failures on a clean run at 72e472dc.
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap poppler-utils
       - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      # WHAT THE RUNNER ALLOWS, BEFORE ANYTHING ASKS FOR IT (#255). When a
+      # runner is out of user namespaces, bwrap fails and four unrelated tests
+      # go red with nothing in the log saying why - three runs of this suite
+      # reported 55, 54 and 51 failures with different sets. These two lines
+      # are the budget the suite is spending.
+      - name: the namespace budget this runner has
+        run: |
+          echo "user.max_user_namespaces: $(sysctl -n user.max_user_namespaces 2>/dev/null || echo unknown)"
+          echo "kernel.pid_max: $(sysctl -n kernel.pid_max 2>/dev/null || echo unknown)"
+          echo "process limit: $(ulimit -u)"
       - name: the suite
         working-directory: backend
-        run: python -m pytest -q -n 4 -p no:randomly --junitxml=junit.xml tests || true
+        run: |
+          # LIVE bwrap only: unreaped children sit in state Z and a pgrep count
+          # inflated by hundreds of them measures nothing (#255 measured 320
+          # zombies against 0 live on this box).
+          : > "$RUNNER_TEMP/bwrap_live.txt"
+          ( echo 0 >> "$RUNNER_TEMP/bwrap_live.txt"
+            while :; do
+              ps -eo stat=,comm= | awk '$2=="bwrap" && $1 !~ /^Z/' | wc -l \
+                >> "$RUNNER_TEMP/bwrap_live.txt"
+              sleep 1
+            done ) &
+          SAMPLER=$!
+          trap 'kill $SAMPLER 2>/dev/null || true' EXIT
+          python -m pytest -q -n 4 -p no:randomly --junitxml=junit.xml tests 2>&1 \
+            | tee "$RUNNER_TEMP/pytest.log" || true
+      - name: what the run did with that budget
+        if: always()
+        run: |
+          HWM=$(sort -n "$RUNNER_TEMP/bwrap_live.txt" 2>/dev/null | tail -1)
+          echo "live bwrap high-water mark: ${HWM:-unknown - the sampler never ran} (sampled every second)"
+          if grep -q "Creating new namespace failed" "$RUNNER_TEMP/pytest.log" 2>/dev/null; then
+            N=$(grep -c "Creating new namespace failed" "$RUNNER_TEMP/pytest.log")
+            echo "::warning::this runner ran out of namespaces ($N bwrap failures): the red tests in that window are runner exhaustion, not defects. Compare the failure set against a run without this line before treating any of them as a regression."
+          else
+            echo "no namespace exhaustion in this run"
+          fi
       - name: no failure that is not already known
         working-directory: backend
         run: python scripts/ci_compare.py junit.xml tests/ci_known_red.txt

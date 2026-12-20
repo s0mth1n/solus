@@ -108,7 +108,7 @@ def resolve_launcher(backend: str = "bwrap", custom: str = "",
 
 def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
                ro_roots=(), net: bool = False, shell: str = "/bin/sh",
-               extra_rw=(), proc: bool = True) -> list[str]:
+               extra_rw=(), proc: bool = True, lock_ro=()) -> list[str]:
     """The bwrap argv for one command (Solus's bind layout, source's shape)."""
     out = os.path.abspath(cwd)
     argv = [launcher, "--new-session", "--die-with-parent",
@@ -149,6 +149,21 @@ def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
         argv += ["--bind", ws, ws]
         if ws != "/workspace":
             argv += ["--bind", ws, "/workspace"]
+    # A FOLDER INSIDE THE WORKSPACE THAT THIS COMMAND MAY NOT WRITE (12-19,
+    # issue #48). The workspace is bound read-write because it is his folder
+    # and a command works in it; a per-job scratch lives inside it, so a job
+    # whose own folder was the only thing it should reach could write every
+    # other job's folder through that bind - measured: two jobs each wrote a
+    # file into the other's folder and both succeeded. These binds land after
+    # the workspace and before the command's own folder, so the shared parent
+    # is read-only and the one folder the command was given is writable again.
+    for p in lock_ro or ():
+        if p:
+            argv += ["--ro-bind-try", p, p]
+            if ws != "/workspace":
+                argv += ["--ro-bind-try", os.path.join("/workspace",
+                                                       os.path.relpath(p, ws)),
+                         os.path.join("/workspace", os.path.relpath(p, ws))]
     for p in extra_rw or ():
         if p and os.path.exists(p):
             argv += ["--bind-try", p, p]

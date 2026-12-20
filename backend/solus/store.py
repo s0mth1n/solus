@@ -262,6 +262,10 @@ CREATE TABLE IF NOT EXISTS seen_messages (
   message_id INTEGER PRIMARY KEY,
   ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS telegram_update_receipts (
+  update_id INTEGER PRIMARY KEY,
+  ts REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS person_facts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -840,7 +844,22 @@ CREATE TABLE IF NOT EXISTS watches (
                                   -- a change can say WHAT changed
   last_status INTEGER NOT NULL DEFAULT 0,
   ignore_text TEXT,               -- phrases whose lines are skipped, ';'-joined
-  focus_text TEXT                 -- only the lines around this phrase count
+  focus_text TEXT,                -- only the lines around this phrase count
+  created REAL NOT NULL DEFAULT 0 -- when the watch was armed, so one that
+                                  -- never fires can still end (12-19)
+);
+-- AN OUTCOME CARRIES THE REQUEST IT CAME FROM (12-19, #313). A new table
+-- beside the task rather than a column on it: the ruled option A, so the close
+-- rule that the ledger fence protects is untouched. Nothing reads this yet;
+-- the PR that needs it reads it.
+CREATE TABLE IF NOT EXISTS outcomes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request TEXT NOT NULL,          -- his words, the ask this work answers
+  origin_msg INTEGER,             -- the message row the request came from
+  task_id INTEGER,                -- the part created for that request
+  status TEXT NOT NULL DEFAULT 'open',   -- open | met | dropped
+  created REAL NOT NULL DEFAULT 0,
+  closed REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS search_cache (
     qkey TEXT PRIMARY KEY,
@@ -1266,6 +1285,20 @@ _IMPERATIVE_CUE_S = re.compile(
     r"\b\s*(?:that\s+)?")
 
 
+# A CORRECTION'S INSTRUCTION IS NOT THE FACT EITHER (12-19, #51). "update
+# that: mom's flight is now 9pm" was stored with the cue still on the front,
+# so every later recall showed him the instruction instead of the fact. Only
+# the forms that name what to update are cues: "update the plumber is coming
+# monday" is a sentence that happens to start with the same word, and it is
+# left alone.
+_CORRECTION_CUE_S = re.compile(
+    r"(?i)^(?:ok(?:ay)?\s*,?\s*)?"
+    r"(?:update\s+(?:that|this|it|the\s+fact)\b\s*[:,]?\s*"
+    r"|correction\b\s*[:,]?\s*"
+    r"|correct\s+that\b\s*[:,]?\s*"
+    r"|actually\b\s*[:,]?\s*)")
+
+
 def strip_imperative(text: str) -> str:
     """The cue words are his request to remember, never part of the fact.
     Applied in the store so every writer is covered, not only the one
@@ -1276,18 +1309,24 @@ def strip_imperative(text: str) -> str:
     "note a is filed" is a note called a, and stripping the cue stored it
     as "a is filed" - the subject gone before any comparator saw it. The
     cue stays when what follows it is one letter; "note the plumber comes
-    monday" still loses its cue, because nothing there is a label."""
+    monday" still loses its cue, because nothing there is a label.
+
+    A CORRECTION CARRIES A CUE TOO (12-19, #51): "update that:",
+    "correction:", "correct that:" and a leading "actually," are the same
+    kind of instruction as "remember", and the same door drops them, so a
+    fact saved from a correction reads back as the fact."""
     t = (text or "").strip()
-    for _ in range(3):
-        m = _IMPERATIVE_CUE_S.match(t)
-        if not m:
-            break
-        rest = t[m.end():].strip()
-        if re.match(r"[a-z]\b", rest or ""):
-            break
-        if rest == t:
-            break
-        t = rest
+    for cue in (_IMPERATIVE_CUE_S, _CORRECTION_CUE_S):
+        for _ in range(3):
+            m = cue.match(t)
+            if not m:
+                break
+            rest = t[m.end():].strip()
+            if re.match(r"[a-z]\b", rest or ""):
+                break
+            if rest == t:
+                break
+            t = rest
     return t
 
 
@@ -4601,6 +4640,39 @@ class Store:
         self.db.commit()
         return fresh
 
+    TELEGRAM_RECEIPT_MAX = 4096
+    TELEGRAM_RECEIPT_AGE_S = 24 * 60 * 60
+
+    def telegram_update_handled(self, update_id, now=None) -> bool:
+        """Whether a recent Telegram update was fully routed by the app."""
+        if update_id is None:
+            return False
+        now = time.time() if now is None else float(now)
+        return self.db.execute(
+            "SELECT 1 FROM telegram_update_receipts "
+            "WHERE update_id=? AND ts>=?",
+            (int(update_id), now - self.TELEGRAM_RECEIPT_AGE_S),
+        ).fetchone() is not None
+
+    def record_telegram_update_handled(self, update_id, now=None) -> None:
+        """Persist a handled update and retain only 24h / 4,096 receipts."""
+        if update_id is None:
+            return
+        now = time.time() if now is None else float(now)
+        self.db.execute(
+            "INSERT INTO telegram_update_receipts(update_id, ts) VALUES (?,?) "
+            "ON CONFLICT(update_id) DO UPDATE SET ts=excluded.ts",
+            (int(update_id), now))
+        self.db.execute(
+            "DELETE FROM telegram_update_receipts WHERE ts<?",
+            (now - self.TELEGRAM_RECEIPT_AGE_S,))
+        self.db.execute(
+            "DELETE FROM telegram_update_receipts WHERE update_id NOT IN "
+            "(SELECT update_id FROM telegram_update_receipts "
+            "ORDER BY ts DESC, update_id DESC LIMIT ?)",
+            (self.TELEGRAM_RECEIPT_MAX,))
+        self.db.commit()
+
     def open_tasks_of(self, origin) -> list:
         """Ids of unfinished tasks that answer one owner message."""
         if not origin:
@@ -5404,12 +5476,24 @@ class Store:
                 stated.append(v)
         if not stated:
             return {"stated": [], "missing": []}
-        try:
-            rows = [str(r[0] or "") for r in self.db.execute(
-                "SELECT text FROM memory WHERE superseded_by IS NULL"
-            ).fetchall()]
-        except sqlite3.OperationalError:
-            rows = []
+        # WHAT THE TURN WROTE IS NOT ONLY WHAT MEMORY KEPT (#27, 12-19). A
+        # constraint he stated for work - "under 300 dollars" - lands in the
+        # task row and goes to the worker, and this check read memory alone,
+        # so the value it had just used came back as one it had dropped. The
+        # haystack is every row the turn can still read the value from, which
+        # is the list the turn itself would look in.
+        rows = []
+        for sql in ("SELECT text FROM memory WHERE superseded_by IS NULL",
+                    "SELECT title FROM tasks ORDER BY id DESC LIMIT 20",
+                    "SELECT brief FROM tasks ORDER BY id DESC LIMIT 20",
+                    "SELECT text FROM task_notes ORDER BY id DESC LIMIT 20",
+                    "SELECT text FROM reminders ORDER BY id DESC LIMIT 20",
+                    "SELECT text FROM commitments ORDER BY id DESC LIMIT 20"):
+            try:
+                rows.extend(str(r[0] or "")
+                            for r in self.db.execute(sql).fetchall())
+            except sqlite3.OperationalError:
+                continue        # an older store without that table
         norm_rows = [stated_norm(r) for r in rows]
         hay = " \n ".join(norm_rows)
         missing = [v for v in stated if not stated_held(v, norm_rows, hay)]
@@ -5629,7 +5713,24 @@ class Store:
             "JOIN document_chunks c ON c.id = f.rowid "
             "WHERE document_fts MATCH ? ORDER BY score, c.id LIMIT ?",
             (q, int(limit))).fetchall()
-        return [dict(r) for r in rows]
+        out = [dict(r) for r in rows]
+        # A SUPERSEDED COPY IS MARKED, AND RANKED AFTER THE ONE THAT REPLACED
+        # IT (12-19): the correction he sent as a second file is the answer,
+        # and a citation on the version he replaced is the most convincing way
+        # to quote a figure he has already changed. Stable sort, so the score
+        # order inside each group is untouched.
+        try:
+            from . import docindex as _docindex
+            sup = _docindex.superseded_map(self)
+        except Exception:      # noqa: BLE001 - an index that cannot answer
+            sup = {}
+        if sup:
+            for r in out:
+                older = sup.get(r.get("document"))
+                if older:
+                    r["superseded_by"] = older
+            out.sort(key=lambda r: bool(r.get("superseded_by")))
+        return out
 
     def _close_fts_check(self) -> None:
         """An FTS5 integrity-check is an INSERT, so it opens a write
@@ -11602,21 +11703,79 @@ class Store:
 
     # ---- watches ----
 
+    # ---- outcomes: the request a piece of work came from ----
+
+    def outcome_add(self, request: str, origin_msg=None,
+                    task_id=None) -> int:
+        """Record what this work was for, in the owner's own words.
+
+        ADDITIVE BY RULING (12-19, #313 option A): a row beside the task, no
+        change to how a task closes. The request is copied at creation rather
+        than joined at read time, so an outcome still says what it was for
+        after the chat that asked has been folded.
+        """
+        cur = self.db.execute(
+            "INSERT INTO outcomes(request, origin_msg, task_id, created)"
+            " VALUES (?,?,?,?)",
+            (str(request or "").strip(), origin_msg, task_id, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def outcome_get(self, outcome_id: int):
+        row = self.db.execute("SELECT * FROM outcomes WHERE id=?",
+                              (outcome_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def outcomes_open(self) -> list:
+        rows = self.db.execute(
+            "SELECT * FROM outcomes WHERE status='open' ORDER BY id"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def watch_add(self, url: str, mode: str, pattern, every_seconds: int,
                   next_due: float, action=None, cooldown_seconds: int = 0,
                   fire_each: bool = False, kind: str = "url",
-                  topic=None, ignore_text=None, focus_text=None) -> int:
+                  topic=None, ignore_text=None, focus_text=None,
+                  created: float | None = None) -> int:
         cur = self.db.execute(
             "INSERT INTO watches"
             " (url, mode, pattern, every_seconds, next_due, action,"
             "  cooldown_seconds, fire_each, kind, topic, ignore_text,"
-            "  focus_text)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  focus_text, created)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (url, mode, pattern, every_seconds, next_due, action,
              int(cooldown_seconds), 1 if fire_each else 0, kind, topic,
-             ignore_text, focus_text))
+             ignore_text, focus_text,
+             time.time() if created is None else float(created)))
         self.db.commit()
         return cur.lastrowid
+
+    #: How long a watch may be quiet before it ends. A watch is a promise
+    #: ("I'll keep an eye on it"); a promise with no end is a row that checks
+    #: for ever and something he was told that quietly stopped being true.
+    QUIET_DAYS = 14
+
+    def watch_expire_quiet(self, now: float,
+                           quiet_days: int = QUIET_DAYS) -> list:
+        """End every watch that has been quiet for `quiet_days` (12-19).
+
+        The clock is the watch's own: the last time it fired, or when it was
+        armed if it never has. A watch created before the column existed
+        carries 0 and is left alone rather than expired on sight - an unknown
+        age is not evidence of staleness.
+        """
+        cutoff = float(now) - int(quiet_days) * 86400
+        rows = self.db.execute(
+            "SELECT * FROM watches WHERE active = 1 AND created > 0"
+            " AND COALESCE(NULLIF(last_fired, 0), created) <= ?",
+            (cutoff,)).fetchall()
+        out = [dict(r) for r in rows]
+        for r in out:
+            self.db.execute("UPDATE watches SET active = 0 WHERE id = ?",
+                            (r["id"],))
+        if out:
+            self.db.commit()
+        return out
 
     def watches_due(self, now: float) -> list:
         rows = self.db.execute(

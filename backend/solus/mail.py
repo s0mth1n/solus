@@ -424,6 +424,37 @@ async def mailbox_search(args, ctx, app=None) -> str:
     except Exception as e:          # noqa: BLE001 - a dead server is a sentence
         return ("error: the mailbox did not answer (" + type(e).__name__
                 + ": " + str(e)[:140] + ")")
+    if not found:
+        # AN HONEST NO SAYS WHERE IT LOOKED (12-19). "nothing matched." named
+        # neither the mailbox nor the search, so a reader could not tell an
+        # empty inbox from a query that could never match, and the model
+        # filled the gap with a guess about which one it was. The answer
+        # carries the account, the criteria as they were handed to the
+        # server, and how many of the newest messages were looked at - and
+        # says the mailbox was not changed, because a search that found
+        # nothing is the moment a reader wonders whether something was moved.
+        #
+        # THE FOLDER, NOT A DEPTH (12-19 review). An earlier version of this
+        # sentence said "the newest N message(s)", and that was false twice:
+        # Mailbox.search hands the criteria to the server as UID SEARCH, so
+        # the whole folder is searched and the limit only trims the matches
+        # afterwards - and on a miss nothing was fetched, so the limit never
+        # applied at all. What is true is the account, the folder and the
+        # criteria as they went to the server.
+        who = str(account.get("user") or account.get("imap_host") or "").strip()
+        folder = str(account.get("folder") or "INBOX").strip()
+        # NO SEARCH TERM IS NOT A SEARCH FOR "ALL" (12-19 review): with no
+        # query the criteria default to IMAP's ALL, and "searched for 'ALL'"
+        # puts the protocol's word in his sentence. With no term the server
+        # lists the folder, so an empty answer means the folder held nothing
+        # this search could list.
+        if crit.upper() == "ALL":
+            how = ("the folder was read with no search term, and it held no "
+                   "message this search could list")
+        else:
+            how = f"the whole folder was searched for {crit!r}"
+        return (f"nothing matched in {who or 'the mailbox'}, folder {folder}: "
+                + how + ". Nothing was moved, marked or deleted.")
     return _render(found)
 
 

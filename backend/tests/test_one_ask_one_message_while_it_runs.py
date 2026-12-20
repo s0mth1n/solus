@@ -98,9 +98,11 @@ def test_a_task_that_finishes_inside_the_tick_says_one_thing(tmp_path):
     assert "orker done" in sent[0], sent
     assert not any("Working on" in m for m in sent), sent
     assert not any("Still on it" in m for m in sent), sent
-    # TEN MINUTES, NOT FOUR: the default is the thing this pins - four minutes
-    # after the ask is noise, and 240 was the number that produced the triple.
-    assert _app.progress_after >= 600, _app.progress_after
+    # FIFTEEN MINUTES, NOT FOUR: the default is the thing this pins - four
+    # minutes after the ask is noise, and 240 was the number that produced the
+    # triple. The number itself is PROGRESS_FIRST_AFTER_S, one place (#221).
+    from solus.agent import PROGRESS_FIRST_AFTER_S
+    assert _app.progress_after == PROGRESS_FIRST_AFTER_S == 900.0
 
 
 def test_a_task_that_outlasts_the_tick_gets_exactly_one_ack(tmp_path):
@@ -118,8 +120,8 @@ def test_a_task_that_outlasts_the_tick_gets_exactly_one_ack(tmp_path):
 
 
 def test_a_long_task_says_the_elapsed_time_then_goes_quiet(tmp_path):
-    """Three lines at ten, twenty and thirty minutes, each carrying a figure
-    the last one did not, and then silence until the result - no fourth."""
+    """Two lines, at fifteen and sixty minutes, each carrying a figure the
+    last one did not, and then silence until the result - no third (#221)."""
     app, _sent = make_app(tmp_path, _script(1.2))
     sent = []
     orig = app.tg.send
@@ -130,11 +132,12 @@ def test_a_long_task_says_the_elapsed_time_then_goes_quiet(tmp_path):
     app.tg.send = send
     app.progress_after = 0.05
     app.progress_every = 0.05
-    app.progress_cap = 3
-    # the clock the elapsed figure reads: ten minutes per line
+    app.progress_cap = 2
+    # the clock the elapsed figure reads: fifteen minutes, then an hour
     base = time.time()
-    ticks = itertools.count(1)
-    app._clock = lambda: base + 600 * next(ticks)
+    ticks = itertools.chain([900, 3600], itertools.repeat(3600))
+    # half a minute past each mark: the figure is whole minutes
+    app._clock = lambda: base + next(ticks) + 30
 
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())
@@ -151,17 +154,20 @@ def test_a_long_task_says_the_elapsed_time_then_goes_quiet(tmp_path):
     run(go())
 
     nudges = [m for m in sent if m.startswith("Still on it")]
-    assert len(nudges) == 3, sent
+    assert len(nudges) == 2, sent
+    assert "15 minutes" in nudges[0], nudges
+    assert "60 minutes" in nudges[1], nudges
     assert nudges[0].endswith("minutes so far."), nudges
-    assert len(set(nudges)) == 3, nudges
+    assert len(set(nudges)) == 2, nudges
     # the result is the last thing said
     assert "orker done" in sent[-1], sent
 
 
-def test_a_two_hour_task_says_the_three_then_one_an_hour(tmp_path):
-    """Three lines at ten, twenty and thirty minutes, then hourly for as long
-    as it runs - a task that has run two hours says so twice, not once at
-    thirty minutes and then nothing (main 12-17)."""
+def test_a_two_hour_task_says_two_lines_and_then_nothing(tmp_path):
+    """A task that runs two hours says so twice - fifteen minutes and an
+    hour - and then nothing until its result (#221). The clock keeps moving
+    past the second mark and no third line may follow: the hourly phase that
+    used to run here was narration the rule does not allow."""
     app, _s = make_app(tmp_path, _script(0.6))
     sent = []
     orig = app.tg.send
@@ -172,15 +178,19 @@ def test_a_two_hour_task_says_the_three_then_one_an_hour(tmp_path):
     app.tg.send = send
     app.progress_after = 0.05
     app.progress_every = 0.05
+    # the cap is NOT set here: the shipped PROGRESS_LINES_MAX is the thing
+    # this pins, and setting it would let a tree that still sends three
+    # lines pass (#221)
+    # DO NOT DELETE THIS LINE AS DEAD (12-19, #221). The code no longer reads
+    # progress_hourly - the hourly phase is gone - so it looks like a setting
+    # nothing uses, and removing it looks like tidying. It is the guard: the
+    # code this replaced read it and sent a line an hour for as long as a task
+    # lived, so a tree that still has that phase sends a third line here
+    # within a second and this test reds. Delete the line and that guard goes
+    # silently, and a tree that brings the hourly phase back passes.
     app.progress_hourly = 0.05
-    app.progress_cap = 3
-    # the figure each line carries: ten, twenty and thirty minutes, then an
-    # hour and two hours
-    # after the fifth mark the clock keeps returning the same figure, so any
-    # further attempt is deduped by the product's own rule and the count stays
-    # at five whatever the loop timing is
-    marks = itertools.chain([600, 1200, 1800, 3600, 7200],
-                            itertools.repeat(7200))
+    # fifteen minutes, an hour, two hours, and on: the figures keep coming
+    marks = itertools.chain([900, 3600, 7200, 10800], itertools.repeat(10800))
     base = {}
 
     def clock():
@@ -188,7 +198,8 @@ def test_a_two_hour_task_says_the_three_then_one_an_hour(tmp_path):
             base["created"] = float(app.store.db.execute(
                 "SELECT created FROM tasks ORDER BY id DESC LIMIT 1"
             ).fetchone()[0])
-        return base["created"] + next(marks)
+        # half a minute past each mark: the figure is whole minutes
+        return base["created"] + next(marks) + 30
     app._clock = clock
 
     async def go():
@@ -197,7 +208,7 @@ def test_a_two_hour_task_says_the_three_then_one_an_hour(tmp_path):
             await app.handle({"text": "do the slow thing", "message_id": 1})
             for _ in range(400):
                 if any("orker done" in m for m in sent):
-                    await asyncio.sleep(0.2)
+                    await asyncio.sleep(0.3)
                     return
                 await asyncio.sleep(0.05)
             raise AssertionError("the result never arrived: %r" % (sent,))
@@ -206,11 +217,8 @@ def test_a_two_hour_task_says_the_three_then_one_an_hour(tmp_path):
     run(go())
 
     nudges = [m for m in sent if m.startswith("Still on it")]
-    assert len(nudges) == 5, sent
-    assert "10 minutes" in nudges[0], nudges
-    assert "20 minutes" in nudges[1], nudges
-    assert "30 minutes" in nudges[2], nudges
-    assert "60 minutes" in nudges[3], nudges
-    assert "120 minutes" in nudges[4], nudges
-    assert len(set(nudges)) == 5, nudges
+    assert len(nudges) == 2, sent
+    assert "15 minutes" in nudges[0], nudges
+    assert "60 minutes" in nudges[1], nudges
+    assert len(set(nudges)) == 2, nudges
     assert "orker done" in sent[-1], sent
