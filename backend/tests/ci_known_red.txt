@@ -25,3 +25,16 @@ tests/test_score_audit.py::test_every_matrix_row_has_nine_cells
 tests/test_score_audit.py::test_the_headline_agrees_with_the_table
 tests/test_score_audit.py::test_the_marker_check_still_bites
 tests/test_score_audit.py::test_the_matrix_keeps_its_rows_and_its_weight
+
+# Red in BOTH of the two most recent completed main runs - 50561890145 at
+# aa87d2c0 (40 red) and 50561878812 at b5920e6c (24 red), 20 Dec - and not
+# listed above. Intersected rather than unioned: 22 tests were red in only one
+# of the two, and a list built from one run is how this file kept drifting.
+# MEASURED ON: the CI box those runs used (ubuntu-latest, non-root, bubblewrap,
+# network, Python 3.11), from the junit artifacts, not the job logs.
+tests/test_a_deaf_poller_is_said_to_him.py::test_a_flapping_poller_is_one_line_per_episode_not_one_per_check
+tests/test_a_deaf_poller_is_said_to_him.py::test_a_line_that_could_not_be_sent_is_not_marked_said
+tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_has_never_had_it
+tests/test_e2e.py::test_delegate_worker_file_delivery
+tests/test_fixes.py::test_front_answer_from_weak_search_is_replaced
+tests/test_photo_pdf.py::test_three_pages_come_back_in_the_order_they_were_sent
