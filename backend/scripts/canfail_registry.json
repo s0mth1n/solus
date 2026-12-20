@@ -1036,10 +1036,10 @@
     "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_send_to_reports_an_id_and_no_id_as_different_facts"
   },
   {
-    "name": "a denied card's audit row counts as a send",
-    "file": "backend/solus/tools.py",
-    "find": "    if sent.confirmed:\n        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME (#289).",
-    "replace": "    if True:\n        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME (#289).",
-    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_denied_card_does_not_back_a_sent_claim"
+    "name": "the tool's name counts as a send again",
+    "file": "backend/solus/verify.py",
+    "find": "SEND_ACTS = frozenset({\n    \"send_confirmed\",",
+    "replace": "SEND_ACTS = frozenset({\n    \"send_confirmed\", \"send_person\",",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_the_tool_name_alone_never_backs_a_send_claim"
   }
 ]
