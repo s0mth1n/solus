@@ -59,3 +59,32 @@ def test_a_report_at_the_floor_is_compared(tmp_path):
     listed = tmp_path / "k.txt"
     listed.write_text("")
     assert ci_compare.main(["x", str(junit), str(listed), "2"]) == 0
+
+
+def test_a_superseded_push_cancels_its_run_and_main_never_does():
+    """#101, the cancel lever: a second push to a branch cancels the run the
+    first one started instead of queueing behind it, and main is exempt.
+
+    Bites three ways, each watched:
+    - delete the `concurrency` block: the group lookup is None and the first
+      assertion fails;
+    - set `cancel-in-progress: true`: the main exemption is gone and the last
+      assertion fails;
+    - key the group on the workflow alone (no `github.ref`): two branches
+      would share one group, so a push on one cancels a run on the other, and
+      the group assertion fails.
+    """
+    import yaml
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    conc = wf.get("concurrency")
+    assert conc, ("the workflow has no concurrency block: every push starts a "
+                  "run that nothing cancels")
+    group = str(conc.get("group") or "")
+    assert "github.ref" in group, (
+        f"the concurrency group does not name the ref ({group!r}): branches "
+        "would share one slot and cancel each other's runs")
+    cancel = str(conc.get("cancel-in-progress") or "")
+    assert "refs/heads/main" in cancel, (
+        f"cancel-in-progress does not exempt main ({cancel!r}): a push to main "
+        "would cancel the run the known-red list is recorded from")
