@@ -23572,11 +23572,20 @@ class Solus:
             return True
         return not last.rstrip().endswith("?")
 
-    def _remember_ask(self, kind: str, n: int, cards: int = 0) -> None:
+    def _remember_ask(self, kind: str, n: int, cards: int = 0,
+                      ids=None) -> None:
         """Remember the numbered question, so a plain answer can pick from
-        it. Cleared whenever the answer lands."""
+        it. Cleared whenever the answer lands.
+
+        THE IDS GO WITH THE NUMBERS (12-20, #277): the numbering is handed
+        out over the cards that were live at that moment, so a number is only
+        an answer if it still names the card it named then. Rebuilding the
+        list at answer time made "yes 1" mean whichever card had moved into
+        first place, and made "yes 2" name nothing once one card was
+        answered."""
         self.store.kv_set("waiting_ask", json.dumps(
-            {"kind": kind, "n": n, "cards": cards, "ts": time.time()}))
+            {"kind": kind, "n": n, "cards": cards, "ts": time.time(),
+             "ids": [str(x) for x in (ids or [])]}))
 
     def _stored_ask(self) -> dict:
         """The last numbered question, however old."""
@@ -23732,6 +23741,44 @@ class Solus:
         await self._ask_again(ask, mid)
         return True
 
+    def _card_by_number(self, which, live):
+        """Which card the number names, from the numbering that was handed
+        out - or _NUMBER_ANSWERED when it named a card that is no longer
+        waiting.
+
+        A number is an answer to the question that gave it, not to whatever
+        is in that position now (12-20, #277). With no remembered numbering
+        the position is all there is, which is what it was before this."""
+        try:
+            n = int(which)
+        except (TypeError, ValueError):
+            return None
+        ask = self._live_ask()
+        ids = [str(x) for x in (ask.get("ids") or [])]
+        if not ids or not (1 <= n <= len(ids)):
+            return None
+        want = ids[n - 1]
+        for tid, _p in live:
+            if str(tid) == want:
+                return tid
+        return _NUMBER_ANSWERED
+
+    def _renumber_line(self, which, live) -> str:
+        """What to say when the number named a card that is already
+        answered: which one that was, and the numbering that is true now."""
+        if not live:
+            return (f"Card {which} is already answered, and nothing else is "
+                    "waiting. Nothing was sent.")
+        lines = [f"{i}) {self._card_name(p) or 'card'}"
+                 for i, (_, p) in enumerate(live, 1)]
+        if len(live) == 1:
+            tail = ". Say 'yes 1' to approve it or 'no 1' to decline it."
+        else:
+            tail = (f". Say 'yes 1' to 'yes {len(live)}', or 'no 1' to "
+                    f"'no {len(live)}'.")
+        return (f"Card {which} is already answered. Still waiting: "
+                + "; ".join(lines) + tail)
+
     async def _ask_again(self, ask: dict, mid) -> None:
         """The question again, saying what the answer was missing."""
         n = int(ask.get("n") or 0)
@@ -23813,32 +23860,65 @@ class Solus:
         if not which and len(live) > 1 and not verdict:
             # a bare no with two cards open does not say which: ask again in
             # a form that says what is missing (12-16)
-            self._remember_ask("cards", len(live))
+            self._remember_ask("cards", len(live),
+                               ids=[tid for tid, _ in live])
             await self._ask_again({"kind": "cards", "n": len(live)}, mid)
             return True
         if which:
             idx = int(which) - 1
+            _named = self._card_by_number(which, live)
+            if _named == _NUMBER_ANSWERED:
+                # THE NUMBER THE APP GAVE HIM (12-20, #277): it named a card
+                # that has since been answered, so it is not an answer to
+                # anything now. Saying only how many are open leaves him
+                # holding a number the app handed him, so this re-asks with
+                # the numbering that is true now.
+                await self._say(self._renumber_line(which, live),
+                                reply_to=mid)
+                if live:
+                    self._remember_ask("cards", len(live),
+                                       ids=[t for t, _ in live])
+                else:
+                    self.store.kv_set("waiting_ask", "null")
+                return True
+            if _named is not None:
+                tid = _named
+                _ask = self._live_ask()
+                await self._resolve_card(tid, verdict, mid, via="typed")
+                _rest = [(t, p) for t, p in live if str(t) != str(tid)]
+                if _rest and _ask.get("ids"):
+                    # THE NUMBERING OUTLIVES ONE ANSWER (12-20, #277): the
+                    # numbers for the cards still waiting were given in the
+                    # same question, so they keep meaning what it said.
+                    self._remember_ask("cards", len(_ask["ids"]),
+                                       ids=_ask["ids"])
+                else:
+                    self.store.kv_set("waiting_ask", "null")
+                return True
             if _offer_live and idx == len(live):
                 # he picked the job by its number: the turn goes on and the
                 # offer branch runs it
                 return False
             if not (0 <= idx < len(live)):
-                await self._say(f"There are only {len(live)} card"
-                                f"{'' if len(live) == 1 else 's'} open.",
-                                reply_to=mid)
+                await self._say(
+                    "There is only 1 card open." if len(live) == 1 else
+                    f"There are only {len(live)} cards open.", reply_to=mid)
                 return True
             tid, _ = live[idx]
         elif _offer_live:
-            self._remember_ask("card_offer", len(live) + 1, len(live))
+            self._remember_ask("card_offer", len(live) + 1, len(live),
+                               ids=[tid for tid, _ in live])
             await self._say(self._two_waiting_line(live, _kind),
                             reply_to=mid)
             return True
         elif len(live) > 1:
             lines = [f"{i}) {self._card_name(p) or 'card'}"
                      for i, (_, p) in enumerate(live, 1)]
-            self._remember_ask("cards", len(live))
+            self._remember_ask("cards", len(live),
+                               ids=[tid for tid, _ in live])
             await self._say("Which one? " + "; ".join(lines)
-                            + ". Say 'yes 1' or 'no 2'.", reply_to=mid)
+                            + ". Say 'yes 1' to approve one or 'no 1' to "
+                            "decline it.", reply_to=mid)
             return True
         else:
             tid, _ = live[0]
@@ -49055,6 +49135,11 @@ _CORRECTIONS_ASK = re.compile(
     r"(?:correct|corrected|change|changed)\b"
     r"|\bwhat\s+have\s+i\s+changed\s+my\s+mind\s+about\b"
     r"|\bwhere\s+have\s+you\s+had\s+to\s+correct\s+me\b")
+
+
+# the number named a card that was handed out under it and has since been
+# answered: an answer to nothing, and not the same as an out-of-range number
+_NUMBER_ANSWERED = object()
 
 
 def _pin_topic(text: str) -> str:
