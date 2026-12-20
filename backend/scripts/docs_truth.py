@@ -43,11 +43,17 @@ Kinds:
 
 Fails (exit 1) when: a marked claim has lost its backing, the behaviour a
 test marker names is gone, a row is built-and-off without saying so, or a
-marker cannot be parsed. Exit 2 when a doc it was told to read is not there:
-that is "could not check", not a claim that failed - no claim in a document
-nobody could open was measured, and a report that calls it a failed claim
-sends the next reader to the wrong place. No network, no browser, under a
-second.
+marker cannot be parsed. Exit 2 when a doc it was told to read is not there
+and nothing else went wrong: that is "could not check", not a claim that
+failed - no claim in a document nobody could open was measured, and a report
+that calls it a failed claim sends the next reader to the wrong place.
+
+WHICH CODE WINS WHEN BOTH HAPPEN (12-20): a real finding outranks an
+inability. A run with a false claim in one doc and an unreadable second doc
+exits 1, because a reader who sees only "could not check" would go looking
+for a missing file and never learn that a claim is false. 2 is for the run
+that has nothing to report except that it could not look. No network, no
+browser, under a second.
 """
 import argparse
 import dataclasses
@@ -517,6 +523,22 @@ def report(results: list) -> str:
     return "\n".join(lines)
 
 
+def exit_code(results: list) -> int:
+    """The run's answer, with the precedence spelled out: a finding outranks
+    an inability to look.
+
+    Both are non-zero, so no gate is fooled either way. What this protects is
+    the reader of the code alone: "could not check" sends someone to a
+    missing file, and a run that also has a false claim in it would never say
+    so. 2 is for a run whose only news is that it could not look.
+    """
+    if any(r["status"] in ("failed", "stale") for r in results):
+        return 1
+    if any(r["status"] == "unreadable" for r in results):
+        return COULD_NOT_CHECK
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="docs_truth")
     ap.add_argument("--json", default="", help="write the results here")
@@ -535,9 +557,7 @@ def main(argv=None) -> int:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump({"results": res, "ok": not bad and not unreadable}, fh,
                       indent=2)
-    if unreadable:
-        return COULD_NOT_CHECK
-    return 1 if bad else 0
+    return exit_code(res)
 
 
 if __name__ == "__main__":

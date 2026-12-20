@@ -143,6 +143,19 @@ def test_a_doc_that_is_not_there_is_not_a_failed_claim():
     assert docs_truth.main(["--doc", "docs/NOT-A-DOC.md"]) == 2
 
 
+def test_a_false_claim_outranks_a_doc_that_could_not_be_read():
+    """Both codes are non-zero, so no gate is fooled either way. What this
+    pins is what a reader of the code alone learns: a run with a false claim
+    and an unreadable doc says 1, because "could not check" would send them
+    to a missing file and never mention that a claim is false."""
+    import docs_truth
+    unreadable = {"status": "unreadable"}
+    assert docs_truth.exit_code([unreadable]) == 2
+    assert docs_truth.exit_code([unreadable, {"status": "failed"}]) == 1
+    assert docs_truth.exit_code([unreadable, {"status": "stale"}]) == 1
+    assert docs_truth.exit_code([{"status": "checked"}]) == 0
+
+
 def test_a_path_with_no_python_is_not_a_clean_tree(tmp_path):
     """dangling_names walked a path that was not there, found nothing, and
     said so as "0 dangling name(s)" with exit 0."""
