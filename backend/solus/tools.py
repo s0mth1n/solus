@@ -2620,7 +2620,11 @@ def _note_failure(app, name: str, args, out) -> str:
         # message was not sent" and none of the words.
         words = ""
         if "say it here instead:" in low:
-            words = str((args or {}).get("words") or "")[:400]
+            # THE WHOLE MESSAGE (#359 review): a slice cut the line mid-word
+            # with nothing saying it had been cut. This is one turn's memory
+            # of a tool call that is already bounded by what the card carried,
+            # so there is nothing here to protect.
+            words = str((args or {}).get("words") or "")
         app._note_tool_failure(name, str(out)[:200], who=who, words=words)
     except Exception:       # noqa: BLE001 - the note never costs the result
         pass

@@ -220,3 +220,38 @@ def test_a_second_allowed_whatsapp_number_is_not_him(tmp_path):
         assert not ob.is_him(app, "whatsapp", {"wa_phone": ""})
     finally:
         srv.stop()
+
+
+def test_a_long_message_is_carried_whole_when_the_say_fails(tmp_path):
+    """No slice on the words (#359 review).
+
+    The failure line used to carry words[:400], so a long message arrived
+    cut mid-word with nothing saying it had been cut - the same "here it is,
+    but not all of it" the excerpt card was fixed to avoid.
+    """
+    words = ("the parking permit is under the mat and the boiler man comes "
+             "between nine and eleven. " * 12).strip()
+    assert len(words) > 400
+    app, srv = make_app(tmp_path, {"front": [
+        _ENABLE,
+        {"tool_calls": [("send_person", {"name": "cormac",
+                                         "words": words})]},
+        {"content": "Done."},
+    ]})
+    real_say = app._say
+    refused = {"n": 0}
+
+    async def say(text, *a, **k):
+        if words[:40] in str(text):
+            refused["n"] += 1
+            if refused["n"] == 1:
+                raise RuntimeError("the chat refused the line")
+        return await real_say(text, *a, **k)
+    try:
+        app._say = say
+        _person(app, "cormac", app.tg.chat_id)
+        _turn(app, "message me the gate instructions")
+        sent = [b for k, b in app.tg.sent]
+        assert sum(b.count(words) for b in sent) == 1, [len(b) for b in sent]
+    finally:
+        srv.stop()
