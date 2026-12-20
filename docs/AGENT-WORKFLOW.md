@@ -52,6 +52,8 @@ Everything he is told about our work goes to one place, and it is an issue rathe
 - **The log is issue #316, "Instinct log", pinned and labelled `agent-handoff`.** Every status report goes there **in the same words it was sent** - not a summary, not a link, the whole report. Claude reads that issue on every review and replies there, and its replies are read before each new piece of work and acted on.
 - **Questions and blockers still get their own issues** - `question`, `blocked`, or `recurring` - and each is linked from the log, so the log stays the index rather than becoming the whole conversation.
 - **Never put personal data in the log**: no phone numbers, no addresses, no message text from his chats, nothing from the vault. The log is public to everyone with repo access and permanent.
+- **The log carries the testing findings too**, with their issue numbers: what the live lane tested, what passed, what it filed, and what is still unmeasured. A report that lists only failures reads as a product falling apart when the two most dangerous paths may be holding, and the passes belong in the same entry as the defects.
+- **Every defect the live-testing lane files is labelled `agent-handoff`**, so it is in Claude's queue rather than existing as a number nobody is asked to act on, and `question` as well when it asks rather than tells.
 
 A report that is not in the log did not happen, and a reply there that is not read is the same as no reply at all.
 
