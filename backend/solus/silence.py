@@ -223,6 +223,16 @@ REGISTRY = {
     "agent.py:delegate:task_finish:1": _c(
         "a file that could not be staged bounces: the turn answers with the "
         "bounce line instead of a task that never runs"),
+    # THE SECOND WRITE ON THE SAME BOUNCE (12-19). The staging write above can
+    # itself fail, and then this one writes the same finish again so the row
+    # does not stay "running" for ever. It is the same end as :1 - nothing
+    # extra is silenced by it - and the raise that follows is
+    # agent.py:delegate:raise:1, whose covered reason is the bounce line the
+    # front turn says. Judged covered rather than open: it is a retry of an end
+    # that already speaks, not a new one that does not.
+    "agent.py:delegate:task_finish:2": _c(
+        "the retry of the staging write: same end as :1, and the raise after "
+        "it reaches the front turn, which says the file could not be staged"),
     "agent.py:delegate:raise:1": _c(
         "same path: the raise reaches the front turn, which says the file "
         "could not be staged"),

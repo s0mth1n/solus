@@ -120,9 +120,24 @@ _PRINT_AND_EXIT = {"--version", "-v", "--help", "-h", "--html-path",
                    "--man-path", "--info-path", "--exec-path"}
 
 
+def _this_git_knows(opt, tmp_path):
+    """Whether the installed git recognises this option at all.
+
+    THE LIST IS NEWER THAN THE BOX SOMETIMES (12-19). `_GIT_FLAGS` is fed by
+    git's own usage line, so it carries options that arrived after whatever git
+    a machine has: the CI runner's 2.56 names --no-advice and --no-lazy-fetch
+    and the 2.34 here does not. Asking this git whether it takes the word is
+    only a question it can answer about an option it has."""
+    r = _git(opt, "--version", cwd=tmp_path)
+    out = ((r.stdout or "") + (r.stderr or "")).lower()
+    return r.returncode == 0 and "unknown option" not in out
+
+
 @pytest.mark.parametrize("opt", sorted(shellrun._GIT_FLAGS - _PRINT_AND_EXIT))
 def test_every_flag_option_leaves_the_next_word_as_the_subcommand(
         opt, tmp_path):
+    if not _this_git_knows(opt, tmp_path):
+        pytest.skip(f"this git does not know {opt}; a newer git covers it")
     eaten, out = _eats_the_next_word(opt, tmp_path)
     assert not eaten, (
         f"{opt} is listed as taking no argument, but git ate the next word: "

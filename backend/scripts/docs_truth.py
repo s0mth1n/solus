@@ -129,6 +129,30 @@ class Fail(Exception):
 
 
 _AUDIT = None
+_MECHANISM_STATUS = None
+
+
+def _mechanism_status():
+    """scripts/mechanism_status.py, loaded from beside this file.
+
+    IT USED TO BE A BARE IMPORT (12-19, #229). `import mechanism_status` only
+    resolves when the process started in scripts/, which is true when the file
+    is run as a script and false under pytest - so four tests in
+    tests/test_docs_truth.py raised ModuleNotFoundError on main and on every
+    branch, and the CI gate failed on every PR for a reason that had nothing to
+    do with the PR. Loading it from its path is the same pattern _audit() above
+    already uses, and it does not depend on the working directory."""
+    global _MECHANISM_STATUS
+    if _MECHANISM_STATUS is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_mechanism_status_for_docs_truth",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "mechanism_status.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MECHANISM_STATUS = mod
+    return _MECHANISM_STATUS
 
 
 def _audit():
@@ -416,8 +440,7 @@ def check(docs=None) -> list:
     # loop above never reads it; a row whose file was renamed would keep saying
     # "built" and a reader would follow a path that is gone.
     if any(os.path.basename(d) == "COMPARISON.md" for d in docs):
-        import mechanism_status
-        for f in mechanism_status.findings(
+        for f in _mechanism_status().findings(
                 texts.get("docs/COMPARISON.md", ""), BACKEND):
             yield {"doc": "docs/COMPARISON.md",
                    "claim": f"row_{f['row']} status", "line": f["line"],
