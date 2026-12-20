@@ -15,7 +15,15 @@ requirement wheels' libraries inside its .imy asset archives and extracts them
 at first run, so a 4 KB library there fails on the device just as surely as one
 in lib/, only later and with a different message.
 
-Exit status is 1 when any library is below 16 KB, so this can gate a build.
+Exit status, so this can gate a build and cannot be misread as one:
+
+    0  every library is 16 KB aligned and zipalign verified the zip
+    1  a library is below 16 KB, or zipalign says the zip is not aligned
+    2  the script was called wrongly
+    3  NOT CHECKED: no zipalign on this box can answer `-P 16`, so the zip
+       alignment was not measured. Distinct from 0 on purpose - a check that
+       did not run must not exit like a check that passed, or a CI step wires
+       it in and reports success for a measurement nobody made.
 """
 import glob
 import io
@@ -126,6 +134,15 @@ def main(argv):
         if aligned is False:
             print("  the APK's zip alignment: zipalign -c -P 16 failed", file=sys.stderr)
         return 1
+    if aligned is None:
+        # A CHECK THAT DID NOT RUN IS NOT A CHECK THAT PASSED (12-20). This
+        # used to return 0, the same status as a verified APK, so a CI step
+        # that wired this in would report success for a zip alignment nobody
+        # measured - the same defect the rest of this change fixes, one level
+        # up.
+        print("\nNot checked: the zip alignment was not measured on this box.",
+              file=sys.stderr)
+        return 3
     return 0
 
 

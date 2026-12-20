@@ -23,22 +23,18 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "android_16kb_check.py"
 
 
-@pytest.fixture(autouse=True)
-def _no_zipalign_here(tmp_path, monkeypatch):
-    """These tests measure the ELF scan, not the runner's build-tools.
+def _elf_only(monkeypatch):
+    """Make the zip half answer "aligned", so a test measures the ELF scan.
 
-    THE RUNNER'S ZIPALIGN WAS ANSWERING FOR THEM (12-20). The APKs built here
-    are synthetic: a zip with a made-up ELF in it, and nothing aligns it. On a
-    runner that happens to have a `zipalign` on PATH, `-c -P 16` exits 1 for
-    such an APK, and since a failed alignment is now a real failure (it was
-    ignored before), `test_a_16kb_library_passes` failed on run 50622011264
-    with `assert 1 == 0` - a machine property the test never meant to assert.
-    Point the environment at nothing, so the scan is the only thing under
-    test. The zipalign half has its own tests below, which set their own PATH
-    and ANDROID_HOME and would be shadowed by nothing here.
+    THE RUNNER'S ZIPALIGN WAS ANSWERING FOR THESE TESTS (12-20). The APKs built
+    here are synthetic: a zip with a made-up ELF and nothing aligning it. On a
+    runner with a `zipalign` on PATH, `-c -P 16` exits 1 for such an APK, and
+    since a failed alignment is a real failure (it used to be ignored),
+    `test_a_16kb_library_passes` failed on run 50622011264 with `assert 1 == 0`
+    - a machine property the test never meant to assert. The zipalign half has
+    its own tests below, which set their own PATH and ANDROID_HOME.
     """
-    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "no-sdk"))
-    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
+    monkeypatch.setattr(check, "zipalign_check", lambda _apk: (True, "stub"))
 
 
 def _load_script():
@@ -90,7 +86,8 @@ def test_alignments_are_read_from_the_program_header_offset():
     assert alignments == [4096, 16384]
 
 
-def test_a_4kb_library_is_flagged(tmp_path):
+def test_a_4kb_library_is_flagged(tmp_path, monkeypatch):
+    _elf_only(monkeypatch)
     apk = make_apk(tmp_path / "app-debug.apk", {
         "lib/arm64-v8a/libbad.so": make_elf([4096]),
         "lib/arm64-v8a/libgood.so": make_elf([16384]),
@@ -98,7 +95,8 @@ def test_a_4kb_library_is_flagged(tmp_path):
     assert check.main(["android_16kb_check.py", str(apk)]) == 1
 
 
-def test_a_16kb_library_passes(tmp_path):
+def test_a_16kb_library_passes(tmp_path, monkeypatch):
+    _elf_only(monkeypatch)
     apk = make_apk(tmp_path / "app-debug.apk", {
         "lib/arm64-v8a/libgood.so": make_elf([16384]),
     })
@@ -160,7 +158,10 @@ def test_no_capable_zipalign_is_said_in_words_not_failed(tmp_path, monkeypatch, 
     apk = make_apk(tmp_path / "app-debug.apk", {
         "lib/arm64-v8a/libgood.so": make_elf([16384]),
     })
-    assert check.main(["android_16kb_check.py", str(apk)]) == 0
+    # A CHECK THAT DID NOT RUN EXITS 3, NOT 0 (12-20). Returning 0 here was
+    # the same defect this change fixes, one level up: a CI step would report
+    # success for a zip alignment nobody measured.
+    assert check.main(["android_16kb_check.py", str(apk)]) == 3
     out = capsys.readouterr().out
     assert "not checked" in out
     assert "FAILED" not in out
