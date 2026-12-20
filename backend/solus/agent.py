@@ -6307,8 +6307,28 @@ class Solus:
         self._import_task = asyncio.ensure_future(waimport.drive(
             self.store, chat, self.cfg, emit=self._emit_app))
 
+    @staticmethod
+    def _restart_gap(when) -> float | None:
+        """The gap, from either an elapsed count or an epoch pulse (#297).
+
+        Callers pass the validated gap now; the direct callers in the tests
+        pass the pulse timestamp they always did. An epoch is past 1e9 and a
+        gap is not, so the two are told apart rather than one being silently
+        read as the other.
+        """
+        if when is None:
+            return None
+        try:
+            v = float(when)
+        except (TypeError, ValueError):
+            return None
+        if v > 1e9:
+            from . import backonline as _bo
+            return _bo.gap_since(v)
+        return v if v >= 0 else None
+
     async def _say_why_it_restarted(self, prev_exit: str,
-                                    gap: float | None) -> None:
+                                    when=None) -> None:
         """One line for a restart the owner did not ask for.
 
         A quick restart used to say nothing at all: the downtime line needs
@@ -6343,6 +6363,8 @@ class Solus:
         # THE GAP IS VALIDATED ONCE, AT THE INPUT (#297, 12-21): this method
         # is handed a number or None, never a raw stamp, so there is no second
         # subtraction here to disagree with the boot trace or the notices.
+        # An epoch from an older caller is converted once, here.
+        gap = self._restart_gap(when)
         down_s = float(gap) if gap is not None else 0.0
         try:
             stamps = [float(x) for x in
@@ -6749,15 +6771,31 @@ class Solus:
         # to him as a figure. None means unknown, and nothing below invents a
         # number from it.
         from . import backonline as _bo_gap
-        self._boot_gap = _bo_gap.gap_since(_raw_alive)
+        # THE PULSE AND THE GAP ARE DIFFERENT UNITS (#297 review, 12-21). The
+        # clean-shutdown marker is an epoch timestamp and the downtime is an
+        # elapsed count; comparing the marker against the gap made an old
+        # marker from a previous boot look current, so a killed boot could be
+        # labelled clean. Both are kept, and each comparison uses its own.
+        self._boot_pulse = _bo_gap.valid_pulse(_raw_alive)
+        self._boot_gap = (_bo_gap.gap_since(_raw_alive)
+                          if self._boot_pulse is not None else None)
         # the pulse's presence is its own question: "was there a previous run"
         # is not "how long was the gap"
-        last = float(self._boot_gap) if self._boot_gap is not None else 0.0
+        last = float(self._boot_pulse) if self._boot_pulse is not None else 0.0
         try:
             from . import crashnote as _crashnote
             _mark = _crashnote.read_clean(self.cfg.data_dir)
             _crashnote.clear_clean(self.cfg.data_dir)
-            if _mark and float(_mark.get("ts") or 0) >= float(last or 0) - 1:
+            # EPOCH AGAINST EPOCH (#297 review): the marker's timestamp is
+            # compared with the last pulse's timestamp, not with a duration.
+            # A pulse that cannot be read is not a time, so the marker is
+            # taken as the evidence it is and the case is traced rather than
+            # compared against a number that means nothing.
+            _mt = float(_mark.get("ts") or 0) if _mark else 0.0
+            if _mark and (_mt <= 0):
+                self.trace("clean_marker_unreadable_ts")
+            elif _mark and (self._boot_pulse is None
+                            or _mt >= float(self._boot_pulse) - 1):
                 clean = True
         except Exception:       # noqa: BLE001 - the store flag still stands
             pass

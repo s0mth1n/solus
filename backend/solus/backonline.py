@@ -16,6 +16,29 @@ MANY_MESSAGES = 4
 CATCHUP_WINDOW_S = 24 * 3600
 
 
+def valid_pulse(last_pulse, now: float | None = None) -> float | None:
+    """The last pulse as an epoch second, or None when the record cannot say.
+
+    Kept separate from `gap_since` on purpose (#297 review): the clean-shutdown
+    marker is an epoch timestamp and the downtime is an elapsed count, and
+    comparing one against the other is how an old marker from a previous boot
+    came to look current. Callers that compare timestamps take this; callers
+    that only need a duration take the gap.
+    """
+    import math
+    import time as _t
+    try:
+        v = float(last_pulse)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v):
+        return None
+    now = _t.time() if now is None else float(now)
+    if v <= 1e9 or v > now + 60:
+        return None
+    return v
+
+
 def gap_since(last_pulse, now: float | None = None) -> float | None:
     """How long the box was away, or None when the record cannot say (#297).
 
@@ -30,16 +53,10 @@ def gap_since(last_pulse, now: float | None = None) -> float | None:
     that does not parse, is not finite, is not an epoch (past 1e9, i.e. 2001)
     or sits in the future is not a moment this box was alive.
     """
-    import math
     import time as _t
-    try:
-        v = float(last_pulse)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(v):
-        return None
     now = _t.time() if now is None else float(now)
-    if v <= 1e9 or v > now + 60:
+    v = valid_pulse(last_pulse, now=now)
+    if v is None:
         return None
     gap = now - v
     return gap if gap >= 0 else None
