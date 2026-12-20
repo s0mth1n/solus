@@ -759,7 +759,36 @@ _CARD_ANSWER = re.compile(
 
 
 class ApprovalTooLong(Exception):
-    """The command is too long to show in one approval message."""
+    """The action is too long to show in one approval card.
+
+    The sentence is what a person reads, so it names the thing, the limit and
+    the way out. It used to be a bare character count - "the card could not
+    be shown (3925)" - which told him nothing he could act on (#331, 12-20).
+    """
+
+    def __init__(self, length: int, limit: int = 0, kind: str = "command"):
+        self.length = int(length or 0)
+        self.limit = int(limit or 0)
+        self.kind = (kind or "command").lower()
+        super().__init__(self.sentence)
+
+    @property
+    def sentence(self) -> str:
+        what = {"send": "that message", "code": "that code"}.get(
+            self.kind, "that command")
+        held = (f"{self.limit:,} characters" if self.limit
+                else "one message's worth")
+        # short enough for the 200-character relay of a tool result, and
+        # every branch names the limit and what to do instead
+        if self.kind == "send":
+            return (f"too long to approve in one card: {what} is "
+                    f"{self.length:,} characters and a card holds {held}. "
+                    "Nothing was sent. Send it as a file, or split it into "
+                    "shorter messages.")
+        return (f"too long to approve in one card: {what} is "
+                f"{self.length:,} characters and a card holds {held}. "
+                "Nothing was run. Put it in a file and run that, or split "
+                "it into smaller steps.")
 
 
 class ApprovalIncomplete(Exception):
@@ -24213,6 +24242,54 @@ class Solus:
             return shown + f"\n\u27e8+{rest} characters not shown\u27e9"
         return shown
 
+    EXCERPT_MAX = 1500       # characters of a long message shown on its card
+    EXCERPT_MIN = 200        # below this the card shows too little to judge
+
+    def _message_card(self, head: str, command: str, sends_as: int,
+                      note: str) -> tuple[str, str]:
+        """The card for a message too long to quote in full, and its excerpt.
+
+        THE WHOLE MESSAGE IS STILL WHAT HE APPROVES (#331, 12-20). The words
+        go to the transport in chunks and the ledger writes one row for all of
+        them, so the card does not have to hold every character - but it has
+        to say that it is showing the start, how big the message is and how
+        many messages it arrives as, or a tap would approve words he cannot
+        see and does not know are missing. Returns (card text, the quoted
+        excerpt): `verbatim` covers exactly what is on the card, and what is
+        sent stays the caller's `command`, untouched.
+        """
+        from .carddisplay import sanitize_command_for_display as _display
+        shown = _display(str(command or ""))
+        total = len(shown)
+        size = (f"sent as {sends_as} messages" if sends_as > 1
+                else "sent as one message")
+        tail = (f"\n\nThat is the start of it: {total:,} characters in all, "
+                f"{size}. Approving sends all of it, not only the part "
+                "shown.")
+        head_line = "exact words (the start of them):"
+        room = (self.APPROVAL_MAX - len(head) - len(head_line)
+                - len(tail) - len(note) - 3)
+        cut = max(0, min(total, self.EXCERPT_MAX, room))
+        while True:
+            body = shown[:cut]
+            if 0 < cut < total:
+                # cut between words, never inside one
+                space = body.rfind(" ")
+                if space >= cut - 120:
+                    body = body[:space]
+            quoted = "\n".join("> " + ln for ln in body.split("\n"))
+            text = f"{head}\n{head_line}\n{quoted}{tail}{note}"
+            if len(text) <= self.APPROVAL_MAX \
+                    and len(body) >= self.EXCERPT_MIN:
+                return text, quoted
+            if cut <= self.EXCERPT_MIN:
+                break
+            # shrink by exactly the overflow: a newline in the cut adds its
+            # own "> " prefix, so the card is re-measured every time
+            cut = max(self.EXCERPT_MIN,
+                      cut - (len(text) - self.APPROVAL_MAX) - 8)
+        raise ApprovalTooLong(total, self.APPROVAL_MAX, "send")
+
     async def _ask_approval(self, task_id: int, command: str,
                             action_key: str, limit: int = 3900,
                             label: str = "Task", kind: str = "command",
@@ -24224,7 +24301,8 @@ class Solus:
                             needs: tuple = (),
                             no_remember: str = "",
                             outcome: dict | None = None,
-                            needs_factor: bool = False) -> bool:
+                            needs_factor: bool = False,
+                            sends_as: int = 0) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -24305,20 +24383,31 @@ class Solus:
             # supplies the specific reason (network, protected, always
             # asked); this is the plain one for the rest.
             no_remember = "there is no exact key for it"
-        text = f"{head}\n{quoted_head}\n{quoted}"
+        note = ""
         if no_remember and not action_key:
             # A CARD THAT CANNOT BE REMEMBERED SAYS SO (12-16): he asked for
             # "always" on a card with no standing option and read "Approved.",
             # so his intent was swallowed without a word. The card now says it
             # asks every time, and why, before he answers.
-            text += ("\n\nI ask about this one every time: "
-                     f"{no_remember}.")
+            note = ("\n\nI ask about this one every time: "
+                    f"{no_remember}.")
+        text = f"{head}\n{quoted_head}\n{quoted}{note}"
         if len(text) > self.APPROVAL_MAX:
-            # an approval must fit one message. This is not a denial by
-            # the owner (see ApprovalTooLong).
-            self.trace("approval_refused_too_long", task=task_id,
-                       chars=len(text))
-            raise ApprovalTooLong(len(command))
+            if (kind or "").lower() != "send":
+                # an approval must fit one message. This is not a denial by
+                # the owner (see ApprovalTooLong).
+                self.trace("approval_refused_too_long", task=task_id,
+                           chars=len(text))
+                raise ApprovalTooLong(len(command), self.APPROVAL_MAX, kind)
+            # A MESSAGE THE TRANSPORT CAN CARRY IS NOT REFUSED BECAUSE THE
+            # CARD CANNOT QUOTE IT (#331, 12-20): send_to splits a long
+            # message and the ledger writes one row for the whole of it, so
+            # the card quotes a bounded excerpt and says what the message is.
+            # `command` is not touched: the excerpt is display only.
+            text, quoted = self._message_card(head, command, sends_as, note)
+            self.trace("approval_card_excerpt", task=task_id,
+                       chars=len(command), shown=len(quoted),
+                       messages=sends_as)
         owner = task_id
         # A CARD'S IDENTITY IS ALLOCATED AT CREATION AND NEVER REUSED. It used
         # to be the task id, with a fresh one only when that key happened to
@@ -37380,11 +37469,11 @@ class Solus:
                                else ((_CS_CARD + _cs + ". This answer is not "
                                       "remembered.") if _cs else "")),
                         no_remember=_nr)
-                except ApprovalTooLong:
+                except ApprovalTooLong as _too_long:
                     # not the owner's refusal: no strike toward the
-                    # three-denials stop
-                    return ("error: command too long to approve, shorten "
-                            "it (split it into smaller commands)")
+                    # three-denials stop. The sentence names the limit and
+                    # the way out rather than a bare count (#331).
+                    return "error: " + str(_too_long)
                 self.trace("approval_gate", task=task_id, granted=granted)
                 if not granted and _asked.get("status") in ("expired",
                                                             "timeout"):
@@ -37454,10 +37543,8 @@ class Solus:
                     granted = await self._ask_approval(
                         task_id, f"{_lang}:\n{_code}", "", tier=tier,
                         kind="code", outcome=_asked, needs_factor=_factor)
-                except ApprovalTooLong:
-                    return ("error: the code is too long to approve, so it "
-                            "was not run. Shorten it or split it into "
-                            "smaller pieces.")
+                except ApprovalTooLong as _too_long:
+                    return "error: " + str(_too_long)
                 self.trace("approval_gate", task=task_id, tool=name,
                            granted=granted)
                 if not granted and _asked.get("status") in ("expired",
