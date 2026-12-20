@@ -7,6 +7,20 @@
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
+    "name": "a code line longer than the room is emitted whole",
+    "file": "backend/solus/msgshape.py",
+    "find": "            if not cur and _m(line) > room:",
+    "replace": "            if False:",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_line_longer_than_the_room_does_not_make_a_part_too_long"
+  },
+  {
+    "name": "a fence part stops counting its own markers",
+    "file": "backend/solus/msgshape.py",
+    "find": "    room = max(1, limit - _m(open_mark) - _m(close_mark))",
+    "replace": "    room = max(1, limit)",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_line_longer_than_the_room_does_not_make_a_part_too_long"
+  },
+  {
     "name": "a long message is sent as the excerpt the card showed, losing his words",
     "file": "backend/solus/tools.py",
     "find": "        mid = await _ob.deliver(app, key, address, words)",
