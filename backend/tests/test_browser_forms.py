@@ -141,7 +141,7 @@ def test_forms_end_to_end(tmp_path):
         await run("browser_open", {"url": base + "/"})
         assert "Closed: Accept all" == await run("browser_dismiss", {})
         out = await run("browser_fill", {"fields": [
-            {"label": "Full name", "value": "Cormac"},
+            {"label": "Full name", "value": "Tester"},
             {"selector": "#size", "value": "Large"},
             {"selector": "#c1", "value": True},
             {"selector": "input[name=d]", "value": "post"},
@@ -149,7 +149,7 @@ def test_forms_end_to_end(tmp_path):
         assert "ok Full name" in out and "FAILED #nope" in out
         got = await b._eval("[n.value,size.value,c1.checked,"
                             "document.querySelector('input[name=d]:checked').value].join()")
-        assert got == "Cormac,l,true,post"
+        assert got == "Tester,l,true,post"
         # unchecking and a missing option are reported, not silent
         out = await run("browser_fill", {"fields": [
             {"selector": "#c1", "value": "no"},
@@ -170,7 +170,7 @@ def test_forms_end_to_end(tmp_path):
                                                         "path": "/etc/passwd"})
         # submit by click, then the result page
         out = await run("browser_click", {"text": "Send"})
-        assert "got /done?n=Cormac&size=l&d=post" in out
+        assert "got /done?n=Tester&size=l&d=post" in out
 
     run_site(tmp_path, go)
 

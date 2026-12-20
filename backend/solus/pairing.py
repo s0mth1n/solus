@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import time
 
@@ -26,6 +27,22 @@ MAX_PENDING = 3
 MAX_FAILS = 5
 LOCKOUT = 3600
 DECLINE_INTERVAL = 86400   # one "this bot is private" per stranger per day
+
+
+def scrub_codes(text: str) -> str:
+    """A pairing code never leaves the message it was typed in.
+
+    This module's promise is that codes are never logged, and the front door
+    traces the first 60 characters of every message - so a code typed in chat
+    landed in the trace, in the model's context and in the chat row
+    (no-commands E, 12-21). Only a whole token of exactly CODE_LEN characters
+    from ALPHABET is replaced, so ordinary words and ids survive untouched.
+    """
+    if not text:
+        return text
+    return re.sub(
+        r"(?<![A-Za-z0-9])[" + re.escape(ALPHABET) + r"]{" + str(CODE_LEN) + r"}"
+        r"(?![A-Za-z0-9])", "[pairing code]", text)
 
 
 class Pairing:
