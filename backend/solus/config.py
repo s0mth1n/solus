@@ -288,7 +288,12 @@ class Config:
                                        # env, own session + rlimits, pgroup kill
                                        # on timeout). auto = on at >= ~1.5 GB
                                        # RAM, off on the Nano (512 MB)
-    worker_mem_mb: int = 384           # RLIMIT_AS for the worker subprocess
+    # THE CEILING THE WORKER ACTUALLY HAS (issue #300). Resident memory, not
+    # address space: an RLIMIT_AS cap is added only where this interpreter can
+    # start under it, and on Termux/bionic a 384 MB cap aborted every worker
+    # before it ran a line. The number here is enforced by the worker watching
+    # its own RSS; `solus doctor` says which of the two ceilings this box has.
+    worker_mem_mb: int = 384
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
     # the free image provider's per-network slot, in seconds: image_generate
