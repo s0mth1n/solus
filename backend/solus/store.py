@@ -9665,9 +9665,101 @@ class Store:
                      "slot": float(slot), "next_due": float(next_due),
                      "text": str(text), "state": "pending", "tries": 0,
                      "ts": time.time()})
-        self.kv_set(self.SKIP_NOTICE_KV,
-                    json.dumps(rows[-self.SKIP_NOTICES_KEPT:]))
+        self.kv_set(self.SKIP_NOTICE_KV, json.dumps(self._skip_trim(rows)))
         return key
+
+    def schedule_skip_with_notice(self, schedule_id: int, next_due: float,
+                                  missed_hhmm: str, slot: float,
+                                  text: str) -> str:
+        """Spend the slot AND record its notice in one transaction (#286).
+
+        THE TWO WRITES ARE ONE ACT, and the plan says so because the failure
+        is silent: with the advance committed first, a crash or a failed kv
+        write between them spends the slot, moves next_due and leaves nothing
+        owed - a job skipped with nobody told, which is the defect this
+        record exists to fix. Both writes go through this connection and one
+        commit, so either both are on disk or neither is; a failure rolls the
+        advance back and the next pass sees the slot still due."""
+        key = f"{int(schedule_id)}:{int(float(slot))}"
+        rows = self.skip_notices()
+        have = any(str(r.get("key")) == key for r in rows)
+        try:
+            self.db.execute(
+                "UPDATE schedules SET next_due=?, last_status=? WHERE id=?",
+                (next_due, f"missed {missed_hhmm} (down)", int(schedule_id)))
+            if not have:
+                rows.append({"key": key, "schedule_id": int(schedule_id),
+                             "slot": float(slot), "next_due": float(next_due),
+                             "text": str(text), "state": "pending",
+                             "tries": 0, "ts": time.time()})
+                self.db.execute(
+                    "INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
+                    (self.SKIP_NOTICE_KV, json.dumps(self._skip_trim(rows))))
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        return key
+
+    def skip_notice_claim(self, key: str) -> bool:
+        """Mark one notice as being sent, BEFORE the send is awaited (#286).
+
+        THE WINDOW THE RESTART FALLS IN IS THE ONE BETWEEN ACCEPTANCE AND THE
+        RECEIPT. If the state only moved after the await, a restart in that
+        window found it still pending and sent it again - a notice he may
+        already have seen. The claim is written and committed first, so a
+        process that dies mid-send leaves `sending`, which recovery turns
+        into `uncertain` and never repeats blindly."""
+        rows = self.skip_notices()
+        hit = False
+        for r in rows:
+            if str(r.get("key")) == str(key) and \
+                    str(r.get("state") or "") == "pending":
+                r["state"] = "sending"
+                r["tries"] = int(r.get("tries") or 0) + 1
+                r["tried"] = time.time()
+                hit = True
+        if hit:
+            self.kv_set(self.SKIP_NOTICE_KV, json.dumps(self._skip_trim(rows)))
+        return hit
+
+    def skip_notice_recover(self) -> int:
+        """A claim that outlived its process is an unknown, not a retry.
+
+        Anything still `sending` at boot was in flight when the box stopped,
+        so whether he saw it is not known. It is marked `uncertain` - which
+        the delivery walk does not repeat - rather than being sent twice."""
+        rows = self.skip_notices()
+        n = 0
+        for r in rows:
+            if str(r.get("state") or "") == "sending":
+                r["state"] = "uncertain"
+                r["recovered"] = time.time()
+                n += 1
+        if n:
+            self.kv_set(self.SKIP_NOTICE_KV, json.dumps(self._skip_trim(rows)))
+        return n
+
+    def _skip_trim(self, rows: list) -> list:
+        """The rows to keep: every owed notice, and the newest deliveries.
+
+        AN OWED NOTICE IS NEVER EVICTED (#286 review). The bound exists to
+        stop the record growing forever, and it was trimming the oldest rows
+        whether or not they had been said - so a transport that was down for
+        long enough could evict a notice that was still owed, which is the
+        silence this whole record exists to prevent. Only delivered rows are
+        candidates for the trim."""
+        owed = sum(1 for r in rows if str(r.get("state")) != "delivered")
+        keep = max(0, self.SKIP_NOTICES_KEPT - owed)
+        seen = 0
+        out = []
+        for r in reversed(rows):
+            if str(r.get("state")) == "delivered":
+                if seen >= keep:
+                    continue
+                seen += 1
+            out.append(r)
+        return list(reversed(out))
 
     def skip_notices(self) -> list:
         """Every skip notice still on record, oldest first. A record whose
@@ -9690,8 +9782,7 @@ class Store:
                 r["tried"] = time.time()
                 hit = True
         if hit:
-            self.kv_set(self.SKIP_NOTICE_KV,
-                        json.dumps(rows[-self.SKIP_NOTICES_KEPT:]))
+            self.kv_set(self.SKIP_NOTICE_KV, json.dumps(self._skip_trim(rows)))
         return hit
 
     SCHEDULE_RUNS_KEPT = 50      # newest rows kept per schedule

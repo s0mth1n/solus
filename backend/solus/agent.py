@@ -8363,6 +8363,14 @@ class Solus:
         could not be written - it goes out, and the loss is traced rather
         than the notice silently dropped with it.
         """
+        if not getattr(self, "_skip_notice_recovered", False):
+            # A CLAIM THAT OUTLIVED ITS PROCESS IS AN UNKNOWN (#286 review):
+            # anything left `sending` when the box stopped may already have
+            # been seen, so it is marked and never repeated blindly.
+            self._skip_notice_recovered = True
+            _n = self.store.skip_notice_recover()
+            if _n:
+                self.trace("skip_notice_recovered", n=_n)
         owed = [n for n in self.store.skip_notices()
                 if str(n.get("state") or "") == "pending"]
         if only and only not in {str(n.get("key")) for n in owed} \
@@ -8379,6 +8387,11 @@ class Solus:
             key = str(n.get("key") or "")
             if only and key != only:
                 continue
+            # THE CLAIM IS WRITTEN BEFORE THE SEND (#286 review). If the
+            # state only moved after the await, a restart between acceptance
+            # and the receipt found it pending and sent it again.
+            if not self.store.skip_notice_claim(key):
+                continue
             try:
                 went = await self._say(str(n.get("text") or ""))
             except Exception as e:      # noqa: BLE001 - never stops a loop
@@ -8394,6 +8407,15 @@ class Solus:
                 self.store.skip_notice_state(key, "pending")
                 self.trace("skip_notice_undelivered", key=key[:40])
 
+    async def _skip_notice_pass(self) -> None:
+        """Deliver the owed skip notices without holding the loop (#286)."""
+        try:
+            await self._deliver_skip_notices()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:          # noqa: BLE001 - a notice never stops a loop
+            self.trace("skip_notice_pass_failed", err=type(e).__name__)
+
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
         due, then sleeps until the nearest next_run_at (30s cap so a job
@@ -8405,8 +8427,15 @@ class Solus:
                 now = time.time()
                 # A SKIP NOTICE THAT NEVER LANDED IS STILL OWED (#286): a
                 # restart, or a transport that was down when the slot was
-                # skipped, must not turn into a silence.
-                await self._deliver_skip_notices()
+                # skipped, must not turn into a silence. It runs as its own
+                # task rather than being awaited here (#286 review): a slow
+                # or retrying transport must not hold the reminders and the
+                # schedules behind it, which is the head-of-line blocking the
+                # scheduler work exists to remove.
+                if not getattr(self, "_skip_notice_task", None) or \
+                        self._skip_notice_task.done():
+                    self._skip_notice_task = asyncio.create_task(
+                        self._skip_notice_pass())
                 for r in self.store.reminders_due(now):
                     await self._fire_reminder(r, now)
                 for r in ([] if self.paused else self.store.schedules_due(now)):
@@ -8486,8 +8515,6 @@ class Solus:
                                 note = f"missed {missed} (down)"
                                 if n_missed > 1:
                                     note += f", {n_missed} slots skipped"
-                                self.store.schedule_missed(sid, nxt, missed)
-                                self.store.schedule_run_add(sid, note)
                                 self.trace("schedule_missed", id=sid,
                                            missed=missed, slots=n_missed)
                                 # THE NOTICE IS RECORDED WITH THE ADVANCE
@@ -8502,8 +8529,13 @@ class Solus:
                                     r["text"], missed,
                                     _owner_str(self.cfg, nxt, "%H:%M"),
                                     n=n_missed)
-                                _key = self.store.skip_notice_record(
-                                    sid, due, _line, nxt)
+                                # THE ADVANCE AND THE NOTICE ARE ONE WRITE
+                                # (#286 review): committing the advance first
+                                # left a window where a crash spent the slot
+                                # and lost the notice, which is the defect.
+                                _key = self.store.schedule_skip_with_notice(
+                                    sid, nxt, missed, due, _line)
+                                self.store.schedule_run_add(sid, note)
                                 await self._deliver_skip_notices(
                                     only=_key, line=_line)
                                 continue
