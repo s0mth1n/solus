@@ -14,6 +14,14 @@
 # run is not evidence about any of them.
 #
 # Remove a line when its test passes; never add one to hide a real regression.
+#
+# browser_redaction WAS ADDED AFTER RUN 50620583064 (12-20), and the reason is
+# the difference between recording a red and hiding one. It is a member of
+# main's own twelve in the unsharded measurement, and that run called it NEW
+# here only because this list is the sharded draw and did not carry it. Leaving
+# it out does not make it pass; it makes the gate report a main red as this
+# branch's, every time. What would make it disappear is the test passing.
+tests/test_browser_redaction.py::test_a_typed_value_does_not_come_back_in_a_later_read
 tests/test_estop_jobs.py::test_stop_all_halts_a_running_background_job
 tests/test_redact_breadth.py::test_every_class_is_redacted_in_a_log_line
 tests/test_redact_breadth.py::test_every_class_is_redacted_in_a_tool_result
