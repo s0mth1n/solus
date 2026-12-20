@@ -160,7 +160,7 @@ def test_a_member_asking_it_to_send_gets_a_conversational_no(tmp_path):
     app, srv = _app(tmp_path, [
         {"tool_calls": [("send_person", {"name": "Suresh",
                                          "words": "running late"})]},
-        {"content": "I can't send that from here - only Cormac can."},
+        {"content": "I can't send that from here - only the owner can."},
     ])
     before = _counts(app)
 

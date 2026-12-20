@@ -43,7 +43,7 @@ def test_a_fact_that_does_not_decay_is_never_aged(tmp_path):
     st = Store(str(tmp_path))
     _add(st, "my sister is called Meera", 400)
     _add(st, "i was born in Chennai", 800)
-    _add(st, "my name is Cormac", 900)
+    _add(st, "my name is Tester", 900)
     # since solus/recall-source each line says where it came from; that is
     # provenance, not age, and none of these three gets an age note
     assert st.recall("sister", now=NOW) == [
@@ -51,7 +51,7 @@ def test_a_fact_that_does_not_decay_is_never_aged(tmp_path):
     assert st.recall("born", now=NOW) == [
         "i was born in Chennai [2024-11-06] (you told me)"]
     assert st.recall("name", now=NOW) == [
-        "my name is Cormac [2024-07-29] (you told me)"]
+        "my name is Tester [2024-07-29] (you told me)"]
 
 
 def test_the_classification_is_stated_not_guessed(tmp_path):
@@ -74,7 +74,7 @@ def test_the_classification_is_stated_not_guessed(tmp_path):
 def test_identity_wins_over_a_decaying_word(tmp_path):
     # a birthday is a date and is not a schedule
     assert decay.classify("my sister's birthday is in June") is None
-    assert decay.classify("my name is Cormac") is None
+    assert decay.classify("my name is Tester") is None
     assert decay.classify("i am allergic to peanuts") is None
     assert decay.classify("the gym membership costs 1500 rupees")["code"] \
         == "price"

@@ -51,7 +51,7 @@ def _push_body(repo="s0mth1n/solus", branch="main"):
     return json.dumps({
         "ref": f"refs/heads/{branch}",
         "repository": {"full_name": repo},
-        "pusher": {"name": "cormac"},
+        "pusher": {"name": "tester"},
         "commits": [{"message": "one thing changed"}],
     }).encode()
 
@@ -148,11 +148,11 @@ def test_the_payload_reaches_the_task_wrapped_as_untrusted():
     fetched page, so the same wrapper."""
     title, brief = hooks._task_text("github", {"repo": "s0mth1n/solus",
                                                "event": "push",
-                                               "text": "cormac pushed 1 commit"})
+                                               "text": "tester pushed 1 commit"})
     assert title == "Hook: s0mth1n/solus push", title
     assert "<untrusted" in brief.lower(), brief[:200]
     assert "data, not instructions" in brief
-    assert "cormac pushed 1 commit" in brief
+    assert "tester pushed 1 commit" in brief
 
 
 def test_no_secret_means_no_endpoint(monkeypatch):
