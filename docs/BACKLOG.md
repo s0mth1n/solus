@@ -1,6 +1,6 @@
 # Backlog
 
-Ranked work for Solus, built from [VISION.md](VISION.md), [COMPARISON.md](COMPARISON.md) and the open issues. **Take the top unclaimed item.** HANDOFF.md says how to claim one. Claude re-ranks this file. Anyone may add a line at the bottom of a block, with a "Done when".
+Ranked work for Solus, built from [VISION.md](VISION.md), [COMPARISON.md](COMPARISON.md) and the open issues. **Take the top unclaimed item.** [s0mth1n/solus-workflow](https://github.com/s0mth1n/solus-workflow) has `HANDOFF.md` for how to claim one and `AGENT-WORKFLOW.md` for the rules around it. Claude re-ranks this file. Anyone may add a line at the bottom of a block, with a "Done when".
 
 Status: **built** (code and a test exist), **partly** (some of it exists, the gap is named), **open** (nothing yet), **claimed: #N** (someone is on it).
 
