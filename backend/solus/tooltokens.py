@@ -58,11 +58,21 @@ _CLOSE = re.compile(r"<\|\s{0,4}tool_call_close\s{0,4}\|>", re.I)
 #: written out here because a prefix test needs the characters, not a pattern.
 TOKENS = ("<|tool_call|>", "<|tool_call_arg|>", "<|tool_call_close|>")
 
-#: The family WITH STRUCTURE: a token, then an argument or close token before
-#: the end of its line. A bare `<|tool_call|>` followed by a word is prose
-#: about the token - a quotation, a docstring, a message asking what it means -
-#: and is not a call. Bounded so threatscan's chunking can prove it safe.
-ENVELOPE = (FAMILY + r"[^\n]{0,2000}?"
+#: The family WITH STRUCTURE: a token, then an argument or close token within
+#: 2000 characters. A bare `<|tool_call|>` followed by a word is prose about
+#: the token - a quotation, a docstring, a message asking what it means - and
+#: is not a call. Bounded so threatscan's chunking can prove it safe.
+#:
+#: ACROSS LINES, THE SAME WAY THE REPLY PATH READS IT (12-21 review). The
+#: filler here was `[^\n]{0,2000}?` while `_envelopes` walked from a token to
+#: the next one wherever it was, so a provider that put each token on its own
+#: line - which is what the recorded wire shape looks like once a client
+#: wraps it - was a call to the reply path and half a call to the scan. The
+#: reviewer's split probe came out flagged only because two of its argument
+#: tokens happened to share a line. One shape, one reading: the filler crosses
+#: lines here too, so anything this pattern calls a call is one the reply path
+#: also cuts, and nothing the scan reports can be prose the parser keeps.
+ENVELOPE = (FAMILY + r"[\s\S]{0,2000}?"
             r"<\|\s{0,4}(?:tool_call_arg|tool_call_close)\s{0,4}\|>")
 
 #: How many envelopes one completion may carry before the rest is treated as
