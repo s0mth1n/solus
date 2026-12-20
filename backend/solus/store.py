@@ -4809,9 +4809,13 @@ class Store:
         text = first_person_fact(strip_imperative(text))
         try:        # relative dates are pinned to the day he said them
             from . import dates as _dates
-            from . import usage as _u
-            from datetime import datetime as _dt
-            _day = (_dt.fromtimestamp(ts, _u.TZ) if ts else _dt.now(_u.TZ)).date()
+            # ONE DECISION, NOT TWO (main 12-20): this read usage.TZ, whose
+            # configure() runs inside the app's boot - so every writer that
+            # never booted the app (an import, a script, a tool with its own
+            # Store) had it as None and pinned "yesterday" to the BOX's day,
+            # two days back at 01:00 his time. The day he said it is his day,
+            # and dates owns that one.
+            _day = _dates.owner_date(ts)
             text = _dates.annotate(text, _day)
         except Exception:
             pass
