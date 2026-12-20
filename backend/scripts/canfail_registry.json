@@ -898,8 +898,8 @@
   {
     "name": "the stop counts a command it never confirmed dead",
     "file": "backend/solus/shellrun.py",
-    "find": "        if gone or p.poll() is not None:\n            stopped += 1\n        else:\n            unstopped.append(pid)",
-    "replace": "        stopped += 1          # counts before it knows\n        if not gone:\n            unstopped.append(pid)",
+    "find": "        if _survivors(members, sessions):\n            unstopped.append(pid)\n        else:\n            stopped += 1",
+    "replace": "        stopped += 1          # counts before it knows\n        if _survivors(members, sessions):\n            unstopped.append(pid)",
     "test": "tests/test_kill_count_is_the_truth.py::test_a_kill_the_kernel_refuses_is_not_counted"
   },
   {
