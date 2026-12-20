@@ -7006,6 +7006,28 @@ class Store:
                         "m.superseded_by IS NULL", (fts_q,)).fetchone()[0]
                 except sqlite3.OperationalError:
                     pass
+        if not rows and searched:
+            # A SAVED FACT IS A READABLE FACT (#294, 12-21). vault_fts is a
+            # derived index and its write is traced rather than raised, so a
+            # row can sit in the table with no entry beside it - saved, and
+            # invisible to the query that should find it. On the A34 the
+            # remember tool answered "saved" for a spare-phone fact whose
+            # index write had failed, and the recall 33 minutes later said
+            # nothing was remembered, twice, while the row and the timeline
+            # entry were both there. The index is an accelerator, not the
+            # record: when it finds nothing, the table is asked, with the
+            # same all-words rule FTS applies.
+            try:
+                rows = self.db.execute(
+                    "SELECT id, text, status, ts, trust FROM memory WHERE "
+                    + " AND ".join("text LIKE ?" for _ in searched)
+                    + " AND superseded_by IS NULL ORDER BY id DESC LIMIT ?",
+                    [f"%{w}%" for w in searched] + [limit],
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            if rows and explain is not None:
+                explain["table_scan"] = True
         if not rows and words:
             # lexical bridge (parity K1): retry over the words facts are
             # usually told in - 'eat' also queries dinner/restaurant/...
@@ -8792,6 +8814,27 @@ class Store:
             "AND m.superseded_by IS NULL",
             (mid,)).fetchone()
         return self._memory_row(r) if r else None
+
+    def memory_can_find(self, text: str, limit: int = 3) -> bool:
+        """Can recall find this fact? A save that cannot be read back is not
+        a save, so the remember tool asks the read path instead of assuming
+        it (#294). The rows are compared on the fact's own key words, so an
+        answer about something else - the newest facts a vague question
+        reaches, a page that shares one word - is not read as "it is kept".
+        """
+        t = " ".join(str(text or "").split())
+        keys = set(_fact_key(t).split())
+        if not keys:
+            return False
+        try:
+            lines = self.recall(t, limit=limit)
+        except Exception:                              # noqa: BLE001
+            return False
+        for line in lines:
+            got = set(_fact_key(str(line)).split())
+            if got and len(keys & got) / len(keys) >= 0.6:
+                return True
+        return False
 
     def memory_edit(self, mid: int, text: str | None = None,
                     kind: str | None = None,
