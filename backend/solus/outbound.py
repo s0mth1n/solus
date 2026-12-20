@@ -26,9 +26,33 @@ from __future__ import annotations
 import time
 
 
+class AddressNotUsable(RuntimeError):
+    """A stored address the channel cannot use, said in his terms.
+
+    `str()` is the sentence he reads, and it names what is wrong with the
+    record. `raw` is what the transport's own parse said - the class name and
+    the parser's wording - which belongs in the ledger row and the trace
+    rather than in a sentence relayed to him (20 Dec, #317).
+    """
+
+    def __init__(self, sentence: str, raw: str = ""):
+        super().__init__(sentence)
+        self.raw = raw or sentence
+
+
 async def _telegram(app, address: str, words: str):
     """Telegram is the one running gateway in this build."""
-    return await app.tg.send_to(int(address), words)
+    try:
+        chat = int(address)
+    except (TypeError, ValueError) as e:
+        # A chat id that is not a number is a fault in the record. "invalid
+        # literal for int() with base 10" is a class of error, not something
+        # he can act on, and a model relaying the tool result puts it in his
+        # chat (20 Dec, #317). The parse error's own words go to the ledger.
+        raise AddressNotUsable(
+            f"{address!r} is not a Telegram chat id",
+            raw=str(e)) from None
+    return await app.tg.send_to(chat, words)
 
 
 def _field(person, key: str) -> str:

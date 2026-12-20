@@ -225,6 +225,30 @@ def test_a_failed_send_says_why_and_a_retry_goes_out(tmp_path):
     srv.stop()
 
 
+def test_a_chat_id_that_is_not_a_number_says_so_in_his_terms(tmp_path):
+    """A bad record is not a traceback in his ear (20 Dec, #317).
+
+    The chat id is stored as a word, the transport cannot parse it, and the
+    parse error's own text - "invalid literal for int() with base 10" - is
+    what a model relaying the tool result would put in his chat. What he
+    reads names the field that is wrong; the parser's words stay in the
+    ledger row, where a reader who wants them can look."""
+    app, srv = _app(tmp_path, [{"content": "ok"}])
+    pid = _person(app, "Priya", "not-a-chat")
+    got = _tool_turn(app, name="Priya", words="I'll be 10 minutes late")
+    assert got.startswith("error: could not send to Priya on Telegram"), got
+    assert "is not a Telegram chat id" in got, got
+    assert "invalid literal" not in got, got
+    assert "ValueError" not in got, got
+    assert "Nothing was sent" in got, got
+    row = app.store.outbound_last(pid)
+    assert row["status"] == "failed", row
+    assert "invalid literal for int() with base 10" in row["error"], row
+    assert app.tg.outbound == []
+    assert not [r for r in app.store.outbound_for(pid) if r["status"] == "sent"]
+    srv.stop()
+
+
 def test_the_send_is_in_the_ledger_and_the_persons_record(tmp_path):
     app, srv = _app(tmp_path, list(SCRIPT))
     pid = _person(app, "Suresh", 5550123)

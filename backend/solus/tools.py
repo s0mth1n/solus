@@ -11511,7 +11511,11 @@ async def _send_person(args, ctx, app):
     try:
         mid = await _ob.deliver(app, key, address, words)
     except Exception as e:            # noqa: BLE001 - the reason is the answer
-        err = f"{type(e).__name__}: {e}"[:200]
+        # an exception that carries the transport's own words in `.raw`
+        # (outbound.AddressNotUsable) keeps them here; the sentence he reads
+        # is the exception's str, which names the record rather than the
+        # parser (20 Dec, #317)
+        err = f"{type(e).__name__}: {getattr(e, 'raw', '') or e}"[:200]
         _ob.ledger_add(store, person, key, words, "failed", added=added,
                        error=err, address=address)
         # the ledger above keeps the class; what he reads is the sentence
