@@ -41,7 +41,11 @@ def test_a_stopped_job_reports_stopped(tmp_path):
     _wait_status(jid, str(tmp_path), "running")
     bgjob.stop(jid, data_dir=str(tmp_path))
 
-    st = bgjob.status(jid, data_dir=str(tmp_path))
+    # WAIT FOR THE STATE THE TEST ASSERTS (12-20, #272). A stop whose sandbox
+    # is still carrying the token reads "stopping" for a moment - neither
+    # stopped nor lost - so asking the instant after the call is the shape
+    # #253 fixed in the other stop tests.
+    st = _wait_status(jid, str(tmp_path), "stopped")
     assert st["status"] == "stopped", st
     note = bgjob.render(st)
     assert "Stopped." in note, note

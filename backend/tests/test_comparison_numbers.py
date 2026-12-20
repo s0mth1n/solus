@@ -312,3 +312,30 @@ def test_the_completion_sentence_names_the_head_it_was_computed_at():
     anc = subprocess.run(["git", "-C", A.REPO, "merge-base", "--is-ancestor",
                           at, "HEAD"], capture_output=True)
     assert anc.returncode == 0, f"{at} is not an ancestor of HEAD"
+
+
+def test_the_config_field_count_is_the_dataclass():
+    """Row 104's field count is the dataclass's, not a number that drifts.
+
+    The cell said 168 fields with 165 defaulted while the Config dataclass had
+    174 and 171: two settings were added (#94) and the sentence went stale the
+    way every hand-typed count in this document has (20 Dec). The count is
+    checked here instead of trusted, and the three that are not defaulted are
+    the ones a run cannot invent - so a change to that number is a change
+    somebody has to mean.
+    """
+    import dataclasses
+    from solus.config import Config
+
+    fields = dataclasses.fields(Config)
+    defaulted = [f for f in fields
+                 if f.default is not dataclasses.MISSING
+                 or f.default_factory is not dataclasses.MISSING]
+    doc = open(DOC, encoding="utf-8").read()
+    row = [ln for ln in doc.splitlines() if ln.startswith("| 104 |")]
+    assert row, "row 104 is missing from the document"
+    m = re.search(r"(\d+) fields, (\d+) of them defaulted", row[0])
+    assert m, "row 104 no longer states its field count"
+    assert (int(m.group(1)), int(m.group(2))) == (len(fields), len(defaulted)), (
+        "the document says {} fields and {} defaulted; the dataclass has {} "
+        "and {}".format(m.group(1), m.group(2), len(fields), len(defaulted)))

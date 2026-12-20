@@ -2526,6 +2526,22 @@ def _record_backup(data_dir: str, backup_path: str, schema: int = 0) -> None:
         pass
 
 
+#: The words a question is made of rather than a thing he said (#157). A
+#: search that requires them matches nothing: "what did I say about the
+#: plumber" is four words of frame around one word of content. Kept here
+#: rather than imported from style, because store is the low layer and the
+#: style module pulls the reply shaper in with it.
+_SEARCH_FRAME = frozenset("""
+what when where who whom whose why how which did does do doing done i me my
+mine you your yours we us our said say says saying tell told telling mention
+mentioned mentioning talk talked talking about the a an and or but if is was
+were be been being are am have has had having to of in on at for with from by
+that this these those it its again back before earlier remember recall
+anything something everything please could would should can will shall
+""".split())
+
+
+
 class Store:
     def __init__(self, data_dir: str, read_only: bool = False):
         os.makedirs(data_dir, exist_ok=True)
@@ -10818,17 +10834,35 @@ class Store:
         `archived_only` narrows message rows for the archive command; summary
         notes remain part of the search in either mode.
         """
-        words = [w for w in query.split() if len(w) > 2][:4]
-        if not words:
+        words = [w for w in query.split() if len(w) > 2]
+        # THE QUESTION'S FRAME IS NOT A WORD HE SAID (#157, 12-19). This
+        # clause ANDed the first four words of the question, so "what did I
+        # say about the plumber" required all four of them and the row that
+        # carries "plumber" could not match - the tool told him he had never
+        # said it. The frame is dropped before the match, and what is left is
+        # ranked by how many of its words a row carries, so one word a row
+        # does not have no longer hides the words it does. The cap is applied
+        # after the frame is gone, or a subject at the end of a question is
+        # the first thing the cap throws away.
+        content = [w for w in words
+                   if w.strip(".,!?;:\"'").lower()
+                   not in _SEARCH_FRAME][:6]
+        if not content:
+            content = words[:4]   # only frame words: search them as they are
+        if not content:
             return []
 
         def esc(w):  # LIKE escaping with "!" so no backslash games
             return w.replace("!", "!!").replace("%", "!%").replace(
                 "_", "!_")
 
-        clause = " AND ".join("content LIKE ? ESCAPE '!'" for _ in words)
+        like = "content LIKE ? ESCAPE '!'"
+        clause = " OR ".join(like for _ in content)
+        score = " + ".join(f"({like})" for _ in content)
         cutoff = time.time() - days * 86400
-        params = [f"%{esc(w)}%" for w in words] + [cutoff, limit]
+        params = ([f"%{esc(w)}%" for w in content]        # the rank
+                  + [f"%{esc(w)}%" for w in content]      # the filter
+                  + [cutoff, limit])
         # NOTHING SAID IN A SIDE CHAT ENTERS THE MAIN CHAT'S HISTORY SEARCH
         # (main 12-17; docs/APP_INTERFACE.md, "Side chats": "Nothing said in
         # a side chat enters the main chat's context, summary, history search
@@ -10856,9 +10890,10 @@ class Store:
                 "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
         rows = self.db.execute(
-            f"SELECT source, id, session, role, content, ts FROM "
-            f"({message_rows}) "
-            f"WHERE {clause} AND ts >= ? ORDER BY ts DESC LIMIT ?",
+            f"SELECT source, id, session, role, content, ts, ({score}) AS hits "
+            f"FROM ({message_rows}) "
+            f"WHERE ({clause}) AND ts >= ? "
+            f"ORDER BY hits DESC, ts DESC LIMIT ?",
             params).fetchall()
         out = []
         for r in rows:
@@ -10886,7 +10921,7 @@ class Store:
             log = json.loads(self.kv_get("chat_summary_log", "[]"))
         except ValueError:
             log = []
-        low = [w.lower() for w in words]
+        low = [w.lower() for w in content]
         scored = []
         for e in log:
             t = str(e.get("text", ""))

@@ -178,6 +178,16 @@ class Config:
     # or its file (solus/userbot.py).
     userbot_on: bool = False
     userbot_session: str = ""
+    # WHERE THE BOT TOKEN FILE COMES FROM (#187): telegram.token_file in the
+    # config, with SOLUS_TG_TOKEN_FILE still winning. The installer writes the
+    # token into the environment and never the path, so the file form was
+    # discoverable only from the source.
+    telegram_token_file: str = ""
+    # WHERE THE SANDBOX LAUNCHER COMES FROM (#187): limits.sandbox_launcher in
+    # the config, with SOLUS_SANDBOX_LAUNCHER still winning. That was env-only,
+    # so the security-relevant choice on a box where the sandbox is required
+    # was reachable only by someone who already knew the variable's name.
+    sandbox_launcher: str = ""
     max_workers: int = 4     # subagent-pool survey: default cap 4; 0 = no cap
     pace_start_rpm: int = 20     # calls/min a provider with no rpm set starts at
     pace_floor_rpm: int = 2      # a 429 never pushes the learned pace below this
@@ -600,7 +610,8 @@ class Config:
         bot_files = {os.path.realpath(os.path.join(data, n))
                      for n in ("telegram_token", "telegram.json",
                                "solus.db", "solus.db-wal", "solus.db-shm")}
-        env_file = os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip()
+        env_file = (self.telegram_token_file
+                    or os.environ.get("SOLUS_TG_TOKEN_FILE", "")).strip()
         if env_file:
             bot_files.add(os.path.realpath(env_file))
         if p in bot_files:
@@ -628,7 +639,9 @@ class Config:
         v = (os.environ.get(self.telegram_token_env) or "").strip()
         if v:
             return v
-        for path in (os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip(),
+        _file = (self.telegram_token_file
+                 or os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip())
+        for path in (_file,
                      os.path.join(self.data_dir, "telegram_token")):
             if not path:
                 continue
@@ -762,6 +775,8 @@ def load(path: str) -> Config:
     cfg = Config(
         userbot_on=ub.get("enabled", False) is True,
         userbot_session=str(ub.get("session") or ""),
+        telegram_token_file=str(tg.get("token_file", "") or ""),
+        sandbox_launcher=str(limits.get("sandbox_launcher", "") or ""),
         telegram_token_env=tg.get("token_env", "SOLUS_TG_TOKEN"),
         whatsapp_on=(wa.get("enabled", False) is True
                      or os.environ.get("SOLUS_WA_ENABLED", "").lower()
@@ -989,6 +1004,17 @@ def load(path: str) -> Config:
         _EMBED_OVERRIDE[0] = bool(_embed)
     cfg.validate()
     cfg._loaded_from = os.path.abspath(path)   # worker subprocesses reload it
+    # THE ENVIRONMENT STILL WINS, AND EVERY READER SEES ONE ANSWER (#187):
+    # shellrun and doctor both read SOLUS_SANDBOX_LAUNCHER, so a config value
+    # is published there when the environment does not name one. Writing it in
+    # one place beats teaching two modules to read the config for a choice that
+    # must not disagree with itself.
+    try:
+        if cfg.sandbox_launcher and not os.environ.get(
+                "SOLUS_SANDBOX_LAUNCHER"):
+            os.environ["SOLUS_SANDBOX_LAUNCHER"] = cfg.sandbox_launcher
+    except Exception:              # noqa: BLE001 - a load never dies here
+        pass
     return cfg
 
 

@@ -71,8 +71,15 @@ These get a comment saying why, and no work:
 
 ## Rules for every change
 
-- One branch per issue, cut from current origin/main. Rebase before pushing.
-  Never push main and never force-push.
+- One branch per issue, cut from current origin/main. Never push main and
+  never force-push anything - the rule has no exception. To bring an open
+  branch up to date, merge `origin/main` into it and push the merge commit: a
+  fast-forward, no force, and the history is only added to. The full rule is in
+  [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md). **Before you cut, run step zero** -
+  fetch the ref (not just `FETCH_HEAD`), check `origin/main` against the API's
+  main, and check your base is still an ancestor of it. The three commands and
+  the reasons are in [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md); the PR body carries
+  the base sha so a reviewer can check the same three without trusting the lane.
 - Every change has a test that fails without it. Show this by taking the change
   out, watching the test go red, and putting it back.
   - **A bite is only a bite if the base you revert to is the base the PR merges
@@ -97,8 +104,9 @@ These get a comment saying why, and no work:
     prints it, so running it and then reading that line compares the file with
     what has just rewritten it: a check that cannot fail. Run the generator
     last-before-commit at the head that will merge, commit the file, then
-    push. If a branch rebases after that, the sentence names a commit that is
-    no longer the head, and it has to be regenerated again (#245).
+    push. If the head moves after that - another commit, or a merge from main - the
+    sentence names a commit that is no longer the head, and it has to be
+    regenerated again (#245).
   - **A guard carries its own canfail: a case where the thing it exists to
     catch is present, and the guard must say so.** A check that walks a tree
     and matches nothing passes, and looks exactly like a clean tree. The
