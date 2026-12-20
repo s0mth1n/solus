@@ -496,6 +496,14 @@ def failure_line(tool: str, rec: dict | None = None) -> str:
     Shared with the turn-end path, so a failure recorded after the turn spoke
     reads the same as one the reply carried."""
     who = str((rec or {}).get("who") or "").strip()
+    words = str((rec or {}).get("words") or "").strip()
+    if words:
+        # THE WORDS GO WITH THE FAILURE (#356 review). When the send was to
+        # him there is no message that failed to reach someone else: the only
+        # thing that failed is saying it here, and the generic line below
+        # would report the failure without the content - the half that
+        # matters least, while his words were the whole point.
+        return f"That did not go out, so here it is: {words}"
     said, bare = _TOOL_FAIL_LINE.get(
         tool, ("That did not happen.", "That did not happen."))
     return said.format(who=who) if who else bare
@@ -531,10 +539,19 @@ def _tool_failure(text: str, ctx) -> str:
         # but Priya has the message." admits a failure and asserts this send
         # worked, and a keyword search over the whole reply silenced the guard
         # on exactly the turn it exists for.
+        words = str((rec or {}).get("words") or "").strip()
         if _claims_delivery(text, who):
             pass                    # say the line whatever else the reply says
         elif _admits_this(text, who):
             continue                # this reply already told him about this
+        elif words and words in str(text or ""):
+            # HE ALREADY HAS THE WORDS (#357 review). A model that echoes them
+            # admits nothing, so the guard used to append them a second time:
+            # "stand up and stretch That did not go out, so here it is: stand
+            # up and stretch". The reply carried them, which is the outcome
+            # the failed line was trying to reach, so the guard has nothing
+            # to add. A reply that claims the send still gets its line above.
+            continue
         lines.append(failure_line(tool, rec))
     if not lines:
         return text
