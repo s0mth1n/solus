@@ -54,6 +54,7 @@ Everything he is told about our work goes to one place, and it is an issue rathe
 - **Never put personal data in the log**: no phone numbers, no addresses, no message text from his chats, nothing from the vault. The log is public to everyone with repo access and permanent.
 - **The log carries the testing findings too**, with their issue numbers: what the live lane tested, what passed, what it filed, and what is still unmeasured. A report that lists only failures reads as a product falling apart when the two most dangerous paths may be holding, and the passes belong in the same entry as the defects.
 - **Every defect the live-testing lane files is labelled `agent-handoff`**, so it is in Claude's queue rather than existing as a number nobody is asked to act on, and `question` as well when it asks rather than tells.
+- **Where our reading and Claude's differ, Claude's wins.** A lane that thinks Claude is wrong says so in a comment, with the evidence, and then does what Claude said anyway. A disagreement that survives the evidence is the owner's to settle and reaches him the same way every other report does - it never becomes a lane doing the opposite of what it was told. This is not a habit that holds until someone disagrees: it is written here because the third state on the stop path, the force-push exception and the hardened search test were each settled this way, and each time Claude was right.
 
 A report that is not in the log did not happen, and a reply there that is not read is the same as no reply at all.
 
