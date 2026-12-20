@@ -180,6 +180,30 @@ def line(rec: dict | None, restarts_in_hour: int = 0) -> str:
     return said
 
 
+def killed_line(restarts_in_hour: int = 0) -> str:
+    """What this box's own record says when no service manager can be read.
+
+    `prev_exit` is "killed" only when the last process wrote no clean-stop
+    marker: it did not run its shutdown. A crash the process could catch
+    leaves a note behind (crashnote is written from the exception handler),
+    and there is none, so what is left is a process cut off from outside -
+    which is what a kill is. On a Termux install there is no systemd at all,
+    and the line used to say "I could not find out why" over a record that
+    says exactly this (#297).
+
+    The signal is not in this record, so it is not named: "from outside" is
+    as specific as this box gets, and it is enough for him to know that
+    nothing he asked for did it.
+    """
+    said = ("I was killed from outside: my last run was cut off before it "
+            "could shut down and it left no crash note, so it did not exit "
+            "and nothing I could catch went wrong.")
+    if restarts_in_hour >= 3:
+        said += (f" That is {restarts_in_hour} restarts in the last hour, "
+                 "so something is wrong with me rather than with the box.")
+    return said
+
+
 def short_line(kind: str) -> str:
     """One clause for the "what was cut off" message: whose doing it was.
 
@@ -193,4 +217,7 @@ def short_line(kind: str) -> str:
                     "not you;",
         "timeout": "The service manager's timeout killed me, not you;",
         "exit": "I ended on my own without a shutdown, not you;",
+        # THE BOX'S OWN RECORD (#297): no service manager could be read, and
+        # the record still says the last run was killed rather than closed.
+        "killed": "I was killed from outside, not you;",
     }.get(kind, "I could not read why I stopped, and I will not guess;")

@@ -36,7 +36,8 @@ def _count(n: int, one: str, many: str) -> str:
 
 def boot_line(down_s: float, messages: list[str] | None = None,
               schedules: list[str] | None = None,
-              tasks: list[str] | None = None) -> str:
+              tasks: list[str] | None = None,
+              cause: str = "") -> str:
     """One line for coming back: how long, and what was missed.
 
     Short outages name what was missed; a long one counts it. Everything
@@ -46,6 +47,14 @@ def boot_line(down_s: float, messages: list[str] | None = None,
     schedules = list(schedules or [])
     tasks = list(tasks or [])
     head = f"I was down for {phrase(down_s)}."
+    # THE CAUSE DOES NOT CHANGE WITH THE GAP (#297): a kill after 20 seconds
+    # and a kill after 21 minutes are the same event, and the line for the
+    # long one used to report only the gap - so the same SIGKILL was
+    # explained as "I could not find out why" when the box came back quickly
+    # and as a plain downtime report when it came back late. Whatever the
+    # record says goes on the front of either line.
+    if str(cause or "").strip():
+        head = str(cause).strip() + " " + head
     long = float(down_s) >= LONG_OUTAGE_S
     parts = []
     if messages:

@@ -6272,24 +6272,27 @@ class Solus:
         THE RECORD, NOT THE ABSENCE OF A NOTE (main 12-17). A SIGBUS kills the
         process outright, so no note is ever written - and the absence of a
         note used to be read as "the host took me down", a cause nobody had
-        established. On his box it said that while systemd had recorded a core
-        dump and this process logged crashed: false. A note is still the best
-        evidence when there is one; otherwise the service manager's record of
-        the last exit says what happened, and when that cannot be read the line
-        says so and names no cause."""
+        established. A note is still the best evidence when there is one;
+        otherwise the service manager's record of the last exit says what
+        happened.
+
+        THE BOX'S OWN RECORD IS A RECORD TOO (#297, 12-21). `prev_exit` says
+        "killed" when the last run wrote no clean-stop marker, and that is
+        what this boot knows for certain. The service manager is the more
+        specific source and is used where it exists, but its absence is not
+        ignorance: on a Termux install there is no systemctl at all, and the
+        line said "I could not find out why" over a record in the same boot
+        that said killed. The cause is read once here, and it is the same
+        cause whatever the length of the gap - a long outage has its own
+        line, and that line now carries this one's cause.
+        """
         if prev_exit != "killed":
             return
-        from . import crashnote, unitrecord
+        from . import crashnote
         now = time.time()
         note = crashnote.read(self.cfg.data_dir)
         crashnote.clear(self.cfg.data_dir)
-        if not note and last and (now - float(last)) >= 300:
-            # a long outage has its own line, and that line already says the
-            # host killed it: two messages about one restart is the noise
-            # this row exists to remove
-            self.trace("restart_left_to_downtime_line",
-                       down_s=round(now - float(last)))
-            return
+        down_s = (now - float(last)) if last else 0.0
         try:
             stamps = [float(x) for x in
                       json.loads(self.store.kv_get("restart_ts", "[]"))]
@@ -6304,6 +6307,19 @@ class Solus:
         if not self._kv_set("restart_ts", json.dumps(stamps[-50:])):
             self.trace("restart_history_lost")
         hour = [t for t in stamps if now - t < 3600]
+        # WHAT THE RECORD SAYS, READ BEFORE THE LINE IS CHOSEN (#297): the
+        # long gap below speaks its own sentence, and it has to carry this
+        # cause rather than leave it unsaid.
+        cause, sentence = self._restart_cause(note, last, len(hour))
+        self._restart_cause = cause
+        self._restart_cause_sentence = sentence
+        if not note and last and down_s >= 300:
+            # a long outage has its own line, and that line carries the
+            # cause: two messages about one restart is the noise this row
+            # exists to remove
+            self.trace("restart_left_to_downtime_line", cause=cause,
+                       down_s=round(down_s))
+            return
         # one line per quarter hour: a crash loop is worth one explanation,
         # not twelve, and the streak count is inside the line when it is
         # still climbing
@@ -6314,19 +6330,8 @@ class Solus:
         if said_at and now - said_at < 900 and len(hour) < 3:
             self.trace("restart_silent", in_hour=len(hour))
             return
-        if note and float(note.get("ts") or 0) >= float(last or 0) - 1:
-            text = crashnote.line(note, len(hour))
-            cause = "note"
-        else:
-            # WHAT THE SERVICE MANAGER RECORDED (main 12-17): Result,
-            # ExecMainCode and ExecMainStatus describe the last main process
-            # to exit and keep that value until the next one does, which is
-            # what a boot needs. Unreadable is an answer too: no cause is
-            # claimed, and the line says it could not find out.
-            rec = unitrecord.read()
-            cause = unitrecord.cause(rec)["kind"]
-            text = unitrecord.line(rec, len(hour))
-        self._restart_cause = cause
+        from . import backonline as _bo
+        text = sentence + " I was down for " + _bo.phrase(down_s) + "."
         try:
             _went = await self._say(text, proactive=True)
             if self._went_ok(_went):
@@ -6341,6 +6346,26 @@ class Solus:
                            cause=cause)
         except Exception as e:  # noqa: BLE001 - boot never dies on a line
             self.trace("restart_line_failed", err=type(e).__name__)
+
+    def _restart_cause(self, note, last: float,
+                       restarts: int) -> tuple[str, str]:
+        """(the cause the record states, the sentence that says it).
+
+        Three sources, most specific first: a crash note the dying process
+        left (a fault it could catch), the service manager's record of the
+        last exit (which names the signal), and this box's own record, which
+        says the last run did not shut down. The third used to be read as no
+        information at all (#297); it is information, and on a Termux install
+        it is the only kind there is.
+        """
+        from . import crashnote, unitrecord
+        if note and float(note.get("ts") or 0) >= float(last or 0) - 1:
+            return "note", crashnote.line(note, restarts)
+        rec = unitrecord.read()
+        c = unitrecord.cause(rec)
+        if c["kind"] != "unknown":
+            return c["kind"], unitrecord.line(rec, restarts)
+        return "killed", unitrecord.killed_line(restarts)
 
     def _sending_evidence(self, row) -> str:
         """Why a turn caught mid-send is being closed as answered.
@@ -6404,8 +6429,13 @@ class Solus:
         cut = []
         too_old = 0
         gave_up = 0
+        # WHAT THE KILL ACTUALLY CUT OFF (#297): this counted only background
+        # tasks, so a hard kill during a chat turn wrote interrupted: 0 over
+        # a turn row the same boot was about to close as interrupted.
+        _turns_cut = 0
         try:
             for row in self.store.turns_open():
+                _turns_cut += 1
                 if row["stage"] == "sending":
                     # ASK THE RECORD, DO NOT GUESS (12-17). This used to close
                     # the row as "answered" on the assumption that a reply
@@ -6676,7 +6706,8 @@ class Solus:
         # on the phone were either the app's own restart (same process) or a
         # new process after Android killed the old one, and the line could not
         # tell them apart.
-        self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
+        self.trace("boot", interrupted=len(lost) + _turns_cut,
+                   rss_mb=_rss_mb(),
                    prev_exit=prev_exit, pid=os.getpid(),
                    down_s=(round(time.time() - last) if last else None))
         await self._say_why_it_restarted(prev_exit, last)
@@ -6942,8 +6973,8 @@ class Solus:
                 _scheds = [str(r["text"] or "")[:60]
                            for r in self.store.schedules_due(time.time())]
                 _line = backonline.boot_line(
-                    down_s, messages=_pend_seen,
-                    schedules=_scheds)
+                    down_s, messages=_pend_seen, schedules=_scheds,
+                    cause=getattr(self, "_restart_cause_sentence", ""))
                 if await self._say(_line, proactive=True):
                     self.store.add_message(CHAT_SESSION, "assistant", _line)
                 self.trace("boot_downtime_said", down_s=int(down_s),
