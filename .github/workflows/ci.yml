@@ -132,6 +132,7 @@ jobs:
             done ) &
           SAMPLER=$!
           trap 'kill $SAMPLER 2>/dev/null || true' EXIT
+          echo "this runner: nproc=$(nproc) cpu_count=$(python3 -c 'import os;print(os.cpu_count())') affinity=$(python3 -c 'import os;print(len(os.sched_getaffinity(0)))') tz=${TZ:-unset}"
           python -m pytest -q -n auto -p no:randomly \
             --junitxml="junit-${{ matrix.shard }}.xml" \
             $(python scripts/shard.py --shard ${{ matrix.shard }} --of 6) 2>&1 \
@@ -153,11 +154,25 @@ jobs:
           else
             echo "no bwrap namespace failures in this run"
           fi
+      # WHICH TESTS WERE RED IN THIS SHARD, AS A FILE (#87). The junit has it,
+      # but a reader counting flake rates wants the names, per shard, per run -
+      # and six shards of one commit are six independent observations of the
+      # suite. One file per shard makes the next batch of samples countable
+      # without reading six logs.
+      - name: which tests were red in this shard
+        if: always()
+        working-directory: backend
+        run: |
+          grep -h '^FAILED tests/' "$RUNNER_TEMP/pytest.log" 2>/dev/null | sed 's/^FAILED //' | cut -d' ' -f1 | sort -u > "reds-${{ matrix.shard }}.txt" || true
+          echo "reds in shard ${{ matrix.shard }}: $(wc -l < "reds-${{ matrix.shard }}.txt")"
+          cat "reds-${{ matrix.shard }}.txt" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: junit-${{ matrix.shard }}
-          path: backend/junit-${{ matrix.shard }}.xml
+          path: |
+            backend/junit-${{ matrix.shard }}.xml
+            backend/reds-${{ matrix.shard }}.txt
 
   gate:
     # ONE COMPARISON OVER THE UNION (#101). Every shard's report is downloaded
