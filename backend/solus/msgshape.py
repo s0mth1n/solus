@@ -195,6 +195,21 @@ def _close(parts: list[str], cur: str, sep: str, limit: int) -> str:
     return sep
 
 
+def _cut_over(parts: list[str], cur: str, limit: int) -> str:
+    """Hand back `cur` with anything over the limit already in `parts`.
+
+    The one place a part is cut back under the limit (#362 review): a
+    separator that could not fit on the part it belonged to, a single word
+    longer than the whole limit, a code line longer than the room its fence
+    leaves. Three copies of this loop is how the fourth bug gets written.
+    """
+    while _m(cur) > limit:
+        at = _cut_to(cur, limit)
+        parts.append(cur[:at])
+        cur = cur[at:]
+    return cur
+
+
 def _take(parts: list[str], cur: str, sep: str, nxt: str,
           limit: int) -> str:
     """Start the next part with `nxt`, carrying `sep` if it would not fit.
@@ -204,12 +219,7 @@ def _take(parts: list[str], cur: str, sep: str, nxt: str,
     that part has to be cut back under the limit too, or the rule fixes a
     lost space by sending a part the channel refuses (#338 follow-up).
     """
-    cur = _close(parts, cur, sep, limit) + nxt
-    while _m(cur) > limit:
-        at = _cut_to(cur, limit)
-        parts.append(cur[:at])
-        cur = cur[at:]
-    return cur
+    return _cut_over(parts, _close(parts, cur, sep, limit) + nxt, limit)
 
 
 def _split_words(text: str, limit: int) -> list[str]:
@@ -227,13 +237,12 @@ def _split_words(text: str, limit: int) -> list[str]:
             out.append(word)
             continue
         if cur and _m(cur) + 1 + _m(word) > limit:
-            cur = _close(out, cur, " ", limit) + word
+            cur = _take(out, cur, " ", word, limit)
         else:
             cur = f"{cur} {word}" if cur else word
-        while _m(cur) > limit:
-            _at = _cut_to(cur, limit)
-            out.append(cur[:_at])
-            cur = cur[_at:]
+            # a single word longer than the limit has nowhere to break: the
+            # same cut-back as every other place, not a fourth copy of it
+            cur = _cut_over(out, cur, limit)
     if cur:
         out.append(cur)
     return out
@@ -248,10 +257,9 @@ def _split_long(text: str, limit: int) -> list[str]:
             cur = ""
             words = _split_words(sentence, limit)
             if prefix and words:
-                words[0] = prefix + words[0]
-                if _m(words[0]) > limit:
-                    at = _cut_to(words[0], limit)
-                    words[0:1] = [words[0][:at], words[0][at:]]
+                extra: list[str] = []
+                head = _cut_over(extra, prefix + words[0], limit)
+                words[0:1] = extra + [head]
             parts.extend(words)
             continue
         if cur and _m(cur) + 1 + _m(sentence) > limit:
