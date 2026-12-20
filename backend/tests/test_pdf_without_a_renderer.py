@@ -44,29 +44,22 @@ def no_renderer(monkeypatch):
     true), and the message was ours. Both doors are put back below.
     """
     import solus as _pkg
-    _had_attr = getattr(_pkg, "docgen", None)
-    _had_mod = sys.modules.get("solus.docgen")
+    # BOTH DOORS ARE PUT BACK BY monkeypatch, NOT BY HAND (12-20). The hand
+    # version assigned the package attribute back in a finally, and the guard
+    # that forbids a test stubbing a module by assignment named it - correctly,
+    # because a restore written by hand is the same shape as the leak it is
+    # repairing, and the guard cannot tell one from the other. monkeypatch
+    # records what it found and puts exactly that back: the module entry, and
+    # the attribute whether or not it was there before the fixture ran.
+    monkeypatch.delitem(sys.modules, "solus.docgen", raising=False)
+    monkeypatch.setattr(_pkg, "docgen", getattr(_pkg, "docgen", None))
     for name in [m for m in sys.modules if m == "fpdf" or m.startswith("fpdf.")]:
         monkeypatch.delitem(sys.modules, name, raising=False)
-    sys.modules.pop("solus.docgen", None)
     finder = _NoFpdf()
     monkeypatch.setattr(sys, "meta_path", [finder] + sys.meta_path)
     module = importlib.import_module("solus.docgen")
     assert module.available() is False, "the fixture is what it says it is"
-    try:
-        yield module
-    finally:
-        if _had_mod is not None:
-            sys.modules["solus.docgen"] = _had_mod
-        else:
-            sys.modules.pop("solus.docgen", None)
-        if _had_attr is None:
-            try:
-                delattr(_pkg, "docgen")
-            except AttributeError:
-                pass
-        else:
-            _pkg.docgen = _had_attr
+    yield module
 
 
 def test_the_app_still_imports_and_the_renderer_reports_absent(no_renderer):
