@@ -141,7 +141,16 @@ jobs:
           # a SIGBUS leaves no log line; a core is the only record (12-20)
           ulimit -c unlimited || true
           echo "the suite runs with SOLUS_JOURNAL_MODE='${SOLUS_JOURNAL_MODE:-<unset: the store default>}'"
-          python -m pytest -q -n 4 -p no:randomly --junitxml=junit.xml tests 2>&1 \
+          # NO TEST MAY HOLD THE JOB (12-20). This ran with no per-test
+          # timeout, so one test that never returns held the whole suite until
+          # the job's own 90-minute limit: a red that says nothing, on every PR
+          # behind it, and an hour of runner time to learn nothing. pytest-
+          # timeout is already in requirements-dev. 600s is above the slowest
+          # real test in the suite (the deploy rehearsal, ~200-400s on a loaded
+          # runner) and below the job limit, so a hang fails as that test, with
+          # its name and a stack, and the rest of the suite still runs.
+          python -m pytest -q -n 4 -p no:randomly --timeout=600 \
+            --timeout-method=signal --junitxml=junit.xml tests 2>&1 \
             | tee "$RUNNER_TEMP/pytest.log" || true
       - name: what the run did with that budget
         if: always()
@@ -157,17 +166,6 @@ jobs:
       - name: no failure that is not already known
         working-directory: backend
         run: python scripts/ci_compare.py junit.xml tests/ci_known_red.txt
-      - name: any core this run wrote
-        if: always()
-        run: |
-          ls -la /tmp/cores 2>/dev/null || echo "no cores written"
-          echo "core_pattern now: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || echo unreadable)"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: cores
-          path: /tmp/cores
-          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
