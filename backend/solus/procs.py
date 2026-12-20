@@ -67,7 +67,11 @@ def observe(data_dir: str, baseline: bool = False) -> list:
     """
     out = []
     for row in bgjob.overview(data_dir, limit=200):
-        if row.get("status") in ("running", "starting"):
+        # A JOB BEING STOPPED HAS NOT ENDED (12-20, review). This used to fall
+        # through to mark_ended, which has no reason for "killing" and would
+        # write "lost" - a job he stopped reported as a lost one, and the same
+        # death announced back at him.
+        if row.get("status") in ("running", "starting", "stopping"):
             continue
         if row.get("ended"):
             continue
@@ -106,6 +110,12 @@ def notice(row: dict) -> str:
         head = f"#{jid} did not start: {what}, so the command did not run."
         if why:
             head += f" The sandbox said: {why}"
+    elif state == "stopping":
+        # NOT AN ENDING, SO NOT ANNOUNCED AS ONE (12-20, review). observe()
+        # no longer returns these, and this branch is here so a caller that
+        # hands notice() one anyway cannot read a job being killed as dead.
+        head = (f"#{jid} was stopped and its sandbox is still shutting down, "
+                "so it has not ended yet.")
     elif state in ("gone", "lost") or row.get("reason") == "lost":
         # NO CAUSE IS NAMED THAT WAS NOT CHECKED (12-17). Two things make a
         # job leave no status: the command ended its own shell before the
@@ -154,7 +164,16 @@ def summary(data_dir: str) -> str:
     if not rows:
         return "Nothing has been started in the background."
     live = [r for r in rows if r.get("status") in ("running", "starting")]
-    out = [f"{len(live)} running." if live else "Nothing is running."]
+    going = [r for r in rows if r.get("status") == "stopping"]
+    if live:
+        head = f"{len(live)} running."
+    elif going:
+        # THE BOX IS NOT EMPTY WHILE SOMETHING IS SHUTTING DOWN (12-20,
+        # review): this is the second /ps path and it had the same hole.
+        head = "Nothing is running; %d still shutting down." % len(going)
+    else:
+        head = "Nothing is running."
+    out = [head]
     for r in rows:
         state = r.get("status")
         cmd = _cmd(r, width=50)
@@ -162,6 +181,11 @@ def summary(data_dir: str) -> str:
             when = f"running for {_ran_for(r) or 'a moment'}"
         elif state == "stopped":
             when = "stopped by him"
+        elif state == "stopping":
+            # IT WAS STOPPED AND IS NOT GONE YET (12-20, review). The else
+            # below said "gone without an exit status" while the command was
+            # still running.
+            when = "stopped, and its sandbox is still shutting down"
         elif state == "finished":
             code = r.get("exit_code")
             why = bgjob.why_died(code)

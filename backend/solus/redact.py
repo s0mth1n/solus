@@ -828,6 +828,15 @@ def redact_egress(text: str) -> str:
     the provider as "the gate code is [redacted]")."""
     if not text:
         return text
+    # THE PLACEHOLDER REACHES THE MODEL WHOLE (row 37, 12-19): this path ran
+    # _scrub_credential_classes without holding placeholders, while redact()
+    # and redact_credentials() both held them first. The labelled-secret
+    # pattern keeps its label, so the one string the model is told to write
+    # - {{secret:NAME}} - arrived as "{{secret:[redacted]", name and closing
+    # braces gone, on the very turn the tool result says to write it. Held
+    # aside here for the same reason: it carries no value, and a model that
+    # cannot write it cannot use a saved secret.
+    text, held = hold_placeholders(text)
     for lit in sorted(_LITERALS, key=len, reverse=True):
         if lit in text:
             text = text.replace(lit, "[redacted]")
@@ -838,7 +847,8 @@ def redact_egress(text: str) -> str:
     # second pass here was the same thirty scans twice on every request)
     text = _scrub_credential_classes(text)
     text = _SSN_RE.sub("[redacted]", text)
-    return _scrub_cards(text)
+    text = _scrub_cards(text)
+    return release_placeholders(text, held)
 
 
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
