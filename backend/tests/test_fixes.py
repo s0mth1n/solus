@@ -2786,7 +2786,9 @@ def test_worker_prompt_carries_todays_date(tmp_path):
     run(go())
     system = srv.requests[0]["messages"][0]["content"]
     # HIS DATE (12-21): the prompt carries his day, so asking the process for
-    # "today" asks a different question on a UTC runner.
+    # "today" asks a different question on a UTC runner. The zone comes from the
+    # app's own config here, which is the only way to be sure it is the zone the
+    # app used.
     from datetime import datetime
     from zoneinfo import ZoneInfo
     _t = datetime.now(ZoneInfo(app.cfg.timezone))

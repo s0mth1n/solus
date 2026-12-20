@@ -234,7 +234,12 @@ async def history_delete_and_undo(env):
     # whole day
     # HIS DAY (12-21): the API deletes a day in the configured zone, so a
     # day computed with the process clock is a different day on a UTC box
-    # and the delete removes nothing.
+    # and the delete removes nothing. The zone is spelled out rather than read
+    # from cfg because this scenario talks to the box over HTTP and has no
+    # config object; the harness runs the app on its default, which is
+    # Asia/Calcutta (solus/config.py), so the literal is the configured zone
+    # by construction - if the harness ever sets a different one, this must
+    # read it from the app instead.
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo as _ZI
     day = _dt.now(_ZI("Asia/Calcutta")).strftime("%Y-%m-%d")
