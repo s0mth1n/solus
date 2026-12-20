@@ -29,10 +29,30 @@ def _suite_line() -> str:
     raise AssertionError("no pytest invocation in " + WORKFLOW)
 
 
+def _timeout_seconds() -> int:
+    m = re.search(r"--timeout=(\d+)", _suite_line())
+    assert m, _suite_line()
+    return int(m.group(1))
+
+
 def test_the_suite_step_carries_a_per_test_timeout():
     line = _suite_line()
     assert "--timeout=" in line, line
     assert "--timeout-method=" in line, line
+
+
+def test_the_timeout_clears_the_slowest_real_test_and_stays_under_the_job_limit():
+    """A timeout near a minute would red the slow tests and we would be back to
+    a red run whose cause is slowness.
+
+    The slowest real tests measured on a one-core box under xdist are the two
+    score-audit probes at 80s and 82s (12-20), and the deploy rehearsal is
+    slower still on a loaded runner; the job's own limit is 90 minutes, and a
+    timeout above that would never fire.
+    """
+    t = _timeout_seconds()
+    assert t >= 400, f"--timeout={t} is too close to the slowest real test (80-82s)"
+    assert t < 90 * 60, f"--timeout={t} is not below the job's 90-minute limit"
 
 
 def test_the_timeout_is_above_the_slowest_real_test_and_below_the_job():
