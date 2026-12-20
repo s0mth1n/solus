@@ -1285,6 +1285,20 @@ _IMPERATIVE_CUE_S = re.compile(
     r"\b\s*(?:that\s+)?")
 
 
+# A CORRECTION'S INSTRUCTION IS NOT THE FACT EITHER (12-19, #51). "update
+# that: mom's flight is now 9pm" was stored with the cue still on the front,
+# so every later recall showed him the instruction instead of the fact. Only
+# the forms that name what to update are cues: "update the plumber is coming
+# monday" is a sentence that happens to start with the same word, and it is
+# left alone.
+_CORRECTION_CUE_S = re.compile(
+    r"(?i)^(?:ok(?:ay)?\s*,?\s*)?"
+    r"(?:update\s+(?:that|this|it|the\s+fact)\b\s*[:,]?\s*"
+    r"|correction\b\s*[:,]?\s*"
+    r"|correct\s+that\b\s*[:,]?\s*"
+    r"|actually\b\s*[:,]?\s*)")
+
+
 def strip_imperative(text: str) -> str:
     """The cue words are his request to remember, never part of the fact.
     Applied in the store so every writer is covered, not only the one
@@ -1295,18 +1309,24 @@ def strip_imperative(text: str) -> str:
     "note a is filed" is a note called a, and stripping the cue stored it
     as "a is filed" - the subject gone before any comparator saw it. The
     cue stays when what follows it is one letter; "note the plumber comes
-    monday" still loses its cue, because nothing there is a label."""
+    monday" still loses its cue, because nothing there is a label.
+
+    A CORRECTION CARRIES A CUE TOO (12-19, #51): "update that:",
+    "correction:", "correct that:" and a leading "actually," are the same
+    kind of instruction as "remember", and the same door drops them, so a
+    fact saved from a correction reads back as the fact."""
     t = (text or "").strip()
-    for _ in range(3):
-        m = _IMPERATIVE_CUE_S.match(t)
-        if not m:
-            break
-        rest = t[m.end():].strip()
-        if re.match(r"[a-z]\b", rest or ""):
-            break
-        if rest == t:
-            break
-        t = rest
+    for cue in (_IMPERATIVE_CUE_S, _CORRECTION_CUE_S):
+        for _ in range(3):
+            m = cue.match(t)
+            if not m:
+                break
+            rest = t[m.end():].strip()
+            if re.match(r"[a-z]\b", rest or ""):
+                break
+            if rest == t:
+                break
+            t = rest
     return t
 
 

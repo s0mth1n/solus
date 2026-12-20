@@ -34,6 +34,7 @@ import pathlib
 
 import pytest
 
+from solus import store
 from solus.store import Store
 
 #: (the newer fact, the older fact it retires)
@@ -107,7 +108,11 @@ def test_the_loop_still_retires_the_older_fact(tmp_path, new, old):
         f"the loop no longer retires {old!r} when {new!r} arrives")
     live = [r["text"] for r in st.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL")]
-    assert new in live, live
+    # THE ROW HOLDS THE FACT, NOT THE INSTRUCTION THAT INTRODUCED IT (12-19,
+    # #51): the store strips the correction cue before storing, so this
+    # compares against what the store stores rather than against the raw
+    # sentence. For every pair with no cue the two are the same string.
+    assert store.strip_imperative(new) in live, live
     st.db.close()
 
 
