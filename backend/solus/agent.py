@@ -21629,11 +21629,26 @@ class Solus:
             if targets:
                 from . import shellrun as _sr_scope
                 try:
-                    _killed = await asyncio.to_thread(
-                        _sr_scope.kill_scopes,
+                    _rep = await asyncio.to_thread(
+                        _sr_scope.kill_scopes_detail,
                         [f"task:{t['id']}" for t in targets])
-                    if _killed:
-                        self.trace("plain_stop_commands", n=_killed)
+                    _killed = int(_rep.get("n") or 0)
+                    _aimed = list(_rep.get("pids") or [])
+                    # THE COUNT AND THE PROCESS FACTS GO TOGETHER (12-20).
+                    # n is what the registry says stopped; on the runner one
+                    # stop said n=1 while a bwrap and its `sleep 30` were
+                    # still alive a second later, and nothing in the trace
+                    # could show it. The pids the stop was aimed at, the
+                    # cmdline /proc had for each, and whether /proc still had
+                    # it afterwards are written here, so the next occurrence
+                    # explains itself.
+                    if _killed or _aimed:
+                        self.trace(
+                            "plain_stop_commands", n=_killed,
+                            pids=[f"{d['pid']} {d['cmdline']}".strip()
+                                  for d in _aimed],
+                            alive_after=[d["pid"] for d in _aimed
+                                         if d.get("alive_after")])
                 except Exception as e:      # noqa: BLE001 - never block a stop
                     self.trace("plain_stop_commands_failed", err=str(e)[:120])
             for t in targets:
