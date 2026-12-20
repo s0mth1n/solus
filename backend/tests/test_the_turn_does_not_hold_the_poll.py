@@ -256,3 +256,169 @@ def test_an_answered_message_whose_commit_was_lost_is_not_answered_twice(
         assert app.store.kv_get("tg_offset") == "11"
     finally:
         srv.stop()
+
+
+def test_a_failed_turn_is_retried_and_the_offset_never_passes_it(
+        tmp_path, monkeypatch):
+    """A turn that raises is not swallowed (#242, review).
+
+    It used to be: no receipt, no commit, and the next answer in the same
+    batch committed past it, so a restart never saw it again. It is retried at
+    the head now, and no commit may pass an update that has no answer.
+    """
+    app, srv = _app(tmp_path, monkeypatch)
+    routed = []
+    done = asyncio.Event()
+    seen = {}
+    first = {"n": 0}
+
+    async def poll():
+        if not routed:
+            app.tg._offset = 21      # both parsed: the highest seen is 21
+            return [_update(10, 110), _update(20, 120)]
+        return []
+
+    async def route(item):
+        routed.append(item["update_id"])
+        if item["update_id"] == 10:
+            first["n"] += 1
+            if first["n"] == 1:
+                raise RuntimeError("the turn blew up")
+            return
+        seen["offset"] = app.store.kv_get("tg_offset", "0")
+        done.set()
+
+    app.tg.poll = poll
+    app._route = route
+    try:
+        async def go():
+            task = asyncio.create_task(app._poll_loop())
+            await asyncio.wait_for(done.wait(), timeout=5)
+            for _ in range(200):
+                if app.store.kv_get("tg_offset") == "21":
+                    break
+                await asyncio.sleep(0.01)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        run(go())
+        assert routed == [10, 10, 20], routed
+        assert seen["offset"] == "11", seen
+        assert app.store.telegram_update_handled(10)
+        assert app.store.kv_get("tg_offset") == "21"
+    finally:
+        srv.stop()
+
+
+def test_a_turn_that_keeps_failing_is_given_up_on_and_said(
+        tmp_path, monkeypatch):
+    """Bounded, and never silent: three tries, then a line to him, then the
+    offset may move - a message that replays on every restart and fails every
+    time is worse than one that is said to have failed."""
+    app, srv = _app(tmp_path, monkeypatch)
+    routed = []
+
+    async def poll():
+        if not routed:
+            app.tg._offset = 11
+            return [_update(10, 110)]
+        return []
+
+    async def route(item):
+        routed.append(item["update_id"])
+        raise RuntimeError("always blows up")
+
+    said = []
+    app._say_soon = lambda line: said.append(line)
+    app.tg.poll = poll
+    app._route = route
+    try:
+        async def go():
+            task = asyncio.create_task(app._poll_loop())
+            for _ in range(400):
+                if app.store.kv_get("tg_offset") == "11":
+                    break
+                await asyncio.sleep(0.01)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        run(go())
+        assert routed == [10, 10, 10], routed
+        assert any("could not finish answering" in b for b in said), said
+        assert app.store.telegram_update_handled(10)
+        assert app.store.kv_get("tg_offset") == "11"
+    finally:
+        srv.stop()
+
+
+def test_a_receipt_that_cannot_be_written_does_not_strand_the_update(
+        tmp_path, monkeypatch):
+    """The mark lifts in a finally (#242, review).
+
+    A receipt that raised used to leave the id in flight for ever: every
+    redelivery was dropped as a duplicate and the poller spun against the API
+    with the offset stuck. Now the write is retried like any failed turn and
+    the mark always lifts.
+    """
+    app, srv = _app(tmp_path, monkeypatch)
+    routed = []
+    dropped = {"n": 0}
+    real = app.store.record_telegram_update_handled
+    state = {"raised": False}
+
+    def flaky(uid):
+        if not state["raised"]:
+            state["raised"] = True
+            raise RuntimeError("disk said no")
+        return real(uid)
+
+    app.store.record_telegram_update_handled = flaky
+    real_trace = app.trace
+
+    def trace(name, **kw):
+        if name == "duplicate_update_in_flight_dropped":
+            dropped["n"] += 1
+        return real_trace(name, **kw)
+
+    app.trace = trace
+
+    async def poll():
+        app.tg._offset = int(app.store.kv_get("tg_offset", "0") or 0)
+        if app.tg._offset < 11:
+            app.tg._offset = 11
+            return [_update(10, 110)]
+        return []
+
+    async def route(item):
+        routed.append(item["update_id"])
+
+    app.tg.poll = poll
+    app._route = route
+    try:
+        async def go():
+            task = asyncio.create_task(app._poll_loop())
+            for _ in range(400):
+                if app.store.kv_get("tg_offset") == "11":
+                    break
+                await asyncio.sleep(0.01)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        run(go())
+        # A REDELIVERY THAT LANDS WHILE THE UPDATE IS IN FLIGHT IS SUPPOSED to
+        # be dropped; what must not happen is the livelock, where every
+        # redelivery is dropped for ever because the mark never lifts. The
+        # poll here is more aggressive than a real provider, which advances
+        # its own offset, so a handful is normal and dozens is the defect.
+        assert dropped["n"] < 5, dropped
+        assert app.store.telegram_update_handled(10)
+        assert app.store.kv_get("tg_offset") == "11"
+        assert routed == [10, 10], routed      # the failed turn was retried
+    finally:
+        srv.stop()

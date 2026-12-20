@@ -123,8 +123,12 @@ def test_a_poller_that_keeps_dying_stops_and_says_what_to_check(
 
 def test_the_offset_moves_only_after_the_batch_is_handled(tmp_path,
                                                           monkeypatch):
-    """A crash while handling leaves the batch uncommitted, so the provider
-    sends it again; _route's claim_message then drops what was answered."""
+    """A turn that fails never lets the offset move past it.
+
+    The failed update is retried at the head now (#242, review), so it is
+    answered by its own retry rather than by the batch coming back; what this
+    pins is the offset: while 12 has no answer the offset stays where it was,
+    so a restart cannot skip it."""
     app, srv = _app(tmp_path, monkeypatch)
     items = [{"message_id": 11, "text": "first"},
              {"message_id": 12, "text": "second"}]
@@ -158,7 +162,7 @@ def test_the_offset_moves_only_after_the_batch_is_handled(tmp_path,
             sup.cancel()
         run(go())
         assert at_crash["offset"] == "0", at_crash
-        assert handled[:4] == [11, 12, 11, 12], handled
+        assert handled[:3] == [11, 12, 12], handled
         assert app.store.kv_get("tg_offset") == "13"
     finally:
         srv.stop()

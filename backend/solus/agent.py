@@ -7134,6 +7134,84 @@ class Solus:
             self.__dict__["_inbound_task"] = self._hold_task(
                 "loop:inbound", self._inbound_worker())
 
+    #: how many times one update's turn is tried before it is given up on.
+    #: Three, not more: a turn that fails three times is not a transient, and
+    #: retrying it for ever is a loop against the model and the provider.
+    TURN_TRIES = 3
+
+    def _commit_upto(self, _update_id) -> None:
+        """Commit this update's offset, never past one still unanswered.
+
+        A commit names the update whose answer just went out, and it may not
+        pass an update that has no answer: if an earlier one is still queued
+        or being retried, the offset stops in front of it, so a restart
+        replays it instead of skipping it (#242).
+        """
+        upto = int(_update_id) + 1
+        pending = {u for u in (self.__dict__.get("_inflight") or set())
+                   if u is not None and u != _update_id}
+        if pending:
+            upto = min(upto, min(pending))
+        self.tg.commit_offset(upto=upto)
+
+    def _turn_gave_up(self, item, _update_id) -> None:
+        """The turn failed for the last time: stop trying, and say so.
+
+        The receipt is written anyway, because the alternative is an update
+        that replays on every restart and fails every time - but the line to
+        him says what happened, so the record and his chat agree that this
+        message was dealt with and not answered.
+        """
+        self.trace("turn_given_up", update_id=_update_id)
+        self._say_soon("I could not finish answering one of your messages "
+                       "after three tries, so I have stopped trying. Send it "
+                       "again if it still matters.")
+        if _update_id is None:
+            return
+        self.__dict__.setdefault("_inflight", set()).discard(_update_id)
+        try:
+            self.store.record_telegram_update_handled(_update_id)
+        except Exception:          # noqa: BLE001 - the line already went out
+            pass
+        self._commit_upto(_update_id)
+
+    def _turn_failed(self, item, _update_id) -> None:
+        """One failed turn: put it back at the head of the queue, or give up.
+
+        A failure used to end the poll loop, which replayed the whole batch.
+        Now that a turn is a task, a failure that was merely swallowed would
+        be committed past by the next answer and never come back (#242,
+        review): so it is retried at the head, a bounded number of times, and
+        after that he is told.
+        """
+        tries = self.__dict__.setdefault("_turn_tries", {})
+        key = _update_id if _update_id is not None else id(item)
+        n = int(tries.get(key, 0)) + 1
+        if n >= self.TURN_TRIES:
+            tries.pop(key, None)
+            self._turn_gave_up(item, _update_id)
+            return
+        tries[key] = n
+        if _update_id is not None:
+            # STILL UNANSWERED, SO STILL IN FLIGHT: the mark lifts in a
+            # finally on every path, and this puts it back for the retry, so a
+            # redelivery during it is dropped rather than answered beside it.
+            self.__dict__.setdefault("_inflight", set()).add(_update_id)
+        self.__dict__.setdefault("_retry", []).insert(0, (item, _update_id))
+
+    async def _next_update(self):
+        """The next turn: a retry first, then the queue.
+
+        Returns (item, update id, whether it came off the queue), because only
+        a queued item owes the queue its task_done.
+        """
+        retry = self.__dict__.get("_retry") or []
+        if retry:
+            item, _update_id = retry.pop(0)
+            return item, _update_id, False
+        item, _update_id = await self.__dict__["_inbound"].get()
+        return item, _update_id, True
+
     async def _inbound_worker(self) -> None:
         """One turn at a time, in order, off the poll loop.
 
@@ -7143,15 +7221,17 @@ class Solus:
         THE RECEIPT AND THE OFFSET MOVE WITH THE TURN, and only for a turn
         that answered. The receipt is written where it was always written, when
         the turn ends, and the offset committed is that update's own - never
-        the highest id seen, so a message queued behind it is never skipped.
-        A turn that failed or was cancelled writes neither and rolls the
-        client's offset back, so the batch comes back and the receipts skip
-        what was already answered.
+        the highest id seen, and never past an update still unanswered, so a
+        message queued behind it is not skipped.
+
+        A turn that failed is retried at the head, bounded; a turn cut off
+        mid-answer writes neither and is routable again. The in-flight mark
+        lifts in a finally, so a receipt that cannot be written cannot leave
+        the update stuck in flight.
         """
         q = self.__dict__["_inbound"]
         while not self._stopping:
-            item, _update_id = await q.get()
-            self.__dict__["_turn_busy"] = True
+            item, _update_id, queued = await self._next_update()
             answered = False
             try:
                 await self._route(item)
@@ -7166,41 +7246,43 @@ class Solus:
             except Exception as e:      # noqa: BLE001 - one turn, not the loop
                 self.trace("turn_failed", err=type(e).__name__)
             finally:
-                self.__dict__["_turn_busy"] = False
-                q.task_done()
-            # THE IN-FLIGHT MARK LIFTS ONLY WHEN THE RECEIPT EXISTS (#242):
-            # clearing it here, before the receipt is written, leaves a window
-            # in which neither check can see the update and a redelivery is
-            # answered twice.
+                if queued:
+                    q.task_done()
             if not answered:
+                self._turn_failed(item, _update_id)
+                continue
+            # THE RECEIPT, THE COMMIT AND THE MARK, IN THAT ORDER, AND THE
+            # MARK ALWAYS LIFTS: a receipt that could not be written used to
+            # leave the update in flight for ever, so every redelivery was
+            # dropped as a duplicate and the poller spun against the API
+            # (#242, review).
+            receipt_failed = False
+            try:
                 if _update_id is not None:
+                    await asyncio.to_thread(
+                        self.store.record_telegram_update_handled, _update_id)
+                    self._commit_upto(_update_id)
+                elif q.empty():
+                    # NO UPDATE ID MEANS THE CALLER IS NOT THE POLLER, so the
+                    # client's own offset is the only one there is, and it may
+                    # only move when nothing is queued behind this turn.
+                    self.tg.commit_offset()
+            except Exception as e:      # noqa: BLE001 - a receipt is not a turn
+                self.trace("receipt_failed", err=type(e).__name__)
+                receipt_failed = True
+            finally:
+                # THE MARK LIFTS IN A FINALLY ON EVERY PATH THAT IS DONE WITH
+                # THE UPDATE. A receipt that could not be written is not done
+                # with it: it is retried, and the mark stays until it is
+                # answered or given up on.
+                if _update_id is not None and not receipt_failed:
                     self.__dict__.setdefault("_inflight", set()).discard(
                         _update_id)
-                # NOTHING IS RECORDED FOR A TURN THAT DID NOT FINISH: the
-                # batch comes back and this one is routed again, which is the
-                # whole reason the receipt is written here and not at the
-                # start.
-                try:
-                    self.tg.rollback_offset()
-                except AttributeError:
-                    pass
+                    self.__dict__.setdefault("_turn_tries", {}).pop(
+                        _update_id, None)
+            if receipt_failed:
+                self._turn_failed(item, _update_id)
                 continue
-            if _update_id is not None:
-                await asyncio.to_thread(
-                    self.store.record_telegram_update_handled, _update_id)
-                # THE COMMIT SITS AFTER THE ANSWER, on its own line, and names
-                # the update it is about (#242): the reply is out, the receipt
-                # says so, and only then may the provider be told not to send
-                # it again.
-                self.tg.commit_offset(upto=_update_id + 1)
-                self.__dict__.setdefault("_inflight", set()).discard(
-                    _update_id)
-            elif q.empty():
-                # NO UPDATE ID MEANS THE CALLER IS NOT THE POLLER, so there is
-                # no update to name and the client's own offset is the only one
-                # there is - and it may only move when nothing is queued
-                # behind this turn, which is the batch rule as it was.
-                self.tg.commit_offset()
 
     def _check_poll_stall(self) -> None:
         """No completed getUpdates round-trip for POLL_STALL_S: the poll is
