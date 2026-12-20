@@ -53,8 +53,11 @@ def _would_be_dropped(text, kind):
 
 
 def test_a_send_the_record_shows_is_left_alone(tmp_path):
+    """The row a send writes for itself, not the tool's name (#289, 12-20):
+    `mail_send` stopped backing a sentence because its own row is ok for an
+    accepted-but-unconfirmed send."""
     app = _app(tmp_path)
-    app.store.audit_add("front", "mail_send", "msg=41", ok=True)
+    app.store.audit_add("front", "send_confirmed", "msg=41", ok=True)
     text = "I sent the file to Ana."
     _would_be_dropped(text, "send")
     assert _say(app, text) == text
@@ -70,7 +73,7 @@ def test_a_failed_tool_call_does_not_back_the_sentence(tmp_path):
 
 def test_another_turns_rows_do_not_back_this_one(tmp_path):
     app = _app(tmp_path)
-    app.store.audit_add("front", "mail_send", "msg=40", ok=True)
+    app.store.audit_add("front", "send_confirmed", "msg=40", ok=True)
     out = _say(app, "I sent the file to Ana.", mid=41)
     assert "Nothing was sent" in out, out
 

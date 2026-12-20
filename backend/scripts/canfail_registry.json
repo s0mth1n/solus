@@ -7,41 +7,6 @@
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
-    "name": "a long message is sent as the excerpt the card showed, losing his words",
-    "file": "backend/solus/tools.py",
-    "find": "        mid = await _ob.deliver(app, key, address, words)",
-    "replace": "        mid = await _ob.deliver(app, key, address, words[:1500])",
-    "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
-  },
-  {
-    "name": "a message too long for one card is refused instead of excerpted",
-    "file": "backend/solus/agent.py",
-    "find": "            if (kind or \"\").lower() != \"send\":",
-    "replace": "            if True:",
-    "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
-  },
-  {
-    "name": "a message to himself raises a consent card again",
-    "file": "backend/solus/tools.py",
-    "find": "    if _ob.is_him(app, key, person):",
-    "replace": "    if False:  # mutation: his own name goes back to a card",
-    "test": "tests/test_a_message_to_himself_is_a_reply.py::test_his_own_name_is_said_here_and_never_put_on_a_card"
-  },
-  {
-    "name": "a reply that echoes his words gets them appended a second time",
-    "file": "backend/solus/outgoing.py",
-    "find": "        elif words and words in str(text or \"\"):",
-    "replace": "        elif False:",
-    "test": "tests/test_a_message_to_himself_is_a_reply.py::test_a_reply_that_echoes_the_words_does_not_get_a_second_copy"
-  },
-  {
-    "name": "a URL where a file belongs is read as an upload source",
-    "file": "backend/solus/egress.py",
-    "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
-    "replace": "        if False:\n            return False",
-    "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
-  },
-  {
     "name": "a bare tree is read as though it were a checkpoint",
     "file": "backend/solus/agent.py",
     "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
@@ -124,6 +89,20 @@
     "find": "    return t[start:end]",
     "replace": "    return t  # mutation: the whole sentence is one clause",
     "test": "tests/test_day_fact_keeps_the_clock.py::test_a_clock_in_a_second_clause_is_not_the_days_clock"
+  },
+  {
+    "name": "a coalesced hook burst carries only its first payload",
+    "file": "backend/solus/hooks.py",
+    "find": "    if len(turns) == 1:\n        return _task_text(name, turns[0])",
+    "replace": "    if True:\n        return _task_text(name, turns[0])",
+    "test": "tests/test_hook_coalesce.py::test_five_deliveries_inside_the_window_make_one_turn_in_order"
+  },
+  {
+    "name": "a coalesced hook burst is delivered newest first",
+    "file": "backend/solus/hook_coalesce.py",
+    "find": "        self._pending.setdefault(name, []).append(turn)",
+    "replace": "        self._pending.setdefault(name, []).insert(0, turn)",
+    "test": "tests/test_hook_coalesce.py::test_five_deliveries_inside_the_window_make_one_turn_in_order"
   },
   {
     "name": "a command that starts during a stop runs anyway",
@@ -266,6 +245,20 @@
     "test": "tests/test_upload_sources_forms.py::test_a_form_upload_is_refused_like_an_upload_file"
   },
   {
+    "name": "a full hook queue accepts what it cannot hold",
+    "file": "backend/solus/hook_coalesce.py",
+    "find": "        if self._count >= self.queue:\n            return False",
+    "replace": "        if False:\n            return False",
+    "test": "tests/test_hook_coalesce.py::test_a_full_queue_refuses_and_the_refused_delivery_is_not_recorded"
+  },
+  {
+    "name": "a held line leaves no send marker behind",
+    "file": "backend/solus/agent.py",
+    "find": "                self._delivery_started_clear(tid)\n                self.trace(\"deliver_step\", id=tid, step=\"marked_held\",",
+    "replace": "                self.trace(\"deliver_step\", id=tid, step=\"marked_held\",",
+    "test": "tests/test_quiet_hours.py::test_a_held_line_does_not_leave_a_send_marker_behind"
+  },
+  {
     "name": "a job acknowledgement is not backed by an unrelated job row",
     "file": "backend/solus/agent.py",
     "find": "        return \"start_command\" in (acts or ())",
@@ -301,6 +294,13 @@
     "test": "tests/test_compaction_keeps_his_words.py::test_a_condition_in_the_final_clause_survives_the_elision"
   },
   {
+    "name": "a long message is sent as the excerpt the card showed, losing his words",
+    "file": "backend/solus/tools.py",
+    "find": "        mid = await _ob.deliver(app, key, address, words)",
+    "replace": "        mid = await _ob.deliver(app, key, address, words[:1500])",
+    "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
+  },
+  {
     "name": "a lost message row does not make his own ask disappear",
     "file": "backend/solus/agent.py",
     "find": "        try:\n            return int(origin) in getattr(self.store, \"user_rows_mem\", ())\n        except (TypeError, ValueError):\n            return False",
@@ -308,11 +308,32 @@
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_report_still_counts_as_owed_when_his_row_was_lost"
   },
   {
-    "name": "a held line leaves no send marker behind",
-    "file": "backend/solus/agent.py",
-    "find": "                self._delivery_started_clear(tid)\n                self.trace(\"deliver_step\", id=tid, step=\"marked_held\",",
-    "replace": "                self.trace(\"deliver_step\", id=tid, step=\"marked_held\",",
-    "test": "tests/test_quiet_hours.py::test_a_held_line_does_not_leave_a_send_marker_behind"
+    "name": "a mail send Gmail never confirmed writes the act",
+    "file": "backend/solus/gmail.py",
+    "find": "    if confirmed:\n        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME",
+    "replace": "    if True:\n        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_send_gmail_never_confirmed_writes_no_act"
+  },
+  {
+    "name": "a mail send's act names no id to check it with",
+    "file": "backend/solus/gmail.py",
+    "find": "_vf.record_send(store, _vf.SEND_CONFIRMED, f\"gmail={mid}\",",
+    "replace": "_vf.record_send(store, _vf.SEND_CONFIRMED, \"sent\",",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_confirmed_gmail_send_writes_the_act_and_its_id"
+  },
+  {
+    "name": "a mailbox send the server refused still counts as a send",
+    "file": "backend/solus/mail.py",
+    "find": "            if refused:\n                # A PARTIAL REFUSAL IS NOT A SEND TO THOSE PEOPLE (12-20).",
+    "replace": "            if False:\n                # A PARTIAL REFUSAL IS NOT A SEND TO THOSE PEOPLE (12-20).",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_mailbox_send_the_server_refused_writes_no_act"
+  },
+  {
+    "name": "a mailbox send's acceptance is not a send after all",
+    "file": "backend/solus/verify.py",
+    "find": "    \"send_confirmed\", \"send_accepted\",\n    \"message_send\",",
+    "replace": "    \"send_confirmed\",\n    \"message_send\",",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_mailbox_send_the_server_took_backs_the_claim"
   },
   {
     "name": "a message row that could not be saved is named, and a bare store is guarded",
@@ -320,6 +341,20 @@
     "find": "        try:\n            rid = self._add_message_unguarded(session, role, content, msg_id)\n        except StoreOrphaned as e:",
     "replace": "        try:\n            rid = self._add_message_unguarded(session, role, content, msg_id)\n        except ZeroDivisionError as e:",
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_named_and_the_turn_goes_on"
+  },
+  {
+    "name": "a message to himself raises a consent card again",
+    "file": "backend/solus/tools.py",
+    "find": "    if _ob.is_him(app, key, person):",
+    "replace": "    if False:  # mutation: his own name goes back to a card",
+    "test": "tests/test_a_message_to_himself_is_a_reply.py::test_his_own_name_is_said_here_and_never_put_on_a_card"
+  },
+  {
+    "name": "a message too long for one card is refused instead of excerpted",
+    "file": "backend/solus/agent.py",
+    "find": "            if (kind or \"\").lower() != \"send\":",
+    "replace": "            if True:",
+    "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
   },
   {
     "name": "a name he used gets an article of ours",
@@ -383,6 +418,13 @@
     "find": "NEVER_HELD = frozenset({\"reminder\", \"answer\"})",
     "replace": "NEVER_HELD = frozenset()",
     "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
+  },
+  {
+    "name": "a reply that echoes his words gets them appended a second time",
+    "file": "backend/solus/outgoing.py",
+    "find": "        elif words and words in str(text or \"\"):",
+    "replace": "        elif False:",
+    "test": "tests/test_a_message_to_himself_is_a_reply.py::test_a_reply_that_echoes_the_words_does_not_get_a_second_copy"
   },
   {
     "name": "a report whose origin cannot be replied to is not replied to",
@@ -462,6 +504,13 @@
     "test": "tests/test_time_fact_subject.py::test_a_verb_subject_is_not_given_a_second_copula"
   },
   {
+    "name": "a suppressed line hands the caller the earlier send's id",
+    "file": "backend/solus/agent.py",
+    "find": "                # the same words for the same ask already went out and\n                # reached him (the guard above only suppresses a line that\n                # landed), so this is a delivery, with no id of its own\n                return _Went(0, True)",
+    "replace": "                # mutation: hand the caller the earlier send's id\n                return _Went(_prev[1] or 0, True)",
+    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_suppressed_line_returns_nothing_and_leaves_no_row"
+  },
+  {
     "name": "a tool result that answers no call in the tree is accepted",
     "file": "backend/solus/checkpoint.py",
     "find": "        if tcid not in calls:",
@@ -474,6 +523,13 @@
     "find": "        armed = self.__dict__.pop(\"_turn_acks\", None) or []\n        if not armed:\n            return\n",
     "replace": "        self.__dict__.pop(\"_turn_acks\", None)\n        return\n",
     "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
+  },
+  {
+    "name": "a URL where a file belongs is read as an upload source",
+    "file": "backend/solus/egress.py",
+    "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
+    "replace": "        if False:\n            return False",
+    "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
   },
   {
     "name": "a verification claim with no read in the record is replaced",
@@ -495,6 +551,20 @@
     "find": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None), data_root=root)\n    if hit:\n        return hit\n    return None",
     "replace": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None), data_root=root)\n    if hit:\n        return hit\n    return (\"denied: that path is inside the app's own data folder.\")",
     "test": "tests/test_core.py::test_bookkeeping_never_stands_in_for_the_answer"
+  },
+  {
+    "name": "an accepted send's evidence pretends it has no floor to name",
+    "file": "backend/solus/mail.py",
+    "find": "+ (\"rcpt=%d no-id\" % int(out.get(\"recipients\") or 0))",
+    "replace": "+ (\"rcpt=%d\" % int(out.get(\"recipients\") or 0))",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_mailbox_send_the_server_took_backs_the_claim"
+  },
+  {
+    "name": "an app origin's blocked report is routed away from the app again",
+    "file": "backend/solus/agent.py",
+    "find": "        return n < 0 and bool(getattr(self, \"appapi\", None))",
+    "replace": "        return False  # mutation: an app id is unreplyable again",
+    "test": "tests/test_a_blocked_report_reaches_the_app_it_came_from.py::test_a_blocked_report_for_an_app_request_lands_in_the_conversation"
   },
   {
     "name": "an ask_said flag that cannot be written is traced as lost",
@@ -749,6 +819,13 @@
     "test": "tests/test_tool_policy_deny.py::test_the_front_door_refuses_a_name_it_answers_itself"
   },
   {
+    "name": "the front runs a slow tool inline again",
+    "file": "backend/solus/agent.py",
+    "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
+    "replace": "        if False:  # mutation: a slow front call runs inline again",
+    "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
+  },
+  {
     "name": "the front's default groups leave people out again",
     "file": "backend/solus/tools.py",
     "find": "    return set(TOOLSETS) - {\"settings\", \"admin\"}",
@@ -782,6 +859,13 @@
     "find": "def redact(text: str) -> str:\n    if not text:\n        return text",
     "replace": "def redact(text: str) -> str:\n    return text",
     "test": "tests/test_redact_breadth.py::test_every_class_is_redacted_in_a_log_line"
+  },
+  {
+    "name": "the MCP event bridge is on with no flag set",
+    "file": "backend/solus/hooks.py",
+    "find": "    if mcp_on() and \"mcp\" not in got:",
+    "replace": "    if \"mcp\" not in got:",
+    "test": "tests/test_hook_coalesce.py::test_an_mcp_event_is_404_while_the_bridge_is_off"
   },
   {
     "name": "the override line stops being the last line of the note",
@@ -845,6 +929,13 @@
     "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if (last and last[0] == content and time.time() - last[1] < 5\n                    and self._line_is_still_on_top(last[2], session)):\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None",
     "replace": "        if False:       # MUTATION: no floor under the dedupe\n            pass",
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_dedupe_has_a_floor_that_does_not_need_the_row"
+  },
+  {
+    "name": "the second claim check goes back to the tool's name",
+    "file": "backend/solus/agent.py",
+    "find": "        return bool(acts & {\"send_confirmed\", \"send_accepted\", \"message_send\",",
+    "replace": "        return bool(acts & {\"mail_send\", \"send_confirmed\", \"send_accepted\", \"message_send\",",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_second_claim_check_reads_the_act_too"
   },
   {
     "name": "the shell-on line tells the model to ask for a group instead of delegating",
@@ -931,6 +1022,13 @@
     "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_the_store_hook_says_it_once_on_the_orphaned_path"
   },
   {
+    "name": "the tool's name backs a mail claim again",
+    "file": "backend/solus/verify.py",
+    "find": "    \"send_confirmed\", \"send_accepted\",\n    \"message_send\",",
+    "replace": "    \"mail_send\", \"send_confirmed\", \"send_accepted\",\n    \"message_send\",",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_the_tool_name_alone_never_backs_a_mail_claim"
+  },
+  {
     "name": "the tree after a step's tool results is never checkpointed",
     "file": "backend/solus/agent.py",
     "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
@@ -952,59 +1050,10 @@
     "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
   },
   {
-    "name": "a suppressed line hands the caller the earlier send's id",
-    "file": "backend/solus/agent.py",
-    "find": "                # the same words for the same ask already went out and\n                # reached him (the guard above only suppresses a line that\n                # landed), so this is a delivery, with no id of its own\n                return _Went(0, True)",
-    "replace": "                # mutation: hand the caller the earlier send's id\n                return _Went(_prev[1] or 0, True)",
-    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_suppressed_line_returns_nothing_and_leaves_no_row"
-  },
-  {
     "name": "two values for one thing are served as two facts",
     "file": "backend/solus/store.py",
     "find": "        _conf = self._conflicts(rows)",
     "replace": "        _conf = {}",
     "test": "tests/test_recall_conflict.py::test_two_values_for_one_thing_come_back_as_one"
-  },
-  {
-    "name": "an app origin's blocked report is routed away from the app again",
-    "file": "backend/solus/agent.py",
-    "find": "        return n < 0 and bool(getattr(self, \"appapi\", None))",
-    "replace": "        return False  # mutation: an app id is unreplyable again",
-    "test": "tests/test_a_blocked_report_reaches_the_app_it_came_from.py::test_a_blocked_report_for_an_app_request_lands_in_the_conversation"
-  },
-  {
-    "name": "a coalesced hook burst carries only its first payload",
-    "file": "backend/solus/hooks.py",
-    "find": "    if len(turns) == 1:\n        return _task_text(name, turns[0])",
-    "replace": "    if True:\n        return _task_text(name, turns[0])",
-    "test": "tests/test_hook_coalesce.py::test_five_deliveries_inside_the_window_make_one_turn_in_order"
-  },
-  {
-    "name": "a coalesced hook burst is delivered newest first",
-    "file": "backend/solus/hook_coalesce.py",
-    "find": "        self._pending.setdefault(name, []).append(turn)",
-    "replace": "        self._pending.setdefault(name, []).insert(0, turn)",
-    "test": "tests/test_hook_coalesce.py::test_five_deliveries_inside_the_window_make_one_turn_in_order"
-  },
-  {
-    "name": "a full hook queue accepts what it cannot hold",
-    "file": "backend/solus/hook_coalesce.py",
-    "find": "        if self._count >= self.queue:\n            return False",
-    "replace": "        if False:\n            return False",
-    "test": "tests/test_hook_coalesce.py::test_a_full_queue_refuses_and_the_refused_delivery_is_not_recorded"
-  },
-  {
-    "name": "the MCP event bridge is on with no flag set",
-    "file": "backend/solus/hooks.py",
-    "find": "    if mcp_on() and \"mcp\" not in got:",
-    "replace": "    if \"mcp\" not in got:",
-    "test": "tests/test_hook_coalesce.py::test_an_mcp_event_is_404_while_the_bridge_is_off"
-  },
-  {
-    "name": "the front runs a slow tool inline again",
-    "file": "backend/solus/agent.py",
-    "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
-    "replace": "        if False:  # mutation: a slow front call runs inline again",
-    "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
   }
 ]

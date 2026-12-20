@@ -479,6 +479,25 @@ async def _verify_sent(mid: str) -> tuple:
                    "sending again.")
 
 
+def _record_sent(ctx, app, mid: str) -> None:
+    """The row a verified send writes for itself (#289, one door over, 12-20).
+
+    The tool call's own audit row is ok for every result that is not an error
+    prefix, so the row for an accepted-but-unconfirmed send is ok too - and
+    with `mail_send` in SEND_ACTS that row backed "Sent it to Ana" for a
+    message Gmail never confirmed. This row is written only where Sent has
+    the message, keyed the way the claim check looks it up: the message the
+    turn answers on the front, the task id in a worker.
+    """
+    from . import verify as _vf
+    store = getattr(ctx, "store", None) or getattr(app, "store", None)
+    task_id = getattr(ctx, "task_id", None)
+    msg_id = None if task_id is not None \
+        else getattr(app, "_current_msg_id", None)
+    _vf.record_send(store, _vf.SEND_CONFIRMED, f"gmail={mid}",
+                    task_id=task_id, msg_id=msg_id)
+
+
 async def mail_send(args, ctx, app=None) -> str:
     gauth.require()
     draft_id = str(args.get("draft_id") or "").strip()
@@ -489,14 +508,14 @@ async def mail_send(args, ctx, app=None) -> str:
         got = await gauth.call("POST", f"{API}/drafts/send",
                                json={"id": draft_id})
         mid = got.get("id", "")
-        return (f"sent the saved draft (draft {draft_id}, message id "
-                f"{mid or '?'})." + (await _verify_sent(mid))[1])
-    raw, to, subject, thread_id = await _compose(args, ctx)
-    body: dict = {"raw": raw}
-    if thread_id:
-        body["threadId"] = thread_id
-    got = await gauth.call("POST", f"{API}/messages/send", json=body)
-    mid = got.get("id", "")
+        to = subject = ""
+    else:
+        raw, to, subject, thread_id = await _compose(args, ctx)
+        body: dict = {"raw": raw}
+        if thread_id:
+            body["threadId"] = thread_id
+        got = await gauth.call("POST", f"{API}/messages/send", json=body)
+        mid = got.get("id", "")
     # THE RESULT WORD WAITS FOR THE CHECK (12-19). This said "sent to <to>"
     # first and then appended the verdict, so the one word he reads as the
     # answer was printed on a call whose own next sentence said it could not
@@ -504,6 +523,14 @@ async def mail_send(args, ctx, app=None) -> str:
     # the request, with the id when it gave one - and "sent" prints only in
     # the branch where Sent has it.
     confirmed, verdict = await _verify_sent(mid)
+    if confirmed:
+        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME (#289's pattern).
+        # Written here and nowhere else, so no other outcome of this tool can
+        # back the word sent.
+        _record_sent(ctx, app, mid)
+    if draft_id:
+        return (f"sent the saved draft (draft {draft_id}, message id "
+                f"{mid or '?'})." + verdict)
     if confirmed:
         return (f'sent to {to}: "{subject}" (message id {mid}).' + verdict)
     return (f'Gmail accepted the request for {to} ("{subject}"'

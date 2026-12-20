@@ -39631,8 +39631,13 @@ def _claim_backed(kind: str, acts: set, has_files: bool) -> bool:
     if kind == "file":
         return bool(has_files)
     if kind == "message":
-        return bool(acts & {"mail_send", "message_send", "whatsapp_send",
-                            "reply_send"})
+        # THE SECOND DOOR READS THE SAME ACT (12-20). This set held the tool
+        # name, so the row for a mail send Gmail never confirmed - ok for
+        # every result that is not an error prefix - backed "I emailed Ana"
+        # here as well as in verify.SEND_ACTS. What backs the sentence is the
+        # act the send writes for itself, at whichever floor the channel has.
+        return bool(acts & {"send_confirmed", "send_accepted", "message_send",
+                            "whatsapp_send", "reply_send"})
     if kind == "save":
         return bool(acts & {"write_file", "pdf", "remember", "memory_file",
                             "memory_update", "commitment", "constraint",

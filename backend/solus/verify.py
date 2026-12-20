@@ -30,11 +30,56 @@ from __future__ import annotations
 import os
 import re
 
-# what a tool call that actually sends something is called, in this repo
+# WHAT BACKS A SEND CLAIM IS AN OUTCOME, NOT A TOOL NAME (#289, 12-20).
+#
+# This list used to hold tool names, and the audit row's ok flag is "the
+# result does not start with error/denied/no such/no task". So a tool whose
+# own result says "Gmail accepted the request ... I cannot confirm it went"
+# wrote a successful row, and with its name here that row backed "Sent it to
+# Ana" for a message the channel never confirmed. The act has to be the one
+# the send writes, only where the channel's own record has the message.
+#
+# TWO FLOORS, NAMED APART (#289's pattern, one door over). A channel that
+# gives back an id proves it has the words: that is `send_confirmed`. A
+# channel with no id to give - SMTP is the one in the product - can only say
+# the server took the message, so it writes `send_accepted`, whose evidence
+# is that acceptance and says in so many words that there is no id. Both back
+# "I emailed X"; neither claims more than the row behind it.
 SEND_ACTS = frozenset({
-    "mail_send", "message_send", "whatsapp_send", "reply_send",
+    "send_confirmed", "send_accepted",
+    "message_send", "whatsapp_send", "reply_send",
     "telegram_send", "sms_send", "phone_send", "share_send",
 })
+
+# the two acts a send writes for itself, and the floor each one stands on
+SEND_CONFIRMED = "send_confirmed"     # the channel gave back an id
+SEND_ACCEPTED = "send_accepted"       # it took the message and has no id
+
+
+def record_send(store, action: str, evidence: str, *, task_id=None,
+                msg_id=None) -> bool:
+    """Write the row a send records for itself. True when it was written.
+
+    Keyed the way the claim check looks a row up, in each lane: the front's
+    rows carry `msg=<the message the turn answers>` (agent._front_acts), and
+    a worker's are read by actor (agent._worker_acts). The evidence is the
+    channel's own word, and it is the only thing that makes the row mean a
+    send happened - so nothing else in the product writes these actions.
+    """
+    if store is None or not action:
+        return False
+    actor = f"worker#{task_id}" if task_id is not None else "front"
+    detail = str(evidence or "")
+    if msg_id is not None:
+        try:
+            detail = "msg=%d %s" % (int(msg_id), detail)
+        except (TypeError, ValueError):
+            pass
+    try:
+        store.audit_add(actor, action, detail, True)
+    except Exception:      # noqa: BLE001 - a record, never the reply
+        return False
+    return True
 
 # what a tool call that actually writes to the store is called
 STORE_ACTS = frozenset({
