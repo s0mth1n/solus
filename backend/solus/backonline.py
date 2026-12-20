@@ -14,6 +14,9 @@ LONG_OUTAGE_S = 6 * 3600
 MANY_MESSAGES = 4
 #: a missed slot younger than this is run late instead of given up on
 CATCHUP_WINDOW_S = 24 * 3600
+#: a downtime longer than this is not a downtime: it is a unit mistake or a
+#: wrong stamp, and the gap is reported as unknown instead (#297)
+MAX_GAP_S = 10 * 365 * 24 * 3600
 
 
 def valid_pulse(last_pulse, now: float | None = None) -> float | None:
@@ -59,7 +62,15 @@ def gap_since(last_pulse, now: float | None = None) -> float | None:
     if v is None:
         return None
     gap = now - v
-    return gap if gap >= 0 else None
+    if gap < 0:
+        return None
+    # A PLAUSIBILITY BOUND (#297 review): a gap longer than ten years is not a
+    # downtime, it is a unit mistake or a wrong stamp - and returning it would
+    # send the boot down the long-outage branch and suppress the short line
+    # rather than print an absurd figure.
+    if gap > MAX_GAP_S:
+        return None
+    return gap
 
 
 def phrase(seconds: float) -> str:
