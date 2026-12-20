@@ -8489,6 +8489,10 @@ class Solus:
                         await self._send_brief()
                 except Exception as e:      # noqa: BLE001
                     self.trace("brief_failed", err=str(e)[:120])
+                try:
+                    await self._expire_quiet_watches()
+                except Exception as e:      # noqa: BLE001 - never breaks a beat
+                    self.trace("watch_expire_failed", err=type(e).__name__)
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
             self._loop_waiting("watch", "the next check, 20s out", seconds=20)
@@ -8530,6 +8534,31 @@ class Solus:
                 self.trace("watch_action_stuck", watch=w["id"],
                            ticks=streaks[w["id"]])
         return bool(fresh)
+
+    async def _expire_quiet_watches(self) -> None:
+        """End every watch that has gone quiet, and say so once (12-19).
+
+        A watch had two ways to end - its condition, or him stopping it - so a
+        page that never changed and a topic nobody mentioned kept a row
+        checking for ever, and the promise behind it ("I'll keep an eye on
+        it") never closed. The store owns the age (`watch_expire_quiet`); this
+        is the one line he hears about it, because a watch that stops watching
+        in silence is the same defect as one that never started.
+        """
+        for w in self.store.watch_expire_quiet(time.time()):
+            self.trace("watch_expired_quiet", watch=w["id"])
+            what = w.get("topic") or w.get("url") or "that page"
+            try:
+                # HELD, NOT SAID (12-20): this went through _say, so a watch
+                # that went quiet at 03:00 told him at 03:00 - the exact ping
+                # quiet hours exist to stop, and the fourth watch line to
+                # reach him unheld (#267). Nothing about a watch ending is
+                # urgent, so it is an autonomous line like the rest.
+                await self._autonomous_say(
+                    f"The watch on {what} ended: nothing changed in "
+                    f"{self.store.QUIET_DAYS} days.", kind="watch")
+            except Exception as e:      # noqa: BLE001 - the ending still stands
+                self.trace("watch_expire_say_failed", err=type(e).__name__)
 
     async def _check_watch(self, w: dict, now: float | None = None) -> None:
         """One watch check: fetch, compare against the stored baseline, and

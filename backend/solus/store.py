@@ -844,7 +844,9 @@ CREATE TABLE IF NOT EXISTS watches (
                                   -- a change can say WHAT changed
   last_status INTEGER NOT NULL DEFAULT 0,
   ignore_text TEXT,               -- phrases whose lines are skipped, ';'-joined
-  focus_text TEXT                 -- only the lines around this phrase count
+  focus_text TEXT,                -- only the lines around this phrase count
+  created REAL NOT NULL DEFAULT 0 -- when the watch was armed, so one that
+                                  -- never fires can still end (12-19)
 );
 -- AN OUTCOME CARRIES THE REQUEST IT CAME FROM (12-19, #313). A new table
 -- beside the task rather than a column on it: the ruled option A, so the close
@@ -11696,18 +11698,47 @@ class Store:
     def watch_add(self, url: str, mode: str, pattern, every_seconds: int,
                   next_due: float, action=None, cooldown_seconds: int = 0,
                   fire_each: bool = False, kind: str = "url",
-                  topic=None, ignore_text=None, focus_text=None) -> int:
+                  topic=None, ignore_text=None, focus_text=None,
+                  created: float | None = None) -> int:
         cur = self.db.execute(
             "INSERT INTO watches"
             " (url, mode, pattern, every_seconds, next_due, action,"
             "  cooldown_seconds, fire_each, kind, topic, ignore_text,"
-            "  focus_text)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  focus_text, created)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (url, mode, pattern, every_seconds, next_due, action,
              int(cooldown_seconds), 1 if fire_each else 0, kind, topic,
-             ignore_text, focus_text))
+             ignore_text, focus_text,
+             time.time() if created is None else float(created)))
         self.db.commit()
         return cur.lastrowid
+
+    #: How long a watch may be quiet before it ends. A watch is a promise
+    #: ("I'll keep an eye on it"); a promise with no end is a row that checks
+    #: for ever and something he was told that quietly stopped being true.
+    QUIET_DAYS = 14
+
+    def watch_expire_quiet(self, now: float,
+                           quiet_days: int = QUIET_DAYS) -> list:
+        """End every watch that has been quiet for `quiet_days` (12-19).
+
+        The clock is the watch's own: the last time it fired, or when it was
+        armed if it never has. A watch created before the column existed
+        carries 0 and is left alone rather than expired on sight - an unknown
+        age is not evidence of staleness.
+        """
+        cutoff = float(now) - int(quiet_days) * 86400
+        rows = self.db.execute(
+            "SELECT * FROM watches WHERE active = 1 AND created > 0"
+            " AND COALESCE(NULLIF(last_fired, 0), created) <= ?",
+            (cutoff,)).fetchall()
+        out = [dict(r) for r in rows]
+        for r in out:
+            self.db.execute("UPDATE watches SET active = 0 WHERE id = ?",
+                            (r["id"],))
+        if out:
+            self.db.commit()
+        return out
 
     def watches_due(self, now: float) -> list:
         rows = self.db.execute(
