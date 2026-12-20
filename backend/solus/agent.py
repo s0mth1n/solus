@@ -39914,7 +39914,15 @@ _UNREADABLE_TIME = re.compile(
     r"(?i)\b(?:in|after)\s+(?:a|an|one|two|three|four|five|six|seven|"
     r"eight|nine|ten|a\s+few|a\s+couple\s+of|some|\d+(?:\.\d+)?)\s+"
     r"(?:second|sec|minute|min|hour|hr|day|week|moment|bit|while|tick)s?\b"
-    r"|\b(?:later|soon|shortly)\b")
+    r"|\b(?:soon|shortly)\b"
+    # "LATER" IS A TIME ONLY WHEN IT IS AN ADVERB (row 93 review). The bare
+    # word also names the adjective - "the later chapter", "a later version" -
+    # and the split then told him it could not read the time in "later" when
+    # he had named no time at all: the same fault as the original, mirrored.
+    # The adverbial uses are the ones a clock can be asked for: at the end of
+    # the sentence, before a comma, or before "to" ("remind me later to check
+    # the box"). Before a noun it is the adjective and matches nothing.
+    r"|\blater\b(?=\s*(?:[,.!?;]|$|to\b))")
 
 
 def _unresolved_time_phrase(turn: str, tz: str = "",
@@ -49328,7 +49336,18 @@ def _reminder_object(text: str) -> str:
                r"(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
                " ", t)
     t = re.sub(r"(?i)\bat\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", " ", t)
-    t = re.sub(r"(?i)\bin\s+\d+\s*(?:minute|min|hour|hr|day)s?\b", " ", t)
+    # THE OFFSET COMES OUT OF THE OBJECT IN EVERY UNIT HE CAN SAY IT IN
+    # (row 93 review). This knew minute/hour/day, so the backstop's row for
+    # "remind me in 90 seconds to check the head build" read back as "in 90
+    # seconds to check the head build" - the time still on the front of the
+    # reminder, which is the defect this line exists to prevent, one unit
+    # short. "for 3 minutes FROM NOW" is the other offset shape and takes its
+    # "from now" with it; a bare "for 3 minutes" is how long the thing takes
+    # and stays in the object.
+    t = re.sub(r"(?i)\bin\s+\d+\s*(?:second|sec|minute|min|hour|hr|day)s?\b",
+               " ", t)
+    t = re.sub(r"(?i)\bfor\s+\d+\s*(?:second|sec|minute|min|hour|hr|day)s?"
+               r"\s+from\s+now\b", " ", t)
     # "remind me AGAIN at 11:15pm to call Deepa" left "again to call Deepa"
     # as the stored line: "again" is how he framed the ask, not part of the
     # thing to be reminded of, and the loop runs twice so a leftover "to"

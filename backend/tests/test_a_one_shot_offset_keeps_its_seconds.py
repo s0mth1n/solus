@@ -111,8 +111,14 @@ def test_ninety_seconds_is_a_time_and_the_row_lands_ninety_seconds_out(
     assert "?" not in acks[0], acks[0]
     assert "90 seconds" in acks[0], (
         "the confirmation must not round 90 seconds away: " + acks[0])
-    assert "02:11" in acks[0], (
-        "the confirmation names the wrong minute: " + acks[0])
+    # THE CLOCK IN HIS OWN RULE: a literal "02:11" would pass on a 24-hour
+    # rule and red on a 12-hour one, which is the box's - the assertion is
+    # that the line names the row's own instant, formatted the way the app
+    # formats every other reminder line.
+    _due_hm = app._clock_hm(NOW.timestamp() + 90)
+    assert _due_hm in acks[0], (
+        "the confirmation does not name the due time %r: %r"
+        % (_due_hm, acks[0]))
 
 
 def test_three_minutes_from_now_is_a_time_and_the_row_lands_180_out(
@@ -132,8 +138,54 @@ def test_three_minutes_from_now_is_a_time_and_the_row_lands_180_out(
     assert len(acks) == 1, ("exactly one confirmation, got: " + str(sent))
     assert "what time" not in acks[0].lower(), acks[0]
     assert "3 minutes" in acks[0], acks[0]
-    assert "02:13" in acks[0], (
-        "the confirmation names the wrong minute: " + acks[0])
+    _due_hm = app._clock_hm(NOW.timestamp() + 180)
+    assert _due_hm in acks[0], (
+        "the confirmation does not name the due time %r: %r"
+        % (_due_hm, acks[0]))
+
+
+def test_the_backstop_sets_both_reported_asks_when_the_model_makes_no_call(
+        tmp_path):
+    """THE PATH THAT WOULD HAVE SAVED THE TWO REPORTED ASKS.
+
+    The two incidents were the model CALLING set_reminder and being refused.
+    The other half is the model doing nothing at all: it answers "Sure." with
+    no tool call, and _reminder_backstop is the only thing left. Its offset
+    branch is the one #361 taught seconds, and until now that claim was
+    structural - no test drove a turn with no tool call. Both reported asks
+    are driven here that way, and the ack the backstop composes is checked by
+    the instant it names.
+    """
+    app, events, sent = _drive(
+        tmp_path / "ninety",
+        "remind me in 90 seconds to check the head build",
+        [{"content": "Sure."}])
+    rows = _reminders(app)
+    assert len(rows) == 1, (rows, [e for e, _f in events][-12:])
+    assert rows[0]["due"] == NOW.timestamp() + 90, \
+        rows[0]["due"] - NOW.timestamp()
+    assert rows[0]["text"] == "check the head build", rows[0]
+    assert _schedules(app) == [], "a one-shot duration became a schedule"
+    # ONE MESSAGE, one ack in it: the backstop holds its line for the reply
+    # path, which puts the model's own words beside it rather than sending
+    # two messages for one ask.
+    acks = _acks(sent)
+    assert len(acks) == 1, sent
+    assert sum(s.count("Reminder set for") for s in sent) == 1, sent
+    assert "2:11 AM" in acks[0], acks[0]
+
+    app, events, sent = _drive(
+        tmp_path / "three",
+        "set a reminder for 3 minutes from now: check the head build",
+        [{"content": "Sure."}])
+    rows = _reminders(app)
+    assert len(rows) == 1, (rows, [e for e, _f in events][-12:])
+    assert rows[0]["due"] == NOW.timestamp() + 180, \
+        rows[0]["due"] - NOW.timestamp()
+    assert _schedules(app) == [], "a one-shot duration became a schedule"
+    acks = _acks(sent)
+    assert len(acks) == 1, sent
+    assert "2:13 AM" in acks[0], acks[0]
 
 
 def test_the_durations_and_clock_times_that_already_worked_still_work(
@@ -181,6 +233,29 @@ def test_an_untimed_ask_is_still_refused_when_the_model_invents_a_time(
     assert any("what time" in s.lower() for s in sent), sent
 
 
+def test_the_adjective_later_is_not_a_time_phrase(tmp_path):
+    """ROW 93 REVIEW. "remind me to read the later chapter" names no time; the
+    bare "later" in the split read it as one and the tool would have said it
+    could not resolve the time in "later" - the original fault mirrored."""
+    from solus import agent as ag
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me to read the later chapter")
+    try:
+        out = run(tools.run_tool("set_reminder",
+                                 {"text": "read the later chapter"},
+                                 ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert out.startswith("error"), out
+    assert "later" not in out, (
+        "the adjective was read as the time phrase: " + out)
+    assert "gives no time" in out.lower(), out
+    assert app.store.reminders_upcoming(5) == []
+
+
 def test_an_unreadable_time_is_reported_as_unresolved_not_omitted(tmp_path):
     """SEPARATE PARSE FAILURE FROM NO TIME GIVEN. "in a bit" is a time phrase
     he gave; the answer must not say he omitted it, and must not write a row.
@@ -222,6 +297,17 @@ def test_the_reader_reads_seconds_and_refuses_a_bare_duration():
     # a duration of the activity is not a time for the reminder
     assert ag._relative_seconds("remind me for 3 minutes to stretch") is None
     assert ag._relative_seconds("remind me in a bit to stretch") is None
+    # "LATER" IS A TIME ONLY AS AN ADVERB (row 93 review): the bare word is
+    # also the adjective, and "the later chapter" is a message with no time in
+    # it - the split must not tell him it could not read the time in "later".
+    assert ag._unresolved_time_phrase("remind me to read the later chapter") \
+        is None
+    assert ag._unresolved_time_phrase("a later version of the app") is None
+    assert ag._unresolved_time_phrase("remind me later") == "later"
+    assert ag._unresolved_time_phrase("remind me later to check the box") \
+        == "later"
+    assert ag._unresolved_time_phrase("remind me in a bit to check the box") \
+        == "in a bit"
     assert ag._relative_seconds("call mom tomorrow") is None
     # and the presence check now says yes to both reported asks
     assert ag._turn_has_a_time(
