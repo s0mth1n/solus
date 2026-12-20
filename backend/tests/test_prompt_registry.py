@@ -240,7 +240,16 @@ def test_the_prompt_stays_within_its_budget():
     # names it instead of carrying the clock). Measured 17920, so the ceiling
     # follows the measurement down to measurement plus 10 rather than keeping
     # 142 characters of slack that nothing would spend visibly.
-    assert len(common) < 17930
+    # 17946 (12-21, D of the no-commands work): mark_new_topic is on the
+    # memory line of the capability block, which is ", mark_new_topic" - 16
+    # characters on every front turn, measured 17936 against 17920 before it.
+    # The ceiling follows the measurement plus 10, the same rule as the raise
+    # above it: the per-tool tax is real and is paid per tool, not absorbed.
+    # 18001 (12-21, the six no-commands patches combined): common
+    # measures 17991 with work_state, his_things, change and
+    # mark_new_topic on the front, so the ceiling is the measurement
+    # plus the same 10 bytes of headroom as the raises above it.
+    assert len(common) < 18001
     # the zone's note is on the turn's own line now, not in the typed prompt
     inferred = prompts.now_block(_PROD_TODAY, _INFERRED_ZONE, _PROD_NOW,
                                  _PROD_UTC)
@@ -258,7 +267,11 @@ def test_the_prompt_stays_within_its_budget():
     # 18058 (12-19): it moves with common, which grew 136 for the two
     # pointers that name the turn's line. Measured 18048, 128 over common, so
     # the same 10 bytes of headroom as the line above.
-    assert len(hinglish) < 18058    # 18048 measured, 128 over common
+    # 18074 (12-21): common's +16 for mark_new_topic, and this line is 128
+    # over common by construction, so it moves with it.
+    # 18129 (12-21): common's +61 over base for the four tools, and
+    # this line is 128 over common by construction.
+    assert len(hinglish) < 18129    # 18064 measured, 128 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 

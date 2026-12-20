@@ -17281,10 +17281,11 @@ def test_a_wall_with_a_grant_route_names_the_route():
     from solus.agent import _name_the_grant_route
     wall = "I need access to your HDFC netbanking to download the statement."
     out = _name_the_grant_route(wall)
-    assert "granted" in out, out
+    # plain words, not a keyword (no-commands E, 12-21)
+    assert "carry on" in out and "granted" not in out.lower(), out
     assert out.startswith(wall), out
-    routed = ("I need access to your HDFC netbanking. Reply \"granted hdfc\" "
-              "once it is set up and I resume from there.")
+    routed = ("I need access to your HDFC netbanking. Put the login in "
+              "place and tell me to carry on, and I resume from there.")
     assert _name_the_grant_route(routed) == routed
     plain = "The fare is Rs 5,499 on the page."
     assert _name_the_grant_route(plain) == plain
