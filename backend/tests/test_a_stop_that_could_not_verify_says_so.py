@@ -186,3 +186,64 @@ def test_a_live_carrier_outside_the_sessions_makes_the_verdict_uncertain(
         except OSError:
             stray.kill()
         stray.wait(timeout=10)
+
+
+def test_a_stop_that_claims_it_signalled_did_signall(tmp_path, monkeypatch):
+    """The sentence and the behaviour are one thing (12-20, review of #326).
+
+    A row used to say "signalled it, and could not verify" for every
+    unverified job - including one whose pid was already dead and which had
+    nothing left to signal. The sentence is pinned to the calls here: if it
+    says signalled, a signal happened; if it says nothing was left to signal,
+    none did.
+    """
+    jid, data, _row = _unsettled_row(tmp_path)
+    calls = []
+    real = bgjob._signal
+    monkeypatch.setattr(bgjob, "_signal",
+                        lambda pid, sig: calls.append((int(pid), int(sig))))
+    try:
+        bgjob.stop(jid, data_dir=data, grace=0.2)
+        st = bgjob.status(jid, data_dir=data)
+        why = str(st.get("stop_failed_why") or "")
+        assert st["status"] == "stop_failed", st
+        if calls:
+            assert "signalled it" in why, (why, calls)
+        else:
+            assert "nothing was left to signal" in why, (why, calls)
+            assert "signalled it" not in why, (why, calls)
+    finally:
+        monkeypatch.setattr(bgjob, "_signal", real)
+
+
+def test_a_live_job_is_signalled_and_the_row_says_so(tmp_path, monkeypatch):
+    """The other side of the same sentence: a live pid is a signal."""
+    import subprocess
+    data = tmp_path / "data"
+    work = tmp_path / "work"
+    data.mkdir(exist_ok=True)
+    work.mkdir(exist_ok=True)
+    rec = bgjob.start("sleep 30", data_dir=str(data), cwd=str(work))
+    jid = rec["id"]
+    calls = []
+    real = bgjob._signal
+    monkeypatch.setattr(bgjob, "_signal",
+                        lambda pid, sig: calls.append((int(pid), int(sig))))
+    try:
+        deadline = time.time() + 15
+        st = {}
+        while time.time() < deadline:
+            st = bgjob.status(jid, data_dir=str(data))
+            if st.get("status") == "running" and st.get("pid"):
+                break
+            time.sleep(0.05)
+        bgjob.stop(jid, data_dir=str(data), grace=0.3)
+        assert calls, "a live job was stopped with no signal sent"
+        after = bgjob.status(jid, data_dir=str(data))
+        why = str(after.get("stop_failed_why") or "")
+        if after["status"] == "stop_failed":
+            assert "signalled it" in why, (why, calls)
+    finally:
+        monkeypatch.setattr(bgjob, "_signal", real)
+        # the real stop, now that the patch is off, so nothing is left behind
+        bgjob.stop(jid, data_dir=str(data), grace=1.0)

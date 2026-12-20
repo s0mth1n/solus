@@ -1008,16 +1008,22 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     # process had already gone ended on its own, and counting it would inflate
     # the number he reads - the one lie an emergency stop may not tell.
     live = [(j, p, t) for j, p, t in targets if _alive(p, t)]
-    for _, pid, _token in live:
+    # WHAT WAS ACTUALLY SIGNALLED (12-20, review of #326). A stop's own words
+    # are part of its behaviour: if a sentence says "signalled it", a signal
+    # has to have happened. This set is the only thing allowed to say so.
+    signalled = set()
+    for j, pid, _token in live:
         _signal(pid, signal.SIGTERM)
+        signalled.add(j)
     deadline = time.monotonic() + max(0.0, float(grace))
     while time.monotonic() < deadline:
         if not any(_alive(pid, tok) for _, pid, tok in targets):
             break
         time.sleep(0.05)
     left = [(j, p, t) for j, p, t in live if _alive(p, t)]
-    for _, pid, _token in left:
+    for j, pid, _token in left:
         _signal(pid, signal.SIGKILL)
+        signalled.add(j)
     deadline = time.monotonic() + 1.0
     while left and time.monotonic() < deadline:
         left = [(j, p, t) for j, p, t in left if _alive(p, t)]
@@ -1042,6 +1048,7 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
         for _j, token in strays:
             for pid in _carriers(token):
                 _signal(pid, sig)
+                signalled.add(_j)
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
             if not any(_carriers(t) for _j, t in strays):
@@ -1071,11 +1078,15 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             gone.add(j)
             continue
         if verdict == "could not verify":
-            # TRY FIRST, THEN SAY BOTH FACTS (12-20, review of #326). The
-            # signals below still run for this job; what failed is the
-            # verification, not the attempt, and the sentence says so.
+            # THE SENTENCE FOLLOWS THE BEHAVIOUR (12-20, review of #326). This
+            # used to say "signalled it" for every unverified job, including
+            # ones whose pid was already dead and which had nothing left to
+            # signal - a report of an action not taken. It says what happened:
+            # signalled, or nothing left to signal.
             failed[j] = ("signalled it, and could not verify the sandbox is "
-                         "gone")
+                         "gone" if j in signalled else
+                         "nothing was left to signal, and could not verify "
+                         "the sandbox is gone")
             continue
         alive_now = _alive(p, t)
         carriers = 0 if alive_now else len(_carriers(t))
