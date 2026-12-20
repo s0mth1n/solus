@@ -158,14 +158,38 @@ PERSONAL = [
 _APPROVAL_MODES = ("smart", "manual", "off")
 
 
-def _tz_ok(text: str) -> str:
-    from zoneinfo import ZoneInfo
-    name = text.strip()
+_ZONE_SHAPE = re.compile(
+    r"^(?:UTC|GMT|Etc/[A-Za-z0-9_+\-]+"
+    r"|[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+)+)$")
+
+
+def _well_formed_zone(name: str) -> bool:
+    """Does this look like an IANA name at all (Area/Location, UTC, ...)?
+
+    Shape only. It is what lets a box with no database say "I cannot check
+    that" instead of "that is not a timezone" (main 12-20, #293)."""
+    return bool(_ZONE_SHAPE.match((name or "").strip()))
+
+
+def _tz_refusal(name: str) -> str:
+    """Why a zone answer cannot be kept, in his words; "" when it can.
+
+    A BOX WITH NO ZONE DATABASE CANNOT JUDGE A NAME, SO IT DOES NOT (main
+    12-20, #293). It used to answer "I could not read that as a timezone" to
+    every IANA name, which is a false statement about his answer and leaves
+    setup with one way through: "ok", which stored the guess unchecked. Now
+    the missing database is what is said, with the fix, and nothing is
+    stored until the name can actually be read."""
+    from . import dates as _dates
+    key = (name or "").strip()
     try:
-        ZoneInfo(name)
-    except Exception:
+        _dates.load(key)
         return ""
-    return name
+    except _dates.ZoneUnavailable as e:
+        if not _dates.database_present() and _well_formed_zone(key):
+            return e.sentence()
+        return ("I could not read that as a timezone. Try an IANA name "
+                "like Asia/Calcutta.")
 
 
 def _quiet_ok(text: str):
@@ -422,11 +446,13 @@ def turn(app, text: str) -> str:
                 return "I need a name for that one. " + question(st)
             st["name"] = t[:60]
         elif key == "timezone":
+            # the guess "ok" keeps is validated too: a zone nothing could
+            # read is not stored just because he did not type it
             tz = _host_timezone() if low in ("ok", "keep", "default", "") \
-                else _tz_ok(t)
-            if not tz:
-                return ("I could not read that as a timezone. Try an IANA "
-                        "name like Asia/Calcutta.")
+                else t.strip()
+            why = _tz_refusal(tz)
+            if why:
+                return why + " " + question(st)
             st["timezone"] = tz
         elif key == "quiet":
             got = (23, 7) if low in ("ok", "keep", "default") \
@@ -643,11 +669,10 @@ def _repair_turn(app, st: dict, text: str) -> str:
             st["name"] = t[:60]
     elif key == "timezone":
         if not keep:
-            tz = _tz_ok(t)
-            if not tz:
-                return ("I could not read that as a timezone. Try an IANA "
-                        "name like Asia/Calcutta.")
-            st["timezone"] = tz
+            why = _tz_refusal(t)
+            if why:
+                return why + " " + repair_question(st)
+            st["timezone"] = t.strip()
     elif key == "quiet":
         if not keep:
             got = _quiet_ok(t)
