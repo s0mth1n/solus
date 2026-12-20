@@ -920,10 +920,14 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     gone = set()
     stopping = set()
     was_alive = {j for j, _p, _t in live}
+    # ONE SETTLED SCAN FOR THE WHOLE STOP (12-20, review). The retry belongs to
+    # the stop, not to each job: asking per job inside the loop below cost the
+    # retry once per job (measured: 1 job 121ms, 5 jobs 317ms, 10 jobs 582ms,
+    # with every job already finished). One scan answers for all of them.
+    carried = _carriers_settled([t for _j, _p, t in targets])
     for j, p, t in targets:
         alive_now = _alive(p, t)
-        carriers = 0 if alive_now else len(
-            _carriers_settled([t]).get(t) or [])
+        carriers = 0 if alive_now else len(carried.get(t) or [])
         # WHAT THE STOP SAW, AS A TRACE LINE (main 12-20). The stop path has
         # cost three nights of this, and the first question about any stop
         # that read wrong is "what did it see" - so the numbers are recorded
