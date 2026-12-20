@@ -13,6 +13,36 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
 - **Claim it.** If the item has an issue, comment "on it" and add the `in-progress` label. If it has none, open one titled as the item, labelled `in-progress`, and name its number on the backlog line in the PR.
 - **Epics** (an issue with a plan file under `docs/plans/`) can be split into as many PRs as you like, with your own helpers. Each PR names the epic.
 - **One issue, one branch, one PR.** Branch from current `origin/main`, rebase before pushing, and open the PR with `Closes #N`. The body carries the report: what was wrong, what changed, the test, how you watched it bite, what you ran.
+- **Step zero, before you cut: prove your base is main.**
+  ```
+  git fetch origin main:refs/remotes/origin/main
+  git rev-parse origin/main        # must equal the head the API reports for main
+  git merge-base --is-ancestor <your base> origin/main
+  ```
+  1. The fetch has to be the one that moves the ref, not just `FETCH_HEAD`. A
+     single-branch clone maps one branch and one only: if it tracks something
+     other than main, `git fetch origin main` fetches the right commit into
+     `FETCH_HEAD` and leaves `origin/main` untouched - absent, in fact, not
+     merely old - and it looks like success.
+     `git fetch origin main:refs/remotes/origin/main` moves the ref whichever
+     branch the clone tracks; `git remote set-branches origin '*'` once per
+     clone fixes it for good.
+  2. `git rev-parse origin/main` must equal the head the API reports for main
+     (`/repos/s0mth1n/solus/git/ref/heads/main`). A clone can have a
+     correct-looking `origin/main` that is simply old, so the API is the
+     tie-breaker: when the local ref and the API disagree, the repo wins.
+  3. With a branch in hand, `git merge-base --is-ancestor <base> origin/main` is
+     the question "is my base still in main's history". A base that is not an
+     ancestor is not a base: every diff taken from it, every revert run on it,
+     and every board cell scored at it is about a tree that is not main.
+
+  Refuse to cut, and say why in one line, if any of the three disagrees.
+- **The PR body carries the base sha.** Write the sha the branch was cut from
+  (`git rev-parse origin/main` at the moment you cut) into the body, so a
+  reviewer can run the same three commands without trusting the lane that ran
+  them. A stale base then gets caught at review instead of a day later, by
+  whoever notices a hundred commits of main's work showing as deletions in the
+  diff.
 - **Never merge your own PR**, never push to `main`, never force-push unless an issue explicitly assigns you a history rewrite.
 - If a task looks wrong, or bigger than the issue says, comment on the issue before you build.
 

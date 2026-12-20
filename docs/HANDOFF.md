@@ -72,7 +72,11 @@ These get a comment saying why, and no work:
 ## Rules for every change
 
 - One branch per issue, cut from current origin/main. Rebase before pushing.
-  Never push main and never force-push.
+  Never push main and never force-push. **Before you cut, run step zero** -
+  fetch the ref (not just `FETCH_HEAD`), check `origin/main` against the API's
+  main, and check your base is still an ancestor of it. The three commands and
+  the reasons are in [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md); the PR body carries
+  the base sha so a reviewer can check the same three without trusting the lane.
 - Every change has a test that fails without it. Show this by taking the change
   out, watching the test go red, and putting it back.
   - **A bite is only a bite if the base you revert to is the base the PR merges
