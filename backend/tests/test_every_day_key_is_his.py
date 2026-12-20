@@ -85,3 +85,26 @@ def test_the_daily_notes_window_is_his_days(tmp_path):
         (dates.owner_day(), "today's note", time.time()))
     st.db.commit()
     assert any("today's note" in r for r in st.daily_notes_recent())
+
+
+def test_a_stored_fact_keeps_his_yesterday_not_the_boxes(tmp_path, monkeypatch):
+    """"yesterday" in a fact said at 01:00 his time is HIS yesterday.
+
+    Measured on main 12-20: the store pinned the relative phrase with
+    `datetime.now(usage.TZ).date()`, and usage.configure() runs inside the
+    app's boot - so a writer that never booted the app (an import, a script,
+    a tool that builds its own Store) had usage.TZ as None and got the box's
+    day. At 01:00 his time the box is still on the day before his, so
+    "yesterday" was stored as TWO days back, which is the one thing a stored
+    date must not do.
+    """
+    from solus import usage
+    usage.configure(None)            # a writer that never booted the app
+    ts = _ist(2026, 12, 21, 1, 0)    # 19:30 UTC on the 20th
+    monkeypatch.setattr(time, "time", lambda: ts)
+    st = Store(str(tmp_path))
+    rid = st._remember("fact", "the deposit was paid yesterday", ts=ts)
+    row = st.db.execute("SELECT text FROM memory WHERE id=?",
+                        (rid,)).fetchone()
+    assert row["text"].endswith(
+        "(resolved: yesterday = Sunday 2026-12-20)"), row["text"]

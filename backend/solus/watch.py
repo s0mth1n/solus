@@ -14,7 +14,8 @@ Rules, cheapest first, so a healthy box costs nothing:
   2. a state change has to hold for CONFIRM ticks before it counts, so a
      flap (one bad read, then fine) says nothing
   3. one message per state change, per signal: `serve` signals (cannot serve
-     at all) go out immediately, `degraded` ones wait for quiet hours to end
+     at all) and the poller (it cannot hear him) go out immediately,
+     `degraded` ones wait for quiet hours to end
   4. a check that cannot run is not healthy: an exception is `unknown`,
      which counts as bad, and says so
   5. recovery is said once too, so he knows it came back
@@ -79,6 +80,17 @@ FIX = {
 
 # which signals mean "cannot serve at all" (said even in quiet hours)
 SERVE = ("process", "store", "channel")
+# AND THE POLLER IS SAID THE SAME WAY (12-20). The quiet window exists so a
+# line he can read at breakfast does not arrive at 3am. This one is the
+# opposite: it says the box cannot hear him, and the hours the window covers
+# are the ones he is most likely to be awake and talking to it. Held, the line
+# sat in selfmon_pending until 07:00 - the night he cannot reach Solus is the
+# night it says nothing - and the two cases in
+# tests/test_a_deaf_poller_is_said_to_him.py passed or failed by the hour the
+# suite happened to run at, which is how they went red on CI at 06:00 UTC and
+# green on the box at noon. The baseline pass already spoke the poller this
+# way; the change pass was the one that still held it.
+SPEAK_NOW = SERVE + ("poller",)
 
 
 def _mb(n) -> int:
@@ -405,7 +417,7 @@ class Watcher:
             # signals that mean "cannot serve" speak now.
             early = [self._line(n, sigs[n], recovered=False)
                      for n, s in state.items()
-                     if s == "bad" and n in SERVE + ("poller",)]
+                     if s == "bad" and n in SPEAK_NOW]
             if early:
                 await self._say(early[:1])
             return "baseline"
@@ -449,7 +461,7 @@ class Watcher:
             confirm.pop(name, None)
             if want == "bad":
                 line = self._line(name, sig, recovered=False)
-                if name not in SERVE and quiet:
+                if name not in SPEAK_NOW and quiet:
                     if line not in pending:
                         pending.append(line)
                     continue

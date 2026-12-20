@@ -176,3 +176,32 @@ def test_health_names_the_orphaned_store_in_the_incidents_own_state(tmp_path):
     assert got["wal_age_s"] > 60, (
         "fixture: the on-disk WAL is fresh here, so this test cannot catch "
         "the freshness rule it exists for")
+
+
+def test_a_replayed_write_that_landed_is_not_written_twice(tmp_path):
+    """One write, one row, even when the connection was reported orphaned.
+
+    The replay exists for a transaction that went into a connection whose
+    files had moved. But a connection can be reported orphaned while its write
+    DID land - the -shm is unlinked under it and the data is in an intact
+    -wal - and the replay then inserts the same row a second time, with the
+    same values and the same timestamp. Measured on main 12-20: removing only
+    solus.db-shm and writing one row left TWO identical rows, which is the
+    shape tests/test_e2e.py::test_delegate_worker_file_delivery carries on CI
+    (two rows for one send, one timestamp).
+    """
+    st = Store(str(tmp_path))
+    st.file_sent("first.pdf", "/x/first.pdf", task_id=1)
+    shm = os.path.join(str(tmp_path), "solus.db-shm")
+    assert os.path.exists(shm), "the fixture has no -shm to remove"
+    os.unlink(shm)
+    st.file_sent("second.pdf", "/x/second.pdf", task_id=1)
+    con = sqlite3.connect(
+        "file:%s?mode=ro" % os.path.join(str(tmp_path), "solus.db"),
+        uri=True, timeout=2)
+    try:
+        rows = [r[0] for r in con.execute(
+            "SELECT name FROM sent_files ORDER BY id").fetchall()]
+    finally:
+        con.close()
+    assert rows == ["first.pdf", "second.pdf"], rows
