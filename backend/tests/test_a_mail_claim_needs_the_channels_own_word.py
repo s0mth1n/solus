@@ -280,3 +280,21 @@ def test_the_second_check_uses_the_channel_too():
                              "I sent it to Suresh on WhatsApp.", {"mailbox"})
     assert _claim_backed("message", {"send_accepted"}, False,
                          "I sent it to Suresh on WhatsApp.", {"whatsapp"})
+
+
+def test_a_channel_word_is_a_verb_or_a_preposition_object():
+    """A bare noun names no channel: "I sent Ana the text." is a Gmail send
+    and must not be rewritten because "text" is also a transport. A verb or a
+    preposition's object still names one."""
+    for plain in ("I sent Ana the text.",
+                  "I sent Ana the text of the lease.",
+                  "I sent Ana the notes."):
+        out, _d, _e = verify.worker_result(plain, acts={"send_confirmed"},
+                                           recorded=True, channels={"gmail"})
+        assert out == plain, (plain, out)
+    assert verify.channels_named("I emailed Ana the summary.") == {"gmail",
+                                                                   "mailbox"}
+    assert verify.channels_named("I sent it to Suresh on WhatsApp.") == {
+        "whatsapp"}
+    assert verify.channels_named("I sent it by email.") == {"gmail", "mailbox"}
+    assert verify.channels_named("I texted Ana.") == {"sms"}

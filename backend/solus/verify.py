@@ -59,9 +59,17 @@ SEND_ACCEPTED = "send_accepted"       # it took the message and has no id
 # sentence that names a channel needs that one in the record. A sentence that
 # names none is backed by any send act, which is the old rule where it is
 # still true.
-_CHANNEL_WORD = re.compile(
-    r"(?i)\b(whatsapp|telegram|gmail|e-?mail(?:ed|s)?|mail(?:ed|s)?|"
-    r"sms|text(?:ed|s)?)\b")
+# A CHANNEL WORD IS A VERB OR A PREPOSITION'S OBJECT, NEVER A BARE NOUN
+# (12-20 review). The first cut matched any of these words, so "I sent Ana the
+# text." named sms because of the noun - ordinary English in a product whose
+# business is documents, and "the text of the lease" is how a person says it -
+# and a real Gmail send could not back it. So: a verb form (emailed, mailed,
+# texted), or the word after on/by/via/through ("on WhatsApp", "by email").
+_CHANNEL_AFTER = re.compile(
+    r"(?i)\b(?:on|by|via|through)\s+(?:the\s+)?"
+    r"(whatsapp|telegram|gmail|e-?mail|mail|sms|texts?)\b")
+
+_CHANNEL_VERB = re.compile(r"(?i)\b(e-?mailed|mailed|texted)\b")
 
 _CHANNEL_FAMILY = {
     "whatsapp": ("whatsapp",),
@@ -76,14 +84,27 @@ _CHANNEL_FAMILY = {
 _CHANNEL_EVIDENCE = re.compile(r"\bchannel=([a-z][a-z0-9_-]*)")
 
 
+def _family(word: str) -> tuple:
+    w = str(word or "").lower().replace("-", "")
+    w = {"emailed": "email", "mailed": "mail", "texted": "text"}.get(w, w)
+    if w != "sms":
+        w = re.sub(r"s$", "", w)
+    return _CHANNEL_FAMILY.get(w, ())
+
+
 def channels_named(sentence: str) -> set:
-    """The channels a sentence names, as the names an act's evidence uses."""
+    """The channels a sentence names, as the names an act's evidence uses.
+
+    Only a verb ("emailed", "texted") or a preposition's object ("on
+    WhatsApp", "by email") names a channel: a bare noun is the language a
+    person writes in, not a claim about where the message went.
+    """
+    text = str(sentence or "")
     out = set()
-    for m in _CHANNEL_WORD.finditer(str(sentence or "")):
-        word = m.group(1).lower().replace("-", "")
-        if word != "sms":
-            word = re.sub(r"(ed|s)$", "", word)
-        out.update(_CHANNEL_FAMILY.get(word, ()))
+    for m in _CHANNEL_VERB.finditer(text):
+        out.update(_family(m.group(1)))
+    for m in _CHANNEL_AFTER.finditer(text):
+        out.update(_family(m.group(1)))
     return out
 
 

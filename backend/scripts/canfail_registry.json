@@ -7,6 +7,13 @@
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
+    "name": "a bare noun names a channel again",
+    "file": "backend/solus/verify.py",
+    "find": "    for m in _CHANNEL_AFTER.finditer(text):",
+    "replace": "    for m in re.finditer(r\"(?i)\\\\b(whatsapp|telegram|gmail|sms|texts?)\\\\b\", text):",
+    "test": "tests/test_a_mail_claim_needs_the_channels_own_word.py::test_a_channel_word_is_a_verb_or_a_preposition_object"
+  },
+  {
     "name": "a bare tree is read as though it were a checkpoint",
     "file": "backend/solus/agent.py",
     "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
