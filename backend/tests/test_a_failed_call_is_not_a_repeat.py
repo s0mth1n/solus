@@ -51,7 +51,7 @@ def test_a_retry_after_a_failed_call_actually_runs(tmp_path):
 def test_a_repeat_after_a_success_is_still_refused(tmp_path):
     """The guard still does its job: a call that worked and comes back
     unchanged is not run a second time."""
-    good = ("memory_update", {"new": "Tester, 19, Pune."})
+    good = ("memory_update", {"new": "Tester, 19, Exampletown."})
     app, srv = make_app(tmp_path, [{"tool_calls": [good, good]},
                                    {"content": "done"}])
     seen = _traces(app)

@@ -6608,29 +6608,29 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_memory_keeps_a
         break the other."""
         app, srv = make_app(tmp_path, {"front": []})
         answers = {
-            "i work at zepto as a backend engineer": "NOTHING",
-            "tester works at zepto as a backend engineer":
-                "fact: Tester works at Zepto as a backend engineer",
+            "i work at grocerly as a backend engineer": "NOTHING",
+            "tester works at grocerly as a backend engineer":
+                "fact: Tester works at Grocerly as a backend engineer",
         }
     
         async def extract(text, one_thought=False):
             return {"content": answers[text]}
     
         app._auto_remember_call = extract
-        run(app._auto_remember("i work at zepto as a backend engineer", 1))
-        run(app._auto_remember("tester works at zepto as a backend engineer", 2))
+        run(app._auto_remember("i work at grocerly as a backend engineer", 1))
+        run(app._auto_remember("tester works at grocerly as a backend engineer", 2))
         srv.stop()
         rows = [r["text"] for r in app.store.db.execute(
             "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
->       assert "i work at zepto as a backend engineer" in rows   # his words, verbatim
+>       assert "i work at grocerly as a backend engineer" in rows   # his words, verbatim
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       AssertionError: assert 'i work at zepto as a backend engineer' in ['Tester works at Zepto as a backend engineer']
+E       AssertionError: assert 'i work at grocerly as a backend engineer' in ['Tester works at Grocerly as a backend engineer']
 
 tests/test_fixes.py:8585: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 {"ts": 1797661206.9800127, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
 {"ts": 1797661206.9811957, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 644->600, solus.db-wal 644->600"}
-{"ts": 1797661206.9840426, "event": "auto_remember", "kind": "fact", "text": "Tester works at Zepto as a backend engineer"}
+{"ts": 1797661206.9840426, "event": "auto_remember", "kind": "fact", "text": "Tester works at Grocerly as a backend engineer"}
 ___________ test_a_front_turn_stores_a_first_person_fact_end_to_end ____________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -6654,14 +6654,14 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_front_turn_s
         app._auto_remember_call = nothing
     
         async def go():
-            await app._route({"text": "i work at zepto as a backend engineer",
+            await app._route({"text": "i work at grocerly as a backend engineer",
                               "message_id": 1})
             await asyncio.sleep(0.6)
         run(go())
         srv.stop()
         rows = [r["text"] for r in app.store.db.execute(
             "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
->       assert any("zepto" in r.lower() for r in rows), rows
+>       assert any("grocerly" in r.lower() for r in rows), rows
 E       AssertionError: []
 E       assert False
 E        +  where False = any(<generator object test_a_front_turn_stores_a_first_person_fact_end_to_end.<locals>.<genexpr> at 0x7f9a0875ac20>)
@@ -6670,10 +6670,10 @@ tests/test_fixes.py:8614: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 {"ts": 1797661207.799072, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
 {"ts": 1797661207.8002765, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 644->600, solus.db-wal 644->600"}
-{"ts": 1797661207.8020887, "event": "inbound", "text": "i work at zepto as a backend engineer", "cb": false, "mid": 1, "channel": "telegram"}
-{"ts": 1797661207.8023205, "event": "handle_start", "kind": "text", "text": "i work at zepto as a backend engineer"}
+{"ts": 1797661207.8020887, "event": "inbound", "text": "i work at grocerly as a backend engineer", "cb": false, "mid": 1, "channel": "telegram"}
+{"ts": 1797661207.8023205, "event": "handle_start", "kind": "text", "text": "i work at grocerly as a backend engineer"}
 {"ts": 1797661207.802465, "event": "config_generation", "rev": 1, "approval": "smart"}
-{"ts": 1797661207.8033707, "event": "turn_start", "text": "i work at zepto as a backend engineer", "photo": false, "retry": false, "msg": 1}
+{"ts": 1797661207.8033707, "event": "turn_start", "text": "i work at grocerly as a backend engineer", "photo": false, "retry": false, "msg": 1}
 {"ts": 1797661207.804251, "event": "memory_extract_stored", "msg": 1}
 {"ts": 1797661207.806992, "event": "effort_tier", "tier": "simple"}
 {"ts": 1797661207.8397222, "event": "llm_turn", "light": true, "provider": "p1", "account": "K1", "content_len": 22, "tool_calls": 0, "offered_n": 37, "offered": ["tool_search", "group_state", "group_memory", "group_digest", "send_person", "person", "delegate_task", "delegate_group", "task_status", "list_tasks", "stop_task", "note_task", "remember", "recall", "people_audit", "forget", "memory_pin", "set_reminder", "speak", "documents", "web_search", "history_search", "schedule_task", "recipe_save", "recipe_run", "recipe_list", "project_score", "manage_schedule", "watch", "watch_stop", "memory_update", "use_toolsets", "weather", "maps", "convert", "date_math", "fact_history"], "elapsed": 0.0}
@@ -6682,7 +6682,7 @@ tests/test_fixes.py:8614: AssertionError
 {"ts": 1797661207.8420792, "event": "reaction", "msg": 1, "emoji": "\ud83d\udc4c", "decision": "acknowledged", "site": "_front_turn_inner", "failure": false}
 {"ts": 1797661207.8422184, "event": "turn_end"}
 {"ts": 1797661207.8422863, "event": "turn_end", "deferred": false, "turn_ms": 39}
-{"ts": 1797661207.842394, "event": "turn_path", "path": "model", "lane": "front", "text": "i work at zepto as a backend engineer", "mid": 1, "ids": []}
+{"ts": 1797661207.842394, "event": "turn_path", "path": "model", "lane": "front", "text": "i work at grocerly as a backend engineer", "mid": 1, "ids": []}
 _____________ test_first_person_floor_stores_one_row_for_a_repeat ______________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -6696,15 +6696,15 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_first_person_f
             return {"content": "NOTHING"}
     
         app._auto_remember_call = nothing
-        run(app._auto_remember("i work at zepto as a backend engineer", 1))
-        run(app._auto_remember("i work at zepto as a backend engineer", 2))
+        run(app._auto_remember("i work at grocerly as a backend engineer", 1))
+        run(app._auto_remember("i work at grocerly as a backend engineer", 2))
         srv.stop()
         live = app.store.db.execute(
             "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
->       assert [r["text"] for r in live] == ["i work at zepto as a backend engineer"]
+>       assert [r["text"] for r in live] == ["i work at grocerly as a backend engineer"]
 E       AssertionError: assert [] == ['i work at z...end engineer']
 E         
-E         Right contains one more item: 'i work at zepto as a backend engineer'
+E         Right contains one more item: 'i work at grocerly as a backend engineer'
 E         Use -v to get more diff
 
 tests/test_fixes.py:8652: AssertionError

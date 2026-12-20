@@ -8,7 +8,7 @@ from solus.store import Store
 ANDROID = """12/31/23, 9:41 PM - Messages and calls are end-to-end encrypted.
 12/31/23, 9:41 PM - Asha: my sister Meera lives in Goa
 and works at a bank
-12/31/23, 9:42 PM - Tester: I'm moving to Pune in March
+12/31/23, 9:42 PM - Tester: I'm moving to Exampletown in March
 1/2/24, 10:05 AM - Asha: <Media omitted>
 1/2/24, 10:06 AM - Tester: ok
 1/3/24, 11:00 PM - Asha: my password is hunter2hunter2 lol
@@ -88,12 +88,12 @@ def test_batches_attribution_trust_and_cleanup(tmp_path):
     W.start(st, out["id"], "Tester", approve=True)
     calls = []
     facts = [[{"kind": "fact", "text": "Asha's sister Meera lives in Goa", "who": "Asha"},
-              {"kind": "plan", "text": "Tester is moving to Pune in March", "who": "owner"},
+              {"kind": "plan", "text": "Tester is moving to Exampletown in March", "who": "owner"},
               {"kind": "fact", "text": "password is hunter2hunter2 for the bank", "who": "Asha"}]]
     asyncio.run(W.drive(st, _chat(facts, calls), cfg(import_batch_messages=10)))
     imp = W.get(st, out["id"])
     assert imp["status"] == "done" and imp["done"] == 4 and imp["facts"] == 2
-    assert "OWNER: I'm moving to Pune" in calls[0] and "Asha: my sister" in calls[0]
+    assert "OWNER: I'm moving to Exampletown" in calls[0] and "Asha: my sister" in calls[0]
     assert "hunter2hunter2" not in calls[0]                     # masked before the call
     rows = {r["text"]: r for r in st.db.execute("SELECT * FROM memory")}
     a = rows["Asha's sister Meera lives in Goa"]
@@ -104,7 +104,7 @@ def test_batches_attribution_trust_and_cleanup(tmp_path):
     # bare sentence, so it went red the day the annotation landed while the
     # fact itself was still stored exactly as intended.
     b = next(r for r in rows.values()
-             if r["text"].startswith("Tester is moving to Pune in March"))
+             if r["text"].startswith("Tester is moving to Exampletown in March"))
     assert " (resolved: in march = " in b["text"], b["text"]
     assert (a["status"], a["trust"], a["source"]) == ("tentative", "peer", "whatsapp_import")
     assert (b["status"], b["trust"]) == ("tentative", "owner")
@@ -224,10 +224,10 @@ def test_facts_keep_original_dates_and_never_supersede(tmp_path):
     st = Store(str(tmp_path))
     live = st.remember("fact", "Tester lives in Mumbai", trust="owner")
     out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Tester", approve=True)
-    facts = [[{"kind": "fact", "text": "Tester lives in Pune now", "who": "owner", "date": "2023-12-31"},
+    facts = [[{"kind": "fact", "text": "Tester lives in Exampletown now", "who": "owner", "date": "2023-12-31"},
               {"kind": "fact", "text": "Meera works at a bank in Goa", "who": "Asha", "date": "2030-01-01"}]]
     asyncio.run(W.drive(st, _chat(facts, []), cfg()))
-    r = st.db.execute("SELECT ts, source FROM memory WHERE text='Tester lives in Pune now'").fetchone()
+    r = st.db.execute("SELECT ts, source FROM memory WHERE text='Tester lives in Exampletown now'").fetchone()
     assert time.localtime(r["ts"])[:3] == (2023, 12, 31) and r["source"] == "whatsapp_import"
     r2 = st.db.execute("SELECT ts FROM memory WHERE text LIKE 'Meera works%'").fetchone()
     assert time.localtime(r2["ts"])[:3] != (2030, 1, 1)           # out-of-range date ignored

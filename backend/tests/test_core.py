@@ -599,9 +599,9 @@ def test_all_down_raises(tmp_path):
 # ---------- front agent ----------
 
 def test_quick_answer_short_and_direct(tmp_path):
-    app, srv = make_app(tmp_path, [{"content": "Pune. Next question?"}])
+    app, srv = make_app(tmp_path, [{"content": "Exampletown. Next question?"}])
     run(app.handle({"text": "where do I live?", "message_id": 1}))
-    assert app.tg.sent == [("text", "Pune. Next question?")]
+    assert app.tg.sent == [("text", "Exampletown. Next question?")]
     srv.stop()
 
 
@@ -730,7 +730,7 @@ def test_chat_stays_free_while_worker_runs(tmp_path):
 def test_new_keeps_the_thread_and_memory(tmp_path):
     app, srv = make_app(tmp_path, [])
     app.store.add_message("chat", "user", "old")
-    app.store.remember("fact", "owner lives in Pune")
+    app.store.remember("fact", "owner lives in Exampletown")
     run(app.handle({"text": "/new", "message_id": 1}))
     # A BOUNDARY, NOT A RESET (docs/APP_INTERFACE.md): the row he wrote is
     # still the first thing in the thread, and the confirmation is the one
@@ -741,7 +741,7 @@ def test_new_keeps_the_thread_and_memory(tmp_path):
         "old",
         "New topic. It is the same chat, and everything before it is still "
         "remembered."]
-    assert "Pune" in app.store.recall("where pune")[0]
+    assert "Exampletown" in app.store.recall("where exampletown")[0]
     srv.stop()
 
 
@@ -1333,13 +1333,13 @@ def test_heavy_request_skips_light(tmp_path):
 
 def test_memory_update_injected(tmp_path):
     app, srv = make_app(tmp_path, [
-        {"tool_calls": [("memory_update", {"new": "Tester, 19, Pune. Prefers short answers."})]},
+        {"tool_calls": [("memory_update", {"new": "Tester, 19, Exampletown. Prefers short answers."})]},
         {"content": "saved"},
     ])
     run(app.handle({"text": "remember who i am", "message_id": 1}))
-    assert "Tester, 19, Pune" in app.store.kv_get("core_memory", "")
+    assert "Tester, 19, Exampletown" in app.store.kv_get("core_memory", "")
     msgs = app._front_messages("hello")
-    assert "Tester, 19, Pune" in msgs[0]["content"]
+    assert "Tester, 19, Exampletown" in msgs[0]["content"]
     srv.stop()
 
 
@@ -2343,10 +2343,10 @@ def test_no_two_meanings_share_a_primary_emoji():
 def test_forget_removes_facts(tmp_path):
     from solus.store import Store
     st = Store(str(tmp_path))
-    st.remember("pref", "Lives in Pune near FC Road")
+    st.remember("pref", "Lives in Exampletown near FC Road")
     st.remember("pref", "Likes aisle seats")
-    assert st.forget("Pune FC Road") == 1
-    assert not st.recall("Pune")
+    assert st.forget("Exampletown FC Road") == 1
+    assert not st.recall("Exampletown")
     assert st.recall("aisle")
 
 
@@ -2381,7 +2381,7 @@ def test_heartbeat_holds_in_quiet_hours(tmp_path):
 def test_eyes_only_when_work_starts(tmp_path):
     """👀 means 'new work started': a quick question gets 👌 instead
     (👍 stays reserved for steering / a settled yes)."""
-    app, srv = make_app(tmp_path, [{"content": "Pune."}])
+    app, srv = make_app(tmp_path, [{"content": "Exampletown."}])
     run(app.handle({"text": "where do I live?", "message_id": 1}))
     assert app.tg.reacts == [(1, "👌")]
     srv.stop()
@@ -2893,11 +2893,11 @@ def test_worker_timeout_fails_task_and_reports(tmp_path):
 def test_auto_remember_stores_durable_facts(tmp_path):
     app, srv = make_app(tmp_path,
                         [{"content": "preference: likes short replies\n"
-                                     "fact: lives in Pune"}])
-    run(app._auto_remember("I live in Pune and I like short replies"))
+                                     "fact: lives in Exampletown"}])
+    run(app._auto_remember("I live in Exampletown and I like short replies"))
     srv.stop()
     mem = "\n".join(app.store.memory_dump(10))
-    assert "Pune" in mem and "short replies" in mem
+    assert "Exampletown" in mem and "short replies" in mem
 
 
 def test_auto_remember_ignores_nothing(tmp_path):
