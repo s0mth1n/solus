@@ -6311,7 +6311,11 @@ class Solus:
         # long gap below speaks its own sentence, and it has to carry this
         # cause rather than leave it unsaid.
         cause, sentence = self._restart_cause(note, last, len(hour))
-        self._restart_cause = cause
+        # THE CACHE IS NOT THE RESOLVER (12-21). It used to be stored under the
+        # method's own name, so a second boot call on the same instance would
+        # find a string where it expected the method. One boot per instance
+        # meant it never bit; a name of its own means it cannot.
+        self._restart_cause_kind = cause
         self._restart_cause_sentence = sentence
         if not note and last and down_s >= 300:
             # a long outage has its own line, and that line carries the
@@ -6880,7 +6884,7 @@ class Solus:
                 # record established, and "I could not read why" is a
                 # complete answer when it established nothing.
                 from . import unitrecord as _ur
-                _kind = getattr(self, "_restart_cause", "") or \
+                _kind = getattr(self, "_restart_cause_kind", "") or \
                     _ur.cause(_ur.read())["kind"]
                 text += ("\n" + _ur.short_line(_kind) +
                          " anything cut off is listed above.")

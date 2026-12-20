@@ -137,8 +137,13 @@ def cause(rec: dict | None) -> dict:
 def line(rec: dict | None, restarts_in_hour: int = 0) -> str:
     """One sentence: what the record says happened, in plain words.
 
-    It never says the host took him down unless the record says so, and when
-    the record says nothing it says that instead of picking a cause."""
+    It never says the host took him down unless the record says so. **It does
+    not render an unknown record and it does not compose "I could not find out
+    why": it raises.** Its only product caller, `_restart_cause`, reads the
+    box's own record when the unit record states nothing, so a known cause is
+    guaranteed before this is called - and if that contract ever changes, a
+    raise is louder than a sentence nobody can back (12-21).
+    """
     c = cause(rec)
     kind = c["kind"]
     if kind == "core":
