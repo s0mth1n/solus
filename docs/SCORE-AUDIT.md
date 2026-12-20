@@ -2,17 +2,15 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `637c98c6cf0365f00fba7d1e3e6fa45d35846a37`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree. That commit may be behind `main`: the stamp says which tree these figures describe, not that it is the newest one.
+Computed at `9255af7361004c101be31b3c86999867f34a742a`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree. That commit may be behind `main`: the stamp says which tree these figures describe, not that it is the newest one.
 
 **This file states no current score.** This run resolved markers and states only; the proof pass did not run, and a resolve-only pass is not an audit, so no number here is a statement about what the tree backs.
 
-**Why the full pass has not run since this stamp.** It is a four-to-six hour single-CPU job - 176 test files run one at a time, then each of 169 code literals broken and its test re-run - and the machine that produced this file cannot run it inside a two-minute command window, so the figures above are computed and the rows below are what a resolve-only pass could say about them. This paragraph is the one hand-written line in the file; it is here because the alternative was a stamp that reads as verified when it is not.
-
 ## What the number is
 
-At `637c98c6cf0365f00fba7d1e3e6fa45d35846a37`: **128.5** points over **110** scored rows carrying weight 231, which is **55.6** out of 100 (100 x 128.5 / 231). Solus ahead 13, tie 94, another agent ahead 3.
+At `9255af7361004c101be31b3c86999867f34a742a`: **128.5** points over **110** scored rows carrying weight 231, which is **55.6** out of 100 (100 x 128.5 / 231). Solus ahead 13, tie 94, another agent ahead 3.
 
-At `637c98c6cf0365f00fba7d1e3e6fa45d35846a37`: **Audited: 126.0 points, 54.5 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 2 row(s) differ (99, 131), and each is named with its reason in the table below.
+At `9255af7361004c101be31b3c86999867f34a742a`: **Audited: 126.0 points, 54.5 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 2 row(s) differ (99, 131), and each is named with its reason in the table below.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 

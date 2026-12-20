@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import pytest
 
 import score_audit as A
+import stamps as ST
 
 # the audit copies the tree and runs real test files: a slow machine must
 # not manufacture a red, so the whole file gets headroom rather than a cap
@@ -618,6 +619,14 @@ def test_the_audit_doc_names_the_commit_it_was_computed_at():
     else:
         assert re.search(r"At `%s`" % shas[0], text), (
             f"the doc states figures without labelling them as {shas[0]}'s")
+    # A SHA OF THE RIGHT SHAPE IS NOT A COMMIT (12-20). This guard read the
+    # header for forty hex characters and passed on `637c98c6...`, which this
+    # repository does not contain and never did after the fifth rebuild: the
+    # stamp read as provenance and could not be opened. The question is the
+    # one a reader asks, so it is asked here.
+    bad = ST.problems(text)
+    assert not bad, ("the audit doc's stamp cannot be backed: "
+                     + "; ".join(b["detail"] for b in bad))
 
 
 def test_the_document_states_the_numbers_the_command_computes(tmp_path):

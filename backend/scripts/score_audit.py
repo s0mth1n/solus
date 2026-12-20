@@ -52,6 +52,9 @@ FEATURE, SOLUS, PEERS, COMPARABILITY, VERDICT, FIT, NOTE, LEFT, TAG = (
 
 _STOP_FILES = {"README.md", "DESIGN.md", "COMPARISON.md", "config.yaml"}
 
+#: scripts/stamps.py, loaded on first use (see _stamps below).
+_STAMPS = None
+
 
 def cells(line: str) -> list:
     body = line.strip()
@@ -1438,7 +1441,7 @@ def doubts(rows: list) -> list:
 _NOT_RELEVANT = "0 not relevant"
 
 
-def head(short: bool = True) -> str:
+def head(short: bool = True, repo: str | None = None) -> str:
     """The commit this tree is at, read from the tree.
 
     A NUMBER THAT NAMES THE WRONG HEAD IS THE SAME DEFECT AS A NUMBER THAT
@@ -1447,9 +1450,12 @@ def head(short: bool = True) -> str:
     it while the figures stayed right - which is the quieter version of a wrong
     figure, and the harder one to notice. The head comes from git in this tree
     now, so the sentence is generated rather than typed.
+
+    It is still only a stamp: the generator refuses to write one that names a
+    commit this tree does not have (12-20, see write_completion).
     """
     import subprocess
-    out = subprocess.run(["git", "-C", REPO, "rev-parse",
+    out = subprocess.run(["git", "-C", repo or REPO, "rev-parse",
                           "--short" if short else "HEAD", "HEAD"],
                          capture_output=True, text=True)
     return out.stdout.strip() if out.returncode == 0 else ""
@@ -2313,6 +2319,76 @@ def write_gap_list(path: str, rows: list, raw: dict | None = None,
     return len(open_)
 
 
+def write_completion(repo: str = REPO, doc: str = DOC) -> tuple:
+    """Rewrite the completion sentence at the head this tree is at.
+
+    TWO REFUSALS, both of them the difference between a stamp and a guess
+    (12-20). The sentence names the commit whose table the figures describe,
+    and it named `c22426aad`, which this repository does not have - the tree
+    it was computed at was replaced by the rebuild. Neither a person nor the
+    check could do anything with that.
+
+    So the generator writes only when both halves of the claim are true:
+
+      * the table it counts is the table at HEAD, so the figures and the
+        commit named beside them are the same tree. Counting a working tree
+        that differs from HEAD stamps a commit whose table does not have
+        these figures yet, which is how the line went wrong in the first
+        place; the answer is to commit the table and run this at the head
+        that will merge, not to write the sentence early.
+      * the commit it names is one this tree contains and descends from, so
+        "recompute at that commit" can be done by the next reader.
+
+    Returns (exit code, the sentence written or the reason it was not).
+    """
+    import subprocess
+    text = open(doc, encoding="utf-8").read()
+    head_sha = head(repo=repo)
+    why = _stamps().backable(head_sha, repo)
+    if why:
+        return 2, ("refusing to write the completion sentence: " + why)
+    rel = os.path.relpath(doc, repo)
+    got = subprocess.run(["git", "-C", repo, "show", f"{head_sha}:{rel}"],
+                         capture_output=True, text=True)
+    if got.returncode != 0:
+        return 2, (f"refusing to write the completion sentence: there is no "
+                   f"{rel} at {head_sha}, so there is no committed table for "
+                   f"the figures to describe")
+    if got.stdout != text:
+        return 2, (f"refusing to write the completion sentence: the table in "
+                   f"the working tree is not the table at {head_sha}. Commit "
+                   f"the table first, then run this at the head that will "
+                   f"merge, so the commit it names is the one whose table the "
+                   f"figures describe")
+    rows_c = rows_of(text)
+    raw_c = {}
+    for line in text.splitlines():
+        c = cells(line)
+        if len(c) == COLS and c[0].isdigit():
+            raw_c[c[0]] = line
+    want = completion_sentence(rows_c, raw_c, at=head_sha)
+    bad = _stamps().problems(want, repo)
+    if bad:
+        return 2, ("refusing to write the completion sentence: "
+                   + bad[0]["detail"])
+    lines = text.split("\n")
+    hit = [i for i, ln in enumerate(lines)
+           if "rows Solus is supposed to do are built with a test" in ln]
+    if len(hit) != 1:
+        return 2, (f"the completion sentence is in {len(hit)} places, "
+                   "expected one")
+    lines[hit[0]] = want
+    body = "\n".join(lines)
+    body2, n = re.subn(
+        r"there are \d+ claim markers across \d+ rows, of which \d+ sit "
+        r"on scored rows and \d+ on rows that carry no weight",
+        marker_sentence(rows_c, raw_c), body, count=1)
+    if n != 1:
+        return 2, "the marker clause is missing or changed shape"
+    open(doc, "w", encoding="utf-8").write(body2)
+    return 0, want
+
+
 def main() -> int:
     signal.signal(signal.SIGTERM, _on_term)
     ap = argparse.ArgumentParser()
@@ -2362,34 +2438,12 @@ def main() -> int:
     if a.completion:
         # THE HEAD IN THAT SENTENCE IS GENERATED, NOT TYPED (main 12-19): the
         # line named a sha a person wrote, so it went stale the first time
-        # anything landed after it while the figures stayed right.
-        text = open(DOC, encoding="utf-8").read()
-        rows_c = rows_of(text)
-        raw_c = {}
-        for line in text.splitlines():
-            c = cells(line)
-            if len(c) == COLS and c[0].isdigit():
-                raw_c[c[0]] = line
-        want = completion_sentence(rows_c, raw_c)
-        lines = text.split("\n")
-        hit = [i for i, ln in enumerate(lines)
-               if "rows Solus is supposed to do are built with a test" in ln]
-        if len(hit) != 1:
-            print(f"the completion sentence is in {len(hit)} places, "
-                  "expected one", file=sys.stderr)
-            return 2
-        lines[hit[0]] = want
-        body = "\n".join(lines)
-        body2, n = re.subn(
-            r"there are \d+ claim markers across \d+ rows, of which \d+ sit "
-            r"on scored rows and \d+ on rows that carry no weight",
-            marker_sentence(rows_c, raw_c), body, count=1)
-        if n != 1:
-            print("the marker clause is missing or changed shape", file=sys.stderr)
-            return 2
-        open(DOC, "w", encoding="utf-8").write(body2)
-        print(want)
-        return 0
+        # anything landed after it while the figures stayed right. It is
+        # written only when the table is the committed table and the commit it
+        # names is one this tree has (12-20).
+        rc, said = write_completion()
+        print(said, file=sys.stderr if rc else sys.stdout)
+        return rc
     lock_dir = ""
     if a.resolve:
         # THE AUDIT TAKES THE LOCK BEFORE IT WRITES (main 12-19): the app
@@ -2988,6 +3042,27 @@ def _verify(text: str, nums: dict) -> list:
     return bad
 
 
+def _stamps():
+    """scripts/stamps.py, loaded from beside this file.
+
+    IT IS NOT A BARE IMPORT (12-20): `import stamps` resolves only when the
+    process started in scripts/, which is false under pytest - the same reason
+    docs_truth loads this module by path. One reading of "a generated line
+    names a commit this tree has" for both instruments.
+    """
+    global _STAMPS
+    if _STAMPS is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_stamps_for_score_audit",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "stamps.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _STAMPS = mod
+    return _STAMPS
+
+
 def write_markdown(path: str, out: dict, rows: list,
                    lines_by_row: dict | None = None) -> list:
     """Write the audit document, or refuse and leave it alone.
@@ -3010,6 +3085,15 @@ def write_markdown(path: str, out: dict, rows: list,
     problems = _verify(text, nums)
     if problems:
         return problems
+    # A STAMP IS A CLAIM THAT THE FIGURES CAN BE RECOMPUTED THERE (12-20): the
+    # header named a commit this repository does not carry, so the claim was
+    # unanswerable and read as provenance anyway. The rendered text is checked
+    # before it is written, which catches the one way this can go wrong that
+    # the figures cannot - a stamp pointing at a commit the tree does not have.
+    bad = _stamps().problems(text)
+    if bad:
+        return [f"{b['detail']} (line {b['line']} of the document)"
+                for b in bad]
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
     return []

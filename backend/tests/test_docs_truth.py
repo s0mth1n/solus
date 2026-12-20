@@ -176,7 +176,9 @@ def test_the_real_docs_pass_today():
     bad = [r for r in res if r["status"] == "failed"]
     assert not bad, bad
     assert len(res) >= 20
-    assert all(r["doc"] in DT.DOCS for r in res)
+    # a generated doc is in scope for its stamp and not for its markers
+    # (12-20), so a result can name it without it being a marker doc
+    assert all(r["doc"] in DT.DOCS or r["doc"] in DT.GENERATED for r in res)
 
 def test_a_stale_marker_fails_the_process(tmp_path):
     """The exit code is the contract, not the list a function returns.

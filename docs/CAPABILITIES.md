@@ -12,7 +12,10 @@ code behind it, and the tests keep that honest:
   `backend/solus/` that is neither named in a table nor listed under
   [Internal modules](#internal-modules). A new feature has to get a line.
 - `backend/scripts/docs-check.sh` checks every `claim:` marker: a line that
-  says a feature is off by default is checked against the config default.
+  says a feature is off by default is checked against the config default. It
+  also reads the two lines a script writes - the board's completion sentence
+  and the audit's header - and fails when either names a commit this tree does
+  not contain or does not descend from.
 
 A marker names a module and, optionally, a symbol in it (separated by a
 colon), or a path when the thing is a file rather than Python. Only markers
