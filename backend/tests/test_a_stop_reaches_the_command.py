@@ -32,6 +32,46 @@ def _alive(pid: int) -> bool:
     return os.path.exists(f"/proc/{int(pid)}")
 
 
+def _left_behind(grace: float = 1.0) -> list:
+    """Processes still carrying this test's tag after a short grace.
+
+    THE REGISTRY IS NOT THE PROCESS TREE (12-20). `shellrun.running()` lists
+    what the app registered, and the stop's own count comes from the same
+    place: `_kill_pids` counts a pid as stopped when `_LIVE` no longer holds
+    it, without killing anything, and `run()` pops that entry in a `finally`
+    that also runs when its wait timed out. On the runner a stop reported
+    "n=1" and left a bwrap with its `sleep 30` alive - invisible to an
+    assertion that only asks about the registered pids, and caught a second
+    later as a teardown error instead of a failed stop.
+
+    So the question here is the kernel's: is any process of this test's tag
+    still alive? It is the same question the suite's teardown asks, asked
+    where a failure names the stop rather than the fixture. The grace is the
+    teardown's own, so a sandbox that is still going down is not called a
+    leak.
+
+    WHAT THIS CANNOT TELL APART (review 12-20): the question is "anything
+    carrying this tag", not "anything the stopped task started". A test in
+    this file that legitimately keeps a second process alive at the assertion
+    - a detached job it means to inspect, a server it started itself - would
+    red here with a message blaming the stop. That is the safe direction (it
+    fails loudly instead of missing a leak), and it is not the shape today:
+    the only child any of these tests has is the command under test. A test
+    that needs a live neighbour must give that neighbour a different tag, not
+    widen this assertion.
+    """
+    import host_guard as _hg
+    tag = os.environ.get(_hg.TAG_VAR, "")
+    if not tag:
+        return []
+    left = _hg.tagged(tag)
+    deadline = time.monotonic() + grace
+    while left and time.monotonic() < deadline:
+        time.sleep(0.05)
+        left = _hg.tagged(tag)
+    return [f"{pid} {_hg._cmdline(pid)}" for pid in left]
+
+
 def _script(tag: str, title: str = "slow"):
     return {"front": [{"tool_calls": [("delegate_task", {"title": title,
                                                          "brief": "b"})]},
@@ -106,6 +146,10 @@ def test_the_natural_stop_kills_the_command(tmp_path):
         assert took < 2.0, f"the stop took {took:.2f}s"
         assert pids and not any(_alive(p) for p in pids), \
             "the command outlived the stop"
+        left = _left_behind()
+        assert left == [], (
+            "the stop left a process behind, so it reached the command it "
+            "tracked and not the sandbox around it: " + "; ".join(left))
     finally:
         srv.stop()
 
@@ -127,6 +171,10 @@ def test_never_mind_stops_the_work_and_says_what_it_stopped(tmp_path):
     try:
         pids = asyncio.run(flow())
         assert pids and not any(_alive(p) for p in pids)
+        left = _left_behind()
+        assert left == [], (
+            "the stop left a process behind, so it reached the command it "
+            "tracked and not the sandbox around it: " + "; ".join(left))
         said = " ".join(b for k, b in app.tg.sent if k == "text")
         assert "slow" in said, said          # it names what it stopped
         assert "WORKER RESULT" not in said, said
