@@ -21647,7 +21647,8 @@ class Solus:
                             "plain_stop_commands", n=_killed,
                             pids=[f"{d['pid']} {d['cmdline']}".strip()
                                   for d in _aimed],
-                            alive_after=[d["pid"] for d in _aimed
+                            alive_after=[f"{d['pid']} {d['state_after']}"
+                                         for d in _aimed
                                          if d.get("alive_after")])
                 except Exception as e:      # noqa: BLE001 - never block a stop
                     self.trace("plain_stop_commands_failed", err=str(e)[:120])

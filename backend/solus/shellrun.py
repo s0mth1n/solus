@@ -494,9 +494,11 @@ def kill_scopes_detail(scopes) -> dict:
     that test's teardown. `n` comes from _kill_pids, which counts a pid as
     stopped when it is no longer in _LIVE - so it says what the registry
     thinks, not what the kernel shows. Each pid is therefore recorded with the
-    cmdline /proc had for it at the stop and whether /proc still had it
-    afterwards, and the stop traces that record: the next occurrence explains
-    itself instead of needing a reproduction.
+    cmdline /proc had for it at the stop, whether /proc still had it
+    afterwards, and the state letter it had then - a Z is a process that has
+    exited and is waiting to be reaped, not one that survived - and the stop
+    traces that record: the next occurrence explains itself instead of needing
+    a reproduction.
     """
     wanted = {str(s) for s in scopes if s}
     if not wanted:
@@ -510,6 +512,7 @@ def kill_scopes_detail(scopes) -> dict:
     n = _kill_pids(pids)
     for r in record:
         r["alive_after"] = os.path.exists(f"/proc/{r['pid']}")
+        r["state_after"] = _proc_state(r["pid"]) if r["alive_after"] else ""
     return {"n": n, "pids": record}
 
 
@@ -524,15 +527,48 @@ def kill_scope(scope: str) -> int:
     return kill_scopes([scope])
 
 
-def _proc_cmdline(pid: int) -> str:
+def _proc_cmdline(pid: int, keep: int = 200) -> str:
     """What /proc says this pid was running, for a record made about it.
 
     Read at stop time, not after: a pid that has exited has no cmdline, and
-    the record exists to say what the stop was aimed at."""
+    the record exists to say what the stop was aimed at.
+
+    THE TAIL, NOT THE HEAD (review 12-20). A sandboxed command's argv opens
+    with bwrap's own flags - --new-session, --die-with-parent, the bind list -
+    and 200 characters of that is past bwrap before it reaches the command, so
+    the head records the flags and never says what was running. The part that
+    names the work is the end (`sh -c sleep 30`), so the tail is kept and a
+    cut is marked."""
     try:
         with open(f"/proc/{int(pid)}/cmdline", "rb") as fh:
-            return fh.read().replace(b"\0", b" ").decode(errors="replace")[:200]
+            text = fh.read().replace(b"\0", b" ").decode(
+                errors="replace").strip()
     except OSError:
+        return ""
+    if len(text) <= keep:
+        return text
+    return "..." + text[-(keep - 3):]
+
+
+def _proc_state(pid: int) -> str:
+    """The state letter from /proc/<pid>/stat, or "" when the pid is gone.
+
+    A ZOMBIE IS NOT A SURVIVOR (review 12-20). /proc still lists a process
+    that has exited and is waiting to be reaped, so `alive_after` alone reads
+    a bwrap mid-exit and a bwrap that is still running as the same row. The
+    letter says which: R/S/D running, T stopped, Z exited and not yet reaped.
+
+    The comm field is in parentheses and may itself contain spaces and
+    parentheses, so the split is on the LAST ')' and the letter is the first
+    field after it."""
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as fh:
+            raw = fh.read().decode(errors="replace")
+    except OSError:
+        return ""
+    try:
+        return raw.rsplit(")", 1)[1].split()[0][:1]
+    except IndexError:
         return ""
 
 

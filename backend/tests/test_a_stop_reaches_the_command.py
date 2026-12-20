@@ -49,6 +49,16 @@ def _left_behind(grace: float = 1.0) -> list:
     where a failure names the stop rather than the fixture. The grace is the
     teardown's own, so a sandbox that is still going down is not called a
     leak.
+
+    WHAT THIS CANNOT TELL APART (review 12-20): the question is "anything
+    carrying this tag", not "anything the stopped task started". A test in
+    this file that legitimately keeps a second process alive at the assertion
+    - a detached job it means to inspect, a server it started itself - would
+    red here with a message blaming the stop. That is the safe direction (it
+    fails loudly instead of missing a leak), and it is not the shape today:
+    the only child any of these tests has is the command under test. A test
+    that needs a live neighbour must give that neighbour a different tag, not
+    widen this assertion.
     """
     import host_guard as _hg
     tag = os.environ.get(_hg.TAG_VAR, "")
