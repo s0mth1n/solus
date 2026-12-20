@@ -956,6 +956,10 @@ POLL_STAMP_WAIT_S = 45.0
 #: those two by test_the_turn_cap_is_the_products_own_rule, so it cannot drift
 #: away from the rule it copies.
 TURN_CAP_S = 285.0
+#: How far a timestamp may be ahead of now and still count as a live turn. A
+#: clock that steps back puts an open line in the future, and without this it
+#: would read as live for the size of the step plus the cap (12-20, review).
+TURN_SKEW_S = 5.0
 
 
 def _turn_in_flight(log_path: str, now: float | None = None) -> bool:
@@ -966,21 +970,30 @@ def _turn_in_flight(log_path: str, now: float | None = None) -> bool:
     the turn and not a wedge. The log says which - `turn_path` opens a
     message's turn and `turn_end` closes it.
 
+    A TURN ENDS THE TURN IT OPENED (12-20, review). turn_end carried no
+    identity, so any end closed whatever opening a reader was holding. A
+    deferred end is written when a background task finishes, and workers
+    finish while another message's turn is still running inline: A opens,
+    delegates, B opens and is still running, A's deferred end arrives, and a
+    single slot says "no turn" while B runs - a working poller then fails the
+    quiet check. Both traces carry the origin key now (turn_path's mid,
+    turn_end's mid, the same _origin_key), so the pairing is by id.
+
     ONLY THE FRONT LANE OPENS A TURN (12-20, review). delegate writes
     `turn_path` with lane "worker" and nothing closes it, so counting any
     turn_path would leave the poller reading as busy for the rest of the run
     after one delegated task.
 
-    A TURN CANNOT EXCUSE A QUIET FOR EVER (12-20, review). An open line is
-    only a live turn inside TURN_CAP_S; past that it is a corpse - a process
-    killed mid-turn leaves its line behind, log.jsonl is appended and never
-    truncated at boot, and a stuck turn is one of the shapes the soak is for.
-    A "solus up" line after the last turn_path clears whatever a dead process
-    left, because a boot after that line means no turn from before it is
-    running now.
+    A TURN CANNOT EXCUSE A QUIET FOR EVER, OR FROM THE FUTURE (12-20, review).
+    An open line is a live turn only inside TURN_CAP_S - past that it is a
+    corpse, and a stuck turn is one of the shapes the soak is for - and only
+    from a timestamp that is not ahead of now beyond a small skew, because a
+    clock that steps back would otherwise make one line live for the skew plus
+    the cap. A "solus up" line clears everything open before it: a boot means
+    no turn from before it is running now.
     """
     now = time.time() if now is None else now
-    opened = None
+    opened: dict = {}
     try:
         with open(log_path, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -991,28 +1004,34 @@ def _turn_in_flight(log_path: str, now: float | None = None) -> bool:
                         continue
                     if ev.get("event") == "turn_path" \
                             and ev.get("lane") == "front":
-                        opened = ev.get("ts")
+                        opened[str(ev.get("mid"))] = ev.get("ts")
                     continue
                 if "turn_end" in line:
                     try:
                         ev = json.loads(line)
                     except ValueError:
                         continue
-                    if ev.get("event") == "turn_end":
-                        opened = None
+                    if ev.get("event") != "turn_end":
+                        continue
+                    mid = ev.get("mid")
+                    # an end with no id cannot be paired: it closes nothing,
+                    # and the cap closes whatever it would have (a line like
+                    # that only comes from a build older than this one)
+                    if mid is not None:
+                        opened.pop(str(mid), None)
                     continue
                 if "solus up" in line:
-                    # a boot after the line: nothing from before it is running
-                    opened = None
+                    opened.clear()
     except OSError:
         return False
-    if opened is None:
-        return False
-    try:
-        return (now - float(opened)) <= TURN_CAP_S
-    except (TypeError, ValueError):
-        # an open line that cannot be dated is not evidence of a live turn
-        return False
+    for ts in opened.values():
+        try:
+            age = now - float(ts)
+        except (TypeError, ValueError):
+            continue          # an open line that cannot be dated is no evidence
+        if -TURN_SKEW_S <= age <= TURN_CAP_S:
+            return True
+    return False
 
 
 def _wait_stamp_or_turn(datadir: str, log_path: str, old,

@@ -103,12 +103,14 @@ def _log(tmp_path, *lines):
     return str(path)
 
 
-def _turn(lane="front", ts=None):
+def _turn(mid=41, lane="front", ts=None):
     return {"ts": time.time() if ts is None else ts, "event": "turn_path",
-            "path": "chat", "lane": lane}
+            "path": "chat", "lane": lane, "mid": mid}
 
 
-_TURN_END = {"event": "turn_end", "deferred": False, "turn_ms": 10}
+def _end(mid=41, deferred=False):
+    return {"event": "turn_end", "deferred": deferred, "mid": mid,
+            "turn_ms": 10}
 
 
 def test_a_stamp_that_moves_is_waited_for(tmp_path):
@@ -132,7 +134,7 @@ def test_a_stamp_that_moves_is_waited_for(tmp_path):
 def test_no_stamp_and_no_turn_is_a_wedged_poller(tmp_path):
     """RED the way it should be red: nothing moves and nothing explains it."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", _turn(), _TURN_END)
+    log = _log(tmp_path, "solus up", _turn(), _end())
     stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
     assert stamp == 100.0 and busy is False
     assert not (stamp > 100.0 or busy)          # what the check asserts
@@ -141,7 +143,7 @@ def test_no_stamp_and_no_turn_is_a_wedged_poller(tmp_path):
 def test_no_stamp_while_a_turn_is_open_is_not_a_wedged_poller(tmp_path):
     """GREEN with a turn longer than any window: the log says why it is quiet."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", _turn(), _TURN_END, _turn())
+    log = _log(tmp_path, "solus up", _turn(), _end(), _turn())
     stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
     assert stamp == 100.0 and busy is True
     assert (stamp > 100.0) or busy              # what the check asserts
@@ -149,15 +151,15 @@ def test_no_stamp_while_a_turn_is_open_is_not_a_wedged_poller(tmp_path):
 
 def test_a_turn_that_closed_is_not_in_flight(tmp_path):
     assert rehearsal._turn_in_flight(
-        _log(tmp_path, "solus up", _turn(), _TURN_END)) is False
+        _log(tmp_path, "solus up", _turn(), _end())) is False
     assert rehearsal._turn_in_flight(
-        _log(tmp_path, "solus up", _TURN_END, _turn())) is True
+        _log(tmp_path, "solus up", _end(), _turn())) is True
     assert rehearsal._turn_in_flight(str(tmp_path / "missing.log")) is False
 
 
 def test_a_worker_lane_line_never_opens_a_turn(tmp_path):
     """delegate writes turn_path with lane "worker" and nothing closes it."""
-    log = _log(tmp_path, "solus up", _turn(), _TURN_END, _turn(lane="worker"))
+    log = _log(tmp_path, "solus up", _turn(), _end(), _turn(lane="worker"))
     assert rehearsal._turn_in_flight(log) is False
 
 
@@ -174,6 +176,29 @@ def test_a_turn_past_its_cap_is_a_corpse_not_a_live_turn(tmp_path):
 def test_a_boot_after_the_line_clears_it(tmp_path):
     log = _log(tmp_path, _turn(), "solus up")
     assert rehearsal._turn_in_flight(log) is False
+
+
+def test_one_turns_end_does_not_close_anothers_turn(tmp_path):
+    """A's delegated task finishing while B runs must not say "no turn".
+
+    Measured shape (12-20, review): A opens (mid 41, delegated), B opens
+    (mid 42, running), A's deferred end arrives - and a single slot says no
+    turn while B is still running, so a working poller fails the quiet check.
+    """
+    log = _log(tmp_path, "solus up", _turn(mid=41), _turn(mid=42),
+               _end(mid=41, deferred=True))
+    assert rehearsal._turn_in_flight(log) is True
+    log2 = _log(tmp_path, "solus up", _turn(mid=41), _turn(mid=42),
+                _end(mid=42), _end(mid=41, deferred=True))
+    assert rehearsal._turn_in_flight(log2) is False
+
+
+def test_a_turn_stamped_in_the_future_is_not_live_for_ever(tmp_path):
+    """A clock that steps back must not make one line live for skew + cap."""
+    future = time.time() + rehearsal.TURN_CAP_S + 60
+    assert rehearsal._turn_in_flight(_log(tmp_path, "solus up", _turn(ts=future))) is False
+    near = time.time() + 1
+    assert rehearsal._turn_in_flight(_log(tmp_path, "solus up", _turn(ts=near))) is True
 
 
 def test_the_turn_cap_is_the_products_own_rule():
