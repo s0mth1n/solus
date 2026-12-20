@@ -10576,6 +10576,61 @@ class Solus:
         except Exception as e:
             self.trace("line_unsaid", where="_reminder_backstop", what="_say", err=type(e).__name__)
 
+    @staticmethod
+    def _repeat_words(cron, every_seconds) -> str:
+        """How a schedule repeats, in words, or "" when words would be a
+        guess (#287).
+
+        A whole-number interval and a plain daily expression are faithful.
+        An arbitrary cron expression is not - "*/7 9-17 * * 1-5" has no
+        cadence in words - so the acknowledgement shows the expression
+        rather than inventing one.
+        """
+        try:
+            n = int(float(every_seconds or 0))
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:
+            if n % 86400 == 0:
+                d = n // 86400
+                return "every day" if d == 1 else f"every {d} days"
+            if n % 3600 == 0:
+                h = n // 3600
+                return "every hour" if h == 1 else f"every {h} hours"
+            if n % 60 == 0:
+                m = n // 60
+                return "every minute" if m == 1 else f"every {m} minutes"
+            return ""
+        parts = " ".join(str(cron or "").split()).split()
+        if (len(parts) == 5 and parts[2:] == ["*", "*", "*"]
+                and parts[0].isdigit() and parts[1].isdigit()):
+            return "every day"
+        return ""
+
+    def _schedule_ack_line(self, row, sid: int) -> str:
+        """The acknowledgement for a schedule that was just written (#287).
+
+        A one-shot keeps its sentence word for word: "Reminder set for Fri
+        18 Dec, 12:30 AM: call the bank". A repeat says that it repeats, the
+        cadence where it can be rendered faithfully, the next time in his
+        zone, and the row's own id - the thing he quotes back when he wants
+        it changed. A cron expression that has no faithful words is shown as
+        it is, never guessed at.
+        """
+        due = float(row["next_due"])
+        clock = _tz_dt(due, self.cfg.timezone).strftime("%-I:%M %p")
+        day = _tz_dt(due, self.cfg.timezone).strftime("%a %d %b")
+        text = str(row["text"] or "")[:80]
+        keys = row.keys() if hasattr(row, "keys") else ()
+        cron = row["cron"] if "cron" in keys else ""
+        every = row["every_seconds"] if "every_seconds" in keys else 0
+        expr = " ".join(str(cron or "").split())
+        if not (expr or every):
+            return f"Reminder set for {day}, {clock}: {text}"
+        cadence = self._repeat_words(cron, every) or f'cron "{expr}"'
+        return (f"Schedule #{int(sid)} set - {cadence}, next {day} at "
+                f"{clock}: {text}")
+
     def _complete_pending_schedule(self) -> str:
         """Finish a schedule whose approval was spent but whose row was
         never written (REG-670): the process died between the tap and the
@@ -10715,8 +10770,13 @@ class Solus:
             _said = False
             if _sid:
                 try:
+                    # READ THE ROW THAT WAS WRITTEN, NOT THE ASK (#287):
+                    # cron and every_seconds are what say whether this
+                    # repeats, and the one-shot sentence was being used for
+                    # both.
                     _row = self.store.db.execute(
-                        "SELECT next_due, text FROM schedules WHERE id=?",
+                        "SELECT next_due, text, cron, every_seconds"
+                        " FROM schedules WHERE id=?",
                         (int(_sid.group(1)),)).fetchone()
                 except Exception:      # noqa: BLE001 - the row is the truth
                     _row = None
@@ -10725,10 +10785,8 @@ class Solus:
                         _due = float(_row["next_due"])
                         _clock = _tz_dt(_due, self.cfg.timezone).strftime(
                             "%-I:%M %p")
-                        _day = _tz_dt(_due, self.cfg.timezone).strftime(
-                            "%a %d %b")
-                        _line = (f"Reminder set for {_day}, {_clock}: "
-                                 + str(_row["text"] or text)[:80])
+                        _line = self._schedule_ack_line(_row,
+                                                        int(_sid.group(1)))
                         self.store.add_message(CHAT_SESSION, "assistant",
                                                _line)
                         # AN ACK THAT WAS REFUSED IS NOT AN ACK HE GOT
@@ -10738,9 +10796,16 @@ class Solus:
                         # the model's answer as a repeat of something he never
                         # received, and the never-silent guards stood down on
                         # the same set. A schedule that exists, and silence.
+                        # THE ID IS A HANDLE HE CAN TYPE BACK (#287): the
+                        # outgoing id guard strips a bare "#n" this box owns,
+                        # and a schedule id is exactly the thing he needs to
+                        # change or stop it with, so the ack marks it verbatim
+                        # - the same exception /schedules uses.
+                        _handle = f"#{int(_sid.group(1))}"
                         _sent = await self._say(
                             _line,
-                            reply_to=getattr(self, "_current_msg_id", None))
+                            reply_to=getattr(self, "_current_msg_id", None),
+                            verbatim=((_handle,) if _handle in _line else ()))
                         if self._went_ok(_sent):
                             self.trace("approved_schedule_acked",
                                        id=int(_sid.group(1)), clock=_clock)
