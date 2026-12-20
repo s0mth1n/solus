@@ -8,7 +8,14 @@ proposal that quietly granted itself would be the whole feature inverted.
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "solus"))
+# THE PACKAGE ROOT, NOT THE PACKAGE DIRECTORY (12-20, #266). This line used
+# to put backend/solus itself on sys.path, which makes every module in the
+# package importable as a top-level module for the rest of the session:
+# solus/secrets.py answers `import secrets`, and a child that imports the
+# stdlib one gets the project file and an ImportError about a relative
+# import with no known parent. backend is what `from solus import ...`
+# needs, and all it needs.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from solus import approvals_suggest as sug
 from solus.store import Store
