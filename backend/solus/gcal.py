@@ -611,6 +611,51 @@ def _same_start(got: dict, want: dict) -> bool:
     return a[:10] == b[:10]
 
 
+def _kept_end(old_start: dict, old_end: dict, new_start: dict) -> dict:
+    """The end that keeps the event's length when only a new start is named.
+
+    A move is a new start and the same length. Patching the start alone left
+    the old end where it was, so a move later in the day left a start after
+    the end, which the API refuses as an empty time range, and a move earlier
+    in the day made the event longer without saying so (12-20).
+    """
+    old_d = str(old_start.get("date") or "")
+    old_e = str(old_end.get("date") or "")
+    new_d = str(new_start.get("date") or "")
+    old_sdt = _at(str(old_start.get("dateTime") or ""))
+    old_edt = _at(str(old_end.get("dateTime") or ""))
+    new_sdt = _at(str(new_start.get("dateTime") or ""))
+    if old_d and old_e and new_d and old_sdt is None and new_sdt is None:
+        try:
+            days = (date.fromisoformat(old_e) - date.fromisoformat(old_d)).days
+            first = date.fromisoformat(new_d)
+        except ValueError:
+            raise CalError("the event's dates could not be read, so there is "
+                           "no length to keep: give end as well.")
+        return {"date": (first + timedelta(days=days)).isoformat()}
+    if old_sdt is not None and old_edt is not None and new_sdt is not None:
+        try:
+            length = old_edt - old_sdt
+        except TypeError:
+            raise CalError("the event's own ends are in two shapes, so there "
+                           "is no length to keep: give end as well.")
+        if length <= timedelta(0):
+            raise CalError("the event's own end is not after its start, so "
+                           "there is no length to keep: give end as well.")
+        end = new_sdt + length
+        zone_name = str(new_start.get("timeZone") or "")
+        if end.tzinfo is None and zone_name:
+            end = end.replace(tzinfo=_zone(zone_name))
+        out = dict(new_start)
+        out["dateTime"] = (end.isoformat(timespec="seconds")
+                           if end.tzinfo is not None
+                           else end.strftime("%Y-%m-%dT%H:%M:%S"))
+        return out
+    raise CalError("this moves a timed event onto a whole day, or a whole "
+                   "day onto a time, so there is no length to keep: give "
+                   "end as well.")
+
+
 async def _update(args, ctx, zone: str) -> str:
     eid = str(args.get("event_id") or "").strip()
     if not eid:
@@ -644,6 +689,13 @@ async def _update(args, ctx, zone: str) -> str:
     # changed one occurrence and a series id rewrote every occurrence,
     # including the ones already past, and nothing said which had happened.
     cur = await gauth.call("GET", f"{API}/{_q(cal)}/events/{_q(eid)}")
+    # A MOVE KEEPS ITS LENGTH (12-20). Only a start was ever patched, so the
+    # old end stayed put: a move later in the day became an empty range the
+    # API refuses, and a move earlier made the event longer with no word said.
+    # An end the ask names is a resize and is left exactly as given.
+    if "start" in body and "end" not in body:
+        body["end"] = _kept_end(cur.get("start") or {},
+                                 cur.get("end") or {}, body["start"])
     series_id = str(cur.get("recurringEventId") or "")
     rules = _rrules(cur.get("recurrence"))
     recurring = bool(series_id or rules)

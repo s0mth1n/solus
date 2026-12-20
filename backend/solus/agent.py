@@ -37911,8 +37911,13 @@ class Solus:
                 fields = [k for k in ("summary", "start", "end", "location",
                                       "attendees", "recurrence")
                           if args.get(k)]
+                # A MOVE IS WHAT HE IS APPROVING (12-20): naming a new start
+                # moves the end with it to keep the length, and a card that
+                # says only "start" hides the half he did not type.
+                note = ("; the end moves with it, keeping its length"
+                        if args.get("start") and not args.get("end") else "")
                 what = (f'Change the event {str(args.get("event_id") or "?")}'
-                        f' ({", ".join(fields) or "nothing named"})'
+                        f' ({(", ".join(fields) or "nothing named")}{note})'
                         + _scope_clause(args) + guests)
             elif act == "delete":
                 what = (f'Delete the event {str(args.get("event_id") or "?")}'
