@@ -152,6 +152,65 @@ def test_killed_boot_with_no_readable_record_names_no_cause(tmp_path,
     assert "host" not in msgs[0], msgs[0]
 
 
+def _boot_all_lines(tmp_path, alive):
+    """Every line a killed boot says, captured without filtering.
+
+    _boot above keeps only the "cut off" line, and the gap sentence rides on
+    the restart-cause line, which _say sends proactively. That line is what
+    these cases are about, so this driver captures every send and takes
+    keyword arguments the way _say makes them.
+    """
+    app, srv = make_app(tmp_path, [])
+    app._boot_retry = 0
+    app.store.kv_set("alive_ts", alive)
+    app.store.kv_set("clean_exit", "0")
+    app.store.task_create("Goa PDF", "b", origin_msg=5)
+    sent = []
+
+    async def cap(text, **kw):
+        sent.append(text)
+        return 9
+    app.tg.send = cap
+    run(app._boot_recovery())
+    srv.stop()
+    return sent
+
+
+def test_the_reason_a_boot_cannot_say_the_gap_is_the_one_that_happened(
+        tmp_path):
+    """THREE REASONS, THREE SENTENCES, END TO END (#297 review, second pass).
+
+    A twelve-year-old stamp parses and is not believable. A stamp ahead of the
+    clock parses and is not old at all - a clock skew, which the line used to
+    call "too old to trust", the same small falsehood pointing the other way.
+    A stamp that is not a time says so. Each line names the one that happened,
+    and none of them states a figure."""
+    import time
+
+    def gap_line(lines):
+        got = [ln for ln in lines if "cannot say how long I was away" in ln]
+        assert len(got) == 1, lines
+        return got[0]
+
+    old = gap_line(_boot_all_lines(tmp_path / "old",
+                                   str(time.time() - 12 * 365 * 86400)))
+    assert "too old to trust" in old, old
+    assert "ahead of this clock" not in old, old
+
+    future = gap_line(_boot_all_lines(tmp_path / "future",
+                                      str(time.time() + 3600)))
+    assert "ahead of this clock" in future, future
+    assert "too old" not in future, future
+    assert "no readable time" not in future, future
+
+    junk = gap_line(_boot_all_lines(tmp_path / "junk", "nonsense"))
+    assert "carries no readable time" in junk, junk
+    assert "too old" not in junk and "ahead of this clock" not in junk, junk
+
+    for line in (old, future, junk):
+        assert "I was down for" not in line, line
+
+
 def test_clean_and_first_boot_have_no_host_line(tmp_path):
     for kind in ("clean", "first"):
         d = tmp_path / kind
