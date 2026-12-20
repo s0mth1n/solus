@@ -189,6 +189,80 @@ def looks_like_noise(text: str) -> bool:
     return not stripped or not re.search(r"[^\W\d_]", stripped, re.U)
 
 
+# ---------------------------------------- what the model disowned
+#
+# A transcript is not a promise that every word in it was said. Whisper
+# writes a sentence on audio it could not read, and the tail of a long note
+# is where it happens: every split run on the 270 s note in docs/LONG-VOICE.md
+# ended with the same sentence nobody said, character for character. Asked for
+# verbose_json, the model publishes its own doubt segment by segment -
+# no_speech_prob and avg_logprob - and whisper itself drops a segment that has
+# both (whisper/transcribe.py: skip when no_speech_prob > no_speech_threshold
+# and avg_logprob < logprob_threshold, defaults 0.6 and -1.0). Solus asks for
+# those numbers where the endpoint publishes them and applies the same rule,
+# so an invented tail does not reach the turn as his words.
+NO_SPEECH_MAX = 0.6      # whisper's no_speech_threshold
+LOGPROB_MIN = -1.0       # whisper's logprob_threshold
+# The endpoints that answer with per-segment numbers. Anything else is asked
+# for plain text: a response format an endpoint does not know is a 400, and a
+# 400 on this path costs the whole note.
+VERBOSE_PROVIDERS = frozenset({"groq", "openai"})
+
+
+def disowned(seg: dict) -> bool:
+    """Whether the model disowned this segment: whisper's own rule.
+
+    Both numbers have to say so. A confident passage the model thought was
+    quiet is still his, and an unsure one it thought was speech is a word it
+    half heard - neither is an invention, and dropping either loses words he
+    said. A segment with no numbers is kept: nothing to judge it by.
+    """
+    try:
+        no_speech = float(seg.get("no_speech_prob"))
+        logprob = float(seg.get("avg_logprob"))
+    except (TypeError, ValueError):
+        return False
+    return no_speech > NO_SPEECH_MAX and logprob < LOGPROB_MIN
+
+
+def _segments_of(body: bytes) -> list:
+    """The per-segment records a verbose_json answer carries, or [] when the
+    answer is plain text or the endpoint ignored the format."""
+    import json
+    try:
+        payload = json.loads(body.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    segments = payload.get("segments")
+    return segments if isinstance(segments, list) else []
+
+
+def _heard_of(segments: list, whole: str = "") -> tuple[str, str | None, int]:
+    """(text, reason, dropped) from segments, without the disowned ones."""
+    kept, dropped, seen = [], 0, 0
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        said = " ".join(str(seg.get("text") or "").split())
+        if not said:
+            continue
+        seen += 1
+        if disowned(seg):
+            dropped += 1
+            continue
+        kept.append(said)
+    if not seen:
+        # a segments list with no words in it is not a transcript either: fall
+        # back to the answer's own text rather than deciding the note was empty
+        said = " ".join((whole or "").split())
+        return said, (None if said else "empty"), 0
+    if not kept:
+        return "", "no_speech", dropped
+    return " ".join(kept), None, dropped
+
+
 class AsrError(Exception):
     """A transcription attempt that produced no text, with its reason."""
 
@@ -228,6 +302,13 @@ class Asr:
         if base.endswith("/audio/transcriptions"):
             return base          # already a complete endpoint
         return base + "/audio/transcriptions"
+
+    @property
+    def verbose(self) -> bool:
+        """Whether to ask for per-segment numbers (see NO_SPEECH_MAX): only
+        a whisper model on an endpoint that publishes them."""
+        return (self.engine == "http" and self.provider in VERBOSE_PROVIDERS
+                and "whisper" in (self.model or "").lower())
 
 
 def _prompt_for(model: str, cfg) -> str:
@@ -350,7 +431,7 @@ def ext_for(mime: str = "", filename: str = "") -> str:
 
 async def _post(url: str, headers: dict, filename: str, blob: bytes,
                 mime: str, model: str, language: str = "",
-                prompt: str = "") -> tuple[int, bytes]:
+                prompt: str = "", response_format: str = "") -> tuple[int, bytes]:
     """One multipart upload. Module-level so a test can stand in for it."""
     import httpx
     fields = {"model": model}
@@ -358,6 +439,8 @@ async def _post(url: str, headers: dict, filename: str, blob: bytes,
         fields["language"] = language
     if prompt:
         fields["prompt"] = prompt
+    if response_format:
+        fields["response_format"] = response_format
     async with httpx.AsyncClient(timeout=60) as c:
         r = await c.post(url, headers=headers,
                          files={"file": (filename, blob, mime)},
@@ -581,12 +664,17 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
         return await local_transcribe(data, plan, trace=trace)
     headers = {"Authorization": f"Bearer {plan.key}"}
     payload = mime_for(filename, mime)
+    # ask for the per-segment numbers when the endpoint publishes them, so the
+    # segment the model disowned can be dropped (see NO_SPEECH_MAX)
+    verbose = "verbose_json" if plan.verbose else ""
+    format_refused = False
     last = "unavailable"
     for attempt in range(len(BACKOFF) + 1):
         try:
             code, body = await _post(plan.endpoint, headers,
                                      f"voice.{fmt}", data, payload,
-                                     plan.model, plan.language, plan.prompt)
+                                     plan.model, plan.language, plan.prompt,
+                                     response_format=verbose)
         except Exception as e:      # connect/read/timeout: retry, then give up
             last = "unavailable"
             _trace(trace, "asr_transport", attempt=attempt,
@@ -606,6 +694,13 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
             _trace(trace, "asr_auth", code=code)
             return "", "auth"
         if code in (400, 413, 415, 422):
+            if verbose and not format_refused:
+                # the endpoint refused the response format, not the audio:
+                # ask again the plain way rather than telling him his note was
+                # rejected for a reason that is ours
+                _trace(trace, "asr_verbose_refused", code=code)
+                format_refused, verbose = True, ""
+                continue
             # the audio was refused: too big, too long, a codec it cannot
             # decode, or nothing it could read inside. Not a service outage,
             # so it is not reported as one
@@ -615,6 +710,13 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
             _trace(trace, "asr_http", code=code)
             return "", "unavailable"
         text, why = _text_of(body)
+        if verbose:
+            segments = _segments_of(body)
+            if segments:
+                text, why, dropped = _heard_of(segments, text)
+                if dropped:
+                    _trace(trace, "asr_disowned", dropped=dropped,
+                           kept=len(segments) - dropped)
         if not why and looks_like_noise(text):
             # whisper answers unreadable audio with boilerplate or a bracket
             # marker; passing that on acts on words he never said

@@ -40,7 +40,7 @@ def _app(tmp_path, reply, monkeypatch):
 
     def stub(body, code=200):
         async def post(url, headers, filename, blob, mime, model,
-                       language="", prompt=""):
+                       language="", prompt="", **kw):
             seen["url"], seen["model"] = url, model
             seen["language"], seen["prompt"] = language, prompt
             seen["mime"], seen["filename"] = mime, filename

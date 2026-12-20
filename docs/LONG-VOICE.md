@@ -93,17 +93,45 @@ again, where one upload had lost a quarter to a half of the words.
 
 ## What the split does not fix, and one thing it costs
 
-**The invented sentence stays.** Every split run on this note ended with a
-sentence he never said ("Eksample, aaj office jaana, thoda late"), three of
-three. It is the final piece: transcribed alone, the last 30 s of the note
-ends with that sentence every time, character for character. Trimming the
+**The invented sentence, and what it was.** Every split run on this note ended
+with a sentence he never said ("Eksample, aaj office jaana, thoda late"),
+three of three. It is the final piece: transcribed alone, the last 30 s of the
+note ends with that sentence every time, character for character. Trimming the
 note's trailing silence (0.97 s of it, measured) did not remove it, and
 neither did cutting even pieces. One of three whole-file runs had it too, so
-splitting does not create it, it makes it reliable. This is a different class
-of defect from a missed word - a transcript that puts words in his mouth - and
-it needs its own fix (whisper's per-segment `no_speech_prob`/`avg_logprob`
-from `verbose_json` is the standard way to drop a segment the model was not
-confident in).
+splitting does not create it, it makes it reliable.
+
+That sentence is the built-in hint's own example, read back: `asr.PROMPT_HINGLISH`
+ends `Example: aaj office jaana, thoda late.`, and every upload carries it. So
+the invented tail was not the model inventing a plan for the day - it was the
+prompt coming out on audio the piece did not contain, which is the known shape
+of a whisper prompt echo on silence. The hint itself cannot go: it is what
+makes his Hinglish arrive as words at all (docs/ASR-ACCENT.md), and an example
+that shared no words with his speech would be no hint.
+
+**What is done about it (12-20).** Whisper publishes its own doubt per
+segment when it is asked for `verbose_json` - `no_speech_prob` and
+`avg_logprob` - and drops a segment that has both. `asr.transcribe` now asks
+Groq and OpenAI for those segments (`Asr.verbose`) and applies whisper's own
+rule (`asr.disowned`): a segment is dropped when
+`no_speech_prob > 0.6` **and** `avg_logprob < -1.0`, the model's own defaults
+(`whisper/transcribe.py`, read 2026-12-20; PROVENANCE.md). Either number alone
+keeps the segment: a confident passage the model thought was quiet is his, and
+an unsure one it thought was speech is a word it half heard, not an invention.
+An endpoint that refuses the format answers 400, which is our request being
+wrong rather than his note, so the same audio goes again as plain text before
+anyone is told the note was rejected.
+
+**What it does not catch, and what is not measured.** A confident invention is
+not caught: if the model puts words in his mouth and is sure of them, both
+numbers look like speech, and no rule on this side can tell. The offline
+engine is not covered either - sherpa-onnx returns one text and no per-segment
+numbers (docs/ASR-LOCAL.md). And the effect on *this* sentence is not
+measured: the tree holds no `verbose_json` recording of the 270 s note, so the
+rule is pinned by `tests/test_asr_disowned_segments.py` and its numbers on a
+live key are the next recording's job. What the tests do prove is the shape -
+a disowned tail is dropped, a confident quiet passage and an unsure loud one
+are kept, a refused format does not cost the note.
 
 **Five uploads are five requests.** On Groq's free tier the split multiplies
 the request count per note, and repeated measurements ran into 429s: one run

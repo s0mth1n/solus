@@ -41,6 +41,12 @@ The fixtures in `backend/tests/fixtures/voice` are real recordings.
 Plain English is as good as the cloud. Hinglish and Hindi are not, which is why
 the offline engine is the fallback and not the default.
 
+One thing the offline engine cannot do at all: say which part of a transcript it
+was unsure of. sherpa-onnx hands back one text with no per-segment numbers, so
+the rule that drops a segment the model disowned (docs/LONG-VOICE.md) is the
+cloud path's only, and a note read on the box still carries whatever tail the
+model wrote on its trailing silence.
+
 ## The Hinglish post-pass: a measured dead end (2026-12-18)
 
 sherpa's whisper takes no prompt, so the offline path cannot be nudged the way

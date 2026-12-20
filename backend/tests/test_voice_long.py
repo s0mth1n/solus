@@ -129,7 +129,7 @@ def _long_note(tmp_path, monkeypatch, pieces, fail=(), reply="ok."):
     seen = {"n": 0}
 
     async def post(url, headers, filename, body, mime, model, language="",
-                   prompt=""):
+                   prompt="", **kw):
         i = seen["n"]
         seen["n"] += 1
         if i in fail:
@@ -189,7 +189,7 @@ def test_a_short_note_is_one_upload_and_no_apology(tmp_path, monkeypatch):
     calls = {"n": 0}
 
     async def post(url, headers, filename, body, mime, model, language="",
-                   prompt=""):
+                   prompt="", **kw):
         calls["n"] += 1
         return 200, json.dumps({"text": "kal paanch baje call"}).encode()
     monkeypatch.setattr(asr, "_post", post)

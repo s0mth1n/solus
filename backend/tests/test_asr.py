@@ -40,7 +40,7 @@ def _fake_post(monkeypatch, responses):
     calls = []
 
     async def post(url, headers, filename, blob, mime, model, language="",
-                   prompt=""):
+                   prompt="", **kw):
         calls.append({"url": url, "filename": filename, "mime": mime,
                       "model": model, "language": language,
                       "prompt": prompt, "size": len(blob)})

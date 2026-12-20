@@ -52,7 +52,7 @@ def _stub(monkeypatch, outcomes):
     calls = {"n": 0}
 
     async def post(url, headers, filename, blob, mime, model,
-                   language="", prompt=""):
+                   language="", prompt="", **kw):
         i = min(calls["n"], len(outcomes) - 1)
         calls["n"] += 1
         kind, val = outcomes[i]
