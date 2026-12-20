@@ -8346,8 +8346,24 @@ class Solus:
                 break
         return max(1, n)
 
-    async def _deliver_skip_notices(self, only: str = "",
-                                    line: str = "") -> None:
+    def _kick_skip_notices(self) -> None:
+        """Hand the owed notices to the off-loop dispatcher (#286 review).
+
+        THE LOOP NEVER AWAITS A NOTICE. Not at the top of a pass and not at
+        the skip that just discovered one: a slow or retrying transport must
+        not hold the reminders and the schedules behind it. One dispatcher
+        runs at a time; the walk is idempotent, so a second pass while one is
+        running would only re-read the same rows."""
+        task = getattr(self, "_skip_notice_task", None)
+        if task is not None and not task.done():
+            return
+        try:
+            self._skip_notice_task = asyncio.create_task(
+                self._skip_notice_pass())
+        except RuntimeError:        # no running loop: nothing to hand it to
+            self._skip_notice_task = None
+
+    async def _deliver_skip_notices(self) -> None:
         """Say the skip notices the record says he has not been told (#286).
 
         A KNOWN-UNSENT NOTICE IS RETRIED; AN UNCERTAIN ONE IS NOT. The send
@@ -8357,11 +8373,12 @@ class Solus:
         one is marked and left alone, and only a notice the transport refused
         is owed again on a later pass, including after a restart.
 
-        `only` is the key of the notice this pass just recorded; the rest of
-        the record is walked on every tick so nothing waits for the next skip
-        to be noticed. `line` is the sentence to say when the record itself
-        could not be written - it goes out, and the loss is traced rather
-        than the notice silently dropped with it.
+        Every owed notice is walked on every pass, so nothing waits for the
+        next skip to be noticed. There is no fallback that sends a sentence
+        when a row is missing from the pending list (#286 review): absent
+        cannot tell a delivered notice from an uncertain one, and sending on
+        absent is exactly the bypass of the receipt rule this record exists
+        to prevent.
         """
         if not getattr(self, "_skip_notice_recovered", False):
             # A CLAIM THAT OUTLIVED ITS PROCESS IS AN UNKNOWN (#286 review):
@@ -8373,20 +8390,8 @@ class Solus:
                 self.trace("skip_notice_recovered", n=_n)
         owed = [n for n in self.store.skip_notices()
                 if str(n.get("state") or "") == "pending"]
-        if only and only not in {str(n.get("key")) for n in owed} \
-                and str(line or "").strip():
-            self.trace("skip_notice_unrecorded", key=str(only)[:40])
-            try:
-                if self._went_ok(await self._say(line)):
-                    return
-            except Exception as e:      # noqa: BLE001 - a notice never stops a loop
-                self.trace("skip_notice_uncertain", key=str(only)[:40],
-                           err=type(e).__name__)
-            return
         for n in owed:
             key = str(n.get("key") or "")
-            if only and key != only:
-                continue
             # THE CLAIM IS WRITTEN BEFORE THE SEND (#286 review). If the
             # state only moved after the await, a restart between acceptance
             # and the receipt found it pending and sent it again.
@@ -8403,6 +8408,14 @@ class Solus:
                 self.store.skip_notice_state(key, "delivered")
                 self.trace("skip_notice_delivered", key=key[:40],
                            tries=n.get("tries"))
+            elif self._send_ambiguous():
+                # A SEND THAT MAY HAVE LANDED IS NOT A REFUSAL (#286 review):
+                # the transport can return nothing and still record doubt -
+                # a timeout, a read that died after the request went. Only a
+                # known refusal is owed again; the doubt is marked and left.
+                self.store.skip_notice_state(key, "uncertain")
+                self.trace("skip_notice_uncertain", key=key[:40],
+                           why="ambiguous")
             else:
                 self.store.skip_notice_state(key, "pending")
                 self.trace("skip_notice_undelivered", key=key[:40])
@@ -8432,10 +8445,7 @@ class Solus:
                 # or retrying transport must not hold the reminders and the
                 # schedules behind it, which is the head-of-line blocking the
                 # scheduler work exists to remove.
-                if not getattr(self, "_skip_notice_task", None) or \
-                        self._skip_notice_task.done():
-                    self._skip_notice_task = asyncio.create_task(
-                        self._skip_notice_pass())
+                self._kick_skip_notices()
                 for r in self.store.reminders_due(now):
                     await self._fire_reminder(r, now)
                 for r in ([] if self.paused else self.store.schedules_due(now)):
@@ -8533,11 +8543,10 @@ class Solus:
                                 # (#286 review): committing the advance first
                                 # left a window where a crash spent the slot
                                 # and lost the notice, which is the defect.
-                                _key = self.store.schedule_skip_with_notice(
+                                self.store.schedule_skip_with_notice(
                                     sid, nxt, missed, due, _line)
                                 self.store.schedule_run_add(sid, note)
-                                await self._deliver_skip_notices(
-                                    only=_key, line=_line)
+                                self._kick_skip_notices()
                                 continue
                     # THE OBJECT DECIDES, NOT THE WORDS (main 12-17). This
                     # hold used to be `not _is_reminder_text(...)`, and that
