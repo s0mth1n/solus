@@ -54,6 +54,12 @@ jobs:
           python backend/scripts/pr_body_check.py /tmp/body.txt
 
   tests:
+    # THE JOB NAME SAYS WHAT A GREEN MEANS (12-20). The pytest step ends with
+    # `|| true`, so this job's tick says the shard RAN, not that its tests
+    # passed - the comparison lives in the gate below. A green tick that means
+    # "the process exited" misleads the same reader the same way a wrong cause
+    # in a log does, so the name carries it rather than leaving it to a comment.
+    name: shard ${{ matrix.shard }} of 6 (ran, see gate)
     # SIX SHARDS, BALANCED BY MEASURED RUNTIME (#101). The suite is 5,357s of
     # test time and 1,473s of wall clock at -n 4 on one runner. Six shards at
     # -n auto put ~893s of test time on each, which is the only one of the
@@ -175,6 +181,7 @@ jobs:
             backend/reds-${{ matrix.shard }}.txt
 
   gate:
+    name: gate (the only green that means anything)
     # ONE COMPARISON OVER THE UNION (#101). Every shard's report is downloaded
     # and compared once, so "no new failures" is a claim about the whole suite
     # and not about whichever shards happened to finish. A missing shard is a
