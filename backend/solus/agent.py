@@ -49352,7 +49352,15 @@ def _reminder_object(text: str) -> str:
     # as the stored line: "again" is how he framed the ask, not part of the
     # thing to be reminded of, and the loop runs twice so a leftover "to"
     # behind it comes out too.
+    # THE SEPARATOR THE PHRASE LEAVES BEHIND GOES WITH IT (12-21). Removing
+    # "for 3 minutes from now" out of "for 3 minutes from now: check the head
+    # build" left ": check the head build" - the phrase was gone and its
+    # punctuation was not, so the row and the ack both read with a colon on
+    # the front. Same family as the offset itself: the cue he used to say the
+    # time is not part of the thing to be reminded of, and neither is the
+    # punctuation that was holding the two halves of his sentence together.
     for _ in range(3):
+        t = re.sub(r"(?i)^\s*[:;,\-–—]+\s*", " ", t)
         t = re.sub(r"(?i)^\s*(?:to|about|that|for|on|at|again)\b", " ", t)
     # THE NOTE BESIDE THE ASK IS NOT THE REMINDER (IC-H3, 12-19). "remind me
     # at 5 to call the plumber and note that the boiler is making a noise"

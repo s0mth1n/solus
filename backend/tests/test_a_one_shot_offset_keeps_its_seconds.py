@@ -133,6 +133,7 @@ def test_three_minutes_from_now_is_a_time_and_the_row_lands_180_out(
     assert len(rows) == 1, (rows, [e for e, _f in events][-12:])
     assert rows[0]["due"] == NOW.timestamp() + 180, (
         rows[0]["due"] - NOW.timestamp())
+    assert rows[0]["text"] == "check the head build", rows[0]
     assert _schedules(app) == [], "a one-shot duration became a schedule"
     acks = _acks(sent)
     assert len(acks) == 1, ("exactly one confirmation, got: " + str(sent))
@@ -182,6 +183,12 @@ def test_the_backstop_sets_both_reported_asks_when_the_model_makes_no_call(
     assert len(rows) == 1, (rows, [e for e, _f in events][-12:])
     assert rows[0]["due"] == NOW.timestamp() + 180, \
         rows[0]["due"] - NOW.timestamp()
+    # THE PHRASE AND ITS PUNCTUATION (12-21 review). Stripping "for 3 minutes
+    # from now" out of "for 3 minutes from now: check the head build" left the
+    # colon that held the sentence together, so the row read ": check the head
+    # build". Both reported forms are asserted here on his own words, which is
+    # what the row is for.
+    assert rows[0]["text"] == "check the head build", rows[0]
     assert _schedules(app) == [], "a one-shot duration became a schedule"
     acks = _acks(sent)
     assert len(acks) == 1, sent
@@ -296,6 +303,22 @@ def test_the_reader_reads_seconds_and_refuses_a_bare_duration():
         == 45
     # a duration of the activity is not a time for the reminder
     assert ag._relative_seconds("remind me for 3 minutes to stretch") is None
+
+
+def test_the_offset_phrase_leaves_no_separator_behind():
+    """THE PHRASE AND THE PUNCTUATION HOLDING HIS SENTENCE TOGETHER (12-21
+    review). Both reported forms through the stripper, plus the bare-duration
+    control the plan keeps on purpose."""
+    from solus import agent as ag
+    assert ag._reminder_object(
+        "remind me in 90 seconds to check the head build") \
+        == "check the head build"
+    assert ag._reminder_object(
+        "set a reminder for 3 minutes from now: check the head build") \
+        == "check the head build"
+    # a bare "for 3 minutes" is how long the thing takes, so it stays
+    assert ag._reminder_object("remind me for 3 minutes to stretch") \
+        == "3 minutes to stretch"
     assert ag._relative_seconds("remind me in a bit to stretch") is None
     # "LATER" IS A TIME ONLY AS AN ADVERB (row 93 review): the bare word is
     # also the adjective, and "the later chapter" is a message with no time in
