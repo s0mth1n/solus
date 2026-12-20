@@ -838,9 +838,20 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     stopping = set()
     was_alive = {j for j, _p, _t in live}
     for j, p, t in targets:
-        if _alive(p, t):
+        alive_now = _alive(p, t)
+        carriers = 0 if alive_now else len(_carriers(t))
+        # WHAT THE STOP SAW, AS A TRACE LINE (main 12-20). The stop path has
+        # cost three nights of this, and the first question about any stop
+        # that read wrong is "what did it see" - so the numbers are recorded
+        # rather than reconstructed from a failure later. A trace only: it
+        # reads, it writes one line to the log, it takes no lock, and it
+        # changes no set.
+        _log_line(data_dir, "bg_stop_saw", id=j,
+                  was_alive=j in was_alive, alive_now=bool(alive_now),
+                  carriers=carriers)
+        if alive_now:
             continue
-        if _carriers(t):
+        if carriers:
             stopping.add(j)
         elif j in was_alive:
             gone.add(j)
