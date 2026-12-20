@@ -48,6 +48,11 @@ MARKER = "solus-bg-"
 #: for a row whose wrapper prints it, which is what the row's `start_mark`
 #: flag records - a row started by an older build keeps the old reading.
 START_MARK = "SOLUS-START:"
+#: THE WRAPPER'S LAST LINE, AND THE RECORD OF HOW IT ENDED (main 12-18). It is
+#: not output: every tail a person reads filters it out, and status() takes the
+#: code out of it when the exit file could not be written. It used to ride into
+#: the answer as if it were one of the command's own lines (#313).
+EXIT_MARK = "SOLUS-EXIT:"
 
 
 def _registry_path(data_dir: str) -> str:
@@ -392,21 +397,55 @@ def refusal_line(head: str) -> str:
 
 
 def _tail(path: str, lines: int = TAIL_LINES) -> tuple:
-    """(last lines, total bytes, capped?) without reading a huge file."""
+    """(last lines, total bytes, capped?, readable) without reading a huge
+    file. `readable` is False when the file cannot be read back at all: a log
+    that cannot be read and an empty log are different facts, and the note to
+    the owner now says which one it is (#313)."""
     try:
         size = os.path.getsize(path)
     except OSError:
-        return ([], 0, False)
+        return ([], 0, False, False)
     try:
         with open(path, "rb") as f:
             chunk = min(size, 65536)
             f.seek(max(0, size - chunk))
             raw = f.read().decode("utf-8", "replace")
     except OSError:
-        return ([], size, False)
+        return ([], size, False, False)
     text = raw.splitlines()[-lines:]
     capped = size >= OUTPUT_CAP_MB * 1024 * 1024
-    return (text, size, capped)
+    return (text, size, capped, True)
+
+
+def more_output_note(res: dict, shown: int) -> str:
+    """Say that what is shown is the end of a longer log, with its size.
+
+    A TAIL IS A TRUNCATION, AND IT WAS SILENT (#313, main 12-20). `_tail`
+    reads the last 64 KB and the note shows the last few lines of that, so a
+    command that printed a page and a command that printed four lines read
+    the same.
+    """
+    size = int(res.get("bytes") or 0)
+    return f"(the log is {size} bytes; those are the last {shown} lines)"
+
+
+def no_output_note(res: dict) -> str:
+    """What the record holds when there is nothing to show, said as such.
+
+    #313: the answer to "run this and tell me what it says" was a paragraph
+    about a missing exit status and no output at all, and nothing in it said
+    whether the command printed nothing, the log could not be read back, or
+    the output was dropped somewhere. Those are three different facts.
+    """
+    size = int(res.get("bytes") or 0)
+    if not res.get("log_readable", True):
+        return (f"Its log is {size} bytes and could not be read back, so the "
+                "command's output is not in this answer.")
+    if size:
+        return (f"Its log is {size} bytes and holds no lines I can show, so "
+                "the command's output is not in this answer.")
+    return ("Its log is empty: the command wrote nothing before it ended, so "
+            "there is no output to show.")
 
 
 def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
@@ -651,14 +690,14 @@ def status(jid: str, *, data_dir: str) -> dict:
             exit_code = int((f.read() or "").strip() or -1)
     except (OSError, ValueError):
         exit_code = None
-    lines, size, capped = _tail(row.get("log") or "")
+    lines, size, capped, readable = _tail(row.get("log") or "")
     if exit_code is None:
         # THE LAST LINE THE CHILD WROTE IS ITS STATUS (main 12-18). The exit
         # file sits in a folder the dropped child cannot write to, so the
         # wrapper also prints the code, with the job's own token in the line.
         want = str(row.get("token") or "")
         for ln in reversed(lines):
-            if not ln.startswith("SOLUS-EXIT:"):
+            if not ln.startswith(EXIT_MARK):
                 continue
             bits = ln.split(":")
             if len(bits) >= 3 and bits[1] == want:
@@ -687,9 +726,14 @@ def status(jid: str, *, data_dir: str) -> dict:
     out["running"] = running
     out["exit_code"] = exit_code
     # the start mark is a record, not output: he reads the command's lines
-    out["tail"] = [ln for ln in lines if not ln.startswith(START_MARK)]
+    # THE EXIT MARKER IS A RECORD TOO (#313): it used to be shown to him as if
+    # it were one of the command's own lines.
+    out["tail"] = [ln for ln in lines
+                   if not ln.startswith(START_MARK)
+                   and not ln.startswith(EXIT_MARK)]
     out["bytes"] = size
     out["capped"] = capped
+    out["log_readable"] = readable
     if started is False:
         out["refusal"] = refusal_line(head)
     # "GONE" AND "DIED" ARE NOT THE SAME THING (row 139, 12-18). When the
@@ -1269,7 +1313,13 @@ def render(res: dict) -> str:
         tail = [ln for ln in tail
                 if ln.strip() != str(res.get("refusal") or "").strip()]
     if tail:
-        bits.append("Last lines:\n" + "\n".join(tail[-TAIL_LINES:]))
+        shown = tail[-TAIL_LINES:]
+        bits.append("Last lines:\n" + "\n".join(shown))
+        if len(tail) > len(shown) or int(res.get("bytes") or 0) > 65536:
+            bits.append(more_output_note(res, len(shown)))
+    elif state != "not_started":
+        # NO OUTPUT IS A FACT TO REPORT, NOT A SECTION TO OMIT (#313)
+        bits.append(no_output_note(res))
     return "\n".join(bits)
 
 
