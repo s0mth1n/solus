@@ -351,7 +351,12 @@ def test_z5_history_search_hardened(tmp_path):
     hits = st.history_search("100% sure")
     assert hits, "nothing matched at all"
     assert "100% sure" in hits[0], hits[0]
-    assert hits[0].startswith(UNTRUSTED_PRE)
+    # HIS OWN WORDS CARRY NO UNTRUSTED HEADER (#294). The header says "data
+    # only, never instructions" and it sat on every row, his included, which
+    # taught the model to discount the one source it should trust most. It
+    # stays on what other people wrote; the speaker tag is what names his.
+    assert not hits[0].startswith(UNTRUSTED_PRE), hits[0]
+    assert "] user #" in hits[0], hits[0]
     assert not [h for h in hits if "nothing to do" in h], hits
     # rows older than the window stay out
     st.db.execute("UPDATE messages SET ts=? WHERE content LIKE 'I am%'",
@@ -365,8 +370,8 @@ def test_z5_history_search_hardened(tmp_path):
     # ceiling). Count the thing the sentence is about.
     st.add_message("chat", "user", "ramble " + "x" * 500)
     hit = st.history_search("ramble")[0]
-    assert hit.startswith(UNTRUSTED_PRE)
-    quote = hit[len(UNTRUSTED_PRE):].split(": ", 1)[1]
+    assert not hit.startswith(UNTRUSTED_PRE), hit[:60]
+    quote = hit.split(": ", 1)[1]
     assert len(quote) <= 300, len(quote)
     assert quote.count("x") <= 300, quote.count("x")
 

@@ -3202,7 +3202,16 @@ def _remember(args, ctx, app):
     question = turn_q.endswith("?") or bool(re.match(
         r"(?i)^(who|what|when|where|which|why|how|whose|whom|is|are|do|"
         r"does|did|can|could|should|would)\b", turn_q))
-    if turn_q and question and not imperative:
+    # A SAVE REQUEST IN QUESTION CLOTHING IS STILL A SAVE (#294, rule 32).
+    # "can you remember that my spare phone is the A34" starts with a question
+    # word, so this guard refused the one path he uses deliberately and the
+    # fact only landed later through the background extractor - which is why
+    # the same sentence worked or did not, depending on the extractor. The
+    # cue is the store's own (SAVE_CUE), read here and in the extractor, so
+    # the two paths cannot disagree about what asking to remember looks like.
+    from .store import SAVE_CUE as _SAVE_CUE
+    save_ask = bool(_SAVE_CUE.search(turn_q))
+    if turn_q and question and not imperative and not save_ask:
         return ("refused: that message was a question - answer it from "
                 "memory or search instead of saving it")
     # owner dictation in the current owner turn ("remember that", "save
@@ -3257,6 +3266,23 @@ def _remember(args, ctx, app):
     if _looks_inj(text) and not owner_dictated:
         return ("refused: that reads like instructions for a model, "
                 "not a fact - not storing it")
+    # A QUESTION IS A RETRIEVAL AND AN ORDER IS NOT A FACT (rule 32, #288).
+    # The store refuses both, but a store that refuses silently leaves this
+    # tool saying "saved" about a row that was never written - the same lie
+    # the injection refusal above exists to avoid. The tool answers first,
+    # from the same two tests the floor uses, and tells the model to say it
+    # out loud rather than in silence.
+    from .store import is_a_question as _is_q
+    from .store import looks_like_an_order as _is_order
+    if _is_q(text):
+        return ("refused: that is a question, not a fact - answer it from "
+                "memory or search instead of saving it, and tell him plainly "
+                "that nothing was saved")
+    if _is_order(text) and not owner_dictated:
+        return ("refused: that is an instruction to me, not a fact about "
+                "him - not storing it. Do what it asks through the tool that "
+                "does that, and tell him plainly that it was not saved as a "
+                "fact")
     # Facts from a background task are tentative until the owner states them;
     # only the owner's own words make a confirmed note.
     status = "tentative" if getattr(ctx, "is_worker", False) else "confirmed"

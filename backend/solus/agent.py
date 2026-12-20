@@ -15237,9 +15237,10 @@ class Solus:
             r"^\[\d+ messages, one thought\]", q))
         q = re.sub(r"^\[\d+ messages, (?:handle each|one thought)\]\n",
                    "", q)
-        save_intent = re.search(
-            r"(?i)\b(remember|note this|save this|keep in mind|"
-            r"don'?t forget|do not forget)\b", q)
+        # ONE CUE FOR BOTH PATHS (#294): the remember tool reads the same
+        # SAVE_CUE, so a save request in question clothing cannot write
+        # through the extractor while the explicit path refuses it.
+        save_intent = _storemod.SAVE_CUE.search(q)
         if not save_intent and (q.endswith("?") or re.match(
                 r"(?i)^(who|what|when|where|which|why|how|whose|whom|is|"
                 r"are|do|does|did|can|could|should|would)\b", q)):
