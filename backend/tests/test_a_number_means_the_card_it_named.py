@@ -51,6 +51,8 @@ class _Fake:
             self, _Fake)
         self._renumber_line = agent_mod.Solus._renumber_line.__get__(
             self, _Fake)
+        self._refusal_line = agent_mod.Solus._refusal_line.__get__(
+            self, _Fake)
         self._card_name = agent_mod.Solus._card_name.__get__(self, _Fake)
 
     # -- the seams the path calls
@@ -124,5 +126,26 @@ def test_an_expired_number_is_not_an_answer_to_the_newest_card():
 
 def test_the_refusal_speaks_english_for_one_card():
     f = _Fake(["Priya"])
+    before = len(f.said)
     assert _answer(f, "yes 3") is True
     assert f.said[-1] == "There is only 1 card open.", f.said[-1]
+    # ONE SENTENCE, NOT TWO (12-20): the merge left main's line after this
+    # branch's, so the same number got two messages and this test could not
+    # see it because it only looked at the last one.
+    assert len(f.said) == before + 1, f.said[before:]
+
+
+def test_a_number_that_names_nothing_gets_one_sentence_naming_what_waits():
+    """The case this branch exists for, through the double: a numbering is
+    standing and the number names nothing. One message, and it names the
+    numbers that are waiting - so following it cannot loop."""
+    f = _Fake(["Priya", "Arun"])
+    assert _answer(f, "yes") is True          # asks, numbers 1 and 2
+    before = len(f.said)
+    assert _answer(f, "yes 7") is True
+    assert len(f.said) == before + 1, f.said[before:]
+    line = f.said[-1]
+    assert line.startswith("That number is not waiting any more"), line
+    assert "1) Priya" in line and "2) Arun" in line, line
+    assert "Say 'yes 1' or 'yes 2'" in line, line
+    assert not f.resolved

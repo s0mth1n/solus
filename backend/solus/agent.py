@@ -23936,11 +23936,16 @@ class Solus:
                     "waiting. Nothing was re-run. If you want the "
                     "interrupted turn re-run, say yes on its own.")
         _nums = [part.split(")")[0] for part in parts]
-        _tail = (f"Say 'yes {_nums[0]}' or 'no {_nums[0]}'."
-                 if len(_nums) == 1 else
-                 "Say 'yes ' and one of " + ", ".join(_nums)
-                 + " to approve a card or run the job, or 'no ' and one of "
-                 + ", ".join(_nums) + " to decline it.")
+        if len(_nums) == 1:
+            _tail = f"Say 'yes {_nums[0]}' or 'no {_nums[0]}'."
+        else:
+            # THE NUMBER GOES IN THE SENTENCE (12-20): "say 'yes ' and one of
+            # 1, 3" told him to type an empty number. Every number it names
+            # is spelled out, so what it says is what he can type.
+            _tail = ("Say " + " or ".join(f"'yes {n}'" for n in _nums)
+                     + " to approve a card or run the job, or "
+                     + " or ".join(f"'no {n}'" for n in _nums)
+                     + " to decline it.")
         return (f"{_what} is not waiting any more. Nothing was re-run. "
                 "Still waiting: " + "; ".join(parts) + ". " + _tail)
 
@@ -24119,9 +24124,6 @@ class Solus:
                         f"There are only {len(live)} cards open.",
                         reply_to=mid)
 
-                await self._say(
-                    "There is only 1 card open." if len(live) == 1 else
-                    f"There are only {len(live)} cards open.", reply_to=mid)
                 return True
             tid, _ = live[idx]
         elif _offer_live:
