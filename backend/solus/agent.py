@@ -10354,12 +10354,16 @@ class Solus:
             # so the row is written whether or not the model cooperates, and
             # everything below (the object, the ack, the dedupe) is shared
             # with the clock case rather than copied for it.
-            _rel = _relative_minutes(text)
-            if not _rel:
+            # SECONDS TOO (issue #361). The backstop is the path that sets
+            # the reminder when the model made no call at all, so a
+            # minute-only reader here would leave the same two asks with
+            # nothing written even after the tool learned to read them.
+            _rel_s = _relative_seconds(text)
+            if not _rel_s:
                 return
-            when = f"in {_rel} minutes"
+            when = f"in {_offset_phrase(_rel_s)}"
             parsed = (None,
-                      self._local_now().timestamp() + _rel * 60.0, None)
+                      self._local_now().timestamp() + _rel_s, None)
         obj = _reminder_object(text)
         if not obj:
             return
@@ -28411,6 +28415,18 @@ class Solus:
         # thing it protected against cannot happen any more, because the
         # reminder lane now requires a request shape and refuses a cadence
         # that is not in his words. Asking is one turn and it is true.
+        # A PHRASE HE GAVE THAT COULD NOT BE READ IS NOT AN OMISSION
+        # (issue #361). "remind me to check the box in a bit" carries a time,
+        # so the plain question below would ask for what he had just said.
+        # Naming the phrase is the same question, asked honestly.
+        _unres = _unresolved_time_phrase(turn, self.cfg.timezone,
+                                         self._local_now().timestamp())
+        if _unres:
+            self.trace("reminder_time_unresolved", phrase=_unres[:20],
+                       text=body[:60])
+            return (f"I couldn't read the time in \"{_unres}\", so nothing "
+                    "is set yet. Say the time - a clock time, or an offset "
+                    "like \"in 20 minutes\" - and I'll set it.")
         self.trace("reminder_no_time_asked", text=body[:60])
         return ("What time should I remind you? Say it and I'll set it - "
                 "I have not set anything yet.")
@@ -39618,8 +39634,15 @@ def _clock_candidates(turn: str, tz: str, now: float):
     return {hm for _n, hm in found.values()}
 
 
-_REL_UNIT_MIN = {"minute": 1, "min": 1, "hour": 60, "hr": 60,
-                 "day": 1440, "week": 10080}
+# THE UNIT TABLE HOLDS SECONDS (issue #361). It held minutes, so a unit it
+# did not know was not a unit at all: "in 90 seconds" read as no offset,
+# the presence check said his message gave no time, and the ask was
+# refused with a question he had already answered. Seconds are the finest
+# thing he can say, so seconds are what the table holds and every caller
+# converts to what it needs.
+_REL_UNIT_SEC = {"second": 1, "sec": 1, "minute": 60, "min": 60,
+                "hour": 3600, "hr": 3600, "day": 86400,
+                "week": 604800}
 _REL_NUM_WORD = {
     "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
     "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
@@ -39633,11 +39656,11 @@ _REL_ONES = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
              "six": 6, "seven": 7, "eight": 8, "nine": 9}
 
 
-def _rel_unit(word: str):
-    """The multiplier for a unit word, singular or plural."""
-    w = word[:-1] if word.endswith("s") and word[:-1] in _REL_UNIT_MIN \
+def _rel_unit_seconds(word: str):
+    """The same unit word in SECONDS, singular or plural."""
+    w = word[:-1] if word.endswith("s") and word[:-1] in _REL_UNIT_SEC \
         else word
-    return _REL_UNIT_MIN.get(w)
+    return _REL_UNIT_SEC.get(w)
 
 
 def _rel_qty(tokens, i):
@@ -39676,8 +39699,8 @@ def _rel_qty(tokens, i):
     return None, i
 
 
-def _relative_minutes(turn: str):
-    """Minutes from "in an hour and a half", "in 20 minutes", "in two days".
+def _relative_seconds(turn: str):
+    """Seconds from an explicit one-shot offset in his words, or None.
 
     THE PRODUCT READS THE OFFSET, NOT THE MODEL (main 12-17). The guard only
     decided whether to refuse, so "in an hour and a half" could pass the guard
@@ -39692,10 +39715,19 @@ def _relative_minutes(turn: str):
     just a space add up, and the number words people actually say ("forty
     five", "twenty five", "a couple of", "2 and a half") are read here rather
     than only in the digits.
+
+    SECONDS, AND TWO WAYS HE SAYS THEM (issue #361). The table held minutes, so
+    "remind me in 90 seconds" was no offset at all and the ask was refused with
+    a question he had already answered - and the row, when it was built, could
+    only be a whole number of minutes. The value is exact seconds now, and the
+    phrase he used is not required to start with "in": "for 3 minutes from now"
+    is the same offset, and it was refused the same way. A bare "for 3 minutes"
+    is NOT an offset - that is how long the thing takes, not when to be
+    reminded - so the "for" form needs its "from now".
     """
     tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?|,", (turn or "").lower())
     for i, w in enumerate(tokens):
-        if w != "in":
+        if w not in ("in", "for"):
             continue
         j, total, last_mult, got = i + 1, 0.0, None, False
         while j < len(tokens):
@@ -39705,7 +39737,8 @@ def _relative_minutes(turn: str):
             q, nj = _rel_qty(tokens, j)
             if q is None:
                 break
-            mult = _rel_unit(tokens[nj]) if nj < len(tokens) else None
+            mult = _rel_unit_seconds(tokens[nj]) if nj < len(tokens) \
+                else None
             if mult is not None:
                 total += q * mult
                 last_mult, got = mult, True
@@ -39718,9 +39751,86 @@ def _relative_minutes(turn: str):
                 j = nj
                 continue
             break
-        if got:
-            return int(round(total))
+        if not got:
+            continue
+        # A BARE "for 3 minutes" IS HOW LONG THE THING TAKES, NOT WHEN
+        # (issue #361): "remind me to stretch for 3 minutes" names a duration
+        # of the activity. The offset shape is "for 3 minutes FROM NOW".
+        if w == "for" and not (
+                j + 1 < len(tokens) and tokens[j] == "from"
+                and tokens[j + 1] == "now"):
+            continue
+        return total
     return None
+
+
+def _relative_minutes(turn: str):
+    """The minute-scale view of _relative_seconds, for callers that want it.
+
+    ONE READER (the same rule the rest of this file follows): the minutes are
+    computed from the seconds rather than matched a second time, so a phrase
+    the resolver learns cannot be a phrase this misses. Seconds precision
+    lives in _relative_seconds; a caller that needs it asks there.
+    """
+    secs = _relative_seconds(turn)
+    return None if secs is None else int(round(secs / 60.0))
+
+
+def _offset_phrase(seconds: float) -> str:
+    """An offset in the unit that does not round it away (issue #361).
+
+    The confirmation said "in 1.5 minutes" for "in 90 seconds", and a whole
+    minute would be worse than ugly - it would name a time he did not ask for.
+    """
+    s = float(seconds)
+    if s < 60:
+        n = int(round(s))
+        return f"{n} second" + ("" if n == 1 else "s")
+    if s % 60 == 0:
+        m = int(s // 60)
+        if m < 60:
+            return f"{m} minute" + ("" if m == 1 else "s")
+        if m % 60 == 0:
+            h = m // 60
+            return f"{h} hour" + ("" if h == 1 else "s")
+        return f"{m} minutes"
+    return f"{int(round(s))} seconds"
+
+
+# A TIME PHRASE HE GAVE THAT THE RESOLVER COULD NOT READ (issue #361). "in a
+# bit", "in a while", "later": a time is plainly there, and saying "his message
+# gives no time" is then false in a way he can hear. The shape is a
+# quantity-plus-unit run, or one of the moment words on its own.
+_UNREADABLE_TIME = re.compile(
+    r"(?i)\b(?:in|after)\s+(?:a|an|one|two|three|four|five|six|seven|"
+    r"eight|nine|ten|a\s+few|a\s+couple\s+of|some|\d+(?:\.\d+)?)\s+"
+    r"(?:second|sec|minute|min|hour|hr|day|week|moment|bit|while|tick)s?\b"
+    r"|\b(?:later|soon|shortly)\b")
+
+
+def _unresolved_time_phrase(turn: str, tz: str = "",
+                            now: float | None = None):
+    """The time phrase he gave that no resolver could read, or None.
+
+    A PARSE FAILURE IS NOT AN OMISSION (issue #361). The refusal used to be one
+    sentence for both, so "remind me in a bit" was answered as though he had
+    said nothing about when - and the model, obeying it, asked him for a time
+    he had just given. This answers only the first case; a message with no time
+    in it at all still gets the plain question.
+    """
+    t = turn or ""
+    if not t:
+        return None
+    m = _UNREADABLE_TIME.search(t)
+    if not m:
+        return None
+    if _relative_seconds(t) is not None:
+        return None
+    if _clock_candidates(t, tz or "UTC", time.time() if now is None else now):
+        return None
+    if _DAY_PART_IN_TEXT.search(t) or re.search(_DAY_WORDS, t, re.I):
+        return None
+    return m.group(0)
 
 
 _DAY_PART_IN_TEXT = re.compile(
@@ -39738,7 +39848,7 @@ def _time_he_gave(turn: str, tz: str = "", now: float | None = None) -> bool:
     "tomorrow at 9" all came back as though the hour were ours, and the reply
     named a time he had named and invited him to correct it.
 
-    The resolver answers it: an offset by _relative_minutes, a clock by
+    The resolver answers it: an offset by _relative_seconds, a clock by
     _clock_candidates. The offset half is not decoration - "remind me in
     forty five minutes" is a time he gave, and the sentence the guard appends
     is false for it in exactly the same way.
@@ -39752,7 +39862,7 @@ def _time_he_gave(turn: str, tz: str = "", now: float | None = None) -> bool:
     t = turn or ""
     if not t:
         return False
-    if _relative_minutes(t) is not None:
+    if _relative_seconds(t) is not None:
         return True
     return bool(_clock_candidates(t, tz or "UTC",
                                   time.time() if now is None else now))
@@ -39766,7 +39876,7 @@ def _turn_has_a_time(turn: str, tz: str = "", now: float | None = None) -> bool:
     so an ordinary phrasing was answered with "his message gives no time"; the
     second added the word numbers as a phrase list, which is one sentence away
     from the next miss. The resolver already knows what a time looks like, so
-    the question is put to it: an offset by _relative_minutes, a clock by
+    the question is put to it: an offset by _relative_seconds, a clock by
     _clock_candidates. What is left over is a part of day or a day word, which
     is a time he gave but not a clock, and is named here once.
     """

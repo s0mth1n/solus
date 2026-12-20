@@ -12073,6 +12073,12 @@ async def _set_reminder(args, ctx, app):
             in ("none", "null"):
         minutes = None
     defaulted = False
+    # ONE PARSED VALUE, IN SECONDS (issue #361). The offset he gave is read
+    # once and that one number is what the presence check, the due time, the
+    # confirmation and the backstop all use. It used to be minutes, so a
+    # duration he said in seconds had no value at all - and the guard, asking
+    # the same minute reader, told him his message gave no time.
+    _rel_s = None
     if app is not None and _gate_id(ctx) is None:
         from . import agent as _ag
         from datetime import timedelta as _td_rel
@@ -12082,7 +12088,8 @@ async def _set_reminder(args, ctx, app):
         # minutes came from the model: he asks for ninety, gets sixty, and the
         # confirmation names the time. A relative offset in his words is
         # arithmetic, so it is read here rather than trusted.
-        _rel = _ag._relative_minutes(_turn)
+        _rel_s = _ag._relative_seconds(_turn)
+        _rel = None if _rel_s is None else _rel_s / 60.0
         # HE SAID THE TIME AND THE MODEL DID NOT PASS IT (main 12-17). The
         # tool required the model to carry his phrase, so a time he said
         # reached the row only if the model repeated it - the model standing
@@ -12110,19 +12117,27 @@ async def _set_reminder(args, ctx, app):
         # the clock. Nothing parsed is the only negative.
         _cands = _ag._clock_candidates(
             _turn, app.cfg.timezone, app._local_now().timestamp())
-        if _rel and _cands:
+        if _rel_s and _cands:
             _rel_at = (app._local_now()
-                       + _td_rel(minutes=_rel)).strftime("%H:%M")
+                       + _td_rel(seconds=_rel_s)).strftime("%H:%M")
             if _rel_at not in _cands:
                 return (
                     "error: his message carries two different times - the "
-                    "offset (" + str(_rel) + " minutes from now, which is "
-                    + _rel_at + ") and the clock time he named ("
+                    "offset (" + f"{_rel:g}" + " minutes from now, "
+                    "which is " + _rel_at + ") and the clock time he named ("
                     + " or ".join(sorted(_cands)) + "). Ask which one he "
                     "means, in one short line, naming both, and do not set "
                     "anything until he answers.")
-        if _rel:
-            if minutes is not None and int(minutes) != _rel:
+        if _rel_s:
+            # THE MODEL'S NUMBER IS COMPARED IN SECONDS TOO: ninety seconds
+            # and two minutes are not the same instant, and int() on a
+            # fractional offset used to decide that they were.
+            _mm = None
+            try:
+                _mm = float(minutes) if minutes is not None else None
+            except (TypeError, ValueError):
+                _mm = None
+            if _mm is not None and abs(_mm * 60.0 - _rel_s) > 0.5:
                 when_model, minutes = minutes, _rel
                 when = None
             else:
@@ -12155,14 +12170,30 @@ async def _set_reminder(args, ctx, app):
                     app._local_now().timestamp()) \
                 and not _DAY_WORDS.search(_turn) \
                 and not _ag._recurrence_from_turn(_turn):
-            # HE ASKED FOR A REMINDER AND GAVE NO TIME (owner ruling 12-17).
-            # This used to force the sixty-minute default, and the default is
-            # the same fault in the other direction: a reminder at a time
-            # nobody chose fires too early or misses. It was added to stop the
-            # model inventing a cadence, and the cadence guard above plus the
-            # request-shape gate now do that, so there is nothing left for the
-            # default to protect. The answer is a question, and nothing is
-            # written.
+            # HE ASKED FOR A REMINDER AND NO TIME COULD BE RESOLVED (owner
+            # ruling 12-17). This used to force the sixty-minute default, and
+            # the default is the same fault in the other direction: a reminder
+            # at a time nobody chose fires too early or misses. It was added
+            # to stop the model inventing a cadence, and the cadence guard
+            # above plus the request-shape gate now do that, so there is
+            # nothing left for the default to protect. The answer is a
+            # question, and nothing is written.
+            #
+            # A PARSE FAILURE IS NOT AN OMISSION (issue #361). "remind me in a
+            # bit" carries a time and the reader cannot place it; telling the
+            # model he gave no time is then false, and the model, obeying,
+            # asks him for the time he just gave. Only the second sentence
+            # below is the untimed case, and it keeps its own words.
+            _unres = _ag._unresolved_time_phrase(
+                _turn, app.cfg.timezone, app._local_now().timestamp())
+            if _unres:
+                return (
+                    "error: no reminder was set: I couldn't resolve the "
+                    "time in the request (" + _unres + "). Tell him plainly "
+                    "that nothing was set because the time in his message "
+                    "could not be read, name the phrase if that helps, and "
+                    "never say one is set - and do not tell him he gave no "
+                    "time, because he did.")
             return ("error: his message gives no time. Ask him what time in "
                     "one short line, and never say it is set.")
     if not defaulted and app is not None and _gate_id(ctx) is None:
@@ -12319,7 +12350,13 @@ async def _set_reminder(args, ctx, app):
             # must be answered naming both halves.  The ack is composed and
             # sent here, so it is the only place that can name the second
             # half before the reply does - and the reply may never come.
-            _line = f"Reminder set for {clock} (in {minutes:g} {unit}): {what}"
+            # THE CONFIRMATION NAMES THE OFFSET HE GAVE, IN THE UNIT HE
+            # GAVE IT IN (issue #361): "in 1.5 minutes" for "in 90 seconds"
+            # is the same instant said worse, and a whole minute would be a
+            # time he did not ask for.
+            _in = (_ag3._offset_phrase(_rel_s) if _rel_s
+                   else f"{minutes:g} {unit}")
+            _line = f"Reminder set for {clock} (in {_in}): {what}"
             # THE NOTE HALF IS KEPT BEFORE IT IS NAMED (IC-H3, 12-19). This
             # clause used to come from the cue in his message alone, so a
             # bundled ask was answered "and noted that invoice 4471 is
