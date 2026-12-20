@@ -331,18 +331,33 @@ def test_z4_delete_soft_and_restore(tmp_path):
 
 
 def test_z5_history_search_hardened(tmp_path):
+    """A `%` in his words is a character, and the row carrying all of them
+    comes first.
+
+    The pair of messages is the one a wildcard would confuse: read as a
+    pattern, `100%` would match "count to 1000 sure thing" as well. The older
+    form of this test asserted a count of one, which only held because the
+    search ANDed every word of the question; #157 replaced that on purpose -
+    one word a row does not have must not hide the words it does - so the
+    second row is now returned *after* the first instead of not at all. What
+    the test holds, and what it is named for, is that the `%` matches nothing
+    of its own and that the row with both words ranks first (20 Dec, #187).
+    """
     from solus.store import UNTRUSTED_PRE
     st = Store(str(tmp_path))
     st.add_message("chat", "user", "I am 100% sure about this")
     st.add_message("chat", "user", "count to 1000 sure thing")
+    st.add_message("chat", "user", "nothing to do with any number")
     hits = st.history_search("100% sure")
-    assert len(hits) == 1 and "100% sure" in hits[0]
+    assert hits, "nothing matched at all"
+    assert "100% sure" in hits[0], hits[0]
     assert hits[0].startswith(UNTRUSTED_PRE)
+    assert not [h for h in hits if "nothing to do" in h], hits
     # rows older than the window stay out
     st.db.execute("UPDATE messages SET ts=? WHERE content LIKE 'I am%'",
                   (time.time() - 400 * 86400,))
     st.db.commit()
-    assert st.history_search("100% sure") == []
+    assert not [h for h in st.history_search("100% sure") if "100% sure" in h]
     # long content is capped - ON THE QUOTE (12-19). The cap is the 300
     # characters history_search keeps of the row; the untrusted prefix, the
     # day and the speaker tag are added outside it, so a bound on the whole
