@@ -15,6 +15,7 @@ import http.server
 import os
 import re
 import shutil
+import socket
 import threading
 
 import pytest
@@ -52,13 +53,45 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def _free_port() -> int:
+    """A CDP port nothing else is on (12-20, #304).
+
+    THIS FIXTURE USED TO SAY 9456, and so did the file next to it, on a suite
+    that runs -n 4. The second worker's Browser found a live CDP endpoint on
+    that port and so never launched one of its own: it drove the other
+    worker's browser, read whatever page that one had open - browser_state
+    came back with no textbox at all - and its close() killed nothing because
+    it had no process of its own, leaving the other test's chrome with no
+    owner. Reproduced 3 of 3 times with
+    `pytest tests/test_browser_redaction.py tests/test_browser_screenshot_refusal.py -n 2`.
+    A port picked per run cannot collide with a worker that is doing the same.
+    """
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+def _textbox(state: str) -> int:
+    """The node id of the page's textbox, or a failure that shows the page.
+
+    `re.search(...).group(1)` turned "this browser is not on my page" into
+    AttributeError on None, which says nothing about the state that came back
+    and reads as a crash rather than as the reading it is.
+    """
+    m = re.search(r"\[(\d+)\] textbox", state)
+    assert m, state
+    return int(m.group(1))
+
 def run_site(tmp_path, fn):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     orig = B.check_url
     B.check_url = lambda u: u
-    b = B.Browser(endpoint="http://127.0.0.1:9456", chromium=CHROME,
+    b = B.Browser(endpoint=f"http://127.0.0.1:{_free_port()}", chromium=CHROME,
                   profile_dir=str(tmp_path / "prof"))
 
     async def go():
@@ -80,7 +113,7 @@ def test_a_typed_value_does_not_come_back_in_a_later_read(tmp_path):
     async def go(b, base):
         await B.run("browser_open", {"url": base + "/echo"}, b, str(tmp_path))
         state = await B.run("browser_state", {}, b, str(tmp_path))
-        node = int(re.search(r"\[(\d+)\] textbox", state).group(1))
+        node = _textbox(state)
 
         out = await B.run("browser_type",
                           {"id": node, "value": SECRET}, b, str(tmp_path))
@@ -99,7 +132,7 @@ def test_a_typed_value_is_registered_with_the_shared_redactor(tmp_path):
     async def go(b, base):
         await B.run("browser_open", {"url": base + "/echo"}, b, str(tmp_path))
         state = await B.run("browser_state", {}, b, str(tmp_path))
-        node = int(re.search(r"\[(\d+)\] textbox", state).group(1))
+        node = _textbox(state)
         await B.run("browser_type", {"id": node, "value": SECRET},
                     b, str(tmp_path))
         page = "You typed: " + SECRET
