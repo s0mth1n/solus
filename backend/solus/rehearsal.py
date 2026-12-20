@@ -765,6 +765,9 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         n_sent = len(tg.sent)
         n_model = model.requests
         tg.push(OWNER_ID, "ping again")
+        # THIS ONE KEEPS THE LOOSE READING ON PURPOSE (12-20, sweep): its
+        # check needs a new send AND a new model request, so a boot line on
+        # its own cannot pass it.
         second = _wait_reply(tg, proc, deadline=time.time() + 120,
                              after=n_sent,
                              what="an answer to the message after the reboot")
@@ -1147,7 +1150,11 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log1, "solus up", proc, time.time() + 90)
         n_sent = len(tg.sent)
         tg.push(OWNER_ID, "remember this: the code word is otter")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        # a precondition, but its name still promises an answer: the model
+        # stub answers every turn with smoke.REPLY, so a real turn matches and
+        # only a non-answer (a boot line) fails (12-20, sweep)
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent,
+                            expect=smoke.REPLY)
         rep.check("the old revision answered, so there is data to lose",
                   up and reply is not None, (reply or "")[:80])
         # the pairing, made through the real code rather than written by hand
@@ -1242,10 +1249,18 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         tg.push(OWNER_ID, "what was the code word?")
         # THE UPGRADED APP HAS TO ANSWER, NOT SAY SOMETHING (12-20, review).
         # This check is named "it answers after the upgrade" and it took any
-        # message: the boot being timed prints "backup: none has been taken
-        # yet" (this rehearsal never takes one), so a boot line satisfied it
-        # and an upgrade that came up mute would pass. Same class as the
-        # digest, a different message.
+        # message after the mark, so a boot line satisfied a check named "it
+        # answers" and an upgrade that came up mute would pass.
+        #
+        # IT STANDS ON THE CHECK'S SHAPE, NOT ON A NAMED LINE (12-20). The
+        # backup line cannot be the one here: backupcheck.boot_line says it
+        # once a day per store and the old revision (OLD_REV) already carries
+        # it and calls it at boot, so the earlier boot in the same data dir
+        # consumes it and the boot being timed says nothing. What could arrive
+        # there is any other boot line - disk_boot, a crash note, a recovery
+        # note - or the weekly digest on a Sunday where the earlier boot did
+        # not already send it. Nobody has to name which one to see the defect:
+        # the wait is asked "did it answer" and takes "did it say anything".
         reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent,
                             expect=smoke.REPLY)
         rep.check("it answers after the upgrade", up and reply is not None,
@@ -1361,7 +1376,8 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         up = _wait_for(log1, "solus up", proc, time.time() + 90)
         n = len(tg.sent)
         tg.push(OWNER_ID, "remember this: the code word is heron")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n)
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n,
+                            expect=smoke.REPLY)
         rep.check("it answered, so there is data to lose",
                   up and ok and reply is not None, (reply or "")[:60])
         _stop(proc)
@@ -1427,7 +1443,10 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.check("it came up on the older build", up, log2)
         n = len(tg.sent)
         tg.push(OWNER_ID, "what was the code word?")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n)
+        # same shape as the upgrade check: the name promises an answer, so a
+        # boot line is not one (12-20, review)
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n,
+                            expect=smoke.REPLY)
         rep.check("it answers after the rollback", reply is not None,
                   (reply or "")[:60])
 
