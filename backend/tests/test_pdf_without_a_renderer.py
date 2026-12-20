@@ -51,8 +51,15 @@ def no_renderer(monkeypatch):
     # repairing, and the guard cannot tell one from the other. monkeypatch
     # records what it found and puts exactly that back: the module entry, and
     # the attribute whether or not it was there before the fixture ran.
+    # raising=False is load-bearing (12-20): in a fresh worker where
+    # `solus.docgen` is not yet bound on the package, the default raising=True
+    # makes this line raise AttributeError before the test body runs - one red
+    # traded for two errors in the file the fix lives in. With raising=False
+    # the undo deletes the attribute rather than leaving None behind, which is
+    # the difference between a restore and a new state.
     monkeypatch.delitem(sys.modules, "solus.docgen", raising=False)
-    monkeypatch.setattr(_pkg, "docgen", getattr(_pkg, "docgen", None))
+    monkeypatch.setattr(_pkg, "docgen", getattr(_pkg, "docgen", None),
+                        raising=False)
     for name in [m for m in sys.modules if m == "fpdf" or m.startswith("fpdf.")]:
         monkeypatch.delitem(sys.modules, name, raising=False)
     finder = _NoFpdf()
