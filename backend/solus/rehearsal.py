@@ -642,7 +642,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         tg.push(smoke.STRANGER_ID, "hello")
         tg.push(OWNER_ID, "ping")
         reply = _wait_reply(tg, proc, deadline=time.time() + 120,
-                            after=n_sent, what="an answer to 'ping'")
+                            after=n_sent, what="an answer to 'ping'",
+                            expect=smoke.REPLY)
         rep.check("the owner's message got an answer",
                   reply is not None and smoke.REPLY.lower()[:20]
                   in (reply or "").lower(), (reply or "")[:120])
@@ -683,7 +684,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         reply = _wait_reply(tg, proc, deadline=time.time() + (hang or 0) + 150,
                             after=n_sent,
                             what="an answer to a message pushed while a poll "
-                                 "was hanging")
+                                 "was hanging",
+                            expect=smoke.REPLY)
         rep.check("a message pushed while a poll was hanging still gets an "
                   "answer",
                   reply is not None and smoke.REPLY.lower()[:20]
@@ -709,7 +711,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         n_sent = len(tg.sent)
         tg.push(OWNER_ID, "still up?")
         late = _wait_reply(tg, proc, deadline=time.time() + 120,
-                           after=n_sent, what="an answer after the soak")
+                           after=n_sent, what="an answer after the soak",
+                           expect=smoke.REPLY)
         rep.check(f"still answering after {soak:.0f}s up",
                   late is not None and smoke.REPLY.lower()[:20]
                   in (late or "").lower(), (late or "")[:80])
@@ -787,8 +790,23 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
 
 
 def _wait_reply(tg, proc, deadline: float, after: int = 0,
-                what: str = "an answer"):
+                what: str = "an answer", expect: str | None = None):
     """Wait for a reply, bounded, and leave a note saying what was missing.
+
+    THE ANSWER, NOT THE FIRST MESSAGE (12-20). This returned the first message
+    that arrived after the mark, so "did the message he pushed get an answer"
+    was really "was the next thing sent the answer". On a Sunday it is not: a
+    freshly booted app's nightly catch-up sends the weekly spend digest, which
+    is not a reply to anything, and it arrived 11s into the check while the
+    answer - a turn that has to wait for the hung poll's own read timeout -
+    came at 50s. The check read the digest and failed, and the answer it was
+    asking about had not even been sent yet.
+
+    `expect` is the text the caller is waiting for. When it is given, a
+    message that does not carry it is not the reply: the wait keeps looking,
+    and if the deadline passes the note names what did arrive, so an answer
+    that never came reads differently from one that came late behind
+    something else.
 
     A BOUNDED WAIT THAT SAYS WHAT IT WAITED FOR (main 12-18). This returned
     None at the deadline and every caller printed "(150s, '')" - the elapsed
@@ -798,19 +816,28 @@ def _wait_reply(tg, proc, deadline: float, after: int = 0,
     runs past its deadline.
     """
     started = time.time()
+    arrived: list[str] = []
     while time.time() < deadline:
         with tg._lock:
             sent = list(tg.sent)
-        if len(sent) > after:
-            return sent[-1][1]
+        for i, (_cid, text) in enumerate(sent[after:]):
+            if i >= len(arrived):
+                arrived.append(text)
+            if expect is None:
+                return text
+            if expect.lower()[:20] in (text or "").lower():
+                return text
         if proc.poll() is not None:
             tg.wait_note = (f"no {what}: the agent exited with "
                             f"{proc.returncode} after "
                             f"{time.time() - started:.0f}s")
             return None
         time.sleep(0.2)
+    instead = ("; it sent instead: "
+               + " | ".join((t or "")[:60] for t in arrived[-3:])
+               if arrived else "")
     tg.wait_note = (f"no {what} within {time.time() - started:.0f}s; "
-                    f"the agent was still running")
+                    f"the agent was still running{instead}")
     return None
 
 
