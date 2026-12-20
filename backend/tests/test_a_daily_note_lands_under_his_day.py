@@ -66,3 +66,34 @@ def test_a_session_summary_lands_under_his_day(tmp_path, utc_process_zone):
         assert days == [his_day], days
     finally:
         srv.stop()
+
+
+def test_the_store_default_is_his_day_too(tmp_path, utc_process_zone):
+    """The default, not just the callers: the next caller must not inherit it.
+
+    Reproduced on f6333559 before this: process on UTC, his day the 21st, and
+    `daily_note_add("bought the standing desk")` filed it under the 20th, where
+    his reader then showed it as yesterday's note.
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        tz = ZoneInfo(app.cfg.timezone)
+        his_day = datetime.fromtimestamp(INSTANT, tz).date().isoformat()
+        process_day = time.strftime("%Y-%m-%d", time.localtime(INSTANT))
+        assert (his_day, process_day) == ("2026-12-21", "2026-12-20"), (
+            his_day, process_day)
+
+        app._local_now = lambda ts=None: datetime.fromtimestamp(
+            INSTANT if ts is None else ts, tz).astimezone(tz)
+        # no patching of the store's clock: the app set the zone at boot, so
+        # this asks the same question the product asks
+        app.store.daily_note_add("bought the standing desk")
+
+        days = [r[0] for r in app.store.db.execute(
+            "SELECT day FROM daily_notes")]
+        assert days == [his_day], days
+    finally:
+        srv.stop()
