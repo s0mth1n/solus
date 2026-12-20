@@ -6452,6 +6452,14 @@ class Solus:
                 # than claiming the record carried no readable time.
                 text = (sentence + " I cannot say how long I was away: the "
                         "record's time is too old to trust.")
+            elif getattr(self, "_boot_gap_reason", "") == "future":
+                # A STAMP AHEAD OF NOW IS NOT AN OLD ONE (#297 review, second
+                # pass): a clock that jumped forward leaves a pulse that is not
+                # old at all, so the line says which way the record is wrong
+                # instead of reusing the sentence for age.
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record's time is ahead of this clock, so it is not a "
+                        "moment I can measure from.")
             else:
                 text = (sentence + " I cannot say how long I was away: the "
                         "record carries no readable time.")

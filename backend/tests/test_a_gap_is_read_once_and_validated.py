@@ -30,6 +30,26 @@ def test_a_future_pulse_is_unknown():
     assert backonline.gap_since(time.time() + 3600) is None
 
 
+def test_the_reason_a_gap_is_unknown_is_the_one_that_happened():
+    """THREE REASONS, THREE SENTENCES (#297 review, second pass). Each value
+    here is unreadable in a different way, and the line he reads names the one
+    that happened: a stamp that is not a time, a stamp from before this box
+    existed, a stamp ahead of this clock."""
+    now = time.time()
+    assert backonline.gap_reason(None, now=now) == "unreadable"
+    assert backonline.gap_reason("nonsense", now=now) == "unreadable"
+    assert backonline.gap_reason(0, now=now) == "unreadable"
+    assert backonline.gap_reason(float("nan"), now=now) == "unreadable"
+    # parsed fine, means 1970: a unit mistake, not a moment
+    assert backonline.gap_reason("1000", now=now) == "implausible"
+    # parsed fine, twelve years ago: readable and not believable
+    assert backonline.gap_reason(now - 12 * 365 * 86400,
+                                now=now) == "implausible"
+    # parsed fine, in the future: a clock problem, and not age
+    assert backonline.gap_reason(now + 3600, now=now) == "future"
+    assert backonline.gap_reason(now - 90, now=now) == ""
+
+
 def test_valid_readings_still_produce_their_figure():
     now = time.time()
     short = backonline.gap_since(now - 90, now=now)

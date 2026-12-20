@@ -43,13 +43,19 @@ def valid_pulse(last_pulse, now: float | None = None) -> float | None:
 
 
 def gap_reason(last_pulse, now: float | None = None) -> str:
-    """Why a gap is unknown: "" when it is known, else "unreadable" or
-    "implausible".
+    """Why a gap is unknown: "" when it is known, else "unreadable",
+    "implausible" or "future".
 
     A STAMP THAT IS READABLE BUT NOT BELIEVABLE IS NOT AN UNREADABLE ONE
     (#297 review, 12-21): a twelve-year-old pulse parses perfectly, and telling
     him "the record carries no readable time" about it is a false statement
     about the record - the same fault this row exists to close.
+
+    AND A STAMP AHEAD OF NOW IS NOT AN OLD ONE (#297 review, second pass): a
+    box whose clock jumped forward leaves a pulse that parses, is in the right
+    epoch and is not old at all. Calling that "too old to trust" is the same
+    small falsehood pointing the other way, so it gets its own reason and its
+    own words.
     """
     import math
     import time as _t
@@ -60,8 +66,12 @@ def gap_reason(last_pulse, now: float | None = None) -> str:
         return "unreadable"
     if not math.isfinite(v):
         return "unreadable"
-    if v <= 1e9 or v > now + 60:
+    if v <= 1e9:
+        # a positive value below 2001 is a unit mistake, not a moment this
+        # box was alive; zero or negative is not a stamp at all
         return "implausible" if v > 0 else "unreadable"
+    if v > now + 60:
+        return "future"
     if now - v > MAX_GAP_S:
         return "implausible"
     return ""
