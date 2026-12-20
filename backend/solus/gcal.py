@@ -722,11 +722,26 @@ async def _update(args, ctx, zone: str) -> str:
     tail["recurrence"] = rules
     new = await gauth.call("POST", f"{API}/{_q(cal)}/events", params=params,
                            json=tail)
-    return (f'changed "{master.get("summary") or master_id}" from '
+    # A SENTENCE MAY NOT CLAIM MORE THAN THE RECORD HOLDS (#282). This said
+    # "Both are on the calendar" while printing the new id as
+    # `new.get("id", "?")`: with no id back from the POST the sentence
+    # asserted two events existed and named one of them "?". A POST that did
+    # not raise is decent evidence, and it is not a read-back - the same
+    # reason gmail.mail_send verifies before it says sent and gdrive.upload
+    # refuses to claim without a file id. So: the id when there is one, then
+    # the read-back; and when there is none, the sentence says the change is
+    # unconfirmed instead of counting events it has not seen.
+    new_id = str(new.get("id") or "")
+    said = (f'changed "{master.get("summary") or master_id}" from '
             f'{occ.get("dateTime") or occ.get("date")} onwards. The earlier '
             f"occurrences keep the old series (ID {master_id}, now ending "
-            f"{until}); the new series is ID {new.get('id', '?')}. Both are "
-            "on the calendar.")
+            f"{until}); ")
+    if not new_id:
+        return (said + "the new series was sent, but Google returned no id "
+                "for it, so I cannot say it is on the calendar. Read that day "
+                "before relying on it.")
+    return (said + f"the new series is ID {new_id}."
+            + await _confirmed(cal, new, tail))
 
 
 async def _delete(args, ctx, zone: str) -> str:

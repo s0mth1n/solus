@@ -510,7 +510,8 @@ def test_scope_following_cuts_the_series_and_starts_a_new_one(rec):
     r = rec([instance(),
              series(),                             # the master
              series(),                             # the cut
-             series(id="series2", summary="Standup moved")])
+             series(id="series2", summary="Standup moved"),
+             series(id="series2", summary="Standup moved")])   # the read-back
     out = run(gcal.calendar_manage(
         {"action": "update", "event_id": "series1_20261224T040000Z",
          "scope": "following", "summary": "Standup moved"}, Ctx()))
