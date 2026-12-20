@@ -16,9 +16,21 @@ Two guards, because a name-based check has two ways round it:
    `time.localtime(time.time())`, `time.strftime` with a date format,
    `datetime.now()`, `datetime.today()` and `time.strftime("%Y%m%d")`. A call
    that passes a zone is not matched: it asked the right clock.
-2. an **aliased** import of `datetime` or `time` (`from datetime import
-   datetime as dt`), because `dt.now().date()` then matches nothing and the
-   alias is itself the signal that someone is working around the names.
+2. an import that hides the names from the patterns - an **alias**
+   (`from datetime import datetime as dt`, so `dt.now().date()` matches
+   nothing), or a **bare from-import** of the functions that compute a date
+   (`from time import strftime`, then `strftime("%Y-%m-%d")`, which carries
+   neither the `time.` prefix nor an `as`). The alias or the bare import is
+   itself the signal that someone is working around a name-based check.
+
+**This is a name-based check and it has limits.** It closes the ways round it
+that anyone has actually written: the date idioms, an alias, and a bare
+from-import of the clock functions. It does not close a name that never appears
+in any pattern - a helper of one's own that wraps the clock, or a module that
+re-exports it - and it is not meant to: a guard that states its own limits is
+worth more than one that implies it has none. When someone finds another way
+round it, the fix is to add that shape here with the reproduction, the way
+these were added.
 
 Entries are keyed on FILE **and TEXT**. A line number is a moving target, and
 text alone would let the same line in another file pass.
@@ -42,6 +54,14 @@ PATTERNS = (
 ALIAS = re.compile(
     r"^\s*(import\s+(datetime|time)\s+as\s+\w+"
     r"|from\s+(datetime|time)\s+import\s+\w+\s+as\s+\w+)")
+# A BARE from-import of the clock functions (12-21). `from time import
+# strftime` then `strftime("%Y-%m-%d")` carries neither the `time.` prefix the
+# date patterns need nor an `as` the alias guard needs, so it walked past both.
+# Only these three names, and only from `time`: `from datetime import datetime`
+# is written all over the tree and its calls still read `datetime.now()`, which
+# the date pattern already sees.
+BARE = re.compile(
+    r"^\s*from\s+time\s+import\s+.*\b(strftime|localtime|gmtime)\b")
 
 
 def _entries(path: pathlib.Path) -> set:
@@ -72,7 +92,7 @@ def _scan():
                 text = line.strip()
                 if any(pt.search(line) for pt in PATTERNS):
                     dates.append((rel, text, f"{rel}:{i}"))
-                if ALIAS.search(line):
+                if ALIAS.search(line) or BARE.search(line):
                     aliases.append((rel, text, f"{rel}:{i}"))
     return dates, aliases
 
