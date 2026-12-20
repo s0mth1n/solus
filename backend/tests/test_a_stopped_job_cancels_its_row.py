@@ -37,6 +37,17 @@ def _ws(store: str) -> str:
     return p
 
 
+def _wait_status(jid, data_dir, want, seconds=15.0):
+    """Wait for a status, and return the last one seen."""
+    end = time.time() + seconds
+    while time.time() < end:
+        st = bgjob.status(jid, data_dir=data_dir)
+        if st.get("status") == want:
+            return st
+        time.sleep(0.05)
+    return bgjob.status(jid, data_dir=data_dir)
+
+
 def _wait_running(jid, data_dir, seconds=10.0):
     end = time.time() + seconds
     while time.time() < end:
@@ -84,8 +95,13 @@ def test_a_stop_by_id_cancels_the_same_row(tmp_path):
         rec = bgjob.start("sleep 30", data_dir=d, cwd=_ws(d), task=tid)
         assert _wait_running(rec["id"], d).get("status") == "running"
 
-        res = bgjob.stop(rec["id"], data_dir=d)
-        assert res.get("stopped") is True, res
+        bgjob.stop(rec["id"], data_dir=d)
+        # WAIT FOR THE STOP TO SETTLE (12-20, #272). The row is closed only
+        # once the sandbox is confirmed gone; until then the job reads
+        # "stopping", which is neither stopped nor lost. Reading the row the
+        # instant after the call is the shape #253 fixed elsewhere.
+        st = _wait_status(rec["id"], d, "stopped")
+        assert st["status"] == "stopped", st
         row = _row(app, tid)
         assert row["status"] == "cancelled", row
         assert "stopped" in (row["result"] or "").lower(), row

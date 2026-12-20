@@ -203,6 +203,24 @@ def _log_dir(data_dir: str) -> str:
     return d
 
 
+def _state(pid: int) -> bytes:
+    """The process's state letter from /proc/<pid>/stat, or b"" if it is gone.
+
+    Read for the zombie question only: a `Z` process holds no namespaces and
+    has no command line to read, so it is neither a job nor a carrier.
+    """
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as f:
+            said = f.read()
+    except (OSError, ValueError):
+        return b""
+    close = said.rfind(b")")
+    if close < 0:
+        return b""
+    rest = said[close + 1:].split()
+    return rest[0] if rest else b""
+
+
 #: what can continue an id, so a token that is a prefix of a longer token is
 #: not mistaken for it
 _ID_CHARS = frozenset(b"0123456789abcdefghijklmnopqrstuvwxyz"
@@ -276,6 +294,11 @@ def _carriers(token: str) -> list:
             continue
         pid = int(name)
         if pid == os.getpid():
+            continue
+        # A ZOMBIE IS NOT A CARRIER (main 12-20, review). It holds no
+        # namespaces and its command line is not worth trusting, so counting
+        # it only lengthens the window in which a stop looks unfinished.
+        if _state(pid) == b"Z":
             continue
         if _alive(pid, token):
             found.append(pid)
@@ -636,6 +659,13 @@ def status(jid: str, *, data_dir: str) -> dict:
         out["status"] = "running"
     elif str(row.get("status") or "") == "stopped":
         out["status"] = "stopped"
+    elif str(row.get("status") or "") == "stopping":
+        # BEING KILLED IS NOT AN ENDING (main 12-20, review). A job whose
+        # tracked pid is gone with a carrier still holding the sandbox is
+        # neither stopped nor lost: the stop is in progress. Saying "gone"
+        # here was the CI red (assert 'gone' == 'stopped'), and saying
+        # "stopped" is #271's lie.
+        out["status"] = "stopping"
     elif started is False:
         out["status"] = "not_started"
     elif exit_code is None:
@@ -646,7 +676,8 @@ def status(jid: str, *, data_dir: str) -> dict:
     # hermes-agent's completion_reason: exited|killed|lost). The status above
     # is what he reads; this is what the process watch keys on, so a death is
     # announced once and a stop he asked for is not announced back at him.
-    out["reason"] = {"running": "", "stopped": "killed", "gone": "lost",
+    out["reason"] = {"running": "", "stopped": "killed", "stopping": "killing",
+                     "gone": "lost",
                      "lost": "lost", "finished": "exited",
                      "not_started": "not_started"}.get(out["status"],
                                                         "exited")
@@ -796,22 +827,32 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             if not any(_carriers(t) for _j, t in strays):
                 break
             time.sleep(0.05)
-    # THE ROW IS MARKED ON THE PID IT TRACKS, NOT ON THE SWEEP (main 12-20).
-    # Gating it on "no carrier left" looked stricter and was worse: a process
-    # still dying at this instant left the row unmarked, and status() then
-    # answered "gone" - a stopped job reported as a lost one. Measured on CI
-    # run 50556510148: test_bg_stopped::test_a_stopped_job_reports_stopped
-    # failed with assert 'gone' == 'stopped', and
-    # test_a_stopped_job_cancels_its_row::test_a_stop_by_id_cancels_the_same_row
-    # failed on res["stopped"] is True, both from that one line. The sweep is
-    # cleanup; the row is about the job's own process.
-    gone = {j for j, p, t in live if not _alive(p, t)}
-    if gone:
+    # TWO ANSWERS, NOT ONE (main 12-20, review). `stopped` may not be said
+    # over a sandbox that is still carrying the token - that is #271's lie -
+    # and `gone` may not be said about a job somebody stopped, which is what
+    # an unmarked row became (CI run 50556510148: assert 'gone' == 'stopped').
+    # So a job whose tracked pid is dead and whose carriers are not is
+    # stopped; one whose tracked pid is dead with a carrier still there is
+    # being killed, and that is its own row state rather than either answer.
+    gone = set()
+    stopping = set()
+    was_alive = {j for j, _p, _t in live}
+    for j, p, t in targets:
+        if _alive(p, t):
+            continue
+        if _carriers(t):
+            stopping.add(j)
+        elif j in was_alive:
+            gone.add(j)
+    if gone or stopping:
         with _REG_LOCK:
             rows = _read_registry(data_dir)
             for jid in gone:
                 if jid in rows:
                     rows[jid]["status"] = "stopped"
+            for jid in stopping:
+                if jid in rows:
+                    rows[jid]["status"] = "stopping"
             _write_registry(data_dir, rows)
         # A JOB THAT STOPPED OWNS A ROW THAT IS OVER (issue #235). This is the
         # one place both stop paths pass through - stop_all()'s sweep and a

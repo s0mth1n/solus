@@ -209,3 +209,41 @@ def test_a_stop_sweeps_a_sandbox_whose_tracked_pid_is_already_gone(tmp_path):
         for left in _scan(token):
             _kill(left)
 
+
+
+def test_a_job_being_killed_reads_as_neither_stopped_nor_gone(
+        tmp_path, monkeypatch):
+    """The third state, and both directions of the rule.
+
+    `stopped` may not be said while something carries the token (#271's lie),
+    and `gone` may not be said about a job somebody stopped (the CI red:
+    `assert 'gone' == 'stopped'`). A tracked pid that is dead with a carrier
+    still holding the sandbox is neither: it is being killed.
+
+    The sweep's signals are made to fail here, which is the case the reviewer
+    measured - the different-uid case, or a process that will not take
+    SIGKILL - so the state is reached deterministically instead of by luck.
+    """
+    jid, data, token, pid = _start(tmp_path)
+    carrier = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token],
+                               start_new_session=True)
+    try:
+        assert _wait_marker(carrier.pid, token), "the carrier did not start"
+        os.kill(pid, signal.SIGKILL)
+        deadline = time.time() + 10
+        while time.time() < deadline and bgjob._alive(pid, token):
+            time.sleep(0.05)
+        assert not bgjob._alive(pid, token), "the tracked pid did not die"
+        monkeypatch.setattr(bgjob, "_signal", lambda *a, **k: None)
+        res = bgjob.stop(jid, data_dir=data, grace=1.0)
+        assert res.get("stopped") is not True, res
+        st = bgjob.status(jid, data_dir=data)
+        assert st["status"] == "stopping", (
+            "a job with a live carrier read as " + repr(st["status"]))
+        assert st["reason"] == "killing", st
+    finally:
+        monkeypatch.undo()
+        _kill(carrier.pid)
+        carrier.wait(timeout=10)
+        for left in _scan(token):
+            _kill(left)
