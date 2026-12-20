@@ -59,3 +59,70 @@ def test_a_report_at_the_floor_is_compared(tmp_path):
     listed = tmp_path / "k.txt"
     listed.write_text("")
     assert ci_compare.main(["x", str(junit), str(listed), "2"]) == 0
+
+
+def test_a_sharded_run_is_compared_over_the_union_and_a_missing_shard_cannot_pass(tmp_path):
+    """#101: the gate reads every shard's report, and a shard that did not run
+    is a red rather than a smaller suite.
+
+    Bites: drop the missing-report check and a run with one shard absent
+    compares "no new failures" over the rest, which is the false green the
+    floor already exists to stop.
+    """
+    import ci_compare
+
+    a = tmp_path / "junit-1.xml"
+    b = tmp_path / "junit-2.xml"
+    a.write_text('<testsuite><testcase classname="tests.test_a" name="t1"/>'
+                 '<testcase classname="tests.test_a" name="t2">'
+                 '<failure/></testcase></testsuite>')
+    b.write_text('<testsuite><testcase classname="tests.test_b" name="t1"/>'
+                 '<testcase classname="tests.test_b" name="t2"/></testsuite>')
+    listed = tmp_path / "k.txt"
+    listed.write_text("tests/test_a.py::t2\n")
+    both = f"{a},{b}"
+    assert ci_compare.main(["x", both, str(listed), "4"]) == 0
+    gone = f"{a},{tmp_path / 'junit-9.xml'}"
+    assert ci_compare.main(["x", gone, str(listed), "4"]) == 2
+
+
+def test_the_shards_cover_every_test_file_once_and_are_balanced_by_runtime():
+    """#101: the split is the whole suite, once, and no shard is the slow one.
+
+    Bites: shard by file count and tests/test_fixes.py (629s of 5,357s) lands
+    in one shard and `max(loads) <= min(loads) * 1.15` fails; drop a file from
+    the assignment and the union check fails.
+    """
+    import shard
+
+    files = shard.test_files()
+    plan = shard.load_plan(shard.PLAN)
+    shards = shard.split(files, plan, 6)
+    flat = [f for s in shards for f in s]
+    assert sorted(flat) == sorted(files), (
+        "a test file is in no shard or in two: the union of the shards must be "
+        "the suite")
+    w = shard.weights(files, plan)
+    loads = [sum(w[f] for f in s) for s in shards]
+    assert max(loads) <= min(loads) * 1.15, (
+        f"the shards are not balanced by runtime: {[round(x) for x in loads]}")
+
+
+def test_the_tests_job_is_sharded_and_the_gate_compares_the_union():
+    """#101: a matrix of shards, and one job that compares all their reports.
+
+    Bites: delete the gate job and nothing compares the shards together, so a
+    shard's reds reach no verdict at all; set one shard and the matrix
+    assertion fails.
+    """
+    import yaml
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    tests = wf["jobs"]["tests"]
+    shards = ((tests.get("strategy") or {}).get("matrix") or {}).get("shard") or []
+    assert len(shards) >= 4, f"the suite is not sharded: {shards!r}"
+    gate = wf["jobs"].get("gate")
+    assert gate, "no gate job: nothing compares the shards' reports together"
+    uses = [str(s.get("uses", "")) for s in gate["steps"]]
+    assert any(u.startswith("actions/download-artifact") for u in uses), uses
+    assert "ci_compare.py" in str(gate["steps"]), gate["steps"]

@@ -48,15 +48,25 @@ def main(argv: list) -> int:
     # the default; a test that builds a three-case report has to say which
     # floor it means, or it is testing the floor instead of the comparison.
     floor = int(argv[3]) if len(argv) > 3 else COLLECTED_FLOOR
-    if not Path(junit).exists():
-        print(f"no junit report at {junit}: the suite did not run, so there is nothing to compare")
+    # A SHARDED RUN IS COMPARED ONCE, OVER THE UNION (#101). The first argument
+    # may be a comma-separated list of reports, one per shard. Every one of
+    # them has to exist: a missing shard is a part of the suite that did not
+    # run, and "no new failures" over four of six shards is the false green
+    # this check exists to prevent.
+    junits = [j for j in junit.split(",") if j]
+    missing = [j for j in junits if not Path(j).exists()]
+    if missing:
+        print(f"no junit report at {missing[0]}: the suite did not run, so there is nothing to compare")
         return 2
-    n = counted(junit)
+    n = sum(counted(j) for j in junits)
     if n < floor:
         print(f"only {n} tests in the report, below the floor of {floor}:"
               " this run did not exercise the suite and cannot pass")
         return 2
-    red, ok_red = failures(junit), known(listed)
+    red = set()
+    for j in junits:
+        red |= failures(j)
+    ok_red = known(listed)
     new = sorted(red - ok_red)
     fixed = sorted(ok_red - red)
     for t in fixed:

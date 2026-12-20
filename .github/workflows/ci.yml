@@ -54,8 +54,18 @@ jobs:
           python backend/scripts/pr_body_check.py /tmp/body.txt
 
   tests:
+    # SIX SHARDS, BALANCED BY MEASURED RUNTIME (#101). The suite is 5,357s of
+    # test time and 1,473s of wall clock at -n 4 on one runner. Six shards at
+    # -n auto put ~893s of test time on each, which is the only one of the
+    # three levers that changes the 24 minutes rather than how many of them
+    # exist. The split is by seconds, not by file count: tests/test_fixes.py
+    # alone is 629s and would set its shard's time by itself.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       # THE HISTORY IS PART OF THE SUITE'S INPUT (main 12-20). A checkout is
       # one commit deep by default, and
@@ -72,6 +82,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py311-${{ hashFiles('backend/requirements.txt','backend/requirements-dev.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py311-
       # poppler-utils carries pdftotext and pdftoppm. Without it every PDF
       # test dies with FileNotFoundError before it tests anything - 21 of the
       # 49 failures on a clean run at 72e472dc.
@@ -87,7 +103,7 @@ jobs:
           echo "user.max_user_namespaces: $(sysctl -n user.max_user_namespaces 2>/dev/null || echo unknown)"
           echo "kernel.pid_max: $(sysctl -n kernel.pid_max 2>/dev/null || echo unknown)"
           echo "process limit: $(ulimit -u)"
-      - name: the suite
+      - name: the suite (shard ${{ matrix.shard }} of 6)
         working-directory: backend
         run: |
           # LIVE bwrap only: unreaped children sit in state Z and a pgrep count
@@ -102,7 +118,9 @@ jobs:
             done ) &
           SAMPLER=$!
           trap 'kill $SAMPLER 2>/dev/null || true' EXIT
-          python -m pytest -q -n 4 -p no:randomly --junitxml=junit.xml tests 2>&1 \
+          python -m pytest -q -n auto -p no:randomly \
+            --junitxml="junit-${{ matrix.shard }}.xml" \
+            $(python scripts/shard.py --shard ${{ matrix.shard }} --of 6) 2>&1 \
             | tee "$RUNNER_TEMP/pytest.log" || true
       - name: what the run did with that budget
         if: always()
@@ -115,11 +133,34 @@ jobs:
           else
             echo "no namespace exhaustion in this run"
           fi
-      - name: no failure that is not already known
-        working-directory: backend
-        run: python scripts/ci_compare.py junit.xml tests/ci_known_red.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: junit
-          path: backend/junit.xml
+          name: junit-${{ matrix.shard }}
+          path: backend/junit-${{ matrix.shard }}.xml
+
+  gate:
+    # ONE COMPARISON OVER THE UNION (#101). Every shard's report is downloaded
+    # and compared once, so "no new failures" is a claim about the whole suite
+    # and not about whichever shards happened to finish. A missing shard is a
+    # red: ci_compare refuses rather than comparing a smaller suite.
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: junit-*
+          merge-multiple: true
+          path: backend/shard-junit
+      - name: no failure that is not already known (the union of the shards)
+        working-directory: backend
+        run: |
+          ls shard-junit
+          python scripts/ci_compare.py \
+            "$(ls shard-junit/junit-*.xml | paste -sd, -)" \
+            tests/ci_known_red.txt
