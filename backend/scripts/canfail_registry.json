@@ -9,16 +9,9 @@
   {
     "name": "a code line longer than the room is emitted whole",
     "file": "backend/solus/msgshape.py",
-    "find": "            if not cur and _m(line) > room:",
+    "find": "            if not cur and _m(render([line])) > limit:",
     "replace": "            if False:",
-    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_line_longer_than_the_room_does_not_make_a_part_too_long"
-  },
-  {
-    "name": "a fence part stops counting its own markers",
-    "file": "backend/solus/msgshape.py",
-    "find": "    room = max(1, limit - _m(open_mark) - _m(close_mark))",
-    "replace": "    room = max(1, limit)",
-    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_line_longer_than_the_room_does_not_make_a_part_too_long"
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
   },
   {
     "name": "a long message is sent as the excerpt the card showed, losing his words",
@@ -735,11 +728,32 @@
     "test": "tests/test_pool_state_survives_restart.py::test_the_failure_streak_comes_back_at_its_rung"
   },
   {
+    "name": "the fence measures its code without the markers",
+    "file": "backend/solus/msgshape.py",
+    "find": "            if not cur and _m(render([line])) > limit:",
+    "replace": "            if not cur and _m(line) > limit:",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
+  },
+  {
     "name": "the first line loses its hard cap",
     "file": "backend/solus/agent.py",
     "find": "    return out[:limit]",
     "replace": "    return out",
     "test": "tests/test_core.py::test_first_line_trims"
+  },
+  {
+    "name": "the flat guard rejects a correct fence split again",
+    "file": "backend/solus/msgshape.py",
+    "find": "    return \"\".join(t for t in toks if t)",
+    "replace": "    return \"\\n\".join(t for t in toks if t)",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_long_code_line_survives_the_whole_splitter"
+  },
+  {
+    "name": "the flat guard rstrips a fence body that ends in a space",
+    "file": "backend/solus/msgshape.py",
+    "find": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close])))",
+    "replace": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close]).rstrip()))",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_body_with_spaces_is_not_sent_to_the_fallback"
   },
   {
     "name": "the floor collapses a reply that came after a new turn",
