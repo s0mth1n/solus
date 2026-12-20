@@ -6738,8 +6738,9 @@ class Solus:
             # leaving a tappable card that 404s
             open_cards = {}
             open_names = {}
+            open_ts = {}
             for r in self.store.db.execute(
-                    "SELECT type, payload FROM app_outbox WHERE type IN"
+                    "SELECT type, payload, ts FROM app_outbox WHERE type IN"
                     " ('approval','approval_resolved')"):
                 try:
                     a = (json.loads(r["payload"]).get("approval") or {})
@@ -6750,6 +6751,7 @@ class Solus:
                     continue
                 if r["type"] == "approval":
                     open_cards[cid] = True
+                    open_ts[cid] = float(r["ts"] or 0)
                     _nm = " ".join(str(a.get("summary")
                                         or a.get("title")
                                         or a.get("label") or "").split())
@@ -6758,6 +6760,7 @@ class Solus:
                 else:
                     open_cards.pop(cid, None)
                     open_names.pop(cid, None)
+                    open_ts.pop(cid, None)
             for cid in open_cards:
                 self._emit_app("approval_resolved",
                                approval={"id": cid, "status": "interrupted"})
@@ -6808,6 +6811,21 @@ class Solus:
                 "texts": [re.sub(r"\s+", " ", t.strip().lower())
                           for t in dropped.values()
                           if len(t.strip()) >= 12]}))
+        # WHAT THE CUT TURN HAD ALREADY DONE (12-20, #79). The in-flight
+        # record says a message was cut; it does not say whether its turn
+        # had asked him something, done something, or never begun. Reading
+        # that off the record is what lets the line be true, and what stops
+        # a turn that already acted being offered for a re-run: the replay
+        # re-did every uncarded side effect (one ask, two reminders).
+        _cut_state, _cut_did = "", ""
+        if dropped and not lost:
+            try:
+                _last_mid, _last_text = list(dropped.items())[-1]
+                _cut_state, _cut_did = self._cut_turn_state(
+                    _last_text, list(open_ts.values()), msg_id=_last_mid)
+            except Exception as e:      # noqa: BLE001 - never block boot
+                _cut_state, _cut_did = "", ""
+                self.trace("cut_turn_state_failed", err=type(e).__name__)
         if lost or dropped:
             text = "I restarted and cut off: "
             parts = []
@@ -6833,8 +6851,38 @@ class Solus:
                 parts.append(f"your message \"{m[:80]}\" before I started it")
             if dropped and not lost:
                 short = list(dropped.values())[-1][:80]
-                text = (f"I restarted before I started: \"{short}\". "
-                        "Say the word and I'll start it.")
+                if _cut_state == "acted":
+                    # IT ALREADY DID THE WORK (12-20, #79): saying "before I
+                    # started" about a turn that set the reminder is false,
+                    # and offering to start it again is the second reminder.
+                    text = (f'I restarted after "{short}" had already done '
+                            f"its work: {_cut_did}. I have not run it "
+                            "again.")
+                elif _cut_state == "asked":
+                    # IT ALREADY ASKED HIM SOMETHING: the card it put up is
+                    # closed above, in its own line, and this one must not
+                    # call the turn unstarted.
+                    text = (f'I restarted after "{short}" had already asked '
+                            "you something: the card it put up is closed "
+                            "above, and I have not run the message again.")
+                elif _cut_state == "maybe":
+                    # THE SENTENCE SAYS WHAT IS KNOWN (12-20, #79 review): a
+                    # precise claim about another message's reminder is worse
+                    # than a vague one that is true.
+                    text = (f'I restarted after "{short}". Something was set '
+                            "after it began and I cannot tell whether it was "
+                            "this message, so I have not run it again.")
+                elif _cut_state == "began":
+                    # IT STARTED AND NOTHING ON RECORD SAYS IT FINISHED: not
+                    # the same as "before I started", and not a silent
+                    # suppression either - the offer is made in words that
+                    # are true of a turn that had begun.
+                    text = (f'I restarted while I was working on "{short}". '
+                            "It had started and nothing on record says it "
+                            "finished. Say the word and I'll run it again.")
+                else:
+                    text = (f"I restarted before I started: \"{short}\". "
+                            "Say the word and I'll start it.")
                 parts = []
             else:
                 text += "; ".join(parts) + ". "
@@ -6899,13 +6947,38 @@ class Solus:
                 await asyncio.sleep(min(2 ** attempt, 15) * self._boot_retry)
             _got = self._went_ok(sent)
             self.trace("boot_notice", count=len(lost), delivered=_got)
-            if _got and dropped and not lost:
+            if _got and dropped and not lost \
+                    and _cut_state not in ("acted", "asked", "maybe"):
                 last = list(dropped.values())[-1]
                 if last and last != "[photo/voice/file]":
                     self._kv_set("text_offer", json.dumps(
                         {"text": last, "ts": time.time()}))
                     self.store.kv_set("fresh_offer", "null")
                     self.store.kv_set("rerun_offer", "[]")
+            elif _got and dropped and not lost:
+                # THE OFFER IS NOT MADE, SO THE WORD IS ANSWERED (12-20,
+                # #79): a yes to this boot line must not be spent in silence
+                # or spent on a replay. It gets the one sentence that is
+                # true - the turn already ran - and nothing runs again.
+                try:
+                    _line = (f'That one already ran: {_cut_did}. Nothing was '
+                             "run again. Ask me again if you want it a "
+                             "second time."
+                             if _cut_state == "acted" else
+                             ("That one began, and something was set after it "
+                              "began. I cannot tell whether it was this "
+                              "message, so I have not run it again. Ask me "
+                              "again if you want it."
+                              if _cut_state == "maybe" else
+                              "That one already ran: it put the card up, and "
+                              "that card is closed. Nothing was run again. "
+                              "Ask me again and I'll put a fresh one up."))
+                    self._kv_set("cut_turn_note", json.dumps(
+                        {"text": list(dropped.values())[-1][:300],
+                         "line": _line, "ts": time.time()}))
+                    self.trace("cut_turn_offer_withheld", state=_cut_state)
+                except Exception as e:      # noqa: BLE001
+                    self.trace("cut_turn_note_failed", err=type(e).__name__)
             if _got:
                 self.store.add_message(CHAT_SESSION, "assistant", text)
             if _got and lost:
@@ -16224,6 +16297,136 @@ class Solus:
         self.trace("text_offer_started", text=off["text"][:60])
         return off["text"]
 
+    # ---- a turn the restart cut (issue #79) ----
+    #
+    # The in-flight record says a message was cut. It does not say whether
+    # its turn had asked him something, done something, or never begun, and
+    # the boot line used to call all three "before I started". The record
+    # does know, if it is read: the turn row, the card in the outbox and
+    # the action log.
+
+    def _cut_action_phrase(self, act) -> str:
+        """What one action-log row means, in the words the boot line uses."""
+        kind = str((act or {}).get("kind") or "")
+        if kind == "reminder":
+            try:
+                r = self.store.reminder_get((act or {}).get("ref_id"))
+            except Exception:       # noqa: BLE001
+                r = None
+            if r and r.get("text"):
+                return f'the reminder "{_clip(str(r["text"]), 60)}" is set'
+            return "a reminder is set"
+        if kind in ("memory", "memory_edit"):
+            return "a memory was written"
+        if kind == "schedule":
+            return "a schedule is set"
+        if kind == "constraint":
+            return "a rule was saved"
+        return "something was done"
+
+    def _action_owner(self, act, msg_id) -> str:
+        """Whose action this row is: "mine", "other", or "unknown".
+
+        THE ACTION LOG HAS NO PER-TURN KEY (12-20, #79 review): a row written
+        after this turn began is not proof this turn wrote it, because
+        another turn can be running at the same time. The one kind that
+        carries the message it came from is a reminder (reminders.msg_id), so
+        that one is decided; everything else is unknown, and unknown is never
+        reported as this message's work.
+        """
+        if str((act or {}).get("kind") or "") != "reminder":
+            return "unknown"
+        try:
+            r = self.store.reminder_get((act or {}).get("ref_id"))
+        except Exception:           # noqa: BLE001
+            return "unknown"
+        if not r or r.get("msg_id") in (None, ""):
+            return "unknown"
+        try:
+            return "mine" if int(r["msg_id"]) == int(msg_id) else "other"
+        except (TypeError, ValueError):
+            return "unknown"
+
+    def _cut_turn_state(self, text: str, card_ts, msg_id=None) -> tuple:
+        """What the turn behind a cut message had done: (state, phrase).
+
+        "acted"  - an action-log row was written after the turn opened, so a
+                   replay would do it a second time (a reminder, a memory
+                   write, a schedule, a rule);
+        "asked"  - it put a card up after the turn opened;
+        "began"  - a turn row exists and neither of those;
+        "never"  - no turn row, so it truly had not started.
+
+        Acted outranks asked: a turn that did both is the dangerous one, and
+        the replay re-does the uncarded half whichever card it asks with.
+        """
+        row = None
+        try:
+            # THE MESSAGE ID FIRST (12-20, #79 review): it is what the
+            # in-flight record is keyed by, and the same words sent twice are
+            # two messages with two turns. Looking up by text first handed a
+            # cut message the work of an older one that happened to say the
+            # same thing - the boot then named a reminder that was not this
+            # message's and withheld a rerun it owed him.
+            if msg_id not in (None, ""):
+                row = self.store.turn_for_msg(msg_id)
+        except Exception as e:          # noqa: BLE001 - never block boot
+            self.trace("cut_turn_lookup_failed", err=type(e).__name__)
+            row = None
+        if not row:
+            # the fallback, for a record written before the id was carried:
+            # it runs only when the id found nothing, never in place of it.
+            try:
+                row = self.store.turn_newest_for_text(text, without_id=True)
+            except Exception as e:      # noqa: BLE001
+                self.trace("cut_turn_lookup_failed", err=type(e).__name__)
+                row = None
+        if not row:
+            return "never", ""
+        began = float(row.get("ts") or 0)
+        try:
+            acts = self.store.actions_since(began)
+        except Exception as e:          # noqa: BLE001
+            self.trace("cut_turn_actions_failed", err=type(e).__name__)
+            acts = []
+        if acts:
+            _mine = [a for a in acts
+                     if self._action_owner(a, msg_id) == "mine"]
+            if _mine:
+                return "acted", self._cut_action_phrase(_mine[0])
+            _unsure = [a for a in acts
+                       if self._action_owner(a, msg_id) == "unknown"]
+            if _unsure:
+                # SOMETHING RAN, BUT NOT PROVABLY THIS MESSAGE (12-20, #79
+                # review): saying "that one already ran" would describe work
+                # another message did. The sentence says what is known, and
+                # the offer is still withheld - a rerun owed and not offered
+                # is the error he can ask his way out of.
+                return "maybe", ""
+        for ts in card_ts or []:
+            try:
+                if float(ts) >= began:
+                    return "asked", ""
+            except (TypeError, ValueError):
+                continue
+        return "began", ""
+
+    def _cut_turn_note(self) -> str:
+        """The sentence a word gets when the cut turn already ran.
+
+        Written at boot only where the offer is withheld, so a yes has an
+        answer that is true instead of a replay. Once, then gone."""
+        try:
+            note = json.loads(self.store.kv_get("cut_turn_note", "null"))
+        except ValueError:
+            note = None
+        if not note:
+            return ""
+        self._kv_set("cut_turn_note", "null")
+        if time.time() - float(note.get("ts") or 0) > _OFFER_TTL:
+            return ""
+        return str(note.get("line") or "")
+
     def _migrate_origin_text(self) -> None:
         """Drop stored origin texts whose task does not cover the text's
         named subjects (poisoned by revisions or stale-guard fallbacks)."""
@@ -24069,6 +24272,11 @@ class Solus:
         if not ask:
             # no numbering was ever handed out: nothing is "no longer
             # waiting", and the offer's own word is the route
+            _note = self._cut_turn_note()
+            if _note:
+                # THE TURN ALREADY RAN (12-20, #79): "say yes on its own"
+                # would invite the replay this refusal exists to prevent.
+                return ("There is nothing numbered to answer. " + _note)
             return ("There is nothing numbered to answer, and I have not "
                     "re-run anything. If you want the interrupted turn "
                     "re-run, say yes on its own.")
@@ -26689,6 +26897,21 @@ class Solus:
                     model_text = (f"{text}\n[I just restarted: "
                                   + ", ".join(redone)
                                   + ". Acknowledge briefly, do not delegate.]")
+            elif isinstance(text, str) and self._is_yes(text) \
+                    and not self._pending_offer() \
+                    and (cut_note := self._cut_turn_note()):
+                # A TURN THAT ALREADY RAN IS NOT RUN AGAIN (12-20, #79): the
+                # boot said what it did and withheld the offer, so the word
+                # gets that sentence rather than a second execution. Only
+                # when nothing else is waiting: a live card or offer is a
+                # real thing to say yes to.
+                await self._say(cut_note, reply_to=self._current_msg_id)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                       msg_id=reply_to)
+                self._dup_silence = True
+                self._delegated_this_turn = True
+                self.trace("cut_turn_already_ran")
+                return
             elif isinstance(text, str) and self._is_yes(text) \
                     and (revived := await self._answer_text_offer(text)):
                 # the owner said yes to the message that was cut off:
