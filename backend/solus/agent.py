@@ -3064,10 +3064,36 @@ class Solus:
             # where the claim's own close is the honest one: the line may have
             # gone, nothing says it landed, and the row is closed so no later
             # pass speaks for it again.
-            if self.store.kv_get(f"delivery_sending:{row['id']}"):
-                self._delivery_close_unconfirmed(
-                    row["id"], text,
-                    "the pass that spoke for it did not come back")
+            #
+            # A CLAIM THAT CANNOT BE READ IS NOT AN UNCLAIMED ROW (main
+            # 12-20). This read was bare while the marker's read below was
+            # guarded, and it is now the first read on every row: a store that
+            # raised on it took the WHOLE sweep down, every row behind it
+            # included, and the failure arrived as "the sweep did nothing"
+            # rather than "one row could not be read". Unknown is not a retry
+            # here either - an unreadable claim counts as a claim, the row is
+            # closed unconfirmed with the doubt named in the record, and the
+            # sweep carries on to the next row.
+            try:
+                _claimed = bool(self.store.kv_get(
+                    f"delivery_sending:{row['id']}"))
+                _why = "the pass that spoke for it did not come back"
+            except Exception as e:      # noqa: BLE001 - unknown is not a retry
+                _claimed = True
+                _why = ("the record of whether a send began could not be "
+                        "read")
+                self.trace("delivery_claim_unreadable", id=row["id"],
+                           err=type(e).__name__)
+            if _claimed:
+                # the close is the row's own set-aside, and it is the one
+                # thing between this row and the next: a store that refuses
+                # its writes as well must not turn one unreadable row back
+                # into a sweep that stops
+                try:
+                    self._delivery_close_unconfirmed(row["id"], text, _why)
+                except Exception as e:  # noqa: BLE001 - one row, not the sweep
+                    self.trace("delivery_claim_close_failed", id=row["id"],
+                               err=type(e).__name__)
                 continue
             # A SEND WHOSE OUTCOME WAS NEVER RECORDED IS NOT RETRIED
             # (main 12-19). The marker is written before the send and cleared
