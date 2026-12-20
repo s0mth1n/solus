@@ -2103,14 +2103,20 @@ class Solus:
             return 0
 
     def _note_tool_failure(self, tool: str, why: str, who: str = "",
-                           words: str = "") -> None:
+                           words: str = "", doubt: bool = False) -> None:
         """A tool that could not do the thing, held for the reply path.
 
         Not every failed tool belongs here: a search that found nothing is not
         a failure. This is for the ones whose silence changes what he believes
-        happened - a message he thinks was sent (main 12-16)."""
+        happened - a message he thinks was sent (main 12-16).
+
+        `doubt` says the send may have landed anyway. It is a field rather
+        than something the reply line works out from `why`, because `why` is
+        cut at 200 characters and the phrase that carries the doubt is past
+        the cut when the transport's own error is long (#274)."""
         self.__dict__.setdefault("_tool_failures", {})[tool] = {
-            "why": why, "who": who, "words": words, "turn": self._turn_key()}
+            "why": why, "who": who, "words": words, "doubt": bool(doubt),
+            "turn": self._turn_key()}
 
     def _take_tool_failures(self, same_turn: bool) -> dict:
         """Pop the records, keeping or saying them according to whose turn they

@@ -2625,7 +2625,15 @@ def _note_failure(app, name: str, args, out) -> str:
             # of a tool call that is already bounded by what the card carried,
             # so there is nothing here to protect.
             words = str((args or {}).get("words") or "")
-        app._note_tool_failure(name, str(out)[:200], who=who, words=words)
+        # THE DOUBT IS A FACT, NOT A PHRASE IN A SENTENCE THAT GETS CUT
+        # (#274): the record keeps the first 200 characters, and with a long
+        # transport error the phrase that says the send may have landed sits
+        # past them, so a reader that searched the text said "was not sent"
+        # over exactly the case this path exists for. It is read off the whole
+        # sentence here, before the slice, and travels as a field.
+        from . import outbound as _ob
+        app._note_tool_failure(name, str(out)[:200], who=who, words=words,
+                               doubt=_ob.in_doubt(str(out)))
     except Exception:       # noqa: BLE001 - the note never costs the result
         pass
     return out

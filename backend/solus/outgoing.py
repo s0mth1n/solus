@@ -500,9 +500,10 @@ def failure_line(tool: str, rec: dict | None = None) -> str:
     # A SEND IN DOUBT IS NOT A SEND THAT DID NOT GO (#245). The tool result
     # already says so, and this line used to contradict it with "was not
     # sent" - the last sentence of a reply, telling him to send it again over
-    # a message that may already be at the other end.
-    from . import outbound as _ob
-    if _ob.in_doubt(str((rec or {}).get("why") or "")):
+    # a message that may already be at the other end. The doubt is the
+    # record's own field (#274): `why` is cut at 200 characters, so reading it
+    # out of that text lost the fact exactly when the error was long.
+    if (rec or {}).get("doubt"):
         if who:
             return (f"The message to {who} may have gone: the send stopped "
                     "part way, so check before sending it again.")

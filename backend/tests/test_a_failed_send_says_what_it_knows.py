@@ -147,14 +147,36 @@ def test_the_composer_is_the_one_place_the_sentence_is_written():
 def test_the_turn_end_line_does_not_contradict_the_tool():
     """The reply can end on this line instead of the tool's, and it used to
     say "was not sent" over the same failure the tool had just called a
-    doubt (#245). One record, one reading."""
-    doubt = ob.failed("Priya", "Telegram", "read timed out",
-                      "ReadTimeout: read timed out")
-    clean = ob.failed("Priya", "Telegram", "connection refused",
-                      "ConnectError: connection refused")
-    said = og.failure_line("send_person", {"who": "Priya", "why": doubt})
+    doubt (#245). One record, one reading, and the reading is the record's
+    own field (#274) rather than a phrase inside text that gets cut."""
+    said = og.failure_line("send_person", {"who": "Priya", "doubt": True})
     assert "may have gone" in said, said
     assert "was not sent" not in said, said
-    said = og.failure_line("send_person", {"who": "Priya", "why": clean})
+    said = og.failure_line("send_person", {"who": "Priya", "doubt": False})
     assert "was not sent" in said, said
     assert "may have gone" not in said, said
+
+
+def test_a_long_error_still_says_the_message_may_have_gone(tmp_path):
+    """The record keeps the first 200 characters (#274).
+
+    With a long transport error the phrase that carries the doubt sits past
+    that cut, so a reader that searched the stored text said "was not sent"
+    over exactly the case this file exists for. The doubt travels as a field
+    now, read off the whole sentence before the slice.
+    """
+    app, srv, pid = _app(tmp_path)
+    try:
+        long = ("read timed out while waiting for the provider to answer the "
+                "send, trace " + "x" * 140)
+        _failing(app, TimeoutError(long), record=True)
+        res = _send(app)
+        assert "may already be there" in res, res
+        rec = app.__dict__["_tool_failures"]["send_person"]
+        assert len(rec["why"]) <= 200, len(rec["why"])
+        assert "may already be there" not in rec["why"], rec["why"]
+        said = og.failure_line("send_person", rec)
+        assert "may have gone" in said, said
+        assert "was not sent" not in said, said
+    finally:
+        srv.stop()
