@@ -38,7 +38,19 @@ ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              # the one folder he may work in: the worker's shell needs the
              # same setting the app has, or it falls back to the default and
              # refuses his real folder (main 12-12, FAIL 1)
-             "SOLUS_WORKSPACE_ROOT")
+             "SOLUS_WORKSPACE_ROOT",
+             # A LEAKED SANDBOX HAS TO BE VISIBLE TO THE SUITE'S GUARD (12-20,
+             # issue #255). tests/host_guard.py finds a process a test left
+             # behind by reading this tag out of /proc/<pid>/environ, and this
+             # allowlist was dropping it, so a sandboxed command that outlived
+             # its test was invisible: the guard reported nothing, the process
+             # kept its namespaces for the rest of the run, and a 20-minute
+             # run could reach bwrap's own "Creating new namespace failed".
+             # The allowlist exists to keep INFORMATION out of the sandbox, and
+             # this carries none: it is one constant name whose value is a
+             # random per-test string. If that value ever came from outside
+             # instead of from the harness, it would stop being acceptable.
+             "SOLUS_TEST_PROCESS_TAG")
 _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "pnpm", "ssh", "scp", "rsync", "apt", "apt-get", "ping",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}
