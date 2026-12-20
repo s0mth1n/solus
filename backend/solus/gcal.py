@@ -899,6 +899,33 @@ def _span(mins: int) -> str:
     return f"{h}h" + (f" {m}m" if m else "")
 
 
+def _open_gaps(blocks, lo: datetime, hi: datetime, need: int) -> list:
+    """The stretches of at least `need` minutes that no block covers.
+
+    Blocks are clipped to the window and merged before the gaps are read off,
+    because two calendars busy in overlapping stretches are busy for the whole
+    of both, and a gap taken against the unmerged list would sit inside a
+    meeting that somebody is in.
+    """
+    merged: list[tuple[datetime, datetime]] = []
+    for bs, be in sorted(blocks):
+        s, e = max(bs, lo), min(be, hi)
+        if e <= s:
+            continue
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    out, cursor = [], lo
+    for s, e in merged:
+        if s - cursor >= timedelta(minutes=need):
+            out.append((cursor, s))
+        cursor = max(cursor, e)
+    if hi - cursor >= timedelta(minutes=need):
+        out.append((cursor, hi))
+    return out
+
+
 async def calendar_freebusy(args, ctx, app=None) -> str:
     """Who is busy when, for one or more calendars, in a window.
 
@@ -919,6 +946,18 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
     if not tmin or not tmax:
         raise CalError("free/busy needs a window: give time_min and time_max, "
                        "as 2026-12-17 or 2026-12-17T15:00.")
+    # A LENGTH THAT IS NOT A LENGTH IS REFUSED BEFORE GOOGLE IS CALLED (12-20):
+    # a bad duration is a bad ask, and spending a round trip on it is the kind
+    # of refusal that reads as the calendar's fault.
+    want = args.get("duration")
+    need: int | None = None
+    if want not in (None, ""):
+        try:
+            need = int(want)
+        except (TypeError, ValueError):
+            raise CalError("duration is a number of minutes, such as 30.")
+        if need < 1:
+            raise CalError("duration must be at least one minute.")
     raw = args.get("calendars") or args.get("calendar_id") or []
     if isinstance(raw, str):
         raw = [p for p in re.split(r"[,;\s]+", raw) if p]
@@ -939,6 +978,7 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
     window_mins = _minutes(lo, hi)
 
     lines, busy_names, blind = [], [], []
+    every_block: list = []
     for cid in ids:
         got_cal = cals.get(cid) or {}
         errs = got_cal.get("errors") or []
@@ -959,6 +999,7 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
             clipped_end = hi is not None and be > hi
             blocks.append((bs, be, clipped_start, clipped_end))
         blocks.sort(key=lambda t: t[0])
+        every_block.extend((bs, be) for bs, be, _cs, _ce in blocks)
         if not blocks:
             lines.append(f"{cid}: free for the whole window "
                          f"({_span(window_mins)})")
@@ -978,6 +1019,35 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
         lines.append(f"{cid}: {len(blocks)} busy block"
                      f"{'' if len(blocks) == 1 else 's'}, {share}: "
                      + ", ".join(parts))
+
+    # A SLOT IS WHAT HE ASKS FOR, AND NOTHING USED TO WORK IT OUT (12-20):
+    # the busy blocks are the raw answer, and subtracting them was arithmetic
+    # the model had to do over text it is told to treat as untrusted. With a
+    # length named, the gaps are read here, across every calendar that could
+    # be read, and a calendar that could not be read means the gaps are not a
+    # yes rather than a quiet omission.
+    want = args.get("duration")
+    if need is not None:
+        if lo is None or hi is None or hi <= lo:
+            raise CalError("the window could not be read as two instants, so "
+                           "there is nothing to look for a gap in.")
+        gaps = _open_gaps(every_block, lo, hi, need)
+        if gaps:
+            said = (f"free for {_span(need)} or more: "
+                    + ", ".join(f"{_clock(a, zone)}-{_clock(b, zone)}"
+                                for a, b in gaps))
+        else:
+            longest = max((b - a for a, b in
+                           _open_gaps(every_block, lo, hi, 1)),
+                          default=timedelta(0))
+            mins = int(longest.total_seconds() // 60)
+            said = (f"no gap of {_span(need)} in the window: "
+                    + (f"the longest is {_span(mins)}" if mins
+                       else "it is booked the whole time"))
+        if blind:
+            said = ("not a yes: " + ", ".join(blind)
+                    + " could not be read. " + said)
+        lines.append(said)
 
     if len(ids) > 1:
         if blind:

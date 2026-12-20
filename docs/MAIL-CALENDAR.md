@@ -12,6 +12,7 @@ and change events. Both come from one Google grant, so one setup turns on both.
 | `mail_draft` | writes a draft into his Gmail, nothing sent | no (it sits in his own mailbox) |
 | `mail_send` | sends as him, or answers a message with `reply_to` (subject, threading and recipient come from the original) | **yes: approval card first** |
 | `calendar_list` | events in a window (`time_min`/`time_max`), or one event by id; both ends, the zone, the weekday, the id | no |
+| `calendar_freebusy` | who is busy in a window, per calendar, and whether everybody is free; with `duration` (minutes) the stretches that long or longer which are free on every calendar read, or the longest gap when none is | no |
 | `calendar_manage` | `create`, `update`, `delete`, `respond` (accept / decline / tentative) | **yes: approval card first** |
 
 The card names the recipient and subject plus the first 700 characters of the

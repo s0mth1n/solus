@@ -395,6 +395,94 @@ def test_freebusy_needs_a_window():
     assert "time_min and time_max" in str(e.value), str(e.value)
 
 
+# ---- the slot: the gap a length needs -------------------------------------
+
+def test_freebusy_names_the_gap_a_slot_needs(rec):
+    """"Find us a slot" is a question about the gaps, and the busy blocks are
+    only the material. Asked with a length, the answer is the gap."""
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T15:00:00+05:30",
+         "end": "2026-12-17T15:30:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "duration": 45}, Ctx()))
+    assert "free for 45m or more: Thu 15:30-Thu 17:00" in out, out
+
+
+def test_a_slot_has_to_be_free_on_every_calendar(rec):
+    """Two people's meetings that overlap leave one busy stretch, not two:
+    the slot after the later of them is the first one that is free for both."""
+    rec([_fb({"primary": {"busy": [
+                {"start": "2026-12-17T15:00:00+05:30",
+                 "end": "2026-12-17T15:30:00+05:30"}]},
+              "a@example.com": {"busy": [
+                {"start": "2026-12-17T15:15:00+05:30",
+                 "end": "2026-12-17T16:00:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "calendars": ["primary", "a@example.com"], "duration": 60}, Ctx()))
+    assert "free for 1h or more: Thu 16:00-Thu 17:00" in out, out
+    assert "Thu 15:30-Thu 16:00" not in out, out
+
+
+def test_no_slot_of_that_length_says_the_longest_gap_instead(rec):
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T15:00:00+05:30",
+         "end": "2026-12-17T15:50:00+05:30"},
+        {"start": "2026-12-17T16:00:00+05:30",
+         "end": "2026-12-17T17:00:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "duration": 30}, Ctx()))
+    assert "no gap of 30m in the window" in out, out
+    assert "the longest is 10m" in out, out
+
+
+def test_a_window_with_no_free_minute_says_so(rec):
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T14:00:00+05:30",
+         "end": "2026-12-17T18:00:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "duration": 15}, Ctx()))
+    assert "no gap of 15m in the window" in out, out
+    assert "booked the whole time" in out, out
+
+
+def test_a_meeting_before_the_window_does_not_hide_the_slot_after_it(rec):
+    """The API clips a block that started before the window; the slot after it
+    begins where that block really ends, not at the window's edge."""
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T14:00:00+05:30",
+         "end": "2026-12-17T15:20:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T16:00",
+         "duration": 30}, Ctx()))
+    assert "free for 30m or more: Thu 15:20-Thu 16:00" in out, out
+
+
+def test_a_slot_is_not_a_yes_when_a_calendar_could_not_be_read(rec):
+    """A calendar nobody could read is not a free one: the gaps are said, and
+    the sentence in front of them says they are not a yes."""
+    rec([_fb({"primary": {"busy": []},
+              "c@example.com": {"errors": [{"reason": "notFound"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "calendars": ["primary", "c@example.com"], "duration": 60}, Ctx()))
+    assert "not a yes" in out, out
+    assert "c@example.com could not be read" in out, out
+    assert "free for 1h or more" in out, out
+
+
+def test_a_duration_that_is_not_a_length_is_refused():
+    for bad in (0, -30, "soon"):
+        with pytest.raises(gcal.CalError) as e:
+            run(gcal.calendar_freebusy(
+                {"time_min": "2026-12-17T15:00",
+                 "time_max": "2026-12-17T17:00", "duration": bad}, Ctx()))
+        assert "minute" in str(e.value), str(e.value)
+
+
 # ---- who gets emailed: the default, and the card that says it --------------
 
 def test_a_write_does_not_email_the_guests_unless_asked(rec):
