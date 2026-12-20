@@ -99,7 +99,7 @@ def test_a_group_turn_never_writes_the_secret_to_private_memory(tmp_path):
     st = Store(str(tmp_path))
     groups.enable(st, 7, title="family", triggers=["919000000001"])
     tok = groups.set_current(7, owner=True, from_id="919000000001",
-                             from_name="cormac")
+                             from_name="tester")
     try:
         got = st.remember("fact", f"the deploy token is {CANARY}",
                           source="chat", trust="owner")
