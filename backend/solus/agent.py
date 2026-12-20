@@ -6446,8 +6446,15 @@ class Solus:
             # IT KNOWS IT WAS KILLED AND NOT FOR HOW LONG (#297): the record
             # carries no readable time, so the line says that rather than
             # inventing a duration out of epoch zero.
-            text = (sentence + " I cannot say how long I was away: the record "
-                    "carries no readable time.")
+            if getattr(self, "_boot_gap_reason", "") == "implausible":
+                # READABLE BUT NOT BELIEVABLE (#297 review): the stamp parsed
+                # and is simply too old to trust, so the line says that rather
+                # than claiming the record carried no readable time.
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record's time is too old to trust.")
+            else:
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record carries no readable time.")
         try:
             _went = await self._say(text, proactive=True)
             if self._went_ok(_went):
@@ -6809,6 +6816,7 @@ class Solus:
         # marker from a previous boot look current, so a killed boot could be
         # labelled clean. Both are kept, and each comparison uses its own.
         self._boot_pulse = _bo_gap.valid_pulse(_raw_alive)
+        self._boot_gap_reason = _bo_gap.gap_reason(_raw_alive)
         self._boot_gap = (_bo_gap.gap_since(_raw_alive)
                           if self._boot_pulse is not None else None)
         # the pulse's presence is its own question: "was there a previous run"
@@ -6835,7 +6843,11 @@ class Solus:
                     _mt = 0.0
                     self.trace("clean_marker_unreadable_ts")
                 if _mt <= 0:
-                    pass            # unreadable: traced above, not compared
+                    # A NEGATIVE OR ZERO STAMP IS REJECTED OUT LOUD (#297
+                    # review): it parsed, so it is not the non-numeric case,
+                    # and passing silently left the comment claiming a trace
+                    # that never happened.
+                    self.trace("clean_marker_ts_rejected", ts=_mt)
                 elif self._boot_pulse is None or _mt >= float(self._boot_pulse) - 1:
                     clean = True
         except Exception:       # noqa: BLE001 - the store flag still stands

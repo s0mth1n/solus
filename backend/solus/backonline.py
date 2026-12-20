@@ -42,6 +42,31 @@ def valid_pulse(last_pulse, now: float | None = None) -> float | None:
     return v
 
 
+def gap_reason(last_pulse, now: float | None = None) -> str:
+    """Why a gap is unknown: "" when it is known, else "unreadable" or
+    "implausible".
+
+    A STAMP THAT IS READABLE BUT NOT BELIEVABLE IS NOT AN UNREADABLE ONE
+    (#297 review, 12-21): a twelve-year-old pulse parses perfectly, and telling
+    him "the record carries no readable time" about it is a false statement
+    about the record - the same fault this row exists to close.
+    """
+    import math
+    import time as _t
+    now = _t.time() if now is None else float(now)
+    try:
+        v = float(last_pulse)
+    except (TypeError, ValueError):
+        return "unreadable"
+    if not math.isfinite(v):
+        return "unreadable"
+    if v <= 1e9 or v > now + 60:
+        return "implausible" if v > 0 else "unreadable"
+    if now - v > MAX_GAP_S:
+        return "implausible"
+    return ""
+
+
 def gap_since(last_pulse, now: float | None = None) -> float | None:
     """How long the box was away, or None when the record cannot say (#297).
 
