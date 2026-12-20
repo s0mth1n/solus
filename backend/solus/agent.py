@@ -16522,7 +16522,14 @@ class Solus:
         m = _RESEND_CUE.search(text)
         if not m:
             return None
-        return self._referent_pick(text, (m.group(0) or "").lower())
+        cue = (m.group(0) or "").lower()
+        if cue == "again" and not _RESEND_VERB.search(text) \
+                and not _PRONOUN_REF.search(text) \
+                and not _FILENAME.search(text):
+            # nothing here refers back to something delivered: "again" is
+            # the last word of a new ask, not a request to re-show (issue #65)
+            return None
+        return self._referent_pick(text, cue)
 
     def _referent_pick(self, text: str, cue: str, need_ref: bool = False):
         """Which file the ask means - ours or his - and why.
@@ -17209,6 +17216,14 @@ class Solus:
         for r in rows:
             body = str(r["content"] or "")
             if not body.strip() or body.rstrip().endswith("?"):
+                continue
+            if _carries_one_time_link(body):
+                # a link that is already spent is not a candidate: showing it
+                # again answers a new ask with a dead page (issue #65). The
+                # reply's text goes with it, since a re-show is the whole
+                # body - so an ask only this reply could answer falls through
+                # to a model turn instead. That is the deliberate trade: a
+                # dead page is the worse answer.
                 continue
             if _READBACK_HEAD.match(body):
                 continue
@@ -41256,6 +41271,18 @@ _FILE_KIND_WORDS = frozenset(
     "copy version".split())
 _PRONOUN_REF = re.compile(r"(?i)\b(it|that|this|these|those)\b")
 
+# A ONE-TIME LINK IS NOT AN ARTEFACT (issue #65). The pages behind /s/, /c/,
+# /f/ and /r/ are spent the moment they are answered - the page itself then
+# says "Already answered" - so re-showing one hands him a dead end. The paths
+# are consent.page_path's, and the token is long enough that an ordinary URL
+# ending in "/s/" is not mistaken for one.
+_ONE_TIME_LINK = re.compile(
+    r"(?i)\bhttps?://[^\s<>\"')]+/(?:s|c|f|r)/[A-Za-z0-9_-]{8,}")
+
+
+def _carries_one_time_link(text) -> bool:
+    return bool(_ONE_TIME_LINK.search(str(text or "")))
+
 # text he was given inline in a reply counts as an artefact when it is long
 # enough to be a piece of writing rather than a one-line answer
 _INLINE_MIN_CHARS = 150
@@ -41295,6 +41322,13 @@ _RESEND_CUE = re.compile(
     r"(?i)\b(send|resend|re-send|again|open|show|display|read|reread|"
     r"re-read|pull up|bring up|what did it say|what does it say|"
     r"what did that say)\b")
+# The verbs that ask for a delivery to be shown again, as opposed to a bare
+# "again" riding on an imperative. "save the hdfc password again" is a new
+# ask that happens to end in the word; the resend route answered it with the
+# earlier reply verbatim, spent link and all (issue #65).
+_RESEND_VERB = re.compile(
+    r"(?i)\b(send|resend|re-send|open|show|display|read|reread|re-read|"
+    r"pull up|bring up)\b")
 
 
 def _origin_ok(cur: str, row) -> bool:
