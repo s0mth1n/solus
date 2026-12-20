@@ -11614,10 +11614,24 @@ class Store:
         self.db.commit()
 
     def daily_note_add(self, text: str, day: str | None = None) -> None:
-        """H: one dated line per closed session (memory/YYYY-MM-DD)."""
+        """H: one dated line per closed session (memory/YYYY-MM-DD).
+
+        THE DEFAULT IS HIS DAY (12-21). It used to be `time.strftime`, the
+        PROCESS's date, while the reader (`daily_notes_recent`) loads today and
+        yesterday in HIS zone - so a note written at 00:11 his time on a UTC box
+        was filed under yesterday and vanished from "today and yesterday".
+        Reproduced on f6333559: process on UTC at 19:41:37, his day the 21st,
+        `daily_note_add("bought the standing desk")` -> `day = 2026-12-20`.
+
+        Both callers in `agent.py` now pass his day explicitly as well, which is
+        belt and braces: the point of fixing the default is that the NEXT caller
+        cannot inherit the trap. A default that is wrong for anything with a
+        clock to ask is not a default, it is a bug with a signature.
+        """
+        from .dates import owner_day
         self.db.execute(
             "INSERT INTO daily_notes(day, text, ts) VALUES (?,?,?)",
-            (day or time.strftime("%Y-%m-%d"), text[:300], time.time()))
+            (day or owner_day(), text[:300], time.time()))
         self.db.commit()
 
     def daily_notes_recent(self) -> list:

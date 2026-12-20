@@ -16604,7 +16604,8 @@ class Solus:
                     "session",
                     f"{self._local_now().strftime('%Y-%m-%d')}: {line}",
                     source="chat")
-                self.store.daily_note_add(line)
+                self.store.daily_note_add(
+                    line, day=self._local_now().strftime("%Y-%m-%d"))
         except Exception as e:
             self.trace("session_summary_failed", error=str(e)[:200])
 
@@ -26232,7 +26233,9 @@ class Solus:
                 _note = text[_notecue.end():].strip(" .!:;-")
                 if len(_note.split()) >= 2:
                     try:
-                        self.store.daily_note_add(_note[:200])
+                        self.store.daily_note_add(
+                            _note[:200],
+                            day=self._local_now().strftime("%Y-%m-%d"))
                         self.trace("daily_note_from_finding",
                                    chars=len(_note))
                     except Exception as e:
