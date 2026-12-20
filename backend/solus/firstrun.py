@@ -544,7 +544,7 @@ def repair_question(st: dict) -> str:
             "Say a new answer, or \"ok\" to keep it.")
 
 
-def repair(app) -> str:
+def repair(app, steps=None) -> str:
     """Reopen the setup questions WITHOUT losing anything he does not change.
 
     merge_config promised this in its docstring and had no caller (main
@@ -553,10 +553,17 @@ def repair(app) -> str:
     edit the config by hand. This is that caller. The caller is responsible
     for the owner gate: this reopens questions that can change the provider,
     the key and the channel.
+
+    ONE STEP AT A TIME (no-commands E, 12-21): `steps` names the questions to
+    ask, so "change my timezone" reopens the timezone question and nothing
+    else. A plain request for one value that walked him through five
+    questions he did not ask for is a conversation he would stop having. No
+    steps, or none of them recognised, is the whole list - what /setup does.
     """
     st = load(app.cfg.data_dir)
+    ask = [k for k in (steps or []) if k in REPAIR]
     st["repair"] = True
-    st["repair_ask"] = list(REPAIR)
+    st["repair_ask"] = ask or list(REPAIR)
     st["repair_done"] = []
     st["repair_changed"] = []
     save(app.cfg.data_dir, st)
