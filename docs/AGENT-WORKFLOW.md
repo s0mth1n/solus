@@ -62,8 +62,7 @@ A report that is not in the log did not happen, and a reply there that is not re
 Three rules, from the owner, and they are not suggestions.
 
 - **Old PRs first, and at most ten open at once.** Every PR that was sent back gets fixed before any new work starts. When the queue is at ten, a lane that has something else ready comments on its issue and waits - it does not open an eleventh.
-- **Ready means current with main.** Every PR opens as a **draft**. Before it is marked ready: bring it up to date by merging `origin/main` into it - a merge commit, pushed without a force - run the full test suite on that head, and say in the PR that you did both, naming the merge commit and the run. A PR marked ready without those is a rule break, not a shortcut.
-- **No lane rebases any more.** "Rebase before pushing" and "never force-push" cannot both hold on a branch that has already been pushed, and the owner's rule is that nobody force-pushes - so the branch is never rewritten and the question does not arise. The exception drafted to reconcile the two is withdrawn rather than granted: a rule that needs an exception to work is a rule to replace.
+- **Ready means rebased.** Every PR opens as a **draft**. Before it is marked ready: rebase it on the latest `origin/main`, run the full test suite, and say in the PR that you did both. A PR marked ready without those two is a rule break, not a shortcut.
 - **No hand-edited board counts.** A script computes the totals on `docs/COMPARISON.md` from its rows, and a CI check fails when the two disagree. Never hand-edit those numbers - not to fix a count, not to make a sentence read better. Regenerate, or fix the row the number comes from.
 
 ## Problems that keep repeating
