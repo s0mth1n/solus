@@ -51089,8 +51089,8 @@ _PLACE = re.compile(
     r"(?i)\b(?:is|are|was|were)\s+(?:on|in|at|inside|under|behind|near|"
     r"next to)\s+(?:the\s+|a\s+|an\s+|my\s+)?[a-z]")
 
-# A STANDING FACT ABOUT HIM IS SOMETHING HE HOLDS (12-19). "i work at zepto as
-# a backend engineer" carries no when, no amount, no relationship word and no
+# A STANDING FACT ABOUT HIM IS SOMETHING HE HOLDS (12-19). "i work at a
+# grocery app as a backend engineer" carries no when, no amount, no relationship word and no
 # place the list knows, so _holds_something called it a mood and the
 # self-fallback dropped it - the plainest fact he owns, dropped by the rule
 # written to catch "we should grab lunch sometime". The cue below is about the

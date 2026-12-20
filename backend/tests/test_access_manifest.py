@@ -14,12 +14,12 @@ from test_core import turns_called  # noqa: E402
 
 def test_manifest_roundtrip(tmp_path):
     st = Store(str(tmp_path))
-    st.access_missing(5, "login", "GitHub (srinivasr)",
+    st.access_missing(5, "login", "GitHub (work)",
                       scope="public_repo", why="submit the PR")
     st.access_missing(5, "key", "OpenRouter")
     man = st.access_manifest(5)
     assert [n["label"] for n in man["needs"]] == \
-        ["GitHub (srinivasr)", "OpenRouter"]
+        ["GitHub (work)", "OpenRouter"]
     assert st.access_grant(5, "granted github")
     man = st.access_manifest(5)
     assert man["needs"][0]["status"] == "granted"

@@ -61,7 +61,7 @@ def test_time_aware_recall_finds_by_window_not_words(tmp_path):
 
 def test_supersede_hides_but_keeps_and_pins_are_safe(tmp_path):
     st = Store(str(tmp_path))
-    a = st.remember("fact", "lives in Pune", source="app")
+    a = st.remember("fact", "lives in Exampletown", source="app")
     b = st.remember("fact", "lives in Goa", source="app")
     assert st.supersede(a, b) and not st.supersede(a, b)
     # the fact is what this test is about; the attribution rides along now
@@ -71,7 +71,7 @@ def test_supersede_hides_but_keeps_and_pins_are_safe(tmp_path):
     st.db.execute("UPDATE memory SET pinned=1 WHERE id=?", (b,))
     assert not st.supersede(b)
     # the same fact text can come back after the old one was retired
-    assert st.remember("fact", "lives in Pune", source="app") is not None
+    assert st.remember("fact", "lives in Exampletown", source="app") is not None
 
 
 def test_summary_versions_keep_old_and_restore(tmp_path):
@@ -106,7 +106,7 @@ def test_old_db_gets_new_columns(tmp_path):
 
 def test_retired_facts_are_hidden_from_the_app_list_and_shows_trust(tmp_path):
     st = Store(str(tmp_path))
-    a = st.remember("fact", "old address Pune", source="app")
+    a = st.remember("fact", "old address Exampletown", source="app")
     st.remember("fact", "new address Goa", source="dream", source_message_id=7)
     st.supersede(a, 0)
     rows = st.memory_list()

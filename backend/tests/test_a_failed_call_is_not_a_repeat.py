@@ -51,7 +51,7 @@ def test_a_retry_after_a_failed_call_actually_runs(tmp_path):
 def test_a_repeat_after_a_success_is_still_refused(tmp_path):
     """The guard still does its job: a call that worked and comes back
     unchanged is not run a second time."""
-    good = ("memory_update", {"new": "Cormac, 19, Pune."})
+    good = ("memory_update", {"new": "Tester, 19, Exampletown."})
     app, srv = make_app(tmp_path, [{"tool_calls": [good, good]},
                                    {"content": "done"}])
     seen = _traces(app)
@@ -63,5 +63,5 @@ def test_a_repeat_after_a_success_is_still_refused(tmp_path):
     ran = [kw for ev, kw in seen if ev == "tool_call"]
     assert len(ran) == 1, ran                      # the duplicate was refused
     assert any(REFUSAL in s for s in said), said   # and said so
-    assert app.store.kv_get("core_memory", "").startswith("Cormac"), \
+    assert app.store.kv_get("core_memory", "").startswith("Tester"), \
         app.store.kv_get("core_memory", "")

@@ -83,11 +83,11 @@ def test_the_whatsapp_import_needs_a_named_owner(tmp_path):
     """Every other sender in an imported file is someone else, so their asks
     are not his and an unnamed owner imports nothing."""
     p = _store(tmp_path, imported=[
-        ("Cormac", "how much is a litre of diesel"),
+        ("Tester", "how much is a litre of diesel"),
         ("Priya", "where did you put the keys"),
     ])
     assert la.read_store(p) == []
-    assert la.read_store(p, owner="Cormac") == [
+    assert la.read_store(p, owner="Tester") == [
         "how much is a litre of diesel"]
 
 
