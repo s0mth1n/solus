@@ -14960,10 +14960,21 @@ class Solus:
             # an invitation to type it again, with a card's digits half
             # redacted in the quote. Not storing it was the decision, and the
             # refusal already said so.
+            # A FORGET IS NOT A STATED FACT (#27, 12-19). "forget that my
+            # bike service is due on 3 Jan" carries a date, so this check read
+            # it as a value he had given us and we had lost, and said "I did
+            # not keep what you told me about ..." in the same turn the delete
+            # answered "there was nothing in memory on that to delete". Two
+            # writers, one turn, opposite claims - and the false one reads as
+            # "your message was dropped, say it again", which is the worst
+            # thing to say in answer to a forget. The cue is the one the
+            # product already acts on for a forget, so this cannot drift from
+            # it: if the turn forgets, the turn does not also claim a loss.
             _declined = isinstance(text, str) and tools.looks_secret(text)
             gap = ({"stated": [], "missing": []}
                    if isinstance(text, str) and (
-                       _schedule_imperative(text) or _declined)
+                       _schedule_imperative(text) or _declined
+                       or _forget_instruction(text))
                    else self.store.stated_not_stored(text, msg_id))
             # A QUESTION STATES NOTHING (12-19): the extraction's question gate is
             # anchored at the first word, so a lead-in ("hmm, what did I") walked
@@ -15066,6 +15077,7 @@ class Solus:
     async def _gap_after_drain(self, text) -> None:
         try:
             if not isinstance(text, str) or _schedule_imperative(text) \
+                    or _forget_instruction(text) \
                     or _turn_is_a_question(text):
                 return
             gap = self.store.stated_not_stored(text)
@@ -40661,6 +40673,26 @@ _SCHED_LIKE_FACT = re.compile(
 def _schedule_like_fact(text: str) -> bool:
     """Whether a sentence reads like a reminder the product keeps."""
     return bool(_SCHED_LIKE_FACT.search(text or ""))
+
+
+def _forget_instruction(text: str) -> bool:
+    """Whether HIS OWN WORDS are an instruction to drop something we keep.
+
+    A FORGET IS NOT A STATED FACT (#27, 12-19). A forget instruction carries
+    the very date or number it asks to remove, and the stated-not-stored check
+    read that as a value he had given us and we had dropped: "forget that my
+    bike service is due on 3 Jan" got "I did not keep what you told me about
+    ... Say it again and I will" one line after the delete had answered "there
+    was nothing in memory on that to delete". The two lines contradict each
+    other about one turn, and the false one asks him to repeat a forget.
+
+    WHAT DECIDES IT: `_FORGET_CUE`, the same cue `_memory_prestep` acts on, so
+    the check cannot disagree with the route that does the forgetting. "forget
+    it", "forget this" and "forget that" on their own are a topic change and
+    are excluded there, and "don't forget ..." is a keep, which is why the cue
+    is anchored at the start.
+    """
+    return bool(_FORGET_CUE.match(str(text or "")))
 
 
 def _schedule_imperative(text: str) -> bool:
