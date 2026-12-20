@@ -26,8 +26,13 @@ def _update(uid, mid):
 
 
 def test_a_failed_turn_comes_back_after_a_restart(tmp_path, monkeypatch):
-    """A turn that raises is swallowed, the next turn answers and commits past
-    it, and a restart never sees the failed update again."""
+    """A turn that raises is retried, and never committed past.
+
+    The defect this pins was the opposite: the failure was swallowed, the next
+    answer in the batch committed past it, and a restart began after it, so
+    the message was never answered at all. Here 10 fails once and comes back -
+    by the retry, not only by the restart - and the offset is never past it
+    while it has no answer."""
     app, srv = _app(tmp_path, monkeypatch)
     routed = []
     done = asyncio.Event()
@@ -75,7 +80,6 @@ def test_a_failed_turn_comes_back_after_a_restart(tmp_path, monkeypatch):
             app.tg._offset = int(stored or 0)
             app.__dict__["_inbound"] = None
             app.__dict__["_inflight"] = set()
-            app.__dict__["_turn_busy"] = False
             task = asyncio.create_task(app._poll_loop())
             for _ in range(300):
                 if routed.count(10) >= 2:
@@ -93,9 +97,13 @@ def test_a_failed_turn_comes_back_after_a_restart(tmp_path, monkeypatch):
 
 
 def test_a_failed_receipt_does_not_strand_the_update(tmp_path, monkeypatch):
-    """If writing the receipt raises, the worker dies with the id still in the
-    in-flight set: every redelivery is dropped as a duplicate and no receipt
-    is ever written."""
+    """A receipt that cannot be written is retried, not fatal.
+
+    The defect this pins was the opposite: the raise killed the worker with
+    the id still in the in-flight set, every redelivery was dropped as a
+    duplicate, the receipt was never written and the poller spun. Here the
+    failed write is a failed turn, the mark lifts, and the update ends
+    answered with the offset committed."""
     app, srv = _app(tmp_path, monkeypatch)
     routed = []
     dropped = {"n": 0}
