@@ -20389,8 +20389,20 @@ class Solus:
         is back the batch is forgotten, so asking twice says there is nothing
         to bring back rather than doing it twice.
         """
-        if not isinstance(text, str) or not _RESTORE_EXCHANGE.match(text):
+        if not isinstance(text, str):
             return False
+        if not _RESTORE_EXCHANGE.match(text):
+            # A FREE PRONOUN IS NOT A REQUEST YET (12-19, review hold). "put
+            # it back" alone says nothing about this chat; with an archived
+            # exchange behind it, it is plainly the way back. With none, the
+            # words are his text and they go to the model - answering them
+            # with "there is nothing archived" would be the app deciding what
+            # he meant and keeping the sentence from the one thing that could
+            # read it.
+            if not _RESTORE_BARE.match(text):
+                return False
+            if not self.store.archived_batch(CHAT_SESSION):
+                return False
         mid = item.get("message_id")
         n = self.store.restore_last_exchange(CHAT_SESSION)
         self.store.add_message(CHAT_SESSION, "user", text)
@@ -39920,15 +39932,40 @@ _UNDO_EXCHANGE = re.compile(
 #: the way out of an undo (12-19, review of row 143). An archive with no
 #: plain-words way back is a delete in a softer word, and the phrase that
 #: caused it can be ambiguous, so there is always a way back.
+#:
+#: TWO SHAPES, BECAUSE ONE OF THEM IS ONLY A REQUEST SOMETIMES (12-19, review
+#: hold). The first cut anchored at the start and nothing else, so "put it
+#: back in the fridge" was read as a restore, the model never saw the
+#: sentence, and he was told there was nothing archived to bring back. That
+#: is the app eating what he said, which is worse than the missing feature
+#: this route was added for. A restore now has to be about this chat's
+#: archived state: either it names the exchange, or it is the whole sentence
+#: AND there is an archived exchange for the pronoun to point at.
 _RESTORE_EXCHANGE = re.compile(
-    r"(?i)^\s*(?:please\s+)?(?:"
-    r"(?:bring|put)\s+(?:that|it|them)\s+back"
-    r"|(?:bring|put)\s+back\s+(?:my|the)\s+last\s+(?:message|bit|ask|"
+    r"(?i)^\s*(?:please\s+|ok(?:ay)?[,. ]+|hey[,. ]+)*"
+    r"(?:"
+    r"(?:bring|put)\s+back\s+(?:my|the)\s+last\s+(?:message|bit|ask|"
     r"question|exchange|turn)"
-    r"|unforget\s+(?:that|the last (?:one|message|bit|exchange))"
-    r"|restore\s+(?:that|what i said|the last (?:one|message|bit|exchange))"
+    r"|unforget\s+the\s+last\s+(?:one|message|bit|exchange)"
+    r"|restore\s+(?:what i said|the last (?:one|message|bit|exchange))"
     r"|undo\s+the\s+undo"
-    r")\b")
+    r")"
+    r"(?:\s+(?:please|now|for me))*\s*[.!]*\s*$")
+
+#: "bring that back", "put it back", "restore that", "unforget that" - a free
+#: pronoun, so the words alone do not say the exchange is what he means. This
+#: is a restore only when it is the whole sentence (nothing after "back"
+#: that could be about a shelf, a shop or a fridge) and `_restore_plain`
+#: has found an archived exchange for it to be about; otherwise the sentence
+#: is his text and it reaches the model.
+_RESTORE_BARE = re.compile(
+    r"(?i)^\s*(?:please\s+|ok(?:ay)?[,. ]+|hey[,. ]+)*"
+    r"(?:"
+    r"(?:bring|put)\s+(?:that|it|them)\s+back"
+    r"|restore\s+that"
+    r"|unforget\s+that"
+    r")"
+    r"(?:\s+(?:please|now|for me))*\s*[.!]*\s*$")
 #: "go back to before I said X" - the same undo, pointed at a place.
 _UNDO_BEFORE = re.compile(
     r"(?i)\b(?:go back to|take me back to|rewind to|undo back to)\s+before"

@@ -3821,6 +3821,22 @@ class Store:
                     "%d:%d:%d" % (min(ids), max(ids), len(ids)))
         return len(ids)
 
+    def archived_batch(self, session: str = "chat") -> int:
+        """How many rows the last undo archived, without bringing them back.
+
+        A FREE-PRONOUN RESTORE ASKS THIS FIRST (12-19, review hold): "bring
+        that back" is only a request about this chat when there is an
+        archived exchange it can be about, and with none the sentence is his
+        text and it goes to the model. Read-only - `restore_last_exchange` is
+        still the one that changes anything."""
+        raw = self.kv_get(_UNDO_BATCH.format(session=session))
+        if not raw:
+            return 0
+        try:
+            return int(str(raw).split(":")[2])
+        except (IndexError, ValueError):
+            return 0
+
     def restore_last_exchange(self, session: str = "chat") -> int:
         """Bring back the exchange the last undo archived. Returns the rows.
 

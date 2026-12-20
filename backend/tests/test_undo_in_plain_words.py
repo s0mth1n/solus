@@ -241,3 +241,104 @@ def test_the_way_back_is_reachable_from_the_plain_path(tmp_path):
     assert "Brought back" in app.said[-1], app.said[-1]
     assert "what is the weather" in [r["content"]
                                      for r in app.store.history("chat", 10)]
+
+
+# ---- the review's hold (12-19): starting with the verb is not the request
+
+
+def test_a_sentence_that_starts_like_a_restore_is_his_text(tmp_path):
+    """"put it back in the fridge" opens exactly like "put it back".
+
+    The first cut anchored at the start only, so this was taken as a restore,
+    the model never saw the sentence, and he was told there was nothing
+    archived to bring back - the app eating a normal sentence, which is worse
+    than the missing feature the route was added for. The words after "back"
+    are what say which thing he means.
+    """
+    app = _app(tmp_path)
+    _seed(app.store)
+    asyncio.run(Solus._undo_plain(app, "scratch my last message",
+                                  {"message_id": 1}))
+    said_before = list(app.said)
+    for phrase in ("put it back in the fridge",
+                   "bring it back to the shop tomorrow",
+                   "put that back on the shelf",
+                   "bring that back when you are done"):
+        assert asyncio.run(Solus._restore_plain(
+            app, phrase, {"message_id": 2})) is False, phrase
+    assert app.said == said_before, app.said[len(said_before):]
+    # and the exchange it could have been about is still archived, untouched
+    assert app.store.archived_batch("chat") == 2
+    assert "what is the weather" not in [r["content"]
+                                         for r in app.store.history("chat", 10)]
+
+
+class _NextRoute(Exception):
+    """The plain path got past the restore route and on to the next one,
+    which is where a sentence it does not own has to end up."""
+
+
+def test_the_plain_path_lets_that_sentence_through(tmp_path):
+    """The route is the plain-command entry, so the sentence has to come out
+    of it unhandled - that is what puts it in front of the model. The next
+    route is stubbed to stand up and say so, because the entry goes on to ask
+    about workspaces, clocks and corrections, none of which this stand-in has.
+    """
+    app = _app(tmp_path)
+    _seed(app.store)
+    asyncio.run(Solus._undo_plain(app, "scratch my last message",
+                                  {"message_id": 1}))
+    said_before = list(app.said)
+
+    async def _next(*a, **k):
+        raise _NextRoute
+
+    app._workspace_ask = _next
+    app._restore_plain = lambda t, i: Solus._restore_plain(app, t, i)
+    app._undo_plain = lambda t, i: Solus._undo_plain(app, t, i)
+    try:
+        ok = asyncio.run(Solus._plain_command_inner(
+            app, "put it back in the fridge", {"message_id": 2}))
+    except _NextRoute:
+        ok = None
+    assert ok is None, "the plain path answered a sentence it should pass on"
+    assert app.said == said_before, app.said[len(said_before):]
+    assert app.store.archived_batch("chat") == 2
+
+
+def test_a_bare_restore_with_nothing_archived_is_his_text(tmp_path):
+    """The "nothing archived" line belongs to a request that really was made.
+    A bare "bring that back" with no undo behind it is his sentence: there is
+    nothing for the pronoun to point at, so it goes to the model."""
+    app = _app(tmp_path)
+    _seed(app.store)
+    assert asyncio.run(Solus._restore_plain(
+        app, "bring that back", {"message_id": 1})) is False
+    assert app.said == []
+
+
+def test_a_restore_that_names_the_exchange_is_answered_even_with_nothing(tmp_path):
+    """Naming the exchange cannot mean anything else, so it is answered, and
+    that is where the honest "nothing archived" line belongs."""
+    app = _app(tmp_path)
+    _seed(app.store)
+    ok = asyncio.run(Solus._restore_plain(
+        app, "bring back my last message", {"message_id": 1}))
+    assert ok is True
+    assert "nothing archived" in app.said[-1], app.said[-1]
+
+
+def test_the_restore_phrases_and_what_is_not_one():
+    from solus import agent as A
+
+    for phrase in ("bring that back", "put it back", "restore that",
+                   "unforget that", "bring that back please",
+                   "bring back my last message", "unforget the last one",
+                   "restore what I said", "undo the undo"):
+        assert (A._RESTORE_EXCHANGE.match(phrase)
+                or A._RESTORE_BARE.match(phrase)), phrase
+    for phrase in ("put it back in the fridge", "bring it back to the shop",
+                   "put that back on the shelf", "bring the weather",
+                   "restore the backup from last night"):
+        assert not A._RESTORE_EXCHANGE.match(phrase), phrase
+        assert not A._RESTORE_BARE.match(phrase), phrase
