@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_the_workflow_has_the_docs_and_test_jobs():
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    for needle in ("pull_request", "docs-check.sh", "pytest", "ci_compare.py",
+    # shard_gate.py is the gate's entry point now: it asserts every shard
+    # reported and then calls ci_compare over the union (#101).
+    for needle in ("pull_request", "docs-check.sh", "pytest", "shard_gate.py",
                    "ci_known_red.txt"):
         assert needle in text, needle
 
@@ -125,4 +127,32 @@ def test_the_tests_job_is_sharded_and_the_gate_compares_the_union():
     assert gate, "no gate job: nothing compares the shards' reports together"
     uses = [str(s.get("uses", "")) for s in gate["steps"]]
     assert any(u.startswith("actions/download-artifact") for u in uses), uses
-    assert "ci_compare.py" in str(gate["steps"]), gate["steps"]
+    assert "shard_gate.py" in str(gate["steps"]), gate["steps"]
+
+
+def test_the_gate_reds_when_one_shard_report_is_missing(tmp_path):
+    """#101, the union gate: six reports are compared as one suite, and the
+    fifth of six is a red rather than a smaller suite.
+
+    Bites: replace the count check with "glob whatever is there" and deleting
+    one report still passes - which is the false green the gate exists for.
+    """
+    import shard_gate
+
+    known = tmp_path / "k.txt"
+    known.write_text("")
+    d = tmp_path / "shard-junit"
+    d.mkdir()
+    for i in range(1, 7):
+        (d / f"junit-{i}.xml").write_text(
+            f'<testsuite><testcase classname="tests.test_{i}" name="t"/></testsuite>')
+    # six reports, no reds: the run is judged
+    assert shard_gate.main(["x", str(d), "6", str(known), "6"]) == 0
+    # a new failure in one shard: judged, and it fails
+    (d / "junit-3.xml").write_text(
+        '<testsuite><testcase classname="tests.test_3" name="t">'
+        '<failure/></testcase></testsuite>')
+    assert shard_gate.main(["x", str(d), "6", str(known), "6"]) == 1
+    # a shard that did not report: refused, not compared
+    (d / "junit-6.xml").unlink()
+    assert shard_gate.main(["x", str(d), "6", str(known), "6"]) == 2

@@ -159,8 +159,8 @@ jobs:
           path: backend/shard-junit
       - name: no failure that is not already known (the union of the shards)
         working-directory: backend
+        # The count is asserted, not derived: a missing shard report must red
+        # this job rather than quietly compare five reports as the suite.
         run: |
-          ls shard-junit
-          python scripts/ci_compare.py \
-            "$(ls shard-junit/junit-*.xml | paste -sd, -)" \
-            tests/ci_known_red.txt
+          ls -l shard-junit
+          python scripts/shard_gate.py shard-junit 6 tests/ci_known_red.txt
