@@ -3,9 +3,12 @@
 `role=user` is an attribution field, not proof of authorship (#294 review):
 neither the live nor the archive table stores a verified sender binding, so
 nothing in the record says who typed a row. **There is no import path in this
-product that writes chat rows today** - the live channel handlers are the only
-writers of `role=user` - so the honest statement is narrower than "an import
-can set it": a role is not a sender, and that is true of the live path too.
+product that writes chat rows today**, and there are two writers anyway: the
+live channel handlers, and `Store.replace_history` - which compression calls -
+which inserts whatever roles the compacted list carries and defaults a missing
+one to `user`. So the set of unverified sources is at least two, and the
+honest statement is narrower than "an import can set it": a role is not a
+sender, and that is true of the live path and of a rewritten history alike.
 
 So a line the recall tool pulls out of the chat log was being shown to the
 model inside an UNTRUSTED envelope, which both protects it and claims it came
@@ -55,10 +58,10 @@ def test_a_past_statement_is_named_an_excerpt_without_authorship(tmp_path):
 def test_a_user_role_row_is_not_called_his_words(tmp_path):
     """A row written through the product's own message path with role=user.
 
-    This is not an import test and does not pretend to be one: the live
-    handlers are the only writers of role=user rows, and the point is that
-    even there the record stores no sender binding - so the recall line may
-    say where the text came from and must not say whose it is.
+    This is not an import test and does not pretend to be one. The live
+    handlers are the writer this path uses, and `Store.replace_history` is a
+    second one with the same gap - neither stores a sender binding - so the
+    recall line may say where the text came from and must not say whose it is.
     """
     app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
     # the same call the channel handlers make when his message arrives
