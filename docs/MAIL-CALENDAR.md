@@ -22,7 +22,10 @@ not carded: it cannot reach anyone until he sends it.
 
 A bare time is his own zone (the `timezone` in the config, `Asia/Calcutta`
 here), so "dentist Thursday 3pm" becomes `2026-12-17T15:00` in that zone, not
-UTC. A date with no time is an all-day event. A time that carries its own offset
+UTC. A change that names only a new start is a move: the end travels with it
+so the event keeps its length, an all-day event keeps its days, and a move
+between a time and a whole day is refused in words rather than given a
+guessed end. A date with no time is an all-day event. A time that carries its own offset
 is kept as it is. Each end of an event keeps the zone it was authored in, so a
 flight that leaves in one zone and lands in another reports both wall clocks
 correctly instead of shifting one of them.

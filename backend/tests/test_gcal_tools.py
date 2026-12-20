@@ -237,17 +237,64 @@ def test_an_all_day_event_reports_the_exclusive_end(rec):
 # ---------- update / delete / respond ----------
 
 def test_update_patches_only_what_is_named(rec):
+    """A field the ask does not name is not in the patch. A start is the one
+    exception, and it is a move rather than a field: the end comes with it,
+    which the move tests below pin (12-20)."""
     # read the event first (to know whether it is a series), then the patch,
     # then the read-back that confirms it
     r = rec([ev(), ev(summary="Dentist moved"), ev(summary="Dentist moved")])
     out = run(gcal.calendar_manage(
         {"action": "update", "event_id": "e1",
-         "start": "2026-12-18T10:00"}, Ctx()))
+         "summary": "Dentist moved"}, Ctx()))
     assert r.calls[1]["method"] == "PATCH"
+    assert r.calls[1]["json"] == {"summary": "Dentist moved"}
+    assert "updated" in out
+
+
+# ---- a move keeps the length ----------------------------------------------
+
+def test_a_move_keeps_the_events_length(rec):
+    """A new start with no end is a move. Patching the start alone left the
+    old end where it was, which is an empty range for a move later in the day
+    and a longer event for a move earlier (12-20)."""
+    r = rec([ev(), ev(), ev()])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "e1",
+         "start": "2026-12-18T10:00"}, Ctx()))
     assert r.calls[1]["json"] == {
         "start": {"dateTime": "2026-12-18T10:00",
-                  "timeZone": "Asia/Calcutta"}}
+                  "timeZone": "Asia/Calcutta"},
+        "end": {"dateTime": "2026-12-18T10:15:00+05:30",
+                "timeZone": "Asia/Calcutta"}}, r.calls[1]["json"]
     assert "updated" in out
+
+
+def test_a_move_of_a_whole_day_keeps_its_days(rec):
+    day = ev(start={"date": "2026-12-17"}, end={"date": "2026-12-18"})
+    r = rec([day, day, day])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "e1", "start": "2026-12-20"}, Ctx()))
+    assert r.calls[1]["json"]["end"] == {"date": "2026-12-21"}, \
+        r.calls[1]["json"]
+    assert "updated" in out
+
+
+def test_a_move_between_a_time_and_a_whole_day_is_refused(rec):
+    rec([ev()])
+    with pytest.raises(gcal.CalError) as e:
+        run(gcal.calendar_manage(
+            {"action": "update", "event_id": "e1", "start": "2026-12-20"},
+            Ctx()))
+    assert "no length to keep" in str(e.value), str(e.value)
+
+
+def test_an_update_that_names_both_ends_is_a_resize(rec):
+    r = rec([ev(), ev(), ev()])
+    run(gcal.calendar_manage(
+        {"action": "update", "event_id": "e1",
+         "start": "2026-12-18T10:00", "end": "2026-12-18T11:00"}, Ctx()))
+    assert r.calls[1]["json"]["end"] == {"dateTime": "2026-12-18T11:00",
+                                        "timeZone": "Asia/Calcutta"}
 
 
 def test_update_with_nothing_to_change_is_refused():
