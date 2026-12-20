@@ -43729,11 +43729,14 @@ def _split_status(text: str) -> tuple[str | None, str]:
     (prompt survey #5/#16). Returns (declared, text without the line).
     A trailing note on the line goes with it (never owner-visible), and
     a DONE whose own note admits unfinished work counts as PARTIAL."""
-    # FAILED IS A VERDICT THE PROMPT ASKS FOR AND THE PARSER DID NOT KNOW
-    # (#318). The protocol offers DONE / PARTIAL / BLOCKED, and a worker that
-    # wrote STATUS: FAILED - the source page would not load was recorded as
-    # done with the raw line still in its report, while BLOCKED in the same
-    # build gave a blocked row.
+    # FAILED IS A VERDICT THE PARSER DID NOT KNOW (#318, #334). The protocol
+    # offers DONE / PARTIAL / BLOCKED - the nudge that chases a missing STATUS
+    # line asks for exactly those three - so a worker that wrote
+    # "STATUS: FAILED - the source page would not load" was writing a fourth
+    # verdict nothing had offered it. It was recorded as done with the raw line
+    # still in its report, while BLOCKED in the same build gave a blocked row.
+    # The parser honours it now; teaching the prompt to offer it is #339, which
+    # is a separate change to the worker prompt and is not in this branch.
     m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED|FAILED)"
                   r"\b([^\n]*)$", text or "")
     if not m:
