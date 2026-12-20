@@ -434,12 +434,22 @@ def test_greeting_title_is_retried_and_echo_rejected(tmp_path):
 
 
 def test_reply_meta_carries_reasoning_and_duration(tmp_path):
+    # THE META IS THE TURN'S OWN (issue #294): it is read per turn token, not
+    # off the llm's latest call, so the turn has to have made one.
+    from solus import llm as llmmod
     app, srv = make_app(tmp_path, [{"content": "x"}])
-    app.llm.last_reasoning, app.llm.last_reasoning_ms = "thinking", 4200
-    m = app._reply_meta()
-    assert m["reasoning"] == "thinking" and m["reasoning_ms"] == 4200
-    app.llm.last_reasoning, app.llm.last_reasoning_ms = "", 0
-    assert "reasoning" not in app._reply_meta() and "reasoning_ms" not in app._reply_meta()
+    tok = llmmod.CALL_TURN.set("turn-1")
+    try:
+        app.llm._turn_meta["turn-1"] = {"usage": {}, "reasoning": "thinking",
+                                        "reasoning_ms": 4200}
+        m = app._reply_meta()
+        assert m["reasoning"] == "thinking" and m["reasoning_ms"] == 4200
+        app.llm._turn_meta["turn-1"] = {"usage": {}, "reasoning": "",
+                                        "reasoning_ms": 0}
+        assert "reasoning" not in app._reply_meta()
+        assert "reasoning_ms" not in app._reply_meta()
+    finally:
+        llmmod.CALL_TURN.reset(tok)
     srv.stop()
 
 

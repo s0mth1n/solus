@@ -26,6 +26,15 @@ from .config import Config, Provider
 from .prompts import NOW_HEAD as _STABLE_HEAD_END
 
 
+# WHICH TURN A MODEL CALL WAS MADE FOR (issue #294, 12-20). The agent sets
+# this once per turn and every completed call stamps the usage and thinking it
+# produced with that token, so a reply can tell its own turn's numbers from the
+# last turn's. A call made outside any turn carries None, which is nobody's
+# reply.
+CALL_TURN: contextvars.ContextVar = contextvars.ContextVar(
+    "solus_call_turn", default=None)
+
+
 def _est_tokens(text: str) -> int:
     """Rough token estimate: ~4 chars/token for Latin, ~1.5 for CJK."""
     if text.isascii():            # fast path: no CJK possible
@@ -739,6 +748,13 @@ class LLM:
         self.last_usage: dict = {}      # tokens of the latest reply (app)
         self.last_reasoning: str = ""
         self.last_reasoning_ms: int = 0
+        # THE SAME THREE, PER TURN (issue #294, 12-20): what each turn's last
+        # call produced, keyed by the turn token. The three fields above are
+        # "the latest call, whoever made it", which is what /status wants and
+        # what a reply must not use. Bounded: a long-lived process would
+        # otherwise keep one entry per turn for ever.
+        self._turn_meta: dict = {}
+        self.TURN_META_KEEP = 32
         # per-chat reasoning level ("" = provider default); sent only to a
         # provider that lists it in reasoning_levels
         self.reasoning_level: str = ""
@@ -1212,6 +1228,40 @@ class LLM:
             finally:
                 wd.cancel()
 
+    def _stamp_last(self, p: Provider, out: dict) -> None:
+        """Remember what this call produced - and which turn it was for.
+
+        THE CALL'S OWN TURN (issue #294, 12-20): the app's reply event reads
+        these three fields, and they used to be read whatever turn made the
+        call, so a notice that never went near a model carried the previous
+        turn's reasoning and token count. The turn token is the fix: a reply
+        asks for its own turn's entry and gets nothing when this call was
+        somebody else's."""
+        self.last_usage = _usage_of(out, p)
+        self.last_reasoning = out.get("reasoning") or ""
+        self.last_reasoning_ms = int(out.get("reasoning_ms") or 0)
+        turn = CALL_TURN.get(None)
+        if turn is None:
+            return              # no turn: nothing may claim this call
+        self._turn_meta[turn] = {"usage": dict(self.last_usage),
+                                 "reasoning": self.last_reasoning,
+                                 "reasoning_ms": self.last_reasoning_ms}
+        while len(self._turn_meta) > int(getattr(self, "TURN_META_KEEP", 32)):
+            self._turn_meta.pop(next(iter(self._turn_meta)), None)
+
+    def turn_meta(self, turn) -> dict:
+        """What this turn's last call produced, or {} when it made none.
+
+        A dict with usage, reasoning and reasoning_ms - the shape the app's
+        reply event carries - and an empty dict rather than the last turn's
+        numbers (issue #294)."""
+        if turn is None:
+            return {}
+        got = self._turn_meta.get(turn)
+        if not isinstance(got, dict):
+            return {}
+        return dict(got)
+
     def _succeed(self, p: Provider, out: dict, send: list) -> dict:
         """The success accounting every winning call gets."""
         self._record_usage(p, out, send)
@@ -1223,9 +1273,7 @@ class LLM:
         self._learn_ok(p)
         self.last_served = p.name
         self.last_account = p.account or p.api_key_env
-        self.last_usage = _usage_of(out, p)
-        self.last_reasoning = out.get("reasoning") or ""
-        self.last_reasoning_ms = int(out.get("reasoning_ms") or 0)
+        self._stamp_last(p, out)
         return out
 
     async def _hedged(self, p1: Provider, p2: Provider, messages: list,
@@ -1617,9 +1665,7 @@ class LLM:
                     self._learn_ok(p)
                     self.last_served = p.name
                     self.last_account = p.account or p.api_key_env
-                    self.last_usage = _usage_of(out, p)
-                    self.last_reasoning = out.get("reasoning") or ""
-                    self.last_reasoning_ms = int(out.get("reasoning_ms") or 0)
+                    self._stamp_last(p, out)
                     return out
                 except _RateLimited as rl:
                     self._learn_429(p)
