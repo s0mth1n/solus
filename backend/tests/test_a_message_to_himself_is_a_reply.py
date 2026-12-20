@@ -1,7 +1,7 @@
 """A message to himself is a reply, not a send (#356).
 
 He said "message me to say stand up and stretch" and the app raised a consent
-card: "Send this to cormac on Telegram? exact words: > stand up and stretch",
+card: "Send this to the owner on Telegram? exact words: > stand up and stretch",
 asking him to approve a message to the person asking, into the chat he is
 typing in. Nothing leaves the chat, so it was never a safety problem. It is
 the ceremony that teaches tapping Approve without reading, and every real
@@ -60,12 +60,12 @@ def test_his_own_name_is_said_here_and_never_put_on_a_card(tmp_path):
     once. A refusal that ate them would be worse than the card was."""
     app, srv = make_app(tmp_path, {"front": [
         _ENABLE,
-        {"tool_calls": [("send_person", {"name": "cormac",
+        {"tool_calls": [("send_person", {"name": "tester",
                                          "words": "stand up and stretch"})]},
         {"content": "Done."},
     ]})
     try:
-        _person(app, "cormac", app.tg.chat_id)
+        _person(app, "tester", app.tg.chat_id)
         _turn(app, "message me to say stand up and stretch")
         assert not app.pending_approvals, "a card was left open"
         assert _cards(app) == [], _cards(app)
@@ -105,7 +105,7 @@ def test_the_tool_says_so_in_its_own_words_too(tmp_path):
     the words are already said and tells the model not to repeat them."""
     app, srv = make_app(tmp_path, {"front": []})
     try:
-        _person(app, "cormac", app.tg.chat_id)
+        _person(app, "tester", app.tg.chat_id)
         ctx = tools.ToolContext(app.cfg, app.store)
         ctx.is_worker = False
         ctx.enabled_toolsets = set(PEOPLE_ON)
@@ -115,7 +115,7 @@ def test_the_tool_says_so_in_its_own_words_too(tmp_path):
             try:
                 return await tools.run_tool(
                     "send_person",
-                    {"name": "cormac", "words": "stand up and stretch"},
+                    {"name": "tester", "words": "stand up and stretch"},
                     ctx, app)
             finally:
                 ag._TURN_TEXT.reset(tok)
@@ -132,13 +132,13 @@ def test_when_the_say_fails_the_words_still_reach_him(tmp_path):
     """The refusal must not eat the message (#357 review).
 
     With the line failing to go out, the must-say guard appends its own
-    sentence to the reply. That sentence used to be "The message to cormac
+    sentence to the reply. That sentence used to be "The message to the owner
     was not sent" - the failure without the content, so his words were gone
     unless the model happened to repeat the tool result.
     """
     app, srv = make_app(tmp_path, {"front": [
         _ENABLE,
-        {"tool_calls": [("send_person", {"name": "cormac",
+        {"tool_calls": [("send_person", {"name": "tester",
                                          "words": "stand up and stretch"})]},
         {"content": "Done."},
     ]})
@@ -154,7 +154,7 @@ def test_when_the_say_fails_the_words_still_reach_him(tmp_path):
         return await real_say(text, *a, **k)
     try:
         app._say = say
-        _person(app, "cormac", app.tg.chat_id)
+        _person(app, "tester", app.tg.chat_id)
         _turn(app, "message me to say stand up and stretch")
         assert _cards(app) == []
         sent = [b for k, b in app.tg.sent]
@@ -170,7 +170,7 @@ def test_a_reply_that_echoes_the_words_does_not_get_a_second_copy(tmp_path):
     stretch That did not go out, so here it is: stand up and stretch"."""
     app, srv = make_app(tmp_path, {"front": [
         _ENABLE,
-        {"tool_calls": [("send_person", {"name": "cormac",
+        {"tool_calls": [("send_person", {"name": "tester",
                                          "words": "stand up and stretch"})]},
         {"content": "stand up and stretch"},
     ]})
@@ -186,7 +186,7 @@ def test_a_reply_that_echoes_the_words_does_not_get_a_second_copy(tmp_path):
         return await real_say(text, *a, **k)
     try:
         app._say = say
-        _person(app, "cormac", app.tg.chat_id)
+        _person(app, "tester", app.tg.chat_id)
         _turn(app, "message me to say stand up and stretch")
         sent = [b for k, b in app.tg.sent]
         assert sum(b.count("stand up and stretch") for b in sent) == 1, sent
@@ -234,7 +234,7 @@ def test_a_long_message_is_carried_whole_when_the_say_fails(tmp_path):
     assert len(words) > 400
     app, srv = make_app(tmp_path, {"front": [
         _ENABLE,
-        {"tool_calls": [("send_person", {"name": "cormac",
+        {"tool_calls": [("send_person", {"name": "tester",
                                          "words": words})]},
         {"content": "Done."},
     ]})
@@ -249,7 +249,7 @@ def test_a_long_message_is_carried_whole_when_the_say_fails(tmp_path):
         return await real_say(text, *a, **k)
     try:
         app._say = say
-        _person(app, "cormac", app.tg.chat_id)
+        _person(app, "tester", app.tg.chat_id)
         _turn(app, "message me the gate instructions")
         sent = [b for k, b in app.tg.sent]
         assert sum(b.count(words) for b in sent) == 1, [len(b) for b in sent]
