@@ -8346,6 +8346,54 @@ class Solus:
                 break
         return max(1, n)
 
+    async def _deliver_skip_notices(self, only: str = "",
+                                    line: str = "") -> None:
+        """Say the skip notices the record says he has not been told (#286).
+
+        A KNOWN-UNSENT NOTICE IS RETRIED; AN UNCERTAIN ONE IS NOT. The send
+        either answers - and `_went_ok` says whether it landed - or it raises,
+        and a raise leaves it unknown whether he saw it. Repeating that
+        blindly is how one skipped slot becomes two messages, so an uncertain
+        one is marked and left alone, and only a notice the transport refused
+        is owed again on a later pass, including after a restart.
+
+        `only` is the key of the notice this pass just recorded; the rest of
+        the record is walked on every tick so nothing waits for the next skip
+        to be noticed. `line` is the sentence to say when the record itself
+        could not be written - it goes out, and the loss is traced rather
+        than the notice silently dropped with it.
+        """
+        owed = [n for n in self.store.skip_notices()
+                if str(n.get("state") or "") == "pending"]
+        if only and only not in {str(n.get("key")) for n in owed} \
+                and str(line or "").strip():
+            self.trace("skip_notice_unrecorded", key=str(only)[:40])
+            try:
+                if self._went_ok(await self._say(line)):
+                    return
+            except Exception as e:      # noqa: BLE001 - a notice never stops a loop
+                self.trace("skip_notice_uncertain", key=str(only)[:40],
+                           err=type(e).__name__)
+            return
+        for n in owed:
+            key = str(n.get("key") or "")
+            if only and key != only:
+                continue
+            try:
+                went = await self._say(str(n.get("text") or ""))
+            except Exception as e:      # noqa: BLE001 - never stops a loop
+                self.store.skip_notice_state(key, "uncertain")
+                self.trace("skip_notice_uncertain", key=key[:40],
+                           err=type(e).__name__)
+                continue
+            if self._went_ok(went):
+                self.store.skip_notice_state(key, "delivered")
+                self.trace("skip_notice_delivered", key=key[:40],
+                           tries=n.get("tries"))
+            else:
+                self.store.skip_notice_state(key, "pending")
+                self.trace("skip_notice_undelivered", key=key[:40])
+
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
         due, then sleeps until the nearest next_run_at (30s cap so a job
@@ -8355,6 +8403,10 @@ class Solus:
             wait = 30.0
             try:
                 now = time.time()
+                # A SKIP NOTICE THAT NEVER LANDED IS STILL OWED (#286): a
+                # restart, or a transport that was down when the slot was
+                # skipped, must not turn into a silence.
+                await self._deliver_skip_notices()
                 for r in self.store.reminders_due(now):
                     await self._fire_reminder(r, now)
                 for r in ([] if self.paused else self.store.schedules_due(now)):
@@ -8438,10 +8490,22 @@ class Solus:
                                 self.store.schedule_run_add(sid, note)
                                 self.trace("schedule_missed", id=sid,
                                            missed=missed, slots=n_missed)
-                                await self._say(backonline.missed_line(
+                                # THE NOTICE IS RECORDED WITH THE ADVANCE
+                                # (#286). The slot above is spent and next_due
+                                # has moved, so a sentence that never landed
+                                # used to leave a job he was never told about:
+                                # the record said "missed 08:00 (down)" and
+                                # nobody said it to him. It is written here,
+                                # keyed by this job and this slot, and it stays
+                                # owed until it is known to have been said.
+                                _line = backonline.missed_line(
                                     r["text"], missed,
                                     _owner_str(self.cfg, nxt, "%H:%M"),
-                                    n=n_missed))
+                                    n=n_missed)
+                                _key = self.store.skip_notice_record(
+                                    sid, due, _line, nxt)
+                                await self._deliver_skip_notices(
+                                    only=_key, line=_line)
                                 continue
                     # THE OBJECT DECIDES, NOT THE WORDS (main 12-17). This
                     # hold used to be `not _is_reminder_text(...)`, and that

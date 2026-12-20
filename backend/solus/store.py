@@ -9639,6 +9639,61 @@ class Store:
             (next_due, f"missed {missed_hhmm} (down)", sid))
         self.db.commit()
 
+    # ---- the skip notices that have not been said yet (#286) ----
+    #
+    # THE ADVANCE AND THE NOTICE ARE ONE ACT. The skip branch spends the slot
+    # and moves next_due before it attempts the sentence, so a delivery that
+    # never landed left a job that had been skipped with nobody told: the
+    # record said "missed 08:00 (down)" and he never saw it. The notice is
+    # written here, with the advance, and stays until it is known to have
+    # been said.
+    SKIP_NOTICE_KV = "skip_notices"
+    SKIP_NOTICES_KEPT = 50
+
+    def skip_notice_record(self, schedule_id: int, slot: float, text: str,
+                           next_due: float) -> str:
+        """Record one skip notice, keyed by the job and the slot it is about.
+
+        The key is what makes it idempotent: the same slot recorded twice -
+        a restart, a second pass, a retried boot - is one notice, not two."""
+        key = f"{int(schedule_id)}:{int(float(slot))}"
+        rows = self.skip_notices()
+        for r in rows:
+            if str(r.get("key")) == key:
+                return key
+        rows.append({"key": key, "schedule_id": int(schedule_id),
+                     "slot": float(slot), "next_due": float(next_due),
+                     "text": str(text), "state": "pending", "tries": 0,
+                     "ts": time.time()})
+        self.kv_set(self.SKIP_NOTICE_KV,
+                    json.dumps(rows[-self.SKIP_NOTICES_KEPT:]))
+        return key
+
+    def skip_notices(self) -> list:
+        """Every skip notice still on record, oldest first. A record whose
+        state is not "delivered" is one he has not been told."""
+        try:
+            rows = json.loads(self.kv_get(self.SKIP_NOTICE_KV, "[]"))
+        except (TypeError, ValueError):
+            return []
+        return [r for r in rows if isinstance(r, dict)]
+
+    def skip_notice_state(self, key: str, state: str) -> bool:
+        """Move one notice's state and count the attempt. True when the
+        notice was there to move."""
+        rows = self.skip_notices()
+        hit = False
+        for r in rows:
+            if str(r.get("key")) == str(key):
+                r["state"] = str(state)
+                r["tries"] = int(r.get("tries") or 0) + 1
+                r["tried"] = time.time()
+                hit = True
+        if hit:
+            self.kv_set(self.SKIP_NOTICE_KV,
+                        json.dumps(rows[-self.SKIP_NOTICES_KEPT:]))
+        return hit
+
     SCHEDULE_RUNS_KEPT = 50      # newest rows kept per schedule
     SCHEDULE_RUNS_TOTAL = 500    # newest rows kept across every schedule
     SCHEDULE_RUNS_DAYS = 90      # and no row older than this (prune())
