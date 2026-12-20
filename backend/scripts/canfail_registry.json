@@ -1006,5 +1006,40 @@
     "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
     "replace": "        if False:  # mutation: a slow front call runs inline again",
     "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
+  },
+  {
+    "name": "a sentence that opens with the send verb is not a claim",
+    "file": "backend/solus/verify.py",
+    "find": "            or _LEAD_SEND.search(text)):",
+    "replace": "            ):",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_sentence_that_opens_with_the_verb_is_a_send_claim"
+  },
+  {
+    "name": "a real send does not count as one, so a true sentence is rewritten",
+    "file": "backend/solus/verify.py",
+    "find": "    \"send_person\",\n",
+    "replace": "",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_claim_with_the_send_behind_it_is_left_as_written"
+  },
+  {
+    "name": "the late marker quotes the brief the app wrote",
+    "file": "backend/solus/agent.py",
+    "find": "        label = _late_brief_label(_his_own_brief(task_brief)) \\\n            if task_brief else \"\"",
+    "replace": "        label = _late_brief_label(task_brief) if task_brief else \"\"",
+    "test": "tests/test_a_late_result_never_quotes_the_brief_we_wrote.py::test_a_late_result_names_his_ask_and_not_the_brief_we_wrote"
+  },
+  {
+    "name": "a send with no id back is called sent",
+    "file": "backend/solus/tools.py",
+    "find": "    sent = _ob.sent_of(got)",
+    "replace": "    sent = _ob.Sent(\"sent\", str(got or \"\"))",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_send_the_transport_gave_no_id_for_is_not_called_sent"
+  },
+  {
+    "name": "send_to reads a missing id as a sent one",
+    "file": "backend/solus/telegram.py",
+    "find": "        from .outbound import Sent\n        return Sent(\"sent\", str(last)) if last not in (None, \"\") \\\n            else Sent(\"accepted\", \"\")",
+    "replace": "        from .outbound import Sent\n        return Sent(\"sent\", str(last or \"\"))",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_send_to_reports_an_id_and_no_id_as_different_facts"
   }
 ]

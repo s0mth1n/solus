@@ -504,7 +504,7 @@ CREATE TABLE IF NOT EXISTS outbound (
   address TEXT,                        -- where it went (chat id, address)
   words TEXT NOT NULL,                 -- the exact words he approved
   added TEXT,                          -- what Solus had to add, verbatim
-  status TEXT NOT NULL,                -- sent | denied | failed
+  status TEXT NOT NULL,                -- sent | accepted | queued | denied | failed
   error TEXT,                          -- why a failed send failed
   card_id TEXT,
   message_id TEXT,

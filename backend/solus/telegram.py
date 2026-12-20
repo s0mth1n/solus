@@ -1587,13 +1587,20 @@ class Telegram:
         res = await self._post("leaveChat", json={"chat_id": int(chat_id)})
         return bool(res)
 
-    async def send_to(self, chat_id: int, text: str) -> int | None:
+    async def send_to(self, chat_id: int, text: str):
         """Send words to a chat that is not his own (another person).
 
         Nothing is rewritten on this path: no HTML, no marker stripping, no
         merge into the last reply. He approved those words, so those are the
-        words that leave. A failure raises: the caller has to tell him why,
-        and a silent None here would read as sent.
+        words that leave. A failure raises: the caller has to tell him why.
+
+        WHAT COMES BACK IS A FACT, NOT AN ID OR A SHRUG (#289): the platform
+        answers with a message_id when it accepted the message and with
+        nothing when its response carries none, and those are two different
+        things - "sent, and here is the id that proves it" and "accepted, and
+        I cannot confirm it". A caller given one value for both read the
+        second as the first and told him a message had gone. `Sent` carries
+        both facts, and the sentence and the ledger row are written from it.
         """
         if not str(text or "").strip():
             raise RuntimeError("nothing to send")
@@ -1643,7 +1650,9 @@ class Telegram:
             self._open_obligation = None
             raise
         self._obligation_settled(_mrow)
-        return last
+        from .outbound import Sent
+        return Sent("sent", str(last)) if last not in (None, "") \
+            else Sent("accepted", "")
     def undelivered(self) -> int:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
