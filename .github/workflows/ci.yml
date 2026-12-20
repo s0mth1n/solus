@@ -3,11 +3,6 @@ name: ci
 on:
   workflow_dispatch:   # a push is not the only way to start a run: a flaky failure
                        # or a billing outage leaves nobody able to re-run it otherwise
-    inputs:
-      journal_mode:
-        description: 'SOLUS_JOURNAL_MODE for the suite (e.g. DELETE) - empty keeps the default'
-        required: false
-        default: ""
   push:
     branches: [main]
   pull_request:
@@ -92,29 +87,8 @@ jobs:
           echo "user.max_user_namespaces: $(sysctl -n user.max_user_namespaces 2>/dev/null || echo unknown)"
           echo "kernel.pid_max: $(sysctl -n kernel.pid_max 2>/dev/null || echo unknown)"
           echo "process limit: $(ulimit -u)"
-      - name: what this box does with a crash
-        # A SIGBUS IS NOT A LINE IN A LOG (12-20). The deploy rehearsal's app
-        # died with signal 7 on this runner and left nothing behind: the host
-        # pipes cores to apport, apport is not installed, and every backtrace
-        # was discarded. The owner's box has done the same six times since
-        # 12-16. So the box's own answer is recorded before anything runs, and
-        # cores are kept if the box will write them.
-        run: |
-          echo "data dir filesystem:"; df -hT "$RUNNER_TEMP" | tail -2
-          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || echo unreadable)"
-          echo "ulimit -c: $(ulimit -c)"
-          sudo mkdir -p /tmp/cores || true
-          if sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p 2>/dev/null; then
-            echo "core_pattern set to /tmp/cores/core.%e.%p"
-          else
-            echo "::warning::this box will not take a core_pattern; cores will be discarded"
-          fi
-          echo "SOLUS_JOURNAL_MODE for this run: '${SOLUS_JOURNAL_MODE:-<unset: the store default>}'"
-
       - name: the suite
         working-directory: backend
-        env:
-          SOLUS_JOURNAL_MODE: ${{ inputs.journal_mode }}
         run: |
           # LIVE bwrap only: unreaped children sit in state Z and a pgrep count
           # inflated by hundreds of them measures nothing (#255 measured 320
@@ -128,8 +102,6 @@ jobs:
             done ) &
           SAMPLER=$!
           trap 'kill $SAMPLER 2>/dev/null || true' EXIT
-          # a SIGBUS leaves no log line; a core is the only record (12-20)
-          ulimit -c unlimited || true
           python -m pytest -q -n 4 -p no:randomly --junitxml=junit.xml tests 2>&1 \
             | tee "$RUNNER_TEMP/pytest.log" || true
       - name: what the run did with that budget
@@ -146,17 +118,6 @@ jobs:
       - name: no failure that is not already known
         working-directory: backend
         run: python scripts/ci_compare.py junit.xml tests/ci_known_red.txt
-      - name: any core this run wrote
-        if: always()
-        run: |
-          ls -la /tmp/cores 2>/dev/null || echo "no cores written"
-          echo "core_pattern now: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || echo unreadable)"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: cores
-          path: /tmp/cores
-          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
