@@ -93,6 +93,28 @@ class Harness:
                 return f.get("ts") or 0
         return None
 
+    async def until_worker_told(self, needle, timeout=5.0):
+        """Wait until the worker's own log carries `needle`.
+
+        The log is the mock server's request log, and it is written by the
+        worker's NEXT request - issued by a background task the front turn
+        does not await. Sampling it once at the end of the turn read it
+        before the hand-back result existed and saw only the delegation's
+        {"state": "started"} (issue #320: green here, red on the CI runner,
+        same head).
+
+        Bounded on purpose. A worker that never gets the hand-back must fail
+        the assertion on the absence; a wait that passed when the thing
+        never arrived would be the same lie as a test that passes without
+        the fix."""
+        end = time.monotonic() + float(timeout)
+        while time.monotonic() < end:
+            if any(needle in r.lower()
+                   for r in self.worker_tool_results()):
+                return True
+            await asyncio.sleep(0.02)
+        return False
+
     def worker_tool_results(self):
         """Every tool result the worker was handed, as the model saw it."""
         out = []
@@ -147,9 +169,14 @@ def test_the_worker_is_told_it_was_handed_back_not_that_it_was_done(tmp_path):
     h = Harness(tmp_path)
 
     async def go():
-        return await h.turn()
+        if not await h.turn():
+            return False
+        # THE LOG IS STILL BEING FILLED (issue #320): the worker's next
+        # request writes it, and that request is issued off the front turn.
+        # Wait for the result to exist before reading it, with a bound.
+        return await h.until_worker_told("handed back")
     try:
-        assert asyncio.run(go()), h.names()[-6:]
+        assert asyncio.run(go()), h.worker_tool_results()[-3:]
         asked = [f for e, f in h.events if e == "handback_requested"]
         assert asked and asked[0].get("tool") == "send_person", asked
         told = " ".join(h.worker_tool_results()).lower()
