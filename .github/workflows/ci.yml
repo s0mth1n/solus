@@ -143,9 +143,15 @@ jobs:
           echo "live bwrap high-water mark: ${HWM:-unknown - the sampler never ran} (sampled every second)"
           if grep -q "Creating new namespace failed" "$RUNNER_TEMP/pytest.log" 2>/dev/null; then
             N=$(grep -c "Creating new namespace failed" "$RUNNER_TEMP/pytest.log")
-            echo "::warning::this runner ran out of namespaces ($N bwrap failures): the red tests in that window are runner exhaustion, not defects. Compare the failure set against a run without this line before treating any of them as a regression."
+            # THE OLD MESSAGE SAID "ran out of namespaces", AND THE NUMBER
+            # ABOVE IT SAYS OTHERWISE (#87): this image reports 58,121 user
+            # namespaces and a 12,700-test run produces two of these lines, so
+            # the budget was never spent. A false explanation in a log is worse
+            # than none - it sends the next reader after a limit that is not
+            # the cause. The count is reported and the cause is left open.
+            echo "::warning::$N bwrap failures with 'Creating new namespace failed'. The namespace budget printed above is what this runner had; if it is far above $N the budget was not the limit, and the reds in that window are a transient failure under load rather than defects in the tests. Compare the failure set against a run without this line before treating any of them as a regression."
           else
-            echo "no namespace exhaustion in this run"
+            echo "no bwrap namespace failures in this run"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
