@@ -21,6 +21,13 @@
     "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
   },
   {
+    "name": "a split message loses the space at its boundary again",
+    "file": "backend/solus/msgshape.py",
+    "find": "        if cur and _m(cur) + 1 + _m(sentence) > limit:\n            parts.append(cur + \" \")\n            cur = sentence",
+    "replace": "        if cur and _m(cur) + 1 + _m(sentence) > limit:\n            parts.append(cur)\n            cur = sentence",
+    "test": "tests/test_the_parts_are_the_message.py::test_the_parts_of_a_long_message_are_the_message"
+  },
+  {
     "name": "a URL where a file belongs is read as an upload source",
     "file": "backend/solus/egress.py",
     "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",

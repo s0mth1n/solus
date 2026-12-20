@@ -192,7 +192,11 @@ def _split_words(text: str, limit: int) -> list[str]:
             out.append(word)
             continue
         if cur and _m(cur) + 1 + _m(word) > limit:
-            out.append(cur)
+            # THE SEPARATOR BELONGS TO THE PART THAT ENDS HERE (#338
+            # follow-up): the join below writes a space between words, and a
+            # close that dropped it sent every split message one character
+            # short of what he approved.
+            out.append(cur + " ")
             cur = word
         else:
             cur = f"{cur} {word}" if cur else word
@@ -211,12 +215,12 @@ def _split_long(text: str, limit: int) -> list[str]:
     for sentence in _split_sentences(text):
         if _m(sentence) > limit:
             if cur:
-                parts.append(cur)
+                parts.append(cur + " ")
                 cur = ""
             parts.extend(_split_words(sentence, limit))
             continue
         if cur and _m(cur) + 1 + _m(sentence) > limit:
-            parts.append(cur)
+            parts.append(cur + " ")
             cur = sentence
         else:
             cur = f"{cur} {sentence}" if cur else sentence
@@ -272,12 +276,15 @@ def split(text: str, limit: int = 4000) -> list[str]:
         joined = f"{cur}\n{rendered}" if cur else rendered
         if _m(joined) > limit:
             if cur.strip():
-                out.append(cur.rstrip("\n"))
+                # the newline the join implied stays with the part that ends
+                # here, the same rule as the spaces above: a cut that drops
+                # it loses a character per boundary (#338 follow-up)
+                out.append(cur + "\n")
             cur = rendered
         else:
             cur = joined
     if cur.strip():
-        out.append(cur.rstrip("\n"))
+        out.append(cur)
     out = [p for p in out if p.strip()]
     # the one rule nothing may break: every character of the answer is in
     # exactly one part. If any path above lost a line, the plain split is
@@ -395,6 +402,12 @@ def carry_marks(parts: list[str]) -> list[str]:
             if marks:
                 spans = _prose_spans(body)
                 at = spans[-1][1] if spans else len(body)
+                # A CLOSER AFTER WHITESPACE CLOSES NOTHING (#338 follow-up):
+                # a part now ends with the separator its cut implied, and
+                # "**viktig **" is not bold - the marker has to go before the
+                # trailing space, not after it.
+                while at > 0 and body[at - 1].isspace():
+                    at -= 1
                 body = body[:at] + "".join(reversed(marks)) + body[at:]
                 reopen = "".join(marks)
         out.append(body)
