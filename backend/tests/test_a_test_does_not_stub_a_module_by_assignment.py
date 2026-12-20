@@ -15,6 +15,15 @@ What is allowed, and why:
   - the entries in ALLOWED, each with the reason it cannot use monkeypatch.
     An entry that no longer matches anything fails this test too, so the list
     cannot rot into decoration.
+
+BEFORE YOU FIX WHAT THIS NAMES, LOOK FOR A NEIGHBOUR (12-19). Seven lanes fixed
+this same failure on the same night, each in its own branch, because the check
+names the file and the exact lines and nothing else - so the fix looks local and
+nobody looks sideways. It is not local: the same two lines are the whole
+repair, and the first PR to touch them fixes it for every branch. Search open
+pull requests for the file and line this failure printed before you change it;
+if one is already there, wait for it or rebase onto it rather than adding the
+eighth copy.
 """
 import ast
 import importlib.util
