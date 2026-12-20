@@ -61,6 +61,7 @@ it on in the config; the key is named.
 | chat-import | imports a WhatsApp export as tentative facts, resumable | `<!-- check: solus.waimport -->` |
 | semantic-recall | optional local embeddings for recall by meaning | `<!-- check: solus.embedding -->` |
 | wal-recovery | recovers facts from a parked SQLite WAL without touching the live file | `<!-- check: solus.walimport -->` `<!-- check: solus.walcompare -->` |
+| context-files | the files that go into every prompt are scanned before they do: his own SOUL.md is warned about and loaded, text that ships with the product is refused when it carries an injection pattern | `<!-- check: solus.contextfiles:vet -->` |
 
 ## Work and tasks
 
@@ -181,6 +182,7 @@ it on in the config; the key is named.
 | injection-guard | injected instructions in pages, mail, documents and forwarded messages are flagged, also when disguised or encoded | `<!-- check: solus.threatscan -->` |
 | leak-guard | a tool call written as prose is never sent; internal ids are never shown | `<!-- check: solus.leakguard -->` `<!-- check: solus.visible -->` |
 | private-files | everything it writes for him is readable only by him | `<!-- check: solus.privatefs -->` `<!-- check: solus.modes -->` |
+| approval-suggestions | proposes a standing approval from the cards he already approved, in a sentence he can act on; it never grants one, a denied card never counts, and a key he already granted is left out | `<!-- check: solus.approvals_suggest -->` |
 
 ## Running the box
 
@@ -202,6 +204,7 @@ it on in the config; the key is named.
 | crash-notes | why the last process died, said at the next boot | `<!-- check: solus.crashnote -->` `<!-- check: solus.unitrecord -->` |
 | loops | every background loop supervised, and a run that ends silently is caught | `<!-- check: solus.loops -->` `<!-- check: solus.silence -->` |
 | score | the project's parity score from the board, on request | `<!-- check: solus.scoreboard -->` `<!-- check: solus.scoreline -->` |
+| soak | drives the app on fakes for a long run and measures what grows, so a leak shows up here and not on his box after weeks | `<!-- check: solus.soak -->` |
 
 ## Internal modules
 
