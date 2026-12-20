@@ -6859,6 +6859,13 @@ class Solus:
                     text = (f'I restarted after "{short}" had already asked '
                             "you something: the card it put up is closed "
                             "above, and I have not run the message again.")
+                elif _cut_state == "maybe":
+                    # THE SENTENCE SAYS WHAT IS KNOWN (12-20, #79 review): a
+                    # precise claim about another message's reminder is worse
+                    # than a vague one that is true.
+                    text = (f'I restarted after "{short}". Something was set '
+                            "after it began and I cannot tell whether it was "
+                            "this message, so I have not run it again.")
                 elif _cut_state == "began":
                     # IT STARTED AND NOTHING ON RECORD SAYS IT FINISHED: not
                     # the same as "before I started", and not a silent
@@ -6935,7 +6942,7 @@ class Solus:
             _got = self._went_ok(sent)
             self.trace("boot_notice", count=len(lost), delivered=_got)
             if _got and dropped and not lost \
-                    and _cut_state not in ("acted", "asked"):
+                    and _cut_state not in ("acted", "asked", "maybe"):
                 last = list(dropped.values())[-1]
                 if last and last != "[photo/voice/file]":
                     self._kv_set("text_offer", json.dumps(
@@ -6952,9 +6959,14 @@ class Solus:
                              "run again. Ask me again if you want it a "
                              "second time."
                              if _cut_state == "acted" else
-                             "That one already ran: it put the card up, and "
-                             "that card is closed. Nothing was run again. "
-                             "Ask me again and I'll put a fresh one up.")
+                             ("That one began, and something was set after it "
+                              "began. I cannot tell whether it was this "
+                              "message, so I have not run it again. Ask me "
+                              "again if you want it."
+                              if _cut_state == "maybe" else
+                              "That one already ran: it put the card up, and "
+                              "that card is closed. Nothing was run again. "
+                              "Ask me again and I'll put a fresh one up."))
                     self._kv_set("cut_turn_note", json.dumps(
                         {"text": list(dropped.values())[-1][:300],
                          "line": _line, "ts": time.time()}))
@@ -16288,6 +16300,29 @@ class Solus:
             return "a rule was saved"
         return "something was done"
 
+    def _action_owner(self, act, msg_id) -> str:
+        """Whose action this row is: "mine", "other", or "unknown".
+
+        THE ACTION LOG HAS NO PER-TURN KEY (12-20, #79 review): a row written
+        after this turn began is not proof this turn wrote it, because
+        another turn can be running at the same time. The one kind that
+        carries the message it came from is a reminder (reminders.msg_id), so
+        that one is decided; everything else is unknown, and unknown is never
+        reported as this message's work.
+        """
+        if str((act or {}).get("kind") or "") != "reminder":
+            return "unknown"
+        try:
+            r = self.store.reminder_get((act or {}).get("ref_id"))
+        except Exception:           # noqa: BLE001
+            return "unknown"
+        if not r or r.get("msg_id") in (None, ""):
+            return "unknown"
+        try:
+            return "mine" if int(r["msg_id"]) == int(msg_id) else "other"
+        except (TypeError, ValueError):
+            return "unknown"
+
     def _cut_turn_state(self, text: str, card_ts, msg_id=None) -> tuple:
         """What the turn behind a cut message had done: (state, phrase).
 
@@ -16331,7 +16366,19 @@ class Solus:
             self.trace("cut_turn_actions_failed", err=type(e).__name__)
             acts = []
         if acts:
-            return "acted", self._cut_action_phrase(acts[0])
+            _mine = [a for a in acts
+                     if self._action_owner(a, msg_id) == "mine"]
+            if _mine:
+                return "acted", self._cut_action_phrase(_mine[0])
+            _unsure = [a for a in acts
+                       if self._action_owner(a, msg_id) == "unknown"]
+            if _unsure:
+                # SOMETHING RAN, BUT NOT PROVABLY THIS MESSAGE (12-20, #79
+                # review): saying "that one already ran" would describe work
+                # another message did. The sentence says what is known, and
+                # the offer is still withheld - a rerun owed and not offered
+                # is the error he can ask his way out of.
+                return "maybe", ""
         for ts in card_ts or []:
             try:
                 if float(ts) >= began:

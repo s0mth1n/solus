@@ -8609,8 +8609,8 @@ class Store:
     def reminder_get(self, rid):
         try:
             r = self.db.execute(
-                "SELECT id, due, text, fired FROM reminders WHERE id=?",
-                (int(rid),)).fetchone()
+                "SELECT id, due, text, fired, msg_id FROM reminders"
+                " WHERE id=?", (int(rid),)).fetchone()
         except (TypeError, ValueError):
             return None
         return dict(r) if r else None

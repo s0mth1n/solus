@@ -192,3 +192,61 @@ def test_the_same_words_twice_are_not_one_message(tmp_path):
         assert json.loads(app2.store.kv_get("text_offer", "null")), said
     finally:
         srv2.stop()
+
+
+def test_an_action_from_another_message_is_not_called_this_ones(tmp_path):
+    """The action log has no per-turn key, so a row after this turn began is
+    not proof this turn wrote it: another message can have set it.
+
+    The one kind that carries the message it came from is a reminder, so that
+    one is decided by `reminders.msg_id`: this message's turn began, the only
+    row after it belongs to another message, so this message did nothing and
+    the honest offer stands - with nothing of the other message's in it.
+    """
+    ask = "remind me in two hours to stretch my legs"
+    app1, srv1 = make_app(tmp_path, [])
+    tid = app1.store.turn_begin("tg:1", ask, 902)    # this message's turn
+    app1.store.turn_close(tid, "answered")   # a line went out, then it died
+    app1.store.reminder_add(4102444800.0, "buy stamps", msg_id=901)  # another
+    srv1.stop()
+    app2, srv2 = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app2._pending("add", 902, ask)
+        run(app2._boot_recovery())
+        said = _texts(app2)
+        assert "buy stamps" not in said, said
+        assert "already ran" not in said, said
+        assert "Say the word and I'll run it again." in said, said
+        n = len(app2.tg.sent)
+        run(app2.handle({"text": "yes", "message_id": 903}))
+        after = _texts_after(app2, n)
+        assert "buy stamps" not in after, after
+    finally:
+        srv2.stop()
+
+
+def test_an_action_that_cannot_be_attributed_says_so(tmp_path):
+    """A schedule carries no message id, so a row of that kind after this
+    turn began cannot be called this message's work. The sentence says what
+    is known, and the offer is withheld - a rerun owed and not offered is the
+    error he can ask his way out of; a second execution is not."""
+    ask = "write the standup notes"
+    app1, srv1 = make_app(tmp_path, [])
+    tid = app1.store.turn_begin("tg:1", ask, 904)
+    app1.store.turn_close(tid, "answered")
+    app1.store.action_log("schedule", 0, "another message's schedule")
+    srv1.stop()
+    app2, srv2 = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app2._pending("add", 904, ask)
+        run(app2._boot_recovery())
+        said = _texts(app2)
+        assert "cannot tell" in said, said
+        assert "already ran" not in said, said
+        assert "Say the word and I'll start it." not in said, said
+        n = len(app2.tg.sent)
+        run(app2.handle({"text": "yes", "message_id": 905}))
+        after = _texts_after(app2, n)
+        assert "cannot tell" in after, after
+    finally:
+        srv2.stop()
