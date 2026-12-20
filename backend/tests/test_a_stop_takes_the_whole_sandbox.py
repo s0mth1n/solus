@@ -245,5 +245,17 @@ def test_a_job_being_killed_reads_as_neither_stopped_nor_gone(
         monkeypatch.undo()
         _kill(carrier.pid)
         carrier.wait(timeout=10)
+        # THE JOB'S OWN GROUP, NOT ONLY WHAT CARRIES THE TOKEN (20 Dec). The
+        # tracked pid is SIGKILLed above to reach the "killing" state, so
+        # _kill's os.getpgid(pid) cannot find the group any more and falls
+        # back to a pid that is already gone. The command the job started
+        # carries no token of its own - the token rides on the shell that
+        # started it - so the sweep below never saw the `sleep 30` and it
+        # outlived the test. The group id is the pid the job was started
+        # under, and a group outlives its leader while any member is in it.
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
         for left in _scan(token):
             _kill(left)
