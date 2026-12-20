@@ -12321,10 +12321,16 @@ def _history_search(args, ctx, app):
     # so the sentence cannot name a word the search did not use.
     words = ctx.store.history_words(query)
     if not words:
-        return ("no matching messages: the query has no word longer than two "
-                "letters, which is all this search can look for, so nothing "
+        # A QUERY WITH NOTHING TO LOOK FOR SEARCHES NOTHING (#341). Words of
+        # two letters or fewer and the question's own frame - "what", "did",
+        # "say" - are not things he said about anything; searching them is how
+        # "what did I say" came back with the question itself.
+        return ("no matching messages: the query has no word this search can "
+                "look for - words of two letters or fewer, and question "
+                "framing like 'what' and 'did', are not searched - so nothing "
                 "was searched. Nothing was changed.")
-    hits = ctx.store.history_search(query)
+    hits = ctx.store.history_search(
+        query, exclude=str(getattr(ctx, "owner_ask", "") or ""))
     if not hits:
         return ("no matching messages: searched the live conversation and "
                 "the archive for " + ", ".join(repr(w) for w in words)

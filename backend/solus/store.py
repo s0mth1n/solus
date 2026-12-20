@@ -2558,14 +2558,14 @@ def history_search_words(query: str) -> list:
     search never used (#243's review), and a word whose edge punctuation was
     never stripped is searched as "plumber?", which matches nothing.
 
-    The question's frame is dropped (#157), the first six content words are
-    kept, and a query made only of frame falls back to its own words so the
-    clause is never empty.
+    The question's frame is dropped (#157) and the first six content words are
+    kept. A query made only of frame has nothing to look for: searching the
+    frame itself is how "what did I say" came back with the question (#341),
+    so it searches nothing and the tool says so.
     """
     words = [w for w in (_plain(raw) for raw in str(query or "").split())
              if len(w) > 2]
-    content = [w for w in words if w not in _SEARCH_FRAME][:6]
-    return content or words[:4]
+    return [w for w in words if w not in _SEARCH_FRAME][:6]
 
 
 #: The words a line opens with when it is asking something rather than
@@ -10887,13 +10887,16 @@ class Store:
 
     def history_search(self, query: str, limit: int = 6,
                        days: int = 365, *, include_metadata: bool = False,
-                       archived_only: bool = False) -> list:
+                       archived_only: bool = False,
+                       exclude: str = "") -> list:
         """Search live/archive chat and summary notes through one policy.
 
         `include_metadata` adds source/session/role/timestamp fields while
         preserving the same match, age, excerpt and redaction rules.
         `archived_only` narrows message rows for the archive command; summary
         notes remain part of the search in either mode.
+        `exclude` is the ask this search answers: the message that prompted
+        it is never one of its own results (#341).
         """
         # THE QUESTION'S FRAME IS NOT A WORD HE SAID (#157, 12-19). This
         # clause ANDed the first four words of the question, so "what did I
@@ -10980,6 +10983,13 @@ class Store:
             # held to this: "100% sure about this" is the row he wants even
             # though every word in it came from the query.
             if not (_search_words(text) - wanted) and _is_ask(text):
+                continue
+            # THE ASK ITSELF IS NOT A RESULT (#341). A question carrying the
+            # whole ask - "what did I say about the boat insurance premium" -
+            # carries words the query did not, so the rule above keeps it; it
+            # is still the question, handed back as evidence.
+            if exclude and (" ".join(text.split()).casefold()
+                            == " ".join(exclude.split()).casefold()):
                 continue
             kept += 1
             quote = neutralize_boundaries(self.redact_text(text[:300]))

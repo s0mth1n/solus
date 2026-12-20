@@ -109,3 +109,41 @@ def test_the_rows_187_was_added_to_find_still_come_back(tmp_path):
         assert "plumber" not in out, out
     finally:
         srv.stop()
+
+
+def test_a_query_of_only_question_words_searches_nothing(tmp_path):
+    """The frame is not something he said about anything. Searching it is how
+    "what did I say" came back with the question itself."""
+    app, srv = _app(tmp_path, PLUMBER, ASKED_BOAT)
+    try:
+        out = _find(app, "what did I say")
+        assert "no matching messages" in out, out
+        assert ASKED_BOAT not in out, out
+        assert "nothing was searched" in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_turn_that_calls_it_three_times_ends_on_a_miss(tmp_path):
+    """The turn the testing lane measured: three calls, and the model reads
+    the last result. Every one of them is a miss now, and the context carries
+    all three - nothing is dropped, so nothing correct is superseded."""
+    import asyncio
+    app, srv = make_app(tmp_path, [
+        {"tool_calls": [("history_search", {"query": "boat insurance premium"}),
+                        ("history_search",
+                         {"query": "what did I say about the boat"}),
+                        ("history_search", {"query": "what did I say"})]},
+        {"content": "nothing found"}])
+    try:
+        for line in (PLUMBER, PASSPORT, ASKED_PLUMBER, ASKED_BOAT):
+            app.store.add_message("chat", "user", line)
+        asyncio.run(app.handle({"text": "what did I say about the boat "
+                                        "insurance premium",
+                                "message_id": 1}))
+        tool = [m["content"] for body in srv.requests
+                for m in body["messages"] if m.get("role") == "tool"]
+        assert len(tool) == 3, tool
+        assert all("no matching messages" in t for t in tool), tool
+    finally:
+        srv.stop()
