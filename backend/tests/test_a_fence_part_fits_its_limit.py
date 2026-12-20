@@ -26,7 +26,34 @@ def _code_lines(parts: list[str]) -> list[str]:
     return out
 
 
-def test_a_fence_line_longer_than_the_room_does_not_make_a_part_too_long():
+def test_the_fence_path_measures_the_part_it_emits():
+    """THE FIRST CAUSE, ON ITS OWN (#362).
+
+    No `_flat`, no fallback, no `split`: this is what _split_fence returns
+    for a line longer than the room the fence leaves. On main it is [4004]
+    for the 3,990 line and [5014] for the 5,000 one, which is the arithmetic
+    producing an oversized part with nothing else involved.
+    """
+    for n in (3990, 5000):
+        text = "```python\n" + "x" * n + "\n```"
+        unit = msgshape._units(text.split("\n"))[0]
+        parts = msgshape._split_fence(unit, LIMIT)
+        assert all(msgshape._m(p) <= LIMIT for p in parts), (
+            n, [msgshape._m(p) for p in parts])
+        assert "".join(_code_lines(parts)) == "x" * n, (
+            "the code did not come back whole")
+
+
+def test_a_long_code_line_survives_the_whole_splitter():
+    """THE SECOND CAUSE, ON ITS OWN (#362).
+
+    The parts _split_fence returns are correct, and then the "nothing was
+    lost" guard compares them with their source, decides they differ (every
+    part carries its own fence, and a cut line becomes two lines) and hands
+    the whole thing to the unfenced fallback. This goes through split() so
+    that path is on it: revert the _flat change alone and this test reds
+    while the one above stays green.
+    """
     for n in (3990, 5000):
         text = "```python\n" + "x" * n + "\n```"
         parts = msgshape.split(text, LIMIT)

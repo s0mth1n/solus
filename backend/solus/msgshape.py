@@ -229,42 +229,48 @@ def _split_fence(unit: dict, limit: int) -> list[str]:
     """A fenced block longer than the limit: cut at line boundaries and
     give every part its own opening and closing fence.
 
-    THE FENCE IS PART OF THE BUDGET (#362). A part is "```lang\n" + its
-    lines + "\n```", and the old reserve counted the markers wrongly and
-    skipped the check for the first line of a part entirely: a
-    3,990-character line inside a ```python fence came out as a
-    4,004-character part, and a 5,000-character one as 5,014. That is over
-    WhatsApp's body cap, which does not re-split what it is handed, so the
-    message failed there and worked on Telegram only because Telegram
-    re-splits. The room for code is now the limit minus exactly what the
-    part wraps around it, and a line with no break in it that is longer than
-    that room is cut, with the rest of it carried into the next part.
+    EVERY CANDIDATE PART IS RENDERED AND MEASURED (#362). The old code
+    computed a `reserve` and subtracted it, and both halves were wrong: the
+    markers were counted off by hand and the check was skipped for the first
+    line of a part, so a 3,990-character line inside a ```python fence came
+    out as a 4,004-character part and a 5,000-character one as 5,014 - over
+    WhatsApp's body cap, which does not re-split what it is handed. Counting
+    the markers correctly would be right today and wrong the moment anyone
+    changes how a fence is emitted, so what is measured is the string that
+    will actually be sent.
     """
     lang = unit["lang"]
-    open_mark = "```" + lang + "\n"
-    close_mark = "\n```"
-    room = max(1, limit - _m(open_mark) - _m(close_mark))
+
+    def render(lines: list[str]) -> str:
+        return "```" + lang + "\n" + "\n".join(lines) + "\n```"
+
     parts: list[list[str]] = []
     cur: list[str] = []
-    size = 0
     for line in unit["lines"]:
         while True:
-            need = _m(line) + (1 if cur else 0)
-            if cur and size + need > room:
+            if cur and _m(render(cur + [line])) > limit:
                 parts.append(cur)
-                cur, size = [], 0
+                cur = []
                 continue
-            if not cur and _m(line) > room:
-                at = _cut_to(line, room)
-                parts.append([line[:at]])
-                line = line[at:]
+            if not cur and _m(render([line])) > limit:
+                # a line with no break in it, longer than the part it has to
+                # live in: cut it as late as the rendered part still fits,
+                # and keep the rest for the next part
+                best, lo, hi = 1, 1, len(line)
+                while lo <= hi:
+                    mid = (lo + hi) // 2
+                    if _m(render([line[:mid]])) <= limit:
+                        best, lo = mid, mid + 1
+                    else:
+                        hi = mid - 1
+                parts.append([line[:best]])
+                line = line[best:]
                 continue
             cur.append(line)
-            size += need
             break
     if cur or not parts:
         parts.append(cur)
-    return [open_mark + "\n".join(p) + close_mark for p in parts]
+    return [render(p) for p in parts]
 
 
 def split(text: str, limit: int = 4000) -> list[str]:
@@ -458,6 +464,15 @@ def _flat(text: str) -> str:
         # the code with its newlines removed keeps what this check is for -
         # a character lost or gained - without failing a split that is
         # correct and sending it down the unfenced fallback instead.
+        #
+        # WHAT THIS GIVES UP: the reflow check no longer runs on code. It was
+        # about the prose path (12-16, code joined onto one line); fences are
+        # their own units there, so nothing on the prose path can reflow a
+        # fence, and the shape of code is pinned by
+        # tests/test_a_fence_part_fits_its_limit.py instead. A boundary
+        # marker the guard could see would have kept the old check and given
+        # the guard one more thing to understand, which is one more thing to
+        # get wrong.
         toks.append(re.sub(r"\n", "", "\n".join(lines[i + 1:close]).rstrip()))
         i = close + 1
     flush()
