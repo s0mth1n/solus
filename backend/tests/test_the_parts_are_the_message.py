@@ -44,6 +44,8 @@ def test_the_parts_of_a_long_message_are_the_message():
         assert len(parts) > 1, (n, len(parts))
         assert "".join(parts) == text, (
             n, "parts sum to", sum(len(p) for p in parts))
+        assert max(msgshape._m(p) for p in parts) <= LIMIT, (
+            n, [len(p) for p in parts])
 
 
 def test_a_cut_that_falls_exactly_on_a_space_keeps_it():
@@ -54,6 +56,7 @@ def test_a_cut_that_falls_exactly_on_a_space_keeps_it():
     assert len(parts) == 2, [len(p) for p in parts]
     assert "".join(parts) == text
     assert "".join(parts).count(" ") == 1
+    assert max(msgshape._m(p) for p in parts) <= LIMIT
 
 
 def test_a_cut_inside_a_word_loses_nothing():
@@ -62,6 +65,7 @@ def test_a_cut_inside_a_word_loses_nothing():
     parts = msgshape.split(text, LIMIT)
     assert len(parts) == 3, [len(p) for p in parts]
     assert "".join(parts) == text
+    assert max(msgshape._m(p) for p in parts) <= LIMIT
 
 
 def test_paragraphs_and_lines_keep_their_newlines_at_the_cut():
@@ -72,6 +76,7 @@ def test_paragraphs_and_lines_keep_their_newlines_at_the_cut():
     parts = msgshape.split(text, LIMIT)
     assert len(parts) > 1
     assert "".join(parts) == text, [len(p) for p in parts]
+    assert max(msgshape._m(p) for p in parts) <= LIMIT, [len(p) for p in parts]
 
 
 def test_every_sentence_boundary_is_the_same_message():
@@ -83,3 +88,22 @@ def test_every_sentence_boundary_is_the_same_message():
         text = ("the parking permit is under the mat. " * 400)[:6000 + pad].rstrip()
         parts = msgshape.split(text, LIMIT)
         assert "".join(parts) == text, (pad, [len(p) for p in parts])
+        assert max(msgshape._m(p) for p in parts) <= LIMIT, (
+            pad, [len(p) for p in parts])
+
+
+def test_a_blank_run_at_the_cut_does_not_make_a_part_too_long():
+    """The other promise in the same docstring: a part is at most `limit`.
+
+    Giving the closing separator to the part that ends there was right and,
+    on its own, pushed a part already at the limit over it: 4,000 a's, a run
+    of blank lines and a tail gave parts of 4,002, 4,051 and 4,101. An
+    oversized part is a send that fails, which is worse than the space it
+    was fixing.
+    """
+    for n in (1, 50, 100):
+        text = "a" * LIMIT + "\n" * (n + 1) + "tail"
+        parts = msgshape.split(text, LIMIT)
+        assert "".join(parts) == text, (n, [len(p) for p in parts])
+        assert max(msgshape._m(p) for p in parts) <= LIMIT, (
+            n, [len(p) for p in parts])
