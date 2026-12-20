@@ -12328,11 +12328,50 @@ def _history_search(args, ctx, app):
     ids = args.get("ids")
     if ids not in (None, [], ""):
         return _history_open(args, ctx)
-    if not str(args.get("query") or "").strip():
+    query = str(args.get("query") or "").strip()
+    if not query:
         return ("error: history_search needs a query to search, or ids to "
                 "open the messages behind the summary")
-    hits = ctx.store.history_search(args["query"])
-    return "\n".join(hits) if hits else "no matching messages"
+    # A MISS SAYS WHERE IT LOOKED AND WHICH WORDS IT USED (#243's rule, 12-19),
+    # and it can be reached again since #341: the search no longer comes back
+    # with a row for a question whose words he never said. The words are read
+    # from store.history_search_words, the same list the clause is built from,
+    # so the sentence cannot name a word the search did not use.
+    words = ctx.store.history_words(query)
+    if not words:
+        # A QUERY WITH NOTHING TO LOOK FOR SEARCHES NOTHING (#341). Words of
+        # two letters or fewer and the question's own frame - "what", "did",
+        # "say" - are not things he said about anything; searching them is how
+        # "what did I say" came back with the question itself.
+        return ("no matching messages: the query has no word this search can "
+                "look for - words of two letters or fewer, and question "
+                "framing like 'what' and 'did', are not searched - so nothing "
+                "was searched. Nothing was changed.")
+    # THE ASK IS EXCLUDED BY ITS ID WHEN THERE IS ONE (12-20): the text form
+    # would also hide an older verbatim repeat of the same question, which is
+    # a genuine row. A caller with no id (a worker turn) falls back to text.
+    ask_id = ctx.store.history_row_for_ask(
+        str(getattr(ctx, "owner_ask", "") or ""))
+    hits = ctx.store.history_search(
+        query, exclude_id=ask_id,
+        exclude="" if ask_id else str(getattr(ctx, "owner_ask", "") or ""))
+    if not hits:
+        return ("no matching messages: searched the live conversation and "
+                "the archive for " + ", ".join(repr(w) for w in words)
+                + " over the last 365 days, and the rolling summaries for "
+                "the same words with no age limit. Nothing was changed.")
+    text = "\n".join(hits)
+    low = text.lower()
+    missing = [w for w in words if w not in low]
+    if not missing:
+        return text
+    # A HIT THAT CARRIES ONLY SOME OF THE WORDS SAYS WHICH (#341). One shared
+    # word is not the answer to the rest of the question, and the model can
+    # only see that if the answer names what it did and did not find.
+    return (text + "\nnote: these rows carry "
+            + ", ".join(repr(w) for w in words if w in low)
+            + "; not in any of them: "
+            + ", ".join(repr(w) for w in missing) + ".")
 
 
 def _history_open(args, ctx):
