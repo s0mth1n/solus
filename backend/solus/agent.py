@@ -6293,7 +6293,8 @@ class Solus:
                         pass
                     await self._say(_line)
                     continue
-                cut.append((row["text"] or "").strip())
+                cut.append(((row["text"] or "").strip(),
+                            str(row["chat"] or "")))
                 self.store.turn_close(row["id"], "interrupted")
                 self.trace("turn_interrupted", id=row["id"],
                            text=(row["text"] or "")[:60], tries=_tries)
@@ -6303,11 +6304,11 @@ class Solus:
             try:
                 self.store.kv_set("boot_pending_texts", json.dumps({
                     "ts": time.time(),
-                    "texts": [re.sub(r"\s+", " ", t.lower())
-                              for t in cut if len(t) >= 12]}))
+                    "texts": [re.sub(r"\s+", " ", t[0].lower())
+                              for t in cut if len(t[0]) >= 12]}))
             except Exception:           # noqa: BLE001
                 pass
-            for m in cut[:3]:
+            for m, _chat in cut[:3]:
                 line = (f'I restarted while I was working on "{_clip(m, 80)}".'
                         " It did not finish. Say retry and I'll run it again.")
                 try:
@@ -6322,7 +6323,15 @@ class Solus:
                 # announcements this bound exists to make came out as one. The
                 # attempt counter above is what decides when the line is owed
                 # and when it stops, which is exactly the case repeat_ok is for.
-                await self._say(line, repeat_ok=True)
+                # A NOTICE HE CANNOT SEE IS NOT A NOTICE (12-19, #275): a
+                # boot line sent without a reply target went to whichever
+                # chat happened to be last, and on a box where that is not
+                # known it reached the app's own queue and nothing else - the
+                # live run had an empty chat for 25 seconds after the restart
+                # while the queue held two lines about one message. proactive
+                # is the path that reaches every allowed chat, which is the
+                # one thing a restart notice has to do.
+                await self._say(line, proactive=True, repeat_ok=True)
             self.trace("turn_interrupted_notice", n=len(cut),
                        too_old=too_old, gave_up=gave_up)
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
@@ -6523,6 +6532,23 @@ class Solus:
             self._stuck.append((int(t["id"]), str(t["title"] or "")))
             self._react_stopped(origin)
         dropped = self._pending("get")
+        # ONE MESSAGE, ONE LINE (12-19, #275). The same message can be in
+        # both places at once: a turn row that was cut, and the app's pending
+        # queue waiting to be replayed. Announcing it twice produced two
+        # lines that contradicted each other - "I was working on it and it
+        # did not finish" and "I had not started it" - and two different next
+        # steps for one message. The cut line is the truthful one for
+        # anything that had a turn row, so those come out of `dropped` here,
+        # before anything reads it.
+        _cut_now = {re.sub(r"\s+", " ", t[0].strip().lower()) for t in cut}
+        if _cut_now:
+            _before = len(dropped)
+            dropped = {k: v for k, v in dropped.items()
+                       if re.sub(r"\s+", " ", str(v).strip().lower())
+                       not in _cut_now}
+            if _before != len(dropped):
+                self.trace("boot_notice_deduped",
+                           dropped=_before - len(dropped))
         _pend_seen = list(dropped.values())     # before the clear below
         self._pending("clear")
         try:
