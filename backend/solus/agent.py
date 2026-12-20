@@ -1605,6 +1605,36 @@ TURN_CUT_MAX_AGE_S = 24 * 3600.0
 #: every start, for ever, with no terminal state. Three attempts, then it
 #: stops being announced and he is told plainly instead.
 TURN_CUT_MAX_TRIES = 3
+#: A PARK IS A WAIT, AND A WAIT CAN OUTLIVE THE PROCESS (12-20). A parked
+#: turn used to live only in the process that parked it: the retry was an
+#: asyncio task, the record was nowhere, and the turn row is closed before
+#: the park branch runs - so a restart while the models were down left him
+#: with a sleeping reaction on his message and nothing else. No line, no
+#: row, and nothing armed that could ever answer. Measured on main
+#: 9255af73: one provider answering 429, a restart on the same data dir,
+#: and boot said nothing at all.
+PARK_KV = "parked_turns"
+#: The most parks kept at once. Two parked turns are ordinary (two
+#: messages inside one outage), and a list that grows without a bound is
+#: not: the oldest is the one whose retry has already given up.
+PARK_MAX = 5
+#: Attempts one park may make across its wakes and boots before it stops
+#: being retried and says so. The in-process ladder gives up at its own
+#: tenth attempt; this is the bound for the attempts that outlived their
+#: process.
+PARK_MAX_TRIES = 12
+#: Boots that may re-arm the same park before it gives up out loud - the
+#: same reason as TURN_CUT_MAX_TRIES. A park that survives every restart is
+#: not a wait any more, and announcing it at every start for ever is worse
+#: than telling him once that it stopped.
+PARK_MAX_BOOTS = 3
+
+
+def _wait_words(seconds: float) -> str:
+    """A wait as he would say it: minutes past 90 seconds, else seconds."""
+    s = max(0.0, float(seconds or 0))
+    return (f"{max(1, round(s / 60))} min" if s >= 90
+            else f"{max(1, round(s))}s")
 
 
 def _reports_ids(tg) -> bool:
@@ -1962,6 +1992,9 @@ class Solus:
         self._clock = time.time                  # the clock the elapsed uses
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
+        # the retry in hand for each park record, keyed by its id: the
+        # wake must not start a second retry over a live one
+        self._park_tasks: dict[str, asyncio.Task] = {}
         self._front_tasks: set[asyncio.Task] = set()  # live handle() runs
         self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
         self._claim_by_msg: dict = {}  # reply_to -> what the store took
@@ -3279,15 +3312,29 @@ class Solus:
             self._loop_waiting("silence", "the next sweep, 20s out",
                                seconds=20)
             await asyncio.sleep(20)
-            try:
-                await self._delivery_sweep()
-            except Exception as e:
-                self.trace("delivery_sweep_loop_error",
-                           err=type(e).__name__)
-            try:
-                await self._silence_sweep()
-            except Exception as e:
-                self.trace("silence_loop_error", err=type(e).__name__)
+            await self._silence_pass()
+
+    async def _silence_pass(self) -> None:
+        """One pass of everything that answers for something that stopped.
+
+        Its own method so a test can run a pass without the 20s clock: the
+        wiring from the clock to the park's wake is the part that has to be
+        shown, and a test that calls the wake directly shows only the wake.
+        """
+        try:
+            await self._delivery_sweep()
+        except Exception as e:
+            self.trace("delivery_sweep_loop_error",
+                       err=type(e).__name__)
+        try:
+            await self._silence_sweep()
+        except Exception as e:
+            self.trace("silence_loop_error", err=type(e).__name__)
+        try:
+            # a park whose retry is not in hand is a wait nobody holds
+            await self._park_wake()
+        except Exception as e:
+            self.trace("park_wake_error", err=type(e).__name__)
 
     async def _orphan_dir_check(self) -> list:
         """Name every kept WAL that nothing has told him about, once each.
@@ -6510,6 +6557,14 @@ class Solus:
                 await self._say(line, repeat_ok=True)
             self.trace("turn_interrupted_notice", n=len(cut),
                        too_old=too_old, gave_up=gave_up)
+        # A PARK THE LAST PROCESS LEFT BEHIND (12-20): the models were down,
+        # the turn was waiting, and the process exited with the wait in it.
+        # Said and re-armed here, so the reaction on his message is not the
+        # last word he ever gets about that ask.
+        try:
+            await self._park_recover()
+        except Exception as e:      # noqa: BLE001 - never block boot
+            self.trace("park_recover_failed", err=type(e).__name__)
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
         # registry says "running" and the process is gone, so it is marked
         # rather than claimed - nothing is left unaccounted for, and no row
@@ -14150,19 +14205,269 @@ class Solus:
         self._front_ctx = types.SimpleNamespace()
         self._schema_names = None       # the door's catalogue, per turn
 
+    # ---- a park: recorded, said and woken (12-20) -----------------------
+    #
+    # THE SHAPE THIS REPLACES. The park branch below says one line and starts
+    # an asyncio retry, and both of those live in this process. The turn row
+    # is closed before the branch runs (so the turn-cut notice cannot claim an
+    # ask died that is still waiting), which means the record of the park was
+    # the process itself - and a process that exits takes the wait with it.
+    # What is left after a restart is the sleeping reaction and no answer ever.
+    #
+    # So a park now leaves a record (PARK_KV) with the ask, the reason it
+    # parked, when the next attempt is due and how many it has had; the boot
+    # speaks for it and re-arms it; the 20s silence sweep wakes one whose
+    # retry is not in hand any more; and every end of the retry closes it.
+    # The record is a kv row rather than a tasks row on purpose: a park is not
+    # a job, it has no worker, and a task row would put it in the queue he
+    # stops and in the task list he reads.
+
+    def _parks(self) -> list:
+        """The park records, newest last. A corrupt value reads as none."""
+        try:
+            recs = json.loads(self.store.kv_get(PARK_KV, "") or "[]")
+        except (ValueError, TypeError):
+            recs = []
+        if not isinstance(recs, list):
+            return []
+        return [r for r in recs if isinstance(r, dict)]
+
+    def _park_save(self, recs: list) -> None:
+        try:
+            self.store.kv_set(PARK_KV, json.dumps(list(recs)[-PARK_MAX:]))
+        except Exception as e:      # noqa: BLE001 - a record is not the turn
+            self.trace("park_record_unsaved", err=type(e).__name__)
+
+    def _park_reason(self, e) -> str:
+        """Why the chain ended, in the words he could act on.
+
+        Two facts, and the record keeps both: the class (`kind`, which is what
+        decides whether waiting can help at all) and the provider's own reason
+        when the pool recorded one - "bad API key, disabled" and "429 twice
+        for 60s" are different sentences to wake up to.
+        """
+        kind = str(getattr(e, "kind", "") or "unavailable")
+        wait = float(getattr(e, "retry_after", 0) or 0)
+        if kind == "quota":
+            return ("every model is rate-limited"
+                    + (f", back in about {_wait_words(wait)}" if wait > 0 else ""))
+        said = ""
+        try:
+            for _v in (getattr(self.llm, "_down_reason", {}) or {}).values():
+                _v = str(_v or "").strip()
+                # "parked: ..." is the bench's own note about a provider it is
+                # holding back, which says nothing about this turn's failure
+                if _v and not _v.startswith("parked:"):
+                    said = _v
+                    break
+        except Exception:           # noqa: BLE001 - the reason is a nicety
+            said = ""
+        base = ("every model failed" if kind == "unavailable"
+                else f"every model answered {kind}")
+        return base + (": " + redact(said)[:80] if said else "")
+
+    def _park_open(self, e, text, photo_id, reply_to) -> str:
+        """Record a park before anything is said about it.
+
+        Written first on purpose: a crash between the record and the line
+        leaves a park the next boot can speak for, and a line with no record
+        behind it is the shape this whole change exists to remove.
+        """
+        recs = self._parks()
+        rid = "p" + secrets.token_hex(5)
+        wait = max(0.0, float(getattr(e, "retry_after", 0) or 0))
+        recs.append({
+            "id": rid,
+            "text": str(text or "")[:2000],
+            "photo_id": photo_id or "",
+            "message_id": reply_to or 0,
+            "reason": self._park_reason(e),
+            "parked_at": time.time(),
+            "due": time.time() + wait,
+            "tries": 0,
+            "boots": 0,
+        })
+        self._park_save(recs)
+        self.trace("park_recorded", id=rid, wait=round(wait),
+                   reason=recs[-1]["reason"][:60])
+        return rid
+
+    def _park_due(self, rid: str, delay: float) -> None:
+        """The next attempt is due in `delay`, and one more has been spent."""
+        recs = self._parks()
+        hit = False
+        for r in recs:
+            if str(r.get("id")) == str(rid):
+                r["due"] = time.time() + max(0.0, float(delay))
+                r["tries"] = int(r.get("tries") or 0) + 1
+                hit = True
+        if hit:
+            self._park_save(recs)
+
+    def _park_close(self, rid: str) -> None:
+        """The park is over, however it ended: nothing is left to wake."""
+        if not rid:
+            return
+        recs = [r for r in self._parks() if str(r.get("id")) != str(rid)]
+        self._park_save(recs)
+
+    def _park_track(self, rid: str, t: asyncio.Task) -> None:
+        """Remember the retry in hand for this park, and forget it when done.
+
+        The sweep asks this map whether anything is holding a wait; a task
+        that has finished is not holding one, and a stale entry that still
+        looked live would keep a park from ever being woken.
+        """
+        self._queued.add(t)
+        t.add_done_callback(self._queued.discard)
+        self._park_tasks[str(rid)] = t
+
+        def _gone(_t, _rid=str(rid)):
+            if self._park_tasks.get(_rid) is _t:
+                self._park_tasks.pop(_rid, None)
+        t.add_done_callback(_gone)
+
+    def _park_arm(self, rid: str, text, photo_id, reply_to,
+                  delay: float | None = None) -> None:
+        """Start the retry that is this park's wake while the process lives."""
+        if delay is not None:
+            self._park_due(rid, delay)
+        self._park_track(rid, asyncio.create_task(
+            self._queued_retry(text, photo_id, reply_to, 1,
+                               _park_id=rid, _delay=delay)))
+
+    def _park_live(self, rid: str) -> bool:
+        t = self._park_tasks.get(str(rid))
+        return t is not None and not t.done()
+
+    async def _park_recover(self) -> int:
+        """A park the last process left behind is spoken for and re-armed.
+
+        Said once per park per boot, and the words carry the reason it parked,
+        so "why is my message still on a sleeping reaction" has an answer in
+        the chat rather than only in this file. A park that has now outlived
+        PARK_MAX_BOOTS restarts is not a wait: it ends with a line that says so
+        and is closed, which is the same shape the turn-cut counter uses.
+        """
+        recs = self._parks()
+        if not recs:
+            return 0
+        now = time.time()
+        said, arm = 0, []
+        for r in recs[:3]:
+            rid = str(r.get("id") or "")
+            text = str(r.get("text") or "").strip()
+            if not rid or not text:
+                self._park_close(rid)
+                continue
+            r["boots"] = int(r.get("boots") or 0) + 1
+            if r["boots"] > PARK_MAX_BOOTS:
+                _line = (f'I kept restarting while "{_clip(text, 60)}" was '
+                         "waiting on my models, so it never got its turn. Ask "
+                         "me again if you still want it.")
+                # dropped from the list this method saves at the end, which
+                # is the only write that decides whether it survives the boot
+                recs.remove(r)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._say(_line, repeat_ok=True)
+                self.trace("park_boot_gave_up", id=rid, boots=r["boots"])
+                continue
+            due = float(r.get("due") or 0)
+            _why = str(r.get("reason") or "my models were down")
+            if due > now + 1.0:
+                _line = (f'I restarted while "{_clip(text, 60)}" was waiting '
+                         f"on my models. It is still waiting ({_why}); I will "
+                         f"pick it up in about {_wait_words(due - now)}.")
+                arm.append((rid, text, r.get("photo_id") or "",
+                            r.get("message_id") or 0, due - now))
+            else:
+                _line = (f'I restarted while "{_clip(text, 60)}" was waiting '
+                         "on my models. Trying it again now.")
+                arm.append((rid, text, r.get("photo_id") or "",
+                            r.get("message_id") or 0, 0.0))
+            self.store.add_message(CHAT_SESSION, "assistant", _line)
+            await self._say(_line, repeat_ok=True)
+            said += 1
+        self._park_save(recs)
+        for rid, text, photo_id, message_id, delay in arm:
+            self._park_arm(rid, text, photo_id, message_id, delay=delay)
+        if said:
+            self.trace("park_boot_recovered", n=said, armed=len(arm))
+        return said
+
+    async def _park_wake(self) -> int:
+        """The clock for a park whose retry is not in hand any more.
+
+        Two ways that happens: the process restarted (the boot re-arms what it
+        finds, and this catches the rest), and a retry task that died without
+        ending the park - a stop mid-wait, an exception above the ladder. A
+        record past its due time with nothing stepping it is a wait nobody is
+        holding, and this is where it is picked back up. One line only when it
+        gives up; a wake that works says nothing and the answer is the news.
+        """
+        recs = self._parks()
+        if not recs:
+            return 0
+        now = time.time()
+        woke, drop = 0, []
+        for r in recs:
+            rid = str(r.get("id") or "")
+            if not rid or self._park_live(rid):
+                continue
+            if now < float(r.get("due") or 0):
+                continue
+            text = str(r.get("text") or "").strip()
+            if not text:
+                drop.append(rid)
+                continue
+            if int(r.get("tries") or 0) >= PARK_MAX_TRIES:
+                _line = (f'"{_clip(text, 60)}" has been waiting on my models '
+                         "and they still have not answered. I have stopped "
+                         "retrying it - ask me again when they are back.")
+                drop.append(rid)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._say(_line, repeat_ok=True)
+                self.trace("park_gave_up", id=rid,
+                           tries=int(r.get("tries") or 0))
+                continue
+            self._park_arm(rid, text, r.get("photo_id") or "",
+                           r.get("message_id") or 0, delay=0.0)
+            self.trace("park_woken", id=rid, tries=int(r.get("tries") or 0))
+            woke += 1
+        for rid in drop:
+            self._park_close(rid)
+        return woke
+
     async def _queued_retry(self, text, photo_id, reply_to,
-                            attempt: int = 1) -> None:
+                            attempt: int = 1, _park_id: str = "",
+                            _delay: float | None = None) -> None:
         """A rate-limited turn waits and retries with backoff; the owner
-        sees only the parked reaction until the real answer lands."""
-        await asyncio.sleep(min(self._queue_base_delay * attempt, 120))
+        sees only the parked reaction until the real answer lands.
+
+        `_park_id` is the record this retry is the wake for. Every end of the
+        ladder closes it - the answer, the give-up line, a turn that broke, a
+        wait that cannot help - because a record left behind is a park the
+        next boot or sweep would wake and answer a second time. The one end
+        that keeps it is a stop: the process is going away with the wait
+        unfinished, which is exactly what the record is for.
+        """
+        _wait = (min(self._queue_base_delay * attempt, 120)
+                 if _delay is None else max(0.0, float(_delay)))
+        if _park_id:
+            # the record says when the next attempt is due, so a sweep can
+            # tell a wait that is being held from one that is not
+            self._park_due(_park_id, _wait)
+        await asyncio.sleep(_wait)
         if self._stopping:
             return
         try:
             await self._front_turn(text, photo_id, reply_to, _queue=False)
         except BudgetPaused:
+            self._park_close(_park_id)
             self.trace("queued_retry_paused_budget")
             return
         except VisionUnavailable:
+            self._park_close(_park_id)
             self.trace("queued_retry_vision_failed")
             _vf = self._vision_failed_line()
             await self._say(_vf, reply_to=reply_to)
@@ -14170,6 +14475,7 @@ class Solus:
         except NoVisionProvider:
             # the parked turn cannot be answered by waiting: the setup has
             # no eyes, so the wait ends with the truth instead of a loop
+            self._park_close(_park_id)
             self.trace("queued_retry_no_vision")
             _nv = ("I can't read images on this setup - no model here "
                    "can see them. Describe it or paste the text and "
@@ -14178,6 +14484,7 @@ class Solus:
             return
         except AllProvidersDown as e:
             if getattr(e, "kind", "") == "empty":
+                self._park_close(_park_id)
                 self.trace("queued_empty_answer", attempt=attempt)
                 # THE RULE IS ABOUT WHAT HE ASKED, NOT WHICH ENTRY POINT
                 # ANSWERED HIM (12-18). A parked turn whose retry came back
@@ -14197,6 +14504,7 @@ class Solus:
                 await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                 return
             if attempt >= 10:
+                self._park_close(_park_id)
                 self._react_pick(reply_to, reacts.FAILED, failure=True)
                 # name the model and the wait, never a generic error
                 model = (e.model or e.provider or "the model").split("/")[-1]
@@ -14208,13 +14516,18 @@ class Solus:
                     "Say it again then and I'll pick it up.",
                     reply_to=reply_to)
                 return
-            t = asyncio.create_task(
-                self._queued_retry(text, photo_id, reply_to, attempt + 1))
-            self._queued.add(t)
-            t.add_done_callback(self._queued.discard)
+            _t = asyncio.create_task(
+                self._queued_retry(text, photo_id, reply_to, attempt + 1,
+                                   _park_id=_park_id))
+            if _park_id:
+                self._park_track(_park_id, _t)
+            else:
+                self._queued.add(_t)
+                _t.add_done_callback(self._queued.discard)
         except Exception as e:
             # a parked turn that breaks for any other reason is still
             # never lost: it becomes a resumable dropped turn (SB-4b)
+            self._park_close(_park_id)
             self.trace("queued_retry_error", error=str(e)[:200])
             try:
                 self.store.kv_set("dropped_turn", json.dumps({
@@ -14227,6 +14540,9 @@ class Solus:
                 await self._say(_note, reply_to=reply_to)
             except Exception as e:
                 self.trace("line_unsaid", where="_queued_retry", what="_say", err=type(e).__name__)
+        else:
+            # the retry answered: the park is over
+            self._park_close(_park_id)
 
     async def _auto_remember_call(self, text: str,
                                   one_thought: bool = False):
@@ -26868,14 +27184,17 @@ class Solus:
                 # line exists to explain a wait, so it is said when there is
                 # one. What it is not allowed to do is depend on a 30-second
                 # threshold, which is what made an outage silent.
+                # THE RECORD COMES FIRST (12-20): a park that exists only in
+                # this process is a wait the next process cannot know about,
+                # and the reaction below is a promise the app cannot keep on
+                # its own. Written before the line, so a crash between the two
+                # still leaves something the next boot can speak for.
+                _park_id = self._park_open(e, text, photo_id, reply_to)
                 if float(getattr(e, "retry_after", 0) or 0) >= 1.0:
                     _park = self._parked_line(e)
                     self.store.add_message(CHAT_SESSION, "assistant", _park)
                     await self._say(_park, reply_to=reply_to)
-                t = asyncio.create_task(
-                    self._queued_retry(text, photo_id, reply_to))
-                self._queued.add(t)
-                t.add_done_callback(self._queued.discard)
+                self._park_arm(_park_id, text, photo_id, reply_to)
                 return
             if _gave_up:
                 # the provider that reads images errored on it, and the one
