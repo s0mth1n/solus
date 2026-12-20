@@ -102,8 +102,12 @@ _NUM = re.compile(r"(?<![\w.,])"
                   r"|\d{1,3}(?:[.,\u00a0\u202f]\d{3})+"
                   r"|\d+)(?:[.,]\d+)?)")
 
+# "Rs" MUST STAND ALONE (12-19): the alternative was bare `Rs\.?` under re.I,
+# so it matched the tail of any word ending in "rs" - dollars, hours, years -
+# and "for 4 hours 100" made 100 a rupee figure. A word boundary on both sides
+# is what makes it a currency rather than the end of an ordinary word.
 _BEFORE = re.compile(
-    r"(?:R\$|US\$|A\$|C\$|S\$|HK\$|NZ\$|Rs\.?|"
+    r"(?:R\$|US\$|A\$|C\$|S\$|HK\$|NZ\$|(?<![A-Za-z])Rs\.?(?![A-Za-z])|"
     r"[$€£₹¥₩₽₺₴฿]|"
     r"\b(usd|eur|gbp|inr|jpy|cny|rub|krw|try|brl|aud|cad|sgd|hkd|nzd|"
     r"chf|sek|nok|dkk|zar|aed|sar|mxn|php|idr|myr|thb|vnd|pln|czk|ils|"
@@ -522,9 +526,33 @@ def missing(claim_figs, src_figs) -> list:
     return [c for c in claim_figs if not any(same(c, s) for s in src_figs)]
 
 
+# The units that measure a span of time, so a refusal about "2 weeks" can
+# name the page's "two days" without also naming its prices or its dates.
+_TIME_UNITS = frozenset({"second", "seconds", "sec", "secs", "s",
+                         "minute", "minutes", "min", "mins",
+                         "hour", "hours", "hr", "hrs",
+                         "day", "days", "week", "weeks", "wk", "wks",
+                         "fortnight", "fortnights",
+                         "month", "months", "year", "years"})
+
+
 def nearest(fig: Figure, src_figs) -> Figure | None:
-    """The source figure closest to this one, to name in a refusal."""
-    pool = [g for g in src_figs if g.kind == fig.kind]
+    """The source figure closest to this one, to name in a refusal.
+
+    THE SAME KIND OF FIGURE (12-19): the same kind AND the same unit, so a
+    date is answered with the page's dates and "2 days" with the page's
+    durations. A page with nothing of that kind gives None, and a refusal
+    then says nothing about figures rather than pointing him at an unrelated
+    number - "does not carry 03 (it says two days)" sent him to check the
+    engineer's visit for a claim about the boiler's service date."""
+    # A DURATION IS A DURATION IN ANY UNIT (12-19): "within 2 weeks" against a
+    # page that says "two days" is a claim about the page's own duration, so
+    # the refusal has to name "two days". Weeks and days are one family; a
+    # date is not, and neither is money.
+    pool = [g for g in src_figs
+            if g.kind == fig.kind
+            and (g.unit == fig.unit
+                 or (fig.unit in _TIME_UNITS and g.unit in _TIME_UNITS))]
     if not pool:
         return None
     if fig.kind == "date" or fig.value is None:

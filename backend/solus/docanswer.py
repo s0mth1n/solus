@@ -57,12 +57,12 @@ import re
 # saying thirty days is grounded today, because one/two/three are in STOP and
 # figures.py reads digits, so "two" is in neither comparison. The word rule
 # does catch sixty against ninety - that is the example above - but not the
-# small spellings. And a question that is only a number finds no passage at
-# all, because fts_query is built from words(): passages("4471") is empty
-# while store.search_documents("4471") returns the row. Both are the same
-# root cause as the defect this fixes (a number that cannot enter the
-# comparison) and neither is fixed here; they are reported rather than
-# widened into this change.
+# small spellings.
+#
+# The other half of that note is now fixed (#117): a question that is only a
+# number used to find no passage at all, because fts_query was built from
+# words() and a digit cannot match it. The question's figures are terms of the
+# query now (see fts_query), so passages("4471") asks the index for 4471.
 #
 # There is no threshold constant here on purpose. The rule is the condition in
 # ground(), and a leftover number would read as if it were still doing the
@@ -90,6 +90,53 @@ def words(text: str) -> set:
     return out
 
 
+# A NUMBER IS A WORD OF THE QUESTION TOO (12-19, #117). fts_query was built
+# from words(), which keeps [A-Za-z], so a digit never reached the FTS query:
+# passages("4471") asked the index for nothing while the index held the row,
+# and /docs said "Nothing in the files" about a file that has it. The
+# question's figures are terms beside its words, read by figures.figures() so
+# a figure is a value and written back the way it appears ("4471", "412.50").
+#
+# NOT EVERY FIGURE IS A TERM. A year is in every file that mentions it, so a
+# bare year would drag the whole index back; and a one- or two-digit number is
+# a coincidence rather than a name. Three digits or more is the floor, and a
+# year is dropped only when the question has no other words at all - inside a
+# question with words, "invoice 2026" is a question about one invoice and the
+# year is part of which one.
+_YEAR = range(1900, 2101)
+_NUMBER_AS_WRITTEN = re.compile(r"\d[\d.,\u00a0\u202f]*\d|\d")
+
+
+def _figure_literal(fig_text: str) -> str:
+    """The number as the figure wrote it, separators and all, without the
+    currency or unit around it: "£412.50" -> "412.50", "1,299 dollars" ->
+    "1,299"."""
+    m = _NUMBER_AS_WRITTEN.search(str(fig_text or ""))
+    return m.group(0).strip(".,") if m else ""
+
+
+def _figure_terms(text: str, most: int = 4) -> list:
+    """The question's own figures, as terms the index can search."""
+    from . import figures as _fig
+    has_words = bool(words(text))
+    out: list = []
+    for f in _fig.figures(text):
+        lit = _figure_literal(f.text)
+        if not lit:
+            continue
+        digits = re.sub(r"\D", "", lit)
+        if len(digits) < 3:
+            continue                      # "12" is a coincidence, not a name
+        if (not has_words and "." not in lit and "," not in lit
+                and int(digits) in _YEAR):
+            continue                      # a bare year matches every file
+        if lit not in out:
+            out.append(lit)
+        if len(out) >= most:
+            break
+    return out
+
+
 def fts_query(text: str, most: int = 8) -> str:
     """The index's own words for a question.
 
@@ -100,9 +147,17 @@ def fts_query(text: str, most: int = 8) -> str:
     returned the passage. So the question is reduced to its content words and
     OR-ed, each quoted so a stray quote or a word like NEAR cannot change the
     query's meaning.
+
+    The question's figures are quoted terms of the same kind (#117): the
+    index tokenises digits and would answer, and nothing was asking it.
     """
     ws = sorted(words(text))[:most]
-    return " OR ".join('"%s"' % w.replace('"', "") for w in ws)
+    terms = ['"%s"' % w.replace('"', "") for w in ws]
+    for lit in _figure_terms(text):
+        term = '"%s"' % lit.replace('"', "")
+        if term not in terms:
+            terms.append(term)
+    return " OR ".join(terms)
 
 
 def passages(store, question: str, limit: int = 6, cfg=None) -> list:
@@ -209,8 +264,15 @@ def ground(store, claim: str, question: str = "", limit: int = 8,
                 "document": best.get("document"), "page": best.get("page"),
                 "quote": " ".join(text.split())[:300],
                 "score": 1.0}
-    lacks = []
+    # ONE ENTRY PER MISSING FIGURE (12-19): the same figure written twice
+    # ("03/03" is two numbers before it is a date) was listed twice with the
+    # same hint, which reads as two separate misses.
+    lacks, seen = [], set()
     for f in gone:
+        key = (f.kind, str(f.value), f.unit, f.dates)
+        if key in seen:
+            continue
+        seen.add(key)
         near = _fig.nearest(f, _fig.figures(text))
         lacks.append(f"{f.text} (it says {near.text.rstrip('.,')})"
                      if near else f.text)

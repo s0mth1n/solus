@@ -79,3 +79,28 @@ teaching it the two spellings that were already declared - PIL for Pillow, and
 indic_transliteration for indic-transliteration - plus the repo-level scripts/
 directory, where `release` lives and which is a module in the tree, not a
 package to install.
+
+## Checked on a non-root box with bubblewrap, 2026-12-19 (issue #85)
+
+The suspects this file's first section covers were run on a box where the
+sandbox actually starts: uid 1000, `bubblewrap 0.6.1`, user namespaces
+available, working network. All of them passed:
+
+    python3 -m pytest -q -rfE tests/test_code_exec.py tests/test_landlock*.py \
+        tests/test_sandbox_*.py tests/test_shell_identity*.py \
+        tests/test_shell_isolation.py tests/test_shell_network*.py \
+        tests/test_shell_approval_binding.py
+    # 165 passed, 1 skipped, 0 failed
+
+    python3 -m pytest -q -rfE tests/test_phone.py tests/test_phone_regress.py
+    # 71 passed
+
+The one skip is `test_shell_identity.py:211` ("this process is in no secondary
+group to share with"), which is the container's group list.
+
+So a red in those files is a red on that box only: they are not defects of main,
+and a sweep on a box with no sandbox should treat them as this file already says
+rather than as regressions. The full output and the box are written up in
+`runs/2026-12-19-bwrap/REPORT.md`. The full 12,427-test suite was not run there -
+one core - so the 67 failures `runs/2026-12-19/REPORT.md` could not attribute to
+the environment still need a multi-core box.

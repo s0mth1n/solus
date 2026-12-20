@@ -179,9 +179,18 @@ def test_a_long_answer_reads_right_on_every_door(tmp_path, monkeypatch):
 
     # --- the app: one event per turn, the whole answer, the same words
     replies = [f for t, f in api.events if t == "reply"]
+    # "SAME AGAIN" IS NEW WORK (12-19, #154): the app message starts its own
+    # turn rather than folding into the one before it, so the answer that was
+    # still in flight when it arrived is marked as answering an earlier
+    # message. That marker is a sentence in front of the answer, not a
+    # different answer: what this test holds is the shape of the long reply,
+    # so it reads the answer under the marker.
     assert len(replies) == 3
     for r in replies:
-        assert r["text"].startswith("Here is what I found")
+        body = r["text"]
+        if "This answers your earlier message" in body:
+            body = body.split("\n\n", 1)[-1]
+        assert body.startswith("Here is what I found"), body[:120]
         assert URL in r["text"] and BARE in r["text"]
     # the app and Telegram are given the same words
     from solus.msgshape import for_plain

@@ -318,3 +318,65 @@ def test_main_is_the_ref_the_remote_calls_its_default(tmp_path):
     assert pp.default_branch(root) == "refs/heads/main"      # no origin/HEAD
     assert pp.pushed_refs("refs/heads/topic %s refs/heads/topic %s\n"
                           % ("a" * 40, "b" * 40)) == ["refs/heads/topic"]
+
+
+# ---- the installed hook, fired ------------------------------------------
+#
+# A HOOK THAT NEVER RUNS READS EXACTLY LIKE A HOOK THAT WORKS (issue #15). The
+# tests above install the hook and read the file back, which proves the
+# installer wrote what it meant to write and nothing about whether the hook
+# would ever fire: this box carries core.hookspath=/dev/null in
+# GIT_CONFIG_PARAMETERS, so a hook that could not run at all passed the same
+# way. These run the installed hook for real, through git, in a temp repo, and
+# ask hooks_live for a box where that is possible.
+
+def _a_push_that_trips_the_review(tmp_path):
+    """(root, remote): a repo whose next push carries a test that cannot fail.
+
+    The base commit is pushed before the hook is installed, so the hook sees a
+    real range to review: a first commit on a brand-new branch has no parent,
+    and a hook that reviewed it would find no added lines to look at.
+    """
+    remote = str(tmp_path / "remote.git")
+    _git(str(tmp_path), "init", "--bare", "-q", remote)
+    root = _repo(tmp_path)
+    _git(root, "remote", "add", "origin", remote)
+    _write(root, "README.md", "base\n")
+    _commit(root, "base")
+    _git(root, "push", "-q", "origin", "HEAD:refs/heads/main")
+    pp.install(root)
+    _write(root, "backend/tests/test_x.py", "def test_nothing():\n    pass\n")
+    _commit(root, "a test that cannot fail")
+    return root, remote
+
+
+def _log(root):
+    d = pp.hooks_dir(root)
+    return os.path.join(d if os.path.isabs(d) else os.path.join(root, d),
+                        pp.LOG)
+
+
+def _push(root):
+    return subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"],
+                          cwd=root, capture_output=True, text=True)
+
+
+def test_the_installed_hook_blocks_a_real_push(tmp_path, hooks_live):
+    root, _ = _a_push_that_trips_the_review(tmp_path)
+    out = _push(root)
+    blob = out.stdout + out.stderr
+    assert out.returncode != 0, "the hook let a push through: " + blob
+    assert "BLOCKED" in blob, blob
+    # and it blocked for the review's own reason, not because the hook crashed
+    assert pp.BYPASS_ENV in blob, blob
+    assert "cannot fail" in blob, blob
+
+
+def test_the_bypass_line_is_written_by_the_hook_itself(tmp_path, hooks_live,
+                                                      monkeypatch):
+    root, _ = _a_push_that_trips_the_review(tmp_path)
+    monkeypatch.setenv(pp.BYPASS_ENV, "1")
+    out = _push(root)
+    blob = out.stdout + out.stderr
+    assert out.returncode == 0, blob
+    assert "bypassed" in open(_log(root), encoding="utf-8").read(), blob

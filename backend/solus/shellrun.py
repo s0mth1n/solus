@@ -38,7 +38,19 @@ ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              # the one folder he may work in: the worker's shell needs the
              # same setting the app has, or it falls back to the default and
              # refuses his real folder (main 12-12, FAIL 1)
-             "SOLUS_WORKSPACE_ROOT")
+             "SOLUS_WORKSPACE_ROOT",
+             # A LEAKED SANDBOX HAS TO BE VISIBLE TO THE SUITE'S GUARD (12-20,
+             # issue #255). tests/host_guard.py finds a process a test left
+             # behind by reading this tag out of /proc/<pid>/environ, and this
+             # allowlist was dropping it, so a sandboxed command that outlived
+             # its test was invisible: the guard reported nothing, the process
+             # kept its namespaces for the rest of the run, and a 20-minute
+             # run could reach bwrap's own "Creating new namespace failed".
+             # The allowlist exists to keep INFORMATION out of the sandbox, and
+             # this carries none: it is one constant name whose value is a
+             # random per-test string. If that value ever came from outside
+             # instead of from the harness, it would stop being acceptable.
+             "SOLUS_TEST_PROCESS_TAG")
 _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "pnpm", "ssh", "scp", "rsync", "apt", "apt-get", "ping",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}
@@ -147,11 +159,15 @@ _GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
 #: No argument: the next word is the subcommand. --exec-path belongs here
 #: rather than above: `git --exec-path /tmp status` prints the exec path and
 #: exits, it does not consume /tmp.
+#: Git's own usage line is the source for this list, so it grows with git.
+#: --no-advice and --no-lazy-fetch arrived after 2.34 and the CI runner's 2.56
+#: names both; neither takes a following word (they are negations of the
+#: advice and lazyFetch config, used as `git --no-advice status`).
 _GIT_FLAGS = {"--version", "-v", "--help", "-h", "--html-path", "--man-path",
               "--info-path", "-p", "--paginate", "-P", "--no-pager",
               "--no-replace-objects", "--bare", "--literal-pathspecs",
               "--glob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
-              "--exec-path"}
+              "--no-advice", "--no-lazy-fetch", "--exec-path"}
 
 
 def _git_subcommand(args) -> str:
@@ -1531,8 +1547,24 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool, *,
     # caller that needed one more writable folder - a background job writing
     # its own exit status - had no way to ask for it and failed silently
     # inside the namespace.
+    # THE SIBLING SCRATCHES ARE READ-ONLY (12-19, issue #48). A job's folder
+    # lives inside the workspace, and the workspace is bound read-write, so
+    # the bind alone let one job write another's folder - measured with two
+    # real jobs before this line existed. The scratch root goes read-only and
+    # the command's own folder is bound writable after it, so two jobs share
+    # no writable folder. Only when the command's folder is inside the scratch
+    # root: a command working in his own folder has no siblings to protect.
+    lock = []
+    try:
+        root = os.path.realpath(scratch_root())
+        here = os.path.realpath(cwd)
+        if here != root and here.startswith(root + os.sep):
+            lock = [root]
+    except OSError:
+        lock = []
     return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
-                               shell=shell, proc=proc, extra_rw=extra_rw)
+                               shell=shell, proc=proc, extra_rw=extra_rw,
+                               lock_ro=lock)
 
 
 def task_count() -> int:

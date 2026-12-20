@@ -10,14 +10,43 @@ from __future__ import annotations
 import re
 import time
 
+_WHY = ""
 try:
     from fpdf import FPDF
     from fpdf.fonts import FontFace
     _HAVE = True
-except Exception:      # no renderer on this box: a known condition
+except Exception as _e:      # no renderer on this box: a known condition
     FPDF = object      # type: ignore[assignment]
     FontFace = None    # type: ignore[assignment]
     _HAVE = False
+    # WHY, NOT ONLY THAT (12-20). This except used to throw the exception
+    # away, so every caller said "no PDF renderer on this box" whether the
+    # package was absent, half-installed, or broken by a new release - and
+    # seven tests went red on CI with the reason gone. A condition that
+    # sounds benign and hides a fault costs hours; the reason travels with
+    # the sentence now.
+    _WHY = f"{type(_e).__name__}: {_e}"
+
+
+def why_unavailable() -> str:
+    """The import failure behind available() being False, or "" when there
+    is a renderer. The whole thing, for the trace and the log."""
+    return _WHY
+
+
+def why_unavailable_short(limit: int = 120) -> str:
+    """The same reason, cut to one line for a chat sentence.
+
+    A sentence he reads is not a log. An ImportError arrives with a module
+    path, sometimes a chained cause and a stack, and a chat bubble is the
+    wrong place for machinery - so the first line, capped, and the full text
+    stays in the trace where it belongs. One function rather than a cap
+    repeated at each caller, so the two sentences cannot drift.
+    """
+    first = (_WHY.splitlines() or [""])[0].strip()
+    if len(first) > limit:
+        first = first[:max(0, limit - 3)].rstrip() + "..."
+    return first
 
 
 def available() -> bool:
