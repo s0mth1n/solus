@@ -15186,6 +15186,18 @@ class Solus:
             if not _pre_done:
                 await self._forget_from_text(q)
             return
+        if _forget_withdraws(q):
+            # A WITHDRAWAL IS NOT A FACT (#286, 12-19). "my bike service is
+            # due on 3 Jan, forget that" states something and takes it back in
+            # the same breath. The cue above is anchored, so nothing was
+            # deleted and nothing was skipped, and this stored the very
+            # sentence he had just withdrawn - a wrong memory, which comes back
+            # later, cited, with nothing in the row saying he had taken it
+            # back. Nothing is written here and nothing is deleted: the
+            # anchored form is the one whose topic can be read, and this one
+            # only says "that".
+            self.trace("auto_remember_forget_withdrawn", text=q[:60])
+            return
         if not getattr(self, "_ar_draining", False):
             # failed extractions queue up (congested providers dropped
             # them silently before - dogfood 12-08 M1); the next turn's
@@ -40675,6 +40687,46 @@ def _schedule_like_fact(text: str) -> bool:
     return bool(_SCHED_LIKE_FACT.search(text or ""))
 
 
+#: a forget that points at what was just said rather than naming a topic.
+#: "forget that", "drop it", "scratch this" - the words a withdrawal is made
+#: of, and also the words a topic change is made of, which is why position
+#: decides and not the phrase alone.
+_FORGET_DEICTIC = re.compile(
+    r"(?i)\b(forget|drop|delete|erase|scratch)\s+"
+    r"(?:that|it|this|all of (?:that|it))\b")
+
+#: "don't forget that ..." is a keep, and a withdrawal it is not
+_NOT_A_FORGET_BEFORE = re.compile(
+    r"(?i)\b(?:don'?t|do not|never|not)\s+(?:ever\s+)?$")
+
+
+def _forget_withdraws(text: str) -> bool:
+    """Whether a deictic forget comes AFTER something in the same message.
+
+    A WITHDRAWAL IS NOT A FACT (#286, 12-19). "my bike service is due on 3 Jan,
+    forget that" states something and takes it back in the same breath. The
+    delete cue is anchored at the start of the message - that anchoring is what
+    keeps "don't forget ..." a keep - so it does not fire here, and the
+    extractor filed the very sentence he had just withdrawn: `his bike service
+    is due on 3 Jan` in memory, with nothing saying it was taken back. A wrong
+    sentence is one turn; a wrong memory comes back later, cited.
+
+    POSITION IS THE WHOLE TEST: "forget it, my flight is at 6pm" opens with a
+    topic change and the flight is a fact to keep, so only a deictic forget
+    that has words before it counts as a withdrawal. What it withdraws is
+    whatever came before, which is why the caller stores nothing from the
+    message: the product cannot tell which part he meant, and a memory he did
+    not want is the error that saying it again cannot correct.
+    """
+    t = str(text or "")
+    for m in _FORGET_DEICTIC.finditer(t):
+        if _NOT_A_FORGET_BEFORE.search(t[:m.start()]):
+            continue
+        if t[:m.start()].strip(" ,.;:-"):
+            return True
+    return False
+
+
 def _forget_instruction(text: str) -> bool:
     """Whether HIS OWN WORDS are an instruction to drop something we keep.
 
@@ -40691,8 +40743,15 @@ def _forget_instruction(text: str) -> bool:
     it", "forget this" and "forget that" on their own are a topic change and
     are excluded there, and "don't forget ..." is a keep, which is why the cue
     is anchored at the start.
+
+    AND THE SECOND SHAPE (#286, 12-19): a deictic forget that comes after
+    something in the same message withdraws it - "my bike service is due on
+    3 Jan, forget that" - which the anchored cue cannot see. Both shapes are
+    one predicate so the extractor skip and this check answer the same turn
+    the same way.
     """
-    return bool(_FORGET_CUE.match(str(text or "")))
+    t = str(text or "")
+    return bool(_FORGET_CUE.match(t)) or _forget_withdraws(t)
 
 
 def _schedule_imperative(text: str) -> bool:
