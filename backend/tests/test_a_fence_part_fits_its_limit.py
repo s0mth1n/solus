@@ -87,3 +87,32 @@ def test_an_ordinary_fence_still_splits_between_lines():
     for part in parts:
         body = part.split("\n")[1:-1]
         assert all(ln.startswith("line ") for ln in body), body[:2]
+
+
+def test_a_fence_body_with_spaces_is_not_sent_to_the_fallback():
+    """The ordinary input (#362 review).
+
+    Code that reads like prose. `_flat` rstripped each fence body, so a body
+    that ended in a space - which happens whenever a cut lands right after
+    one - compared one character short, the guard rejected a correct split,
+    and `split()` handed the block to the unfenced fallback: part 0 opening a
+    fence and never closing it, the last part ending with a stray one.
+
+    Four of these bodies are the shapes the reviewer measured. The one that
+    survived before was the one whose cut landed mid-word, which is why every
+    body in this file used to be space-free.
+    """
+    cases = {
+        "words": "```\n" + " ".join(["word"] * 1000) + "\n```",
+        "x-space": "```\n" + "x " * 2500 + "\n```",
+        "double spaces": "```\n" + "a  " * 1400 + "\n```",
+        "cut after a space": "```\n" + "y" * 3985 + " " + "z" * 100 + "\n```",
+        "short lines": "```\n" + "\n".join(["ab cd "] * 700) + "\n```",
+    }
+    for name, text in cases.items():
+        unit = msgshape._units(text.split("\n"))[0]
+        fenced = msgshape._split_fence(unit, LIMIT)
+        assert msgshape.split(text, LIMIT) == fenced, (
+            name, "the split went to the fallback")
+        assert all(msgshape._m(p) <= LIMIT for p in fenced), (
+            name, [msgshape._m(p) for p in fenced])

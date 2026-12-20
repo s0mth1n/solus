@@ -473,7 +473,12 @@ def _flat(text: str) -> str:
         # marker the guard could see would have kept the old check and given
         # the guard one more thing to understand, which is one more thing to
         # get wrong.
-        toks.append(re.sub(r"\n", "", "\n".join(lines[i + 1:close]).rstrip()))
+        # NO rstrip (#362): a fence body can end in a space - a cut lands
+        # right after one whenever the next character does not fit - and
+        # stripping it made the comparison one character short, which sent
+        # the correct split to the fallback. Only the newlines a part
+        # boundary introduces are ignored, and nothing else.
+        toks.append(re.sub(r"\n", "", "\n".join(lines[i + 1:close])))
         i = close + 1
     flush()
     # JOINED WITH NOTHING, NOT WITH A NEWLINE (#362): a part boundary is not
