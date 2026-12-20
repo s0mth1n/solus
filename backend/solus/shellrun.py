@@ -1968,6 +1968,66 @@ def _keep_parent_death(argv: list) -> list:
     return argv
 
 
+_SHELL_VMSIZE_CACHE: dict = {}
+
+
+def shell_vmsize_mb(shell: str = "", timeout: int = 60) -> int:
+    """How much address space a command's shell needs before it runs a line.
+
+    THE SAME MEASUREMENT THE WORKER GOT (#300), FOR THE SHELL (#316). RLIMIT_AS
+    caps address space, and on bionic the linker reserves far more of it than
+    the shell ever uses: on the A34 a 256 MB cap stopped bash from mapping
+    libiconv, so it never exec'd, and every background job's command died
+    before its first line and left a 169-byte log. The cap is only imposed
+    where a shell can start under it, and the number comes from a shell on
+    this box rather than from a guess about the platform.
+
+    0 means it could not be measured. The caller must read that as "no
+    address-space cap here", never as "no ceiling": CPU, file size and the
+    process count still apply to every command.
+    """
+    key = shell or ""
+    if key in _SHELL_VMSIZE_CACHE:
+        return _SHELL_VMSIZE_CACHE[key]
+    sh = shell or (scrub_env().get("SHELL") or "/bin/sh")
+    # the shell reads its OWN status file: `sh -c 'grep ...'` would measure
+    # grep instead, which is a different process with a different footprint
+    probe = ("while read -r _k _v; do if [ \"$_k\" = \"VmSize:\" ]; then "
+             "printf '%s\\n' \"$_v\"; break; fi; done < /proc/self/status")
+    mb = 0
+    try:
+        out = subprocess.run([sh, "-c", probe], capture_output=True,
+                             text=True, timeout=timeout)
+        if out.returncode == 0 and out.stdout.strip():
+            mb = int(out.stdout.split()[0]) // 1024
+    except (OSError, ValueError, subprocess.SubprocessError):
+        mb = 0
+    _SHELL_VMSIZE_CACHE[key] = mb
+    return mb
+
+
+def as_cap_mb(mem_mb: int, baseline_mb: int) -> tuple:
+    """The RLIMIT_AS cap a command's shell can actually be given, or (0, why).
+
+    A cap below what the shell reserves at startup does not bound the command,
+    it stops the command existing (#316: bash could not map libiconv under a
+    256 MB cap and never ran). Where it fits it stays: a kernel ceiling costs
+    nothing.
+    """
+    if mem_mb <= 0:
+        return 0, "no memory ceiling is configured"
+    if baseline_mb <= 0:
+        return 0, ("the shell's address space could not be measured, so no "
+                   "address-space cap is applied")
+    need = baseline_mb + max(32, baseline_mb // 4)
+    if mem_mb < need:
+        return 0, (f"shell_mem_mb={mem_mb} MB is under the {need} MB of "
+                   f"address space this shell needs before it runs a line "
+                   f"(measured {baseline_mb} MB), so the cap would stop the "
+                   f"command instead of bounding it")
+    return mem_mb, ""
+
+
 def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
     import resource
 
@@ -1993,7 +2053,11 @@ def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
                 pass
         setl(resource.RLIMIT_CPU, cpu_s)
         if mem_mb > 0:
-            setl(resource.RLIMIT_AS, mem_mb * 1024 * 1024)
+            # THE SHELL IS THE CHILD HERE (#316): a cap it cannot start under
+            # stops the command existing rather than bounding it.
+            _cap, _why = as_cap_mb(mem_mb, shell_vmsize_mb())
+            if _cap:
+                setl(resource.RLIMIT_AS, _cap * 1024 * 1024)
         setl(resource.RLIMIT_FSIZE, fsize_mb * 1024 * 1024)
         setl(resource.RLIMIT_NOFILE, 1024)
         if nproc > 0 and hasattr(resource, "RLIMIT_NPROC"):

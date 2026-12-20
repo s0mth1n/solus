@@ -1255,6 +1255,30 @@ def doctor(app, cfg_path: str = "") -> dict:
             "The worker's memory ceiling could not be checked "
             "(" + _words(e) + ").", "Nothing to fix.")
 
+    # THE COMMAND'S SHELL HAS THE SAME QUESTION (#316). shell_mem_mb was
+    # imposed as RLIMIT_AS on every command, and on bionic the shell cannot
+    # map its own libraries under a cap like that: bash never exec'd, so a
+    # background job's command died before its first line. The doctor says
+    # which ceiling a command really has, because a limit that is only in a
+    # file is worse than a stated absence.
+    try:
+        from . import shellrun as _sr
+        _smb = int(getattr(cfg, "shell_mem_mb", 256) or 256)
+        _scap, _swhy = _sr.as_cap_mb(_smb, _sr.shell_vmsize_mb())
+        if _scap:
+            add("shell_mem", "ok",
+                f"A shell command is capped at {_smb} MB of address space.")
+        else:
+            add("shell_mem", "warn",
+                f"A shell command has no address-space cap on this box: "
+                f"{_swhy}. CPU, file size and the process count still apply.",
+                "Nothing to fix: a larger shell_mem_mb gets the "
+                "address-space cap back.")
+    except Exception as e:      # noqa: BLE001 - a check never breaks doctor
+        add("shell_mem", "warn",
+            "The shell's memory ceiling could not be checked "
+            "(" + _words(e) + ").", "Nothing to fix.")
+
     # a current secret in the journal, the log, the store or the backups
     try:
         rep = secret_exposure(cfg)
