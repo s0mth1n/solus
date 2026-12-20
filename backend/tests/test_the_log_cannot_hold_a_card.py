@@ -59,8 +59,17 @@ def _log(app):
 
 
 def _groups(form):
+    """The card's own four-digit groups, and never a shorter tail.
+
+    A 15-digit number leaves a three-digit remainder, and three digits are
+    not a card: "005" is in any timestamp that happens to end in one. Two CI
+    runs failed on exactly that - 50579363364 matched 1797741298.740005 and
+    50581871824 matched 1797743005.2066064 - with the card itself already
+    "[redacted]" in the line. The assertion is about what identifies the
+    number, so it is made on the four-digit groups."""
     digits = "".join(ch for ch in form if ch.isdigit())
-    return [digits[i:i + 4] for i in range(0, len(digits), 4)]
+    groups = [digits[i:i + 4] for i in range(0, len(digits), 4)]
+    return [g for g in groups if len(g) == 4]
 
 
 def test_the_gap_event_says_how_many_and_never_which():
