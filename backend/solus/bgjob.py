@@ -203,14 +203,106 @@ def _log_dir(data_dir: str) -> str:
     return d
 
 
+def _state(pid: int) -> bytes:
+    """The process's state letter from /proc/<pid>/stat, or b"" if it is gone.
+
+    Read for the zombie question only: a `Z` process holds no namespaces and
+    has no command line to read, so it is neither a job nor a carrier.
+    """
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as f:
+            said = f.read()
+    except (OSError, ValueError):
+        return b""
+    close = said.rfind(b")")
+    if close < 0:
+        return b""
+    rest = said[close + 1:].split()
+    return rest[0] if rest else b""
+
+
+#: what can continue an id, so a token that is a prefix of a longer token is
+#: not mistaken for it
+_ID_CHARS = frozenset(b"0123456789abcdefghijklmnopqrstuvwxyz"
+                      b"ABCDEFGHIJKLMNOPQRSTUVWXYZ_-")
+
+
+def _carries(cmd: bytes, token: str) -> bool:
+    """Does this command line carry this token - and not a longer one?
+
+    A TOKEN IS A PREFIX OF ANOTHER TOKEN (main 12-20). new_id's last field is
+    unpadded, so `solus-bg-...-45` is a strict prefix of `solus-bg-...-4567`,
+    and both are ids a registry can hold. A plain substring test then says the
+    second job's process is the first job's: measured, a process carrying only
+    `solus-bg-1755000000-k1-4567` was returned by a search for
+    `solus-bg-1755000000-k1-45`, so a stop of the first job signalled the
+    second job's process group.
+
+    The boundary is the character after the token. The token rides in the
+    wrapper as a comment (`# solus-bg-...` then a newline), so its own next
+    character is a newline; anything in the id alphabet means a longer token.
+    A boundary rather than zero-padding, because it changes no id already in
+    a registry on disk.
+    """
+    needle = token.encode()
+    if not needle:
+        return False
+    start = 0
+    while True:
+        at = cmd.find(needle, start)
+        if at < 0:
+            return False
+        end = at + len(needle)
+        if end >= len(cmd) or cmd[end] not in _ID_CHARS:
+            return True
+        start = at + 1
+
+
 def _alive(pid: int, token: str) -> bool:
     """Is this pid still the process we started? The token (our marker in the
-    command line) is the proof: a recycled pid is not our job."""
+    command line) is the proof: a recycled pid is not our job. The match is
+    bounded, so a longer token does not stand in for this one."""
     try:
         with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
-            return token.encode() in f.read()
+            return _carries(f.read(), token)
     except (OSError, ValueError):
         return False
+
+
+def _carriers(token: str) -> list:
+    """Every live process whose command line carries this job's token.
+
+    THE SANDBOX'S INIT IS IN A SESSION OF ITS OWN (12-20, #271). bwrap is
+    started with --new-session, and the init it re-execs inside the sandbox
+    calls setsid itself, so the process that actually runs the command sits in
+    a session of its own: killing the registered pid's group left it running,
+    reparented to init, with the command still going. Measured with a
+    `sleep 30` job: the token was on 1417 before the stop and on 1418 and 1439
+    after it, both in pgrp 1418, and the sleep ran to the end. The token is
+    already in every one of those command lines - that is what _alive reads -
+    so the same scan finds them all.
+    """
+    if not token:
+        return []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid == os.getpid():
+            continue
+        # A ZOMBIE IS NOT A CARRIER (main 12-20, review). It holds no
+        # namespaces and its command line is not worth trusting, so counting
+        # it only lengthens the window in which a stop looks unfinished.
+        if _state(pid) == b"Z":
+            continue
+        if _alive(pid, token):
+            found.append(pid)
+    return found
 
 
 def _head(path: str, limit: int = 4096) -> str:
@@ -567,6 +659,13 @@ def status(jid: str, *, data_dir: str) -> dict:
         out["status"] = "running"
     elif str(row.get("status") or "") == "stopped":
         out["status"] = "stopped"
+    elif str(row.get("status") or "") == "stopping":
+        # BEING KILLED IS NOT AN ENDING (main 12-20, review). A job whose
+        # tracked pid is gone with a carrier still holding the sandbox is
+        # neither stopped nor lost: the stop is in progress. Saying "gone"
+        # here was the CI red (assert 'gone' == 'stopped'), and saying
+        # "stopped" is #271's lie.
+        out["status"] = "stopping"
     elif started is False:
         out["status"] = "not_started"
     elif exit_code is None:
@@ -577,7 +676,8 @@ def status(jid: str, *, data_dir: str) -> dict:
     # hermes-agent's completion_reason: exited|killed|lost). The status above
     # is what he reads; this is what the process watch keys on, so a death is
     # announced once and a stop he asked for is not announced back at him.
-    out["reason"] = {"running": "", "stopped": "killed", "gone": "lost",
+    out["reason"] = {"running": "", "stopped": "killed", "stopping": "killing",
+                     "gone": "lost",
                      "lost": "lost", "finished": "exited",
                      "not_started": "not_started"}.get(out["status"],
                                                         "exited")
@@ -704,13 +804,66 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
         if not left:
             break
         time.sleep(0.05)
-    gone = {j for j, p, t in live if not _alive(p, t)}
-    if gone:
+    # THEN THE REST OF EACH SANDBOX (12-20, #271): the init bwrap re-execs
+    # inside the sandbox has a session of its own (see _carriers), so the
+    # registered pid's group is not the whole job. Killing only the registered
+    # pid reported "stopped" while the command kept running to the end, which
+    # is a stop that lies. Sweep by token, group first, and count a job as
+    # gone only when nothing carries its token any more.
+    # OVER targets, NOT live (main 12-20). live is the jobs whose tracked pid
+    # was alive when the stop landed - and the case this sweep exists for is
+    # the one where that pid is already gone and the sandbox is not. Sweeping
+    # live left exactly that shape unswept: the stop looked done and the
+    # original defect was still there.
+    for sig, wait in ((signal.SIGTERM, 1.0), (signal.SIGKILL, 1.0)):
+        strays = [(j, t) for j, _p, t in targets if _carriers(t)]
+        if not strays:
+            break
+        for _j, token in strays:
+            for pid in _carriers(token):
+                _signal(pid, sig)
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if not any(_carriers(t) for _j, t in strays):
+                break
+            time.sleep(0.05)
+    # TWO ANSWERS, NOT ONE (main 12-20, review). `stopped` may not be said
+    # over a sandbox that is still carrying the token - that is #271's lie -
+    # and `gone` may not be said about a job somebody stopped, which is what
+    # an unmarked row became (CI run 50556510148: assert 'gone' == 'stopped').
+    # So a job whose tracked pid is dead and whose carriers are not is
+    # stopped; one whose tracked pid is dead with a carrier still there is
+    # being killed, and that is its own row state rather than either answer.
+    gone = set()
+    stopping = set()
+    was_alive = {j for j, _p, _t in live}
+    for j, p, t in targets:
+        alive_now = _alive(p, t)
+        carriers = 0 if alive_now else len(_carriers(t))
+        # WHAT THE STOP SAW, AS A TRACE LINE (main 12-20). The stop path has
+        # cost three nights of this, and the first question about any stop
+        # that read wrong is "what did it see" - so the numbers are recorded
+        # rather than reconstructed from a failure later. A trace only: it
+        # reads, it writes one line to the log, it takes no lock, and it
+        # changes no set.
+        _log_line(data_dir, "bg_stop_saw", id=j,
+                  was_alive=j in was_alive, alive_now=bool(alive_now),
+                  carriers=carriers)
+        if alive_now:
+            continue
+        if carriers:
+            stopping.add(j)
+        elif j in was_alive:
+            gone.add(j)
+    if gone or stopping:
         with _REG_LOCK:
             rows = _read_registry(data_dir)
             for jid in gone:
                 if jid in rows:
                     rows[jid]["status"] = "stopped"
+            for jid in stopping:
+                if jid in rows:
+                    rows[jid]["status"] = "stopping"
             _write_registry(data_dir, rows)
         # A JOB THAT STOPPED OWNS A ROW THAT IS OVER (issue #235). This is the
         # one place both stop paths pass through - stop_all()'s sweep and a
@@ -780,13 +933,28 @@ def render_list(rows: list) -> str:
     if not rows:
         return "Nothing has been started in the background."
     live = [r for r in rows if r.get("status") in ("running", "starting")]
-    out = [f"{len(live)} running." if live else "Nothing is running."]
+    going = [r for r in rows if r.get("status") == "stopping"]
+    if live:
+        head = f"{len(live)} running."
+    elif going:
+        # SOMETHING IS STILL THERE, SO "NOTHING IS RUNNING" IS NOT TRUE
+        # (12-20, review). A job being stopped has a sandbox still shutting
+        # down; the listing says so instead of reporting an empty box.
+        head = "Nothing is running; %d still shutting down." % len(going)
+    else:
+        head = "Nothing is running."
+    out = [head]
     for r in rows:
         state = r.get("status")
         if state in ("running", "starting"):
             when = f"running for {_ago(r.get('started'))}"
         elif state == "stopped":
             when = "stopped by him"
+        elif state == "stopping":
+            # IT WAS STOPPED AND IS NOT GONE YET (12-20, review). This used to
+            # fall through to "gone without an exit status" while the command
+            # was still running.
+            when = "stopped, and its sandbox is still shutting down"
         elif state == "not_started":
             when = "did not start"
         elif r.get("exit_code") is not None:
@@ -941,7 +1109,14 @@ def render(res: dict) -> str:
                      "exit status (the box may have restarted)."),
             "lost": "It is not running any more, and it did not leave an "
                     "exit status (the box may have restarted).",
-            "stopped": "Stopped."}.get(state)
+            "stopped": "Stopped.",
+            # BEING KILLED IS NOT AN ENDING (12-20, review). Every reader of
+            # the state is part of adding one: this said nothing about a job
+            # that was stopped and whose sandbox is still shutting down, so it
+            # fell through to the sentences below and read as a job that never
+            # finished.
+            "stopping": ("Stopping: it was told to stop and its sandbox is "
+                         "still shutting down.")}.get(state)
     if head is None and state == "not_started":
         # THE SENTENCE FOR A JOB THAT NEVER RAN (main 12-19). "Not running any
         # more, and it did not leave an exit status" told the model the job
