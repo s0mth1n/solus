@@ -34297,8 +34297,12 @@ class Solus:
         elapsed = time.monotonic() - started
         # A DEATH LEAVES ITS OWN RECORD (issue #300): which status, which
         # signal, how long it lived, and where its own words are on disk.
-        self.trace("worker_proc_died", id=task_id, pid=proc.pid,
-                   rc=proc.returncode,
+        # A CLEAN EXIT IS NOT A DEATH (main 12-20). This event was called
+        # worker_proc_died and fired on rc 0 too, so a reader had to know that
+        # rc 0 means fine before they could tell a finish from a crash.
+        clean = proc.returncode == 0
+        self.trace("worker_proc_ended", id=task_id, pid=proc.pid,
+                   rc=proc.returncode, clean=clean,
                    sig=(_signal_name(proc.returncode)
                         if (proc.returncode or 0) < 0 else ""),
                    secs=round(elapsed, 3), log=log_path,
