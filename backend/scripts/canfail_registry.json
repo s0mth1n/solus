@@ -1006,5 +1006,19 @@
     "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
     "replace": "        if False:  # mutation: a slow front call runs inline again",
     "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
+  },
+  {
+    "name": "the transliteration floor is put back above the last release a non-x86 box can install",
+    "file": "backend/requirements.txt",
+    "find": "indic-transliteration>=2.3.117",
+    "replace": "indic-transliteration>=2.7",
+    "test": "tests/test_a_pin_that_cannot_resolve_stops_the_install.py::test_every_declared_requirement_can_install_without_a_wheel_for_one_machine"
+  },
+  {
+    "name": "the doctor calls a missing transliterator ok",
+    "file": "backend/solus/doctor.py",
+    "find": "        if getattr(_translit, \"AVAILABLE\", True):",
+    "replace": "        if True:",
+    "test": "tests/test_a_box_without_the_transliterator_still_runs.py::test_the_doctor_names_the_devanagari_loss_and_how_to_fix_it"
   }
 ]
