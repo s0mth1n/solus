@@ -40289,11 +40289,12 @@ class Solus:
                     # around it. Escaped for the copy he reads; the sandbox
                     # worked on the real bytes.
                     from .carddisplay import escape_unsafe as _shown
-                    _ref = ("I can only work inside my own space, so I can't "
-                            f"touch that: {_shown(_bad[0])} is outside it.")
-                    if _written and _written != _bad[0]:
-                        _ref += f" You wrote {_shown(_written)}."
-                    _ref += " Nothing was run and nothing was changed."
+                    # THE SAME RULE, THE SAME WORDS (#337)
+                    from . import shellrun as _sr337
+                    _ref = (_sr337.outside_line(
+                                _bad[0], _written if _written != _bad[0] else "",
+                                action="touch that", shown=_shown(_bad[0]))
+                            + " Nothing was run and nothing was changed.")
                 # E4: the refusal is what he reads, verbatim.
                 try:
                     ctx.refusal_verbatim = _ref

@@ -4140,11 +4140,10 @@ async def _shell(args, ctx, app):
             # QUOTE BOTH FORMS WHEN THEY DIFFER (main 12-12): the path he
             # wrote and where it really lands. One alone loses either the
             # location or what he typed.
-            _ref = ("I can only work inside my own space, so I can't "
-                    f"touch that: {_display_path(_real)} is outside it.")
-            if _written != _real:
-                _ref += f" You wrote {_display_path(_written)}."
-            _ref += " Nothing was run and nothing was changed."
+            _ref = (shellrun.outside_line(
+                        _real, _written if _written != _real else "",
+                        action="touch that", shown=_display_path(_real))
+                    + " Nothing was run and nothing was changed.")
         ctx.refusal_verbatim = _ref
         ctx.refusal_superseded = False
         return _ref
@@ -4384,9 +4383,9 @@ async def _start_command(args, ctx, app):
     bad = shellrun.confine_cmd(cmd, cwd, confined=confined)
     if bad:
         _written, _real, _why = bad[0]
-        return ("I can only work inside my own space, so I can't start "
-                f"that: {_display_path(_real)} is outside it. Nothing was "
-                "started.")
+        return (shellrun.outside_line(_real, action="start that",
+                                      shown=_display_path(_real))
+                + " Nothing was started.")
     wants_net = shellrun.wants_network(cmd)
     if wants_net:
         # THE NETWORK IS A CARD, AND A JOB HAS NO CARD (main 12-16): it starts
@@ -5175,10 +5174,12 @@ def _confine_tool(ctx, path, write: bool):
         return ("I can't check a path built from a variable, so I haven't "
                 f"touched it: {_display_path(path)}. Nothing was run and "
                 "nothing was changed.")
-    return ("I can only work inside my own space, so I can't touch that: "
-            f"{_display_path(real)} is outside it. You wrote "
-            f"{_display_path(path)}. Nothing was run and nothing was "
-            "changed.")
+    # THE SENTENCE SAYS WHAT THE RULE IS, NOT WHAT THE BOX CAN SEE (#337):
+    # /root is refused and `cat /etc/passwd` runs, and the old wording made
+    # those two look like a contradiction.
+    return (_sr.outside_line(real, path, action="touch that",
+                             shown=_display_path(real))
+            + " Nothing was run and nothing was changed.")
 
 
 def _note(ctx, attr: str, path: str) -> None:
