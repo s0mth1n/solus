@@ -23,6 +23,24 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "android_16kb_check.py"
 
 
+@pytest.fixture(autouse=True)
+def _no_zipalign_here(tmp_path, monkeypatch):
+    """These tests measure the ELF scan, not the runner's build-tools.
+
+    THE RUNNER'S ZIPALIGN WAS ANSWERING FOR THEM (12-20). The APKs built here
+    are synthetic: a zip with a made-up ELF in it, and nothing aligns it. On a
+    runner that happens to have a `zipalign` on PATH, `-c -P 16` exits 1 for
+    such an APK, and since a failed alignment is now a real failure (it was
+    ignored before), `test_a_16kb_library_passes` failed on run 50622011264
+    with `assert 1 == 0` - a machine property the test never meant to assert.
+    Point the environment at nothing, so the scan is the only thing under
+    test. The zipalign half has its own tests below, which set their own PATH
+    and ANDROID_HOME and would be shadowed by nothing here.
+    """
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "no-sdk"))
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
+
+
 def _load_script():
     spec = importlib.util.spec_from_file_location("android_16kb_check", SCRIPT)
     module = importlib.util.module_from_spec(spec)
