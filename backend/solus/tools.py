@@ -11489,7 +11489,7 @@ async def _send_person(args, ctx, app):
         return (f"error: I have no record of anyone called {name}, so nothing "
                 "was sent. Ask him who they are before sending anything.")
     person = exact[0]
-    key, address, channel_name = _ob.channel_for(person)
+    key, address, channel_name = _ob.channel_for(person, store)
     if not key:
         return (f"error: I have no way to reach {person['name']}: {address}. "
                 "Nothing was sent and no card was shown.")

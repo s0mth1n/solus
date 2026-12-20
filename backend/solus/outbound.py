@@ -99,9 +99,43 @@ def register(key: str, name: str, address, send, why_not: str = "") -> None:
                           "why_not": why_not}
 
 
-def channel_for(person: dict) -> tuple[str, str, str]:
+def _whole_record(store, person):
+    """The person row with every column, when a store can supply it.
+
+    THE RECORD IS READ WHOLE, NOT THROUGH A LIST OF COLUMNS (issue 314). The
+    resolver was handed `people._rows`' dict, which selects six columns, and
+    `wa_phone` was not one of them - so a person whose record carried a
+    WhatsApp number was answered with "no WhatsApp number on their record",
+    a refusal that blamed his record for something the record had. Adding the
+    column to that select fixes today's channel and leaves the next one to
+    remember the same edit; reading the row here means a channel added to the
+    registry cannot be starved by a select it does not know about.
+
+    A Row or a dict without an id (a test fixture, a caller with no store)
+    is used as it is, so every existing caller keeps its meaning."""
+    if store is None:
+        return person
+    try:
+        pid = int(_field(person, "id") or 0)
+    except (TypeError, ValueError):
+        return person
+    if not pid:
+        return person
+    try:
+        row = store.db.execute("SELECT * FROM people WHERE id = ?",
+                               (pid,)).fetchone()
+    except Exception:                 # noqa: BLE001 - a record is never a crash
+        return person
+    return dict(row) if row is not None else person
+
+
+def channel_for(person, store=None) -> tuple[str, str, str]:
     """(channel key, the address, the channel's name) for this person, or
-    ("", why, "") when nothing here can reach them."""
+    ("", why, "") when nothing here can reach them.
+
+    Pass the store and the row is read whole (see _whole_record); without one
+    the dict or Row given is what is asked."""
+    person = _whole_record(store, person)
     reasons = []
     for key, ch in CHANNELS.items():
         try:
