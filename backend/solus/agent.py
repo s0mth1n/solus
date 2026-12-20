@@ -13671,7 +13671,8 @@ class Solus:
                         "is not on your side yet. Ask me again and I'll send "
                         "the missing part.", reply_to=reply_to)
                 if _all_sent:
-                    self._record_file_sent(name, path, reply_to)
+                    self._record_file_sent(name, path, reply_to,
+                                           task_id=task_id)
                     # THE PARTS ARE SCRATCH, NOT A SECOND COPY (12-16). They
                     # exist to get the file through the channel and the
                     # channel has it now; leaving them means a 51MB file
@@ -13719,7 +13720,8 @@ class Solus:
                     except Exception as e:      # noqa: BLE001
                         self.trace("line_unsaid", where="_deliver_files", what="_say", err=type(e).__name__)
                     sent.append(path)
-                    self._record_file_sent(name, path, reply_to)
+                    self._record_file_sent(name, path, reply_to,
+                                           task_id=task_id)
                     self.trace("deliver_step", step="attached",
                                name=name[:40])
             except FileNotFoundError:
@@ -30100,6 +30102,17 @@ class Solus:
 
     async def _say_document(self, path, caption="", guard_key=None,
                             task_id=None, **kw):
+        # ONE FILE, ONE SEND, ONE ROW, WHICHEVER PATH RUNS FIRST (main 12-20).
+        # This relays a worker's own send_document; the delivery of the task's
+        # files sends the same file from the other side. The record is the
+        # arbiter for both, so a file already recorded for this task has
+        # reached him: it is not sent again and it leaves no second row. Path,
+        # never name, and only within the task, so asking for the same file
+        # again in a later turn still sends it.
+        if task_id and self.store.file_was_sent(str(path or ""), task_id):
+            self.trace("relay_already_sent", id=task_id,
+                       name=os.path.basename(str(path or ""))[:40])
+            return True
         # the file the caption rides on is the file the caption may name
         sent = await self.tg.send_document(
             path, caption=self._caption(caption, guard_key, files=(path,)), **kw)

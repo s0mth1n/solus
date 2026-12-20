@@ -10294,6 +10294,68 @@ class Store:
         finally:
             self._recovering = False
 
+    #: the one INSERT shape the replay can check before running: an explicit
+    #: column list and a plain VALUES list. Anything else (a subquery, a
+    #: SELECT form) replays as it always did.
+    _SIMPLE_INSERT = re.compile(
+        r"^\s*INSERT(?:\s+OR\s+(?:REPLACE|IGNORE))?\s+INTO\s+"
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*VALUES\s*"
+        r"\(([^)]*)\)\s*;?\s*$", re.I)
+
+    def _already_landed(self, sql: str, args) -> bool:
+        """Whether this INSERT's row is already in the store.
+
+        A REPLAYED WRITE THAT ALREADY LANDED IS WRITTEN TWICE (main 12-20).
+        The replay exists for a transaction that went into a connection whose
+        files had moved: those writes are invisible and would be lost. But a
+        connection can be reported orphaned while its write DID land - the
+        -shm is unlinked and the data is in an intact -wal, or sqlite
+        checkpoints the -wal into the database when the old connection closes
+        before the replay runs. Replaying then inserts the same row a second
+        time, with the same timestamp and the same values, and the record says
+        a document reached him twice when it reached him once (the red on
+        tests/test_e2e.py::test_delegate_worker_file_delivery: two rows, one
+        send, one timestamp).
+
+        Only an INSERT can double a row this way - UPDATE and DELETE are
+        idempotent - and only the plain shape can be asked about without
+        guessing, so that is the shape checked. A row already there means the
+        write landed, and the replay skips it.
+        """
+        m = self._SIMPLE_INSERT.match(str(sql or ""))
+        if not m:
+            return False
+        table, cols, marks = m.group(1), m.group(2), m.group(3)
+        col_names = [c.strip() for c in cols.split(",") if c.strip()]
+        n_marks = marks.count("?")
+        args = tuple(args or ())
+        # a caller may hand sqlite the parameters as one tuple
+        # (execute(sql, (a, b))) or as separate arguments (execute(sql, a, b)),
+        # and _note_write keeps whichever it was handed
+        if len(args) == 1 and isinstance(args[0], (tuple, list)):
+            args = tuple(args[0])
+        if not col_names or n_marks != len(col_names) or len(args) != n_marks:
+            return False
+        where = " AND ".join(f"{c} IS ?" for c in col_names)
+        # ASKED THROUGH A CONNECTION OF ITS OWN, not self.db: the reconnected
+        # connection can be reading a snapshot taken before the old one closed
+        # and checkpointed, so the row another process can already see is not
+        # in its view yet - the check would answer "not there" about a write
+        # that landed, which is the duplication this exists to stop.
+        path = os.path.join(self.data_dir, "solus.db")
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                  timeout=2.0)
+            try:
+                row = con.execute(
+                    f"SELECT 1 FROM {table} WHERE {where} LIMIT 1",
+                    args).fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return False            # cannot ask: replay it as before
+        return row is not None
+
     def _replay(self, pending: list) -> None:
         """Write the lost transaction again, onto the connection that is on
         the files now, and prove another process can read it.
@@ -10301,9 +10363,16 @@ class Store:
         The read-back is the point: this whole failure is a write that the
         connection could make and nobody else could see, so a replay that only
         the replaying connection can see is the same fault with more steps.
+
+        A write that is already there is not replayed (_already_landed): the
+        reconnect is what proves where the files are, not that the transaction
+        was lost.
         """
         try:
             for sql, args in pending:
+                if self._already_landed(sql, args):
+                    self._log_line("store_replay_skipped", sql=str(sql)[:60])
+                    continue
                 self.db.execute(sql, *args)
             self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
                             ("store_reopen_probe", str(time.time())))

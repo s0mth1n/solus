@@ -126,3 +126,35 @@ def test_the_row_is_not_read_back_as_something_he_was_told(tmp_path):
             app.store.last_assistant("chat")
     finally:
         srv.stop()
+
+
+def test_a_relayed_file_does_not_follow_one_the_delivery_already_sent(tmp_path):
+    """One file for one task reaches him once and leaves one row, whichever
+    of the two senders runs first.
+
+    Two paths send a task's file: the delivery of the task's files
+    (_deliver_files) and the relay of a worker's own send_document
+    (_relay_worker_event -> _say_document). The record is what tells them
+    apart, and it could not: the delivery wrote its row with no task_id while
+    the read side (store.file_was_sent) scopes by task_id, so neither side
+    could see the other's row. Measured on main 12-20 with the delivery first:
+    the file goes out twice and two rows stand behind it, which is the red
+    tests/test_e2e.py::test_delegate_worker_file_delivery carries on CI (two
+    rows, one send, one timestamp - the delivery's row and the relay's).
+    """
+    app, srv = make_app(tmp_path, [])
+    try:
+        app.cfg.quiet_start = app.cfg.quiet_end = 0
+        tid = app.store.task_create("the notes", "write the notes")
+        p = _file(app, tid, name="notes.txt", body="the numbers\n")
+        rec = Recorder(app)
+        run(app._deliver({"task_id": tid, "ok": True,
+                          "text": "Here are the notes.", "files": [p]}))
+        assert len(rec.names) == 1, rec.names
+        run(app._relay_worker_event(tid, {"kind": "doc", "path": p,
+                                          "caption": "", "name": "notes.txt"}))
+        rows = _rows(app)
+        assert len(rows) == 1, rows
+        assert len(rec.names) == 1, rec.names
+    finally:
+        srv.stop()
