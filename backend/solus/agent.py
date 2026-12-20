@@ -37199,6 +37199,16 @@ class Solus:
                 what += f":\n{body[:700]}"
             if str(args.get("reply_to") or "").strip():
                 what += "\n(it answers the message he is replying to)"
+            files = args.get("attach") or []
+            if isinstance(files, str):
+                files = [files]
+            if files:
+                # WHAT HE IS APPROVING INCLUDES THE FILES (12-20): a send he
+                # said yes to without knowing a file rode along is not the
+                # send he approved, so the card names them.
+                names = ", ".join(os.path.basename(str(f)) for f in files[:5])
+                more = (f" and {len(files) - 5} more" if len(files) > 5 else "")
+                what += f"\nwith {len(files)} file(s): {names}{more}"
         elif name == "calendar_manage":
             act = str(args.get("action") or "").strip().lower()
             def _scope_clause(a: dict) -> str:

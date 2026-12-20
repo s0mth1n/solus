@@ -124,7 +124,8 @@ def test_the_front_offers_the_enabled_google_rows_only():
     on = {"mail": True, "calendar": False, "drive": True, "docs": False}
     picked = {t["function"]["name"] for t in tools.google_tools()
               if on.get(tools._toolset_of(t["function"]["name"]), False)}
-    assert {"mail_search", "mail_read", "mail_send", "mail_draft",
+    assert {"mail_search", "mail_read", "mail_attachment", "mail_send",
+            "mail_draft",
             "drive_search", "drive_read", "drive_list",
             "drive_upload"} == picked
 

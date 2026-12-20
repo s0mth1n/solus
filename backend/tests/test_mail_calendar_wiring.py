@@ -81,7 +81,8 @@ def gcall(monkeypatch):
 def test_every_tool_has_a_schema_a_group_and_an_impl():
     # one Google surface, four rows: mail, calendar, Drive and Docs
     names = {t["function"]["name"] for t in tools.google_tools()}
-    assert names == {"mail_search", "mail_read", "mail_send", "mail_draft",
+    assert names == {"mail_search", "mail_read", "mail_attachment",
+                     "mail_send", "mail_draft",
                      "calendar_list", "calendar_freebusy", "calendar_manage",
                      "drive_search", "drive_read", "drive_list",
                      "docs_read", "docs_structure", "docs_create",
@@ -115,7 +116,8 @@ def test_the_groups_gate_the_tools(ctx):
     assert not tool_allowed("calendar_list", ctx)
     listed = {t["function"]["name"]
               for t in filter_tools(tools.google_tools(), ctx)}
-    assert listed == {"mail_search", "mail_read", "mail_send", "mail_draft"}
+    assert listed == {"mail_search", "mail_read", "mail_attachment",
+                      "mail_send", "mail_draft"}
 
 
 def test_a_mail_turn_is_recognised():
@@ -162,6 +164,18 @@ def test_a_send_is_shown_with_the_recipient_subject_and_body():
     card = g.asked[0]
     assert "ana@example.com" in card and "Invoice" in card
     assert "Here it is." in card
+
+
+def test_the_card_names_the_files_he_is_approving():
+    """A send he said yes to without knowing a file rode along is not the
+    send he approved, so the card names them."""
+    out, g = gate("mail_send", {"to": "ana@example.com", "subject": "x",
+                                "body": "y",
+                                "attach": ["/data/out/a.pdf",
+                                           "/data/out/b.png"]})
+    assert out == ""
+    assert "2 file(s)" in g.asked[0]
+    assert "a.pdf" in g.asked[0] and "b.png" in g.asked[0]
 
 
 def test_a_denied_send_does_not_go():

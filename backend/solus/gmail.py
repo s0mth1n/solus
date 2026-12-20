@@ -1,9 +1,11 @@
 """Gmail: search, read, draft and send his mail from the chat.
 
-Four tools, in the shape the front and a worker both read:
-mail_search (list matches), mail_read (one message, body as untrusted text),
-mail_draft (writes a draft in his Gmail), mail_send (sends it: always shown to
-him on an approval card first, in agent.py).
+Five tools, in the shape the front and a worker both read:
+mail_search (list matches), mail_read (one message, body as untrusted text,
+its files named), mail_attachment (saves one of those files into his
+Downloads folder), mail_draft (writes a draft in his Gmail), mail_send
+(sends it, with files from his folder attached: always shown to him on an
+approval card first, in agent.py).
 
 Ported from taylorwilsdon/google_workspace_mcp (MIT, Copyright (c) Taylor
 Wilsdon), gmail/gmail_helpers.py and gmail/gmail_tools.py: the MIME build
@@ -19,7 +21,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import html as html_mod
+import json
+import mimetypes
+import os
 import re
+import shutil
+import tempfile
 from datetime import datetime, timezone
 from email.header import decode_header, make_header
 from email.message import EmailMessage
@@ -37,6 +44,14 @@ API = gauth.GMAIL_API + "/users/me"
 BODY_CAP = 6000
 LIST_CAP = 25
 _SEM = 5
+
+# WHAT A FILE MAY COST (12-20). Gmail refuses a message over 25 MB once the
+# text is base64-encoded, which is a third larger than the bytes, so 20 MB of
+# files is the most that still sends. The count is separate: ten files is
+# already more than one message he would approve at a glance.
+ATTACH_CAP = 20 * 1024 * 1024
+ATTACH_TOTAL = 20 * 1024 * 1024
+ATTACH_MAX = 10
 
 
 class MailError(ValueError):
@@ -212,15 +227,48 @@ def _walk(payload: dict, out: dict) -> None:
             _walk(p, out)
 
 
-def _attachments(payload: dict, acc: list) -> None:
-    for p in (payload.get("parts") or []):
-        if not isinstance(p, dict):
+def _attachment_parts(payload: dict) -> list[dict]:
+    """Every part of the message that is a file, in the order it appears.
+
+    Ported from taylorwilsdon/google_workspace_mcp gmail/gmail_tools.py
+    `_extract_attachments`: the walk keeps each part's filename, mime type,
+    size and the attachmentId the download needs, and it does not assume the
+    files sit at the top level - a forwarded message carries them inside a
+    message/rfc822 part, which is walked the same way. A small part can carry
+    its bytes inline (`data`) with no id; both shapes are kept so the save
+    can read either.
+    """
+    out: list[dict] = []
+    pending = [payload]
+    while pending:
+        part = pending.pop(0)
+        if not isinstance(part, dict):
             continue
-        fn = str(p.get("filename") or "")
-        if fn:
-            size = int(((p.get("body") or {}).get("size")) or 0)
-            acc.append(f"{fn} ({size} bytes)" if size else fn)
-        _attachments(p, acc)
+        name = str(part.get("filename") or "")
+        body = part.get("body") or {}
+        if name:
+            out.append({"filename": name,
+                        "mime": str(part.get("mimeType")
+                                    or "application/octet-stream"),
+                        "size": int(body.get("size") or 0),
+                        "id": str(body.get("attachmentId") or ""),
+                        "data": str(body.get("data") or "")})
+        for sub in (part.get("parts") or []):
+            pending.append(sub)
+    return out
+
+
+def _kb(size: int) -> str:
+    """A size a person reads: 1234 bytes, 12 KB, 3.4 MB.
+
+    Bytes up to 10 KB, because a small file's exact size is the useful fact
+    and "1 KB" is not it.
+    """
+    if size < 10 * 1024:
+        return f"{size} bytes"
+    if size < 1024 * 1024:
+        return f"{max(1, round(size / 1024))} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
 
 
 def _body_of(msg: dict) -> tuple:
@@ -310,8 +358,7 @@ async def mail_read(args, ctx, app=None) -> str:
     msg = await gauth.call("GET", f"{API}/messages/{mid}",
                            params={"format": "full"})
     text, used_html = _body_of(msg)
-    atts: list = []
-    _attachments(msg.get("payload") or {}, atts)
+    atts = _attachment_parts(msg.get("payload") or {})
     labels = ", ".join(msg.get("labels") or []) or "none"
     head = [f"From: {_header(msg, 'From') or 'unknown'}",
             f"To: {_header(msg, 'To') or 'unknown'}"]
@@ -322,7 +369,13 @@ async def mail_read(args, ctx, app=None) -> str:
              f"Subject: {_header(msg, 'Subject') or '(no subject)'}",
              f"Labels: {labels}"]
     if atts:
-        head.append("Attachments: " + "; ".join(atts[:10]))
+        # NUMBERED, because mail_attachment takes the number: a name can
+        # repeat in one message, a position cannot.
+        head.append("Attachments: " + "; ".join(
+            f'{i}. {a["filename"]} ({_kb(a["size"])})'
+            for i, a in enumerate(atts[:10], 1)))
+        if len(atts) > 10:
+            head.append(f"({len(atts) - 10} more files not listed)")
     body = (text or "").strip() or str(msg.get("snippet") or "")
     cut = ""
     if len(body) > BODY_CAP:
@@ -335,6 +388,153 @@ async def mail_read(args, ctx, app=None) -> str:
     out = "\n".join(head) + "\n\n" + body + cut
     from . import tools as _t
     return _t.wrap_untrusted(out, f"gmail message {mid}")
+
+
+# ---------- attachments ----------
+
+def _safe_name(name: str) -> str:
+    """The sender's filename with every path taken off it.
+
+    A file from someone else's message lands in his Downloads folder and
+    nowhere else, so the name is a name and never a path: a forward slash or
+    a backslash ends it, control characters go, and a name that is only dots
+    becomes "attachment" rather than reaching out of the folder.
+    """
+    base = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base).strip().strip(".")
+    if not base:
+        base = "attachment"
+    return base[:120]
+
+
+def _free_name(folder: str, name: str) -> str:
+    """A name nothing in the folder already has: x.pdf, then x (2).pdf."""
+    stem, ext = os.path.splitext(name)
+    candidate, n = name, 1
+    while os.path.exists(os.path.join(folder, candidate)):
+        n += 1
+        candidate = f"{stem} ({n}){ext}"
+    return candidate
+
+
+def _save_attachment(ctx, name: str, data: bytes) -> str:
+    """Write the bytes into his Downloads folder and hand back the path.
+
+    Through downloads.copy_into_his_folder, so the mode and the group are the
+    ones every other file he was sent has, and through a temporary name, so a
+    reader never sees half a file.
+    """
+    from . import downloads as _dl
+    from . import shellrun as _sr
+    root = _sr.ensure_workspace() or ctx.data_path(".")
+    dest = _dl.dest_dir(root)
+    os.makedirs(dest, exist_ok=True)
+    final = _free_name(dest, _safe_name(name))
+    holder = tempfile.mkdtemp(prefix="mail-att-")
+    try:
+        tmp = os.path.join(holder, final)
+        with open(tmp, "wb") as f:
+            f.write(data)
+        return _dl.copy_into_his_folder(tmp, dest)
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
+
+
+async def _attachment_bytes(mid: str, part: dict) -> bytes:
+    """The file's bytes: inline when the part carries them, else fetched by
+    its attachmentId, which is how Gmail stores anything past a few hundred
+    bytes. The fetch is a download, so it gets the download's deadline.
+    """
+    if part.get("data"):
+        return _b64url(part["data"])
+    aid = str(part.get("id") or "")
+    if not aid:
+        raise MailError("that part carries no attachment id, so its bytes "
+                        "cannot be fetched.")
+    raw = await gauth.fetch_bytes(
+        f"{API}/messages/{mid}/attachments/{aid}")
+    try:
+        got = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise MailError("Gmail answered with something that is not an "
+                        "attachment, so nothing was saved.") from None
+    data = str((got or {}).get("data") or "")
+    if not data:
+        raise MailError("Gmail returned no content for that attachment.")
+    return _b64url(data)
+
+
+def _pick_attachment(parts: list[dict], args: dict) -> int:
+    """Which file the caller means: by number, by name, or the only one."""
+    index = args.get("index")
+    want = str(args.get("name") or "").strip()
+    if index in (None, ""):
+        if want:
+            exact = [i for i, a in enumerate(parts)
+                     if a["filename"] == want]
+            loose = [i for i, a in enumerate(parts)
+                     if want.lower() in a["filename"].lower()]
+            got = exact or loose
+            if len(got) == 1:
+                return got[0]
+            if not got:
+                raise MailError(f'no attachment called "{want}": the message '
+                                "has " + "; ".join(
+                                    f'{i}. {a["filename"]}'
+                                    for i, a in enumerate(parts, 1)))
+            raise MailError(f'"{want}" matches {len(got)} files: give the '
+                            "number instead - " + "; ".join(
+                                f'{i + 1}. {parts[i]["filename"]}'
+                                for i in got))
+        if len(parts) == 1:
+            return 0
+        raise MailError("that message has " + str(len(parts))
+                        + " attachments: give index ("
+                        + "; ".join(f'{i}. {a["filename"]}'
+                                    for i, a in enumerate(parts, 1))
+                        + ") or name.")
+    try:
+        at = int(index) - 1
+    except (TypeError, ValueError):
+        raise MailError(f"index must be a number: {index!r} is not one.") \
+            from None
+    if not 0 <= at < len(parts):
+        raise MailError(f"there is no attachment {index}: the message has "
+                        + str(len(parts)) + ".")
+    return at
+
+
+async def mail_attachment(args, ctx, app=None) -> str:
+    """Save one file from a message into his Downloads folder.
+
+    A read, not a send: it writes only into his own folder, at a name the
+    sender chose and this module cleans, and it changes nothing in Gmail -
+    the message is fetched, never marked.
+    """
+    gauth.require()
+    mid = str(args.get("message_id") or "").strip()
+    if not mid:
+        raise MailError("mail_attachment needs message_id (from mail_search).")
+    msg = await gauth.call("GET", f"{API}/messages/{mid}",
+                           params={"format": "full"})
+    parts = _attachment_parts(msg.get("payload") or {})
+    if not parts:
+        return f"message {mid} has no attachments."
+    at = _pick_attachment(parts, args)
+    part = parts[at]
+    if part["size"] > ATTACH_CAP:
+        return (f'"{part["filename"]}" is {_kb(part["size"])}, over the '
+                f"{ATTACH_CAP // (1024 * 1024)} MB one file can be, so I did "
+                "not fetch it. Ask him whether he wants it another way.")
+    data = await _attachment_bytes(mid, part)
+    if len(data) > ATTACH_CAP:
+        return (f'"{part["filename"]}" came back at {_kb(len(data))}, over the '
+                f"{ATTACH_CAP // (1024 * 1024)} MB one file can be, so it was "
+                "not saved.")
+    path = _save_attachment(ctx, part["filename"], data)
+    return (f'saved "{_safe_name(part["filename"])}" ({_kb(len(data))}) from '
+            f"message {mid} to {path}. read_document reads its words if he "
+            "wants them.")
 
 
 # ---------- compose (ported: gmail_helpers._prepare_gmail_message) ----------
@@ -353,8 +553,16 @@ def _id_chain(value: str) -> list:
 
 def build_raw(*, to: str, subject: str, body: str, cc: str = "",
               bcc: str = "", in_reply_to: str = "",
-              references: str = "", sender: str = "") -> str:
-    """The RFC822 message, base64url encoded the way Gmail's send wants it."""
+              references: str = "", sender: str = "",
+              attachments: tuple = ()) -> str:
+    """The RFC822 message, base64url encoded the way Gmail's send wants it.
+
+    `attachments` is (name, mime, bytes) triples. Ported from the same
+    project's send path (gmail/gmail_tools.py): the part is added with
+    add_attachment, the mime type comes from the file's own name when the
+    caller has none, and the filename is the one that travels - the bytes are
+    never re-encoded, so what he attached is what arrives.
+    """
     msg = EmailMessage(policy=SMTP)
     msg["Subject"] = subject or ""
     if sender:
@@ -374,6 +582,12 @@ def build_raw(*, to: str, subject: str, body: str, cc: str = "",
     # is what a text-only client shows, so both carry the same words
     escaped = html_mod.escape(body or "").replace("\n", "<br>\n")
     msg.add_alternative(f"<div>{escaped}</div>", subtype="html")
+    for name, mime, data in attachments or ():
+        maintype, _, subtype = str(mime or "").partition("/")
+        msg.add_attachment(bytes(data),
+                           maintype=maintype or "application",
+                           subtype=subtype or "octet-stream",
+                           filename=str(name or "attachment"))
     return base64.urlsafe_b64encode(msg.as_bytes()).decode()
 
 
@@ -421,8 +635,59 @@ async def _compose(args, ctx) -> tuple:
     raw = build_raw(to=to, subject=subject, body=body,
                     cc=str(args.get("cc") or "").strip(),
                     bcc=str(args.get("bcc") or "").strip(),
-                    in_reply_to=in_reply_to, references=references)
+                    in_reply_to=in_reply_to, references=references,
+                    attachments=_read_files(args.get("attach") or ()))
     return raw, to, subject, thread_id
+
+
+def _mime_for(path: str) -> str:
+    """The type from the file's own name, and octet-stream when the name
+    says nothing - the same fallback the source uses."""
+    got, _ = mimetypes.guess_type(path)
+    return got or "application/octet-stream"
+
+
+def _read_files(paths) -> tuple:
+    """(name, mime, bytes) for each file he is attaching.
+
+    The paths are already resolved and guarded by the tool that called this
+    (tools._mail_with_paths), so what is left is the file itself: it must
+    exist, it must not be empty, and the caps in this module are what one
+    message may carry. Each refusal says which file and why, because the
+    answer is read by someone who can pick another one.
+    """
+    if isinstance(paths, (str, bytes, os.PathLike)):
+        paths = [paths]
+    paths = [str(p) for p in paths if str(p or "").strip()]
+    if len(paths) > ATTACH_MAX:
+        raise MailError(f"{len(paths)} files is more than one message can "
+                        f"carry ({ATTACH_MAX}); send them in two.")
+    out: list[tuple] = []
+    total = 0
+    for p in paths:
+        try:
+            with open(p, "rb") as f:
+                data = f.read(ATTACH_CAP + 1)
+        except FileNotFoundError:
+            raise MailError(f"there is no file at {p}, so nothing was "
+                            "attached and nothing was sent.") from None
+        except OSError as e:
+            raise MailError(f"I could not read {p} ({e.strerror or e}), so "
+                            "nothing was attached and nothing was sent.") \
+                from None
+        if not data:
+            raise MailError(f"{p} is empty, so there is nothing to attach.")
+        if len(data) > ATTACH_CAP:
+            raise MailError(f"{os.path.basename(p)} is over the "
+                            f"{ATTACH_CAP // (1024 * 1024)} MB one file can "
+                            "be; send a smaller one.")
+        total += len(data)
+        if total > ATTACH_TOTAL:
+            raise MailError("those files come to more than the "
+                            f"{ATTACH_TOTAL // (1024 * 1024)} MB one message "
+                            "can carry; send them in two.")
+        out.append((os.path.basename(p), _mime_for(p), data))
+    return tuple(out)
 
 
 async def mail_draft(args, ctx, app=None) -> str:

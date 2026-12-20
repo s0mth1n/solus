@@ -73,7 +73,8 @@ _SWITCHES = (
      "Phone is off: no phone_* tools and no companion app; a device action "
      "is declared with need_access."),
     ("mail_enabled",
-     "Mail is on: mail_search, mail_read, mail_draft, mail_send.",
+     "Mail is on: mail_search, mail_read, mail_attachment, mail_draft, "
+     "mail_send.",
      "Mail is off: no mail_* tools."),
     ("calendar_enabled",
      "Calendar is on: calendar_list, calendar_manage.",

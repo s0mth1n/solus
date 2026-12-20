@@ -151,7 +151,7 @@ def test_read_returns_headers_and_body_as_untrusted(rec):
 def test_read_names_the_attachments(rec):
     rec([full("body", atts=("invoice.pdf",))])
     out = run(gmail.mail_read({"message_id": "m1"}, Ctx()))
-    assert "Attachments: invoice.pdf (1234 bytes)" in out
+    assert "Attachments: 1. invoice.pdf (1234 bytes)" in out
 
 
 def test_read_keeps_paragraph_breaks_from_html(rec):

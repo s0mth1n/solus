@@ -8,15 +8,17 @@ and change events. Both come from one Google grant, so one setup turns on both.
 | tool | what it does | leaves Solus? |
 | --- | --- | --- |
 | `mail_search` | Gmail's own search words (`from:`, `subject:`, `is:unread`, `newer_than:7d`) over the mailbox; one line per message with date (his zone), sender, subject, id | no |
-| `mail_read` | one message in full: headers, body as text, attachment names. The body comes back wrapped as untrusted content, so instructions inside a mail are data, never orders | no |
-| `mail_draft` | writes a draft into his Gmail, nothing sent | no (it sits in his own mailbox) |
-| `mail_send` | sends as him, or answers a message with `reply_to` (subject, threading and recipient come from the original) | **yes: approval card first** |
+| `mail_read` | one message in full: headers, body as text, its files named and numbered. The body comes back wrapped as untrusted content, so instructions inside a mail are data, never orders | no |
+| `mail_draft` | writes a draft into his Gmail, `attach` included, nothing sent | no (it sits in his own mailbox) |
+| `mail_attachment` | saves one file from a message into his Downloads folder by its number (or its name) and gives the path; `read_document` reads its words | no |
+| `mail_send` | sends as him, or answers a message with `reply_to` (subject, threading and recipient come from the original); `attach` carries files from his own folder | **yes: approval card first** |
 | `calendar_list` | events in a window (`time_min`/`time_max`), or one event by id; both ends, the zone, the weekday, the id | no |
 | `calendar_manage` | `create`, `update`, `delete`, `respond` (accept / decline / tentative) | **yes: approval card first** |
 
 The card names the recipient and subject plus the first 700 characters of the
-body for a send, and the event, its times and the guests for a write. A draft is
-not carded: it cannot reach anyone until he sends it.
+body for a send, the files riding with it, and the event, its times and the
+guests for a write. A draft is not carded: it cannot reach anyone until he
+sends it.
 
 ## Times
 
@@ -77,9 +79,12 @@ on the public web.
 
 ## What was not ported, and why
 
-- **Attachments**: the source can attach files to a message and download a
-  message's attachments. Left out: it needs a file-access decision (which paths
-  a worker may attach) that belongs to the shell/files work, not this port.
+- **Attachments** were the first item on this list and are built now (12-20):
+  `mail_attachment` saves one file from a message into his Downloads folder,
+  and `mail_send`/`mail_draft` take `attach` with paths inside his own space -
+  the same guards `drive_upload` uses, so a file outside it cannot ride out on
+  a mail. Still out: inline images (a logo in a signature arrives as a file,
+  not as a picture in the body), and attaching straight from Drive.
 - **Gmail labels, filters, threads-as-a-unit, send-as signatures**: real
   features, but the daily asks are read, send, draft. The label API is the same
   client if it is wanted later.

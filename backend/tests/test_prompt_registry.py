@@ -240,7 +240,12 @@ def test_the_prompt_stays_within_its_budget():
     # names it instead of carrying the clock). Measured 17920, so the ceiling
     # follows the measurement down to measurement plus 10 rather than keeping
     # 142 characters of slack that nothing would spend visibly.
-    assert len(common) < 17930
+    # 17950 (12-20): mail_attachment is the fifth mail tool, and the mail
+    # switch line names its tools, so the line grew by 16 characters. Measured
+    # 17937, so the ceiling follows the measurement plus 10, the same rule the
+    # 12-19 raise set: a tool the schema offers and the prompt does not name is
+    # a capability the model is told it does not have.
+    assert len(common) < 17950
     # the zone's note is on the turn's own line now, not in the typed prompt
     inferred = prompts.now_block(_PROD_TODAY, _INFERRED_ZONE, _PROD_NOW,
                                  _PROD_UTC)
@@ -255,10 +260,10 @@ def test_the_prompt_stays_within_its_budget():
                          "Hindi-English mix in Roman script he uses, never a "
                          "formal Hindi translation.")
     assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
-    # 18058 (12-19): it moves with common, which grew 136 for the two
-    # pointers that name the turn's line. Measured 18048, 128 over common, so
-    # the same 10 bytes of headroom as the line above.
-    assert len(hinglish) < 18058    # 18048 measured, 128 over common
+    # 18075 (12-20): it moves with common, which grew 16 for the mail tool
+    # named in the switch line. Measured 18065, 128 over common, so the same
+    # 10 bytes of headroom as the line above.
+    assert len(hinglish) < 18075    # 18065 measured, 128 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
