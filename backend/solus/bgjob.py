@@ -268,7 +268,8 @@ def _is_job(pid: int, starttime: int) -> bool:
     return state != b"Z" and int(started) == int(starttime)
 
 
-def _sessions_of(pid: int, timeout: float = 0.25) -> list:
+def _sessions_of(pid: int, log_path: str = "",
+                 timeout: float = 2.0) -> tuple:
     """The sessions the job's own processes are in, recorded at spawn.
 
     THE SESSION THAT HOLDS THE COMMAND IS NOT THE ONE WE RECORDED (12-20,
@@ -284,6 +285,7 @@ def _sessions_of(pid: int, timeout: float = 0.25) -> list:
     """
     found = {}
     deadline = time.monotonic() + max(0.0, float(timeout))
+    started = False
     while True:
         mine = {int(pid)}
         changed = True
@@ -307,30 +309,113 @@ def _sessions_of(pid: int, timeout: float = 0.25) -> list:
             if sid and sid != one:
                 continue          # not a session leader; its leader is in mine
             found[int(sid)] = int(started)
-        # a second look, because a loaded runner forks the inner init later
-        if time.monotonic() >= deadline or len(found) > 1:
+        # COMPLETE IS A POSITIVE SIGNAL, NOT A TIMER (12-20, #271 amendment).
+        # The wrapper prints its start mark before it runs the command, so
+        # once that mark is in the log the command's process exists and its
+        # session is discoverable. A budget that simply expires cannot tell
+        # "there is only one session" from "the second one has not forked
+        # yet", and a row that cannot say which it is reads as complete.
+        if log_path and not started:
+            try:
+                with open(log_path, "rb") as f:
+                    started = START_MARK.encode() in f.read(4096)
+            except OSError:
+                started = False
+        if started and len(found) > 1:
+            return ([{"sid": sid, "leader_starttime": when}
+                     for sid, when in sorted(found.items())], True)
+        if time.monotonic() >= deadline:
             break
         time.sleep(0.02)
-    return [{"sid": sid, "leader_starttime": started}
-            for sid, started in sorted(found.items())]
+    return ([{"sid": sid, "leader_starttime": when}
+             for sid, when in sorted(found.items())], started)
+
+
+def _session_alive(session: int, since: int) -> bool:
+    """Is any live process in this session, created at or after `since`?
+
+    THE SESSION AND ITS START TIME (12-20, #271 design). A session id can be
+    reused exactly like a pid, so a session counts as the job's only when a
+    process in it was created no earlier than the job's own session leader.
+    """
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return False
+    for name in names:
+        if not name.isdigit():
+            continue
+        got = _stat_fields(int(name))
+        if not got:
+            continue
+        state, _ppid, _pgrp, psid, started = got
+        if state == b"Z":
+            continue
+        if int(psid) != int(session):
+            continue
+        if int(started) >= int(since):
+            return True
+    return False
+
+
+def _verify_gone(row: dict) -> str:
+    """Did the job actually stop? "gone", "still there", or "could not verify".
+
+    THE THREE ANSWERS, AND THE THIRD IS NOT "STOPPED" (12-20, #271 amendment).
+    A row whose sessions were never settled cannot say the command is gone -
+    it only knows the leader died - so it answers "could not verify", which
+    resolves to a stop_failed with its reason rather than to a claim.
+    """
+    pid = int(row.get("pid") or 0)
+    started = row.get("leader_starttime")
+    if pid and started is not None and _is_job(pid, int(started)):
+        return "still there"
+    if not row.get("sessions_complete"):
+        return "could not verify"
+    for one in row.get("sessions") or []:
+        try:
+            sid = int(one.get("sid") or 0)
+            since = int(one.get("leader_starttime") or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid and _session_alive(sid, since):
+            return "still there"
+    return "gone"
+
+
+def _cgroup_probe() -> tuple:
+    """Can a per-job cgroup be made here? (usable, why not).
+
+    THE PROBE DOES WHAT IT PROBES FOR (12-20, #271 amendment). os.access
+    answers for the effective user rather than for whether mkdir will succeed,
+    so a probe built on it and a create built on mkdir disagree exactly on the
+    machines where it matters. This makes the directory it would make for a
+    job, and removes it again.
+
+    Measured on this box: cgroup v2 is mounted read-write at /sys/fs/cgroup,
+    and the mkdir answers Permission denied - so this answers (False,
+    "mkdir: Permission denied") and the session path is the one that runs.
+    """
+    root = "/sys/fs/cgroup"
+    if not (os.path.isdir(root)
+            and os.path.exists(os.path.join(root, "cgroup.controllers"))):
+        return False, "no cgroup v2 tree"
+    probe = os.path.join(root, "solus-probe-%d" % os.getpid())
+    try:
+        os.mkdir(probe)
+    except OSError as e:
+        return False, "%s: %s" % (type(e).__name__, e.strerror or e)
+    try:
+        os.rmdir(probe)
+    except OSError:
+        pass
+    return True, ""
 
 
 def _cgroup_usable() -> bool:
-    """Can a per-job cgroup be made and killed here? Asked once.
-
-    Measured on this box: cgroup v2 is mounted read-write at /sys/fs/cgroup,
-    but the root is not writable by us (mkdir answers Permission denied), so
-    this answers False and the session path is the one that runs. Recorded per
-    job so a stop never has to ask the box again, and so a job says which
-    mechanism was available when it started.
-    """
-    root = "/sys/fs/cgroup"
-    try:
-        return (os.path.isdir(root)
-                and os.path.exists(os.path.join(root, "cgroup.controllers"))
-                and os.access(root, os.W_OK))
-    except OSError:
-        return False
+    """Whether a per-job cgroup can be made here. Kept for callers that only
+    ask yes or no; the reason is in _cgroup_probe()."""
+    return _cgroup_probe()[0]
 
 
 def _carries(cmd: bytes, token: str) -> bool:
@@ -743,13 +828,16 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # leader is alive, and the mechanism is recorded so a stop does not have
     # to ask the box again.
     _leader = _stat_fields(p.pid)
+    _cgroup_ok, _cgroup_why = _cgroup_probe()
+    _sessions = _sessions_of(p.pid, log_path)
     rows[jid].update(
         pid=p.pid, status="running",
         leader_starttime=(_leader[4] if _leader else None),
         leader_sid=(_leader[3] if _leader else None),
         leader_pgid=(_leader[2] if _leader else None),
-        sessions=_sessions_of(p.pid),
-        mechanism="cgroup" if _cgroup_usable() else "session")
+        sessions=_sessions[0], sessions_complete=_sessions[1],
+        mechanism="cgroup" if _cgroup_ok else "session",
+        mechanism_reason=_cgroup_why)
     _write_registry(data_dir, rows)
     return dict(rows[jid])
 
@@ -839,6 +927,8 @@ def status(jid: str, *, data_dir: str) -> dict:
         out["status"] = "running"
     elif str(row.get("status") or "") == "stopped":
         out["status"] = "stopped"
+    elif str(row.get("status") or "") == "stop_failed":
+        out["status"] = "stop_failed"
     elif str(row.get("status") or "") == "stopping":
         # BEING KILLED IS NOT AN ENDING (main 12-20, review). A job whose
         # tracked pid is gone with a carrier still holding the sandbox is
@@ -857,7 +947,7 @@ def status(jid: str, *, data_dir: str) -> dict:
     # is what he reads; this is what the process watch keys on, so a death is
     # announced once and a stop he asked for is not announced back at him.
     out["reason"] = {"running": "", "stopped": "killed", "stopping": "killing",
-                     "gone": "lost",
+                     "stop_failed": "failed", "gone": "lost",
                      "lost": "lost", "finished": "exited",
                      "not_started": "not_started"}.get(out["status"],
                                                         "exited")
@@ -1037,13 +1127,28 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     # being killed, and that is its own row state rather than either answer.
     gone = set()
     stopping = set()
+    failed = {}
     was_alive = {j for j, _p, _t in live}
+    _rows = _read_registry(data_dir)
     # ONE SETTLED SCAN FOR THE WHOLE STOP (12-20, review). The retry belongs to
     # the stop, not to each job: asking per job inside the loop below cost the
     # retry once per job (measured: 1 job 121ms, 5 jobs 317ms, 10 jobs 582ms,
     # with every job already finished). One scan answers for all of them.
     carried = _carriers_settled([t for _j, _p, t in targets])
     for j, p, t in targets:
+        row = _rows.get(j) or {}
+        verdict = _verify_gone(row)
+        # THE KERNEL'S ANSWER, NOT THE PID'S (12-20, #271). A job is stopped
+        # only when the recorded sessions hold nothing and the leader with its
+        # start time is gone. A row whose sessions were never settled cannot
+        # say that, and answers stop_failed with its reason instead of
+        # claiming a stop it did not verify.
+        if verdict == "gone":
+            gone.add(j)
+            continue
+        if verdict == "could not verify":
+            failed[j] = "could not verify the sandbox is gone"
+            continue
         alive_now = _alive(p, t)
         carriers = 0 if alive_now else len(carried.get(t) or [])
         # WHAT THE STOP SAW, AS A TRACE LINE (main 12-20). The stop path has
@@ -1063,7 +1168,7 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             # a job this stop signalled and whose processes are now gone is
             # stopped, whichever sample first saw it (12-20)
             gone.add(j)
-    if gone or stopping:
+    if gone or stopping or failed:
         with _REG_LOCK:
             rows = _read_registry(data_dir)
             for jid in gone:
@@ -1072,6 +1177,16 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
             for jid in stopping:
                 if jid in rows:
                     rows[jid]["status"] = "stopping"
+            for jid, why in failed.items():
+                if jid in rows:
+                    # A TERMINAL STATE, NOT A RESTING ONE (12-20, #271). It
+                    # says what could not be verified and what is still there,
+                    # so the sentence he reads names the pid rather than
+                    # leaving him with "stopping" for ever.
+                    rows[jid]["status"] = "stop_failed"
+                    rows[jid]["stop_failed_why"] = why
+                    rows[jid]["stop_failed_left"] = _carriers(
+                        str(rows[jid].get("token") or ""))
             _write_registry(data_dir, rows)
         # A JOB THAT STOPPED OWNS A ROW THAT IS OVER (issue #235). This is the
         # one place both stop paths pass through - stop_all()'s sweep and a
@@ -1163,6 +1278,8 @@ def render_list(rows: list) -> str:
             # fall through to "gone without an exit status" while the command
             # was still running.
             when = "stopped, and its sandbox is still shutting down"
+        elif state == "stop_failed":
+            when = "could not be stopped; it may still be running"
         elif state == "not_started":
             when = "did not start"
         elif r.get("exit_code") is not None:
@@ -1324,7 +1441,14 @@ def render(res: dict) -> str:
             # fell through to the sentences below and read as a job that never
             # finished.
             "stopping": ("Stopping: it was told to stop and its sandbox is "
-                         "still shutting down.")}.get(state)
+                         "still shutting down."),
+            # COULD NOT STOP IT, IN THOSE WORDS (12-20, #271). It names the
+            # pids still running, because "I could not stop it" without them
+            # leaves him with nothing to do about it.
+            "stop_failed": ("I couldn't stop it: " + str(res.get("stop_failed_why") or "it did not go")
+                            + (", and still running: "
+                               + ", ".join(str(p) for p in (res.get("stop_failed_left") or []))
+                               if res.get("stop_failed_left") else "") + ".")}.get(state)
     if head is None and state == "not_started":
         # THE SENTENCE FOR A JOB THAT NEVER RAN (main 12-19). "Not running any
         # more, and it did not leave an exit status" told the model the job
