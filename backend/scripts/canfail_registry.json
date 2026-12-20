@@ -25,7 +25,7 @@
     "file": "backend/solus/msgshape.py",
     "find": "        if cur and _m(cur) + 1 + _m(sentence) > limit:\n            parts.append(cur + \" \")\n            cur = sentence",
     "replace": "        if cur and _m(cur) + 1 + _m(sentence) > limit:\n            parts.append(cur)\n            cur = sentence",
-    "test": "tests/test_the_parts_are_the_message.py::test_the_parts_of_a_long_message_are_the_message"
+    "test": "tests/test_the_parts_are_the_message.py::test_every_sentence_boundary_is_the_same_message"
   },
   {
     "name": "a URL where a file belongs is read as an upload source",
