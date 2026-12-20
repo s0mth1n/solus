@@ -22,13 +22,17 @@ on:
 #
 # main is NOT exempt (12-21, #351). The exemption was there so a main run could
 # finish as the record the known-red list is re-recorded from (#87), but on
-# 12-20 sixteen merges in forty seconds started sixteen full suites at once,
-# and the newest run sat pending with no jobs while the older ones held the
-# queue. The verdicts from that night describe the load, not the tree, so the
-# superseded work is what gets cancelled now: a newer run on the same ref
-# displaces the older pending or running one. The record is not lost - a run
-# that COMPLETES still writes its junit, and the re-enable counts two completed
-# clean runs, never a cancelled one.
+# 12-20 a burst of sixteen merges in 38 seconds created sixteen runs: at review
+# nine were still in progress, six had been cancelled and the newest was
+# pending with no jobs, queued behind its own repo's work. The exemption let
+# that superseded work survive; now a newer run on the same ref displaces the
+# older pending or running one.
+#
+# WHAT THIS DOES NOT CLAIM: that the load caused every red that passed in
+# isolation. The live reading does not establish that, and the plan says so.
+# What it does is remove the queue the burst created. The record is not lost -
+# a run that COMPLETES still writes its junit, and the re-enable counts two
+# completed clean runs, never a cancelled one.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
