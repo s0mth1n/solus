@@ -25596,9 +25596,10 @@ class Solus:
                                title=_title or name)
         if path is None:
             await self._answer_without_front_turn(
-                "This box has no PDF renderer, so I can't make the PDF. The "
-                "corrected pages are on my side - say the word and I'll send "
-                "them as images.", text, reply_to)
+                "This box has no PDF renderer, so I can't make the PDF."
+                + self._pdf_missing_note()
+                + " The corrected pages are on my side - say the word and "
+                "I'll send them as images.", text, reply_to)
             return
         await self._deliver_files([path], reply_to, title=name)
         size = os.path.getsize(path)
@@ -25822,9 +25823,10 @@ class Solus:
                 data_dir=self.cfg.data_dir)
             if path is None:
                 await self._say_photo_doc(
-                    "This box has no PDF renderer, so I can't make a PDF. "
-                    "Say \"put this in a doc\" and I'll make an editable "
-                    "one.", text, reply_to)
+                    "This box has no PDF renderer, so I can't make a PDF."
+                    + self._pdf_missing_note()
+                    + " Say \"put this in a doc\" and I'll make an "
+                    "editable one.", text, reply_to)
                 return
         else:
             path = photo_doc.build_docx(
@@ -33507,6 +33509,17 @@ class Solus:
               "say_as_is": True}
         await self._handoff_result(_r, src="stopped_worker")
         return True
+
+    def _pdf_missing_note(self) -> str:
+        """The reason there is no PDF renderer, in parentheses, or "".
+
+        docgen keeps the import failure now, so the sentence he gets can say
+        why instead of only that - a half-installed package and a broken new
+        release both used to read as "this box has no renderer" (12-20).
+        """
+        from . import docgen
+        why = docgen.why_unavailable_short()
+        return f" ({why})" if why else ""
 
     def _worker_proc_on(self) -> bool:
         """limits.worker_process_mode: on always, off never, auto when the

@@ -10041,8 +10041,11 @@ def _pdf(args, ctx, app):
         # the renderer check is last: a brief that forbids files and a
         # brief that asks for text are refused the same way on every box,
         # and the two statements mean different things (live 12-09)
-        ctx.trace("pdf_renderer_missing")
-        return ("error: no pdf renderer on this box: write the document with "
+        ctx.trace("pdf_renderer_missing", why=_dg.why_unavailable())
+        return ("error: no pdf renderer on this box"
+                + (f" ({_dg.why_unavailable_short()})"
+                   if _dg.why_unavailable() else "")
+                + ": write the document with "
                 "write_file as a .txt file, and say in your final report "
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")

@@ -34,11 +34,45 @@ def _cfg(**kw):
 
 # ---- the token store -------------------------------------------------
 
+def _mcp_or_skip():
+    """The MCP SDK, or a skip that says which kind of absent it was.
+
+    `pytest.importorskip("mcp")` skips only when the module is MISSING. When
+    the package directory is on sys.path - pytest puts it there - the name
+    `mcp` resolves to the package's own `solus/mcp.py`, whose relative import
+    raises `ImportError: attempted relative import with no known parent
+    package`. A graceful skip then becomes a hard failure, which is how ten
+    tests were red on CI while the SDK was installed.
+
+    The module is LOCATED before it is imported, so the two cases are told
+    apart without executing either: no spec means the SDK is absent, a spec
+    pointing inside the package means the name was shadowed, and only a real
+    spec is imported. Skipping on the shadow is honest - the SDK cannot be
+    reached from this process - and the sentence says which it was, so the
+    next reader does not count ten skips as ten bugs or ten passes.
+    """
+    import importlib.util
+    import os as _os
+    try:
+        spec = importlib.util.find_spec("mcp")
+    except (ImportError, ValueError):
+        spec = None
+    if spec is None:
+        pytest.skip("the official MCP SDK is not installed")
+    where = spec.origin or ""
+    if _os.path.basename(_os.path.dirname(where)) == "solus":
+        pytest.skip("the name 'mcp' resolves to the package's own "
+                    "solus/mcp.py because the package directory is on "
+                    "sys.path, so the SDK cannot be reached from here "
+                    "(#266)")
+    return importlib.import_module("mcp")
+
+
 def test_a_token_is_stored_as_a_secret_on_the_servers_host():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     Storage = mcp_auth._storage_class()
     st = Storage("http://localhost:8001/mcp", "demo")
-    tok = pytest.importorskip("mcp.shared.auth").OAuthToken(
+    tok = _mcp_or_skip().shared.auth.OAuthToken(
         access_token="at-123", token_type="Bearer", expires_in=3600,
         refresh_token="rt-456")
     run(st.set_tokens(tok))
@@ -52,10 +86,10 @@ def test_a_token_is_stored_as_a_secret_on_the_servers_host():
 
 
 def test_a_token_for_another_host_does_not_resolve_here():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     Storage = mcp_auth._storage_class()
     st = Storage("http://localhost:8001/mcp", "demo")
-    tok = pytest.importorskip("mcp.shared.auth").OAuthToken(
+    tok = _mcp_or_skip().shared.auth.OAuthToken(
         access_token="at-123", token_type="Bearer")
     run(st.set_tokens(tok))
     other = Storage("http://evil.example/mcp", "demo")
@@ -71,7 +105,7 @@ def test_a_plain_server_keeps_the_hand_rolled_client():
 
 
 def test_a_server_that_asks_for_oauth_or_elicitation_gets_the_sdk_client():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     assert type(mcp.make_client(_cfg(oauth=True))).__name__ == "SdkClient"
     assert type(mcp.make_client(_cfg(elicitation=True))).__name__ == "SdkClient"
 
@@ -131,7 +165,7 @@ class _Params:
 
 
 def test_an_elicitation_goes_to_him_and_his_answer_is_returned():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     seen = {}
 
     async def ask(question, schema):
@@ -146,7 +180,7 @@ def test_an_elicitation_goes_to_him_and_his_answer_is_returned():
 
 
 def test_an_elicitation_nobody_answers_is_declined_not_defaulted():
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     client = mcp_sdk.SdkClient(_cfg(elicitation=True), ask=None)
     assert run(client._on_elicit(None, _Params())).action == "decline"
 
@@ -176,7 +210,7 @@ mcp.run()
 
 
 def test_a_real_stdio_server_through_the_sdk(tmp_path):
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "srv.py"
     srv.write_text(SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="proof", transport="stdio",
@@ -227,7 +261,7 @@ def test_a_server_that_asks_him_something_mid_call(tmp_path):
     told there is no way to ask. Both are honest outcomes; a silent default
     answer would not be.
     """
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "ask.py"
     srv.write_text(ASK_SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="asker", transport="stdio",
@@ -296,7 +330,7 @@ def test_on_the_current_protocol_the_question_comes_back_and_is_asked(tmp_path):
     back, and the client answers by retrying with input_responses. This is
     that loop, against a real stdio server.
     """
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "resolver.py"
     srv.write_text(RESOLVER_SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="resolver", transport="stdio",
@@ -323,7 +357,7 @@ def test_on_the_current_protocol_the_question_comes_back_and_is_asked(tmp_path):
 
 
 def test_a_declined_question_reaches_the_server_as_a_decline(tmp_path):
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     srv = tmp_path / "resolver2.py"
     srv.write_text(RESOLVER_SERVER, encoding="utf-8")
     cfg = mcp.ServerCfg(name="resolver2", transport="stdio",
@@ -358,7 +392,7 @@ def test_a_real_streamable_http_server_through_the_sdk():
     whole open in one except it would report "could not connect" - a wrong
     cause for a right failure, which is what this test is for.
     """
-    pytest.importorskip("mcp")
+    _mcp_or_skip()
     pytest.importorskip("uvicorn")
     import socket
     import threading
@@ -412,3 +446,35 @@ def test_a_real_streamable_http_server_through_the_sdk():
     assert [t["name"] for t in tools] == ["echo"]
     assert text == "echo:hi"
     assert is_error is False
+
+
+def test_the_skip_says_which_kind_of_absent_it_hit(monkeypatch):
+    """The two absents are different problems, and the helper must tell them
+    apart without importing either - locating the module is enough."""
+    import importlib.util
+    import os
+
+    import pytest as _pytest
+
+    import test_mcp_oauth as _self
+
+    real = importlib.util.find_spec
+
+    def shadowed(name, *a, **k):
+        if name != "mcp":
+            return real(name, *a, **k)
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "solus", "mcp.py")
+        return importlib.util.spec_from_file_location("mcp", here)
+
+    monkeypatch.setattr(importlib.util, "find_spec", shadowed)
+    with _pytest.raises(_pytest.skip.Exception) as caught:
+        _self._mcp_or_skip()
+    assert "solus/mcp.py" in str(caught.value)
+
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name, *a, **k: None if name == "mcp"
+                        else real(name, *a, **k))
+    with _pytest.raises(_pytest.skip.Exception) as caught:
+        _self._mcp_or_skip()
+    assert "not installed" in str(caught.value)
