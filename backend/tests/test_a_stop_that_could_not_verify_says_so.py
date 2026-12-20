@@ -98,3 +98,91 @@ def test_the_cgroup_probe_makes_the_directory_it_would_make(tmp_path):
     if not ok:
         assert why, "a refusal with no reason cannot be acted on"
         assert "Permission" in why or "no cgroup" in why or "OSError" in why, why
+
+
+def test_sessions_complete_is_a_boolean_from_the_code_that_writes_it(tmp_path):
+    """Through start(), because a flag written by hand proves nothing.
+
+    This is the test that was missing when `_sessions_of` returned a process
+    start time where a boolean belongs: every row then read as complete, the
+    start-mark check never ran, and a stop could say `stopped` about a sandbox
+    nobody verified. A hand-written row cannot catch that; this can.
+    """
+    data = tmp_path / "data"
+    work = tmp_path / "work"
+    data.mkdir(exist_ok=True)
+    work.mkdir(exist_ok=True)
+    rec = bgjob.start("sleep 30", data_dir=str(data), cwd=str(work))
+    jid = rec["id"]
+    try:
+        deadline = time.time() + 15
+        st = {}
+        while time.time() < deadline:
+            st = bgjob.status(jid, data_dir=str(data))
+            if st.get("status") == "running" and st.get("pid"):
+                break
+            time.sleep(0.05)
+        flag = st.get("sessions_complete")
+        assert flag is True, (
+            "sessions_complete is not a boolean from start(): " + repr(flag))
+        assert st.get("sessions"), st
+    finally:
+        bgjob.stop(jid, data_dir=str(data), grace=1.0)
+
+
+def test_no_start_mark_means_not_complete():
+    """The flag comes from the measurement: no mark, no completeness.
+
+    The process handed in HAS A CHILD on purpose. A tree with one process
+    takes the early return, which hands back a literal True and would hide a
+    flag that had been rebound to a process start time - the bug this pins.
+    With a child, the settle loop walks the tree, and a rebound flag comes
+    back as that start time instead of a boolean.
+    """
+    import subprocess
+    # ITS OWN GROUP, so the cleanup cannot signal the test runner's group -
+    # which is exactly what it did the first time this test was written, and
+    # it took the pytest process down with it.
+    parent = subprocess.Popen(["/bin/sh", "-c", "sleep 30 & wait"],
+                              start_new_session=True)
+    try:
+        time.sleep(0.2)
+        sessions, complete = bgjob._sessions_of(
+            parent.pid, "/nonexistent/solus-no-log", 0.2)
+        assert complete is False, (
+            "a settle window with no start mark reported complete: "
+            + repr(complete))
+        assert isinstance(sessions, list)
+    finally:
+        import os as _os
+        import signal as _signal
+        try:
+            _os.killpg(_os.getpgid(parent.pid), _signal.SIGKILL)
+        except OSError:
+            parent.kill()
+        parent.wait(timeout=10)
+
+
+def test_a_live_carrier_outside_the_sessions_makes_the_verdict_uncertain(
+        tmp_path):
+    """A process that setsid'd after we looked is in no recorded session."""
+    _jid, _data, row = _unsettled_row(tmp_path)
+    row["sessions_complete"] = True
+    row["sessions"] = []
+    import subprocess
+    stray = subprocess.Popen(["/bin/sh", "-c", "sleep 30",
+                              row["token"]], start_new_session=True)
+    try:
+        time.sleep(0.2)
+        assert bgjob._verify_gone(row) == "could not verify", (
+            "a live carrier in no recorded session was called gone")
+    finally:
+        # THE GROUP, NOT THE SHELL: the shell is the leader, the sleep is its
+        # child, and killing only the shell leaves the sleep behind.
+        import os as _os
+        import signal as _signal
+        try:
+            _os.killpg(_os.getpgid(stray.pid), _signal.SIGKILL)
+        except OSError:
+            stray.kill()
+        stray.wait(timeout=10)

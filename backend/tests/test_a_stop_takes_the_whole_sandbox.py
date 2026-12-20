@@ -239,9 +239,15 @@ def test_a_token_carrier_outside_the_jobs_sessions_is_not_the_job(
         monkeypatch.setattr(bgjob, "_signal", lambda *a, **k: None)
         bgjob.stop(jid, data_dir=data, grace=1.0)
         st = bgjob.status(jid, data_dir=data)
-        assert st["status"] == "stopped", (
-            "a token carrier in its own session kept the job from being "
-            "verified gone: " + repr(st["status"]))
+        # A CARRIER IN NO RECORDED SESSION IS "COULD NOT VERIFY" (12-20,
+        # review of #326). It may be a process that setsid'd after we looked,
+        # so the sessions cannot say the job is gone - and the token is not
+        # proof either way. The stop says it could not verify rather than
+        # claiming a stop, which is the honest answer for both.
+        assert st["status"] == "stop_failed", (
+            "a live token carrier in its own session let the stop claim the "
+            "job was gone: " + repr(st["status"]))
+        assert st.get("stop_failed_left"), st
     finally:
         monkeypatch.undo()
         _kill(standin.pid)
