@@ -382,7 +382,9 @@ def test_an_unrecognised_verdict_stops_the_run():
     """A verdict this script cannot read used to be a silent skip, and a
     skipped row leaves the average: row 125's cell read "Level: ..." after a
     merge and a weight-3 row vanished from the count. It is an error now."""
-    line = ('| 125 | x | y | peers | Unknown | Level: both have it | '
+    line = ('| # | Feature | Solus | Best other (evidence) | Instinct | '
+            'Verdict | Fit for Solus | Gap and fix | Ev |\n'
+            '| 125 | x | y | peers | Unknown | Level: both have it | '
             '3 core. | n | D |')
     rows = A.rows_of(line)
     assert rows, "the fixture line did not parse as a row"
@@ -566,6 +568,10 @@ def test_a_named_row_leaves_the_open_list_but_is_not_a_merge():
 # ---- the audit document is the tool's own output ----------------------
 
 _MATRIX = (
+    # the header rows_of now requires: a matrix table opens with "#" and a
+    # Verdict column, and a fixture without one reads as no rows at all
+    # (20 Dec, #290: every _out() test scored 0 of 0)
+    "| # | Feature | Solus | other | now | Verdict | Weight | note | Claim |\n"
     "| 1 | Feature one | built it | other | yes | Tie | 2 useful. | note "
     "| C <!--claim: row_1 \\| code=solus/store.py::superseded_by --> |\n"
     "| 2 | Feature two | absent | other | yes | Hermes ahead | 3 core. "
@@ -1343,3 +1349,66 @@ def test_the_completion_sentence_counts_the_rows_that_say_not_built():
             in line, line
     else:
         assert f"and none of the {counts['considered']} say" in line, line
+
+
+# ---- a row that cannot be read -----------------------------------------
+#
+# A ROW WITH THE WRONG NUMBER OF CELLS LEFT THE MATRIX QUIETLY (12-19). rows_of
+# kept only lines whose cell count was exactly COLS, so row 57 left with eight
+# cells and row 144 with ten - 144's claim marker had lost its opener and
+# become a visible cell - and both took their weight out of the denominator
+# with no line saying so. Same class as a verdict points_of cannot read.
+
+_HEAD = ("| # | Feature | Solus | Best other (evidence) | Instinct | "
+         "Verdict | Fit for Solus | Gap and fix | Ev |")
+
+
+def test_a_row_with_the_wrong_number_of_cells_stops_the_run():
+    short = "| 57 | x | y | z | w | Tie | 0 not relevant | gap |"
+    with pytest.raises(ValueError) as e:
+        A.rows_of("\n".join([_HEAD, "|---|---|---|---|---|---|---|---|---|", short]))
+    assert "row 57" in str(e.value)
+    assert "8 cells where the matrix has 9" in str(e.value)
+
+
+def test_a_long_row_stops_the_run_too():
+    long = "| 144 | x | y | missing=solus/tools.py::def f( --> | z | w | " \
+           "peer ahead | 2 useful | gap | R |"
+    with pytest.raises(ValueError) as e:
+        A.rows_of("\n".join([_HEAD, long]))
+    assert "row 144" in str(e.value) and "10 cells" in str(e.value)
+
+
+def test_a_table_that_is_not_the_matrix_is_left_alone():
+    # the document has other tables whose first cell is a number; they are not
+    # the board and must not stop a pass
+    other = "| 1 | babyclaw | various | small | read | note only |"
+    got = A.rows_of("\n".join(["| # | Agent | Repo | What it is | Depth | Note |",
+                               "|---|---|---|---|---|---|", other]))
+    assert got == []
+
+
+def test_a_row_with_nine_cells_parses():
+    ok = "| 57 | x | y | z | w | Tie | 0 not relevant | gap | D |"
+    got = A.rows_of("\n".join([_HEAD, ok]))
+    assert len(got) == 1 and got[0][0] == "57"
+
+
+def test_a_document_that_carries_no_weight_is_a_sentence_not_a_division():
+    """A zero total weight is answered, not raised (20 Dec, #290 review).
+
+    The closing-figure check divides by the weight; a document that carries
+    none raised ZeroDivisionError out of `_verify` instead of returning the
+    problems it found, which is a check that stops the run with a traceback.
+    The guard needs a test behind it or reverting it changes no outcome.
+    """
+    out, rows = _out()
+    behind = A._behind_with_markers(rows, _lines(), out)
+    nums = A._numbers(out, behind)
+    text = A._render(out, rows, behind, nums)
+    zeroed = text.replace(
+        "carrying weight {}, which is".format(nums["weight"]),
+        "carrying weight 0, which is")
+    assert zeroed != text, "the document no longer states its total weight"
+    problems = A._verify(zeroed, nums)
+    assert problems, "a document that carries no weight verified as fine"
