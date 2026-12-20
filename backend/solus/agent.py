@@ -21536,6 +21536,41 @@ class Solus:
             pend_ids = [m for m, tt in self._tt()[0].items()
                         if m != mid and not tt.done()]
             pend_hit = []
+            # "STOP BOTH OF THOSE" IS A STOP, NOT A DENIAL (#190). A plural
+            # that names no subject resolves against what is live - running
+            # tasks, turns still being planned, parked turns - instead of
+            # being read as words to match against a title. When the count it
+            # carries ("both") is not the count that is live, it says what is
+            # running and asks rather than picking one for him.
+            _plural_word = bool(re.search(r"\b(?:both|those|these|them)\b",
+                                          stop_text, re.I))
+            _plural = (not everything and not _withdrawn
+                       and subj <= _STOP_PLURAL
+                       and (bool(subj) or _plural_word))
+            if _plural:
+                _live_names = ([_clip(t["title"], 50) for t in running]
+                               + [_clip(self._tt()[1].get(m) or "", 50)
+                                  for m in pend_ids]
+                               + [_clip(q, 50) for m, q in
+                                  getattr(self, "_queued_turns",
+                                          {}).items()
+                                  if m != mid and q])
+                _wants = 2 if re.search(r"\bboth\b|\btwo\b", stop_text,
+                                        re.I) else len(_live_names)
+                if not _live_names:
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    await self._send_and_record("Nothing is running.",
+                                                reply_to=mid)
+                    return True
+                if len(_live_names) != _wants:
+                    line = _stop_offer_line(_live_names)
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    self.trace("plain_stop_plural_unplaced",
+                               n=len(_live_names))
+                    return True
+                everything = True
             if subj and not everything:
                 named = [t for t in running if subj & _words(
                     f"{t['title']} {_original_brief(t['brief'])}")
@@ -21599,7 +21634,19 @@ class Solus:
                                                    "assistant", line)
                             await self._send_and_record(line, reply_to=mid)
                             return True
-                        await self._send_and_record("Nothing running for that.")
+                        # A STOP THAT CANNOT PLACE ITS SUBJECT SAYS WHAT IS
+                        # RUNNING (#190). "Nothing running for that." denied
+                        # the rows the app was holding: one task running,
+                        # told there was nothing to stop, and it carried on.
+                        line = _stop_offer_line(
+                            [_clip(t["title"], 50) for t in running]
+                            + [_clip(self._tt()[1].get(m) or "", 50)
+                               for m in pend_ids])
+                        self.store.add_message(CHAT_SESSION, "user", text)
+                        self.store.add_message(CHAT_SESSION, "assistant",
+                                               line)
+                        await self._send_and_record(line, reply_to=mid)
+                        self.trace("plain_stop_unplaced", n=len(running))
                         return True
             elif everything:
                 targets = list(running)
@@ -40477,6 +40524,28 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+# "STOP BOTH OF THOSE" NAMES NO SUBJECT AND MEANS WHAT IS LIVE (#190). The
+# demonstratives are not words to match against a title, and a plural stop
+# that carried them fell through every branch to "Nothing running for that."
+# while a row said running.
+_STOP_PLURAL = frozenset({"both", "those", "these", "them"})
+
+
+def _stop_offer_line(names: list[str]) -> str:
+    """What a stop says when it cannot work out what to stop: the things that
+    are live, named, and the question that lets him pick.
+
+    "Nothing running for that." was a sentence about the app's own state that
+    the app's own rows contradicted - one task running, told there was
+    nothing, and the work carried on (#190). The count is read from the list
+    it names, so the sentence cannot disagree with what is live."""
+    names = [n for n in names if n]
+    if not names:
+        return "Nothing is running."
+    if len(names) == 1:
+        return f"One thing is running: {names[0]}. Stop that?"
+    return ("More than one thing is live: " + "; ".join(names)
+            + ". Stop which?")
 # a comparison/recommendation ask needs an ANSWER with one pick, not a
 # menu from the small front model (parent ruling 12-09: the model that can
 # answer is the one that answers, the front only relays)
