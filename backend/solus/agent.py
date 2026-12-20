@@ -19151,8 +19151,10 @@ class Solus:
         # pairing path does not need it, because approving happens on the card.
         if t and getattr(getattr(self, "tg", None), "pairing", None) is not None:
             try:
-                from .pairing import scrub_codes as _scrub_codes
-                _clean = _scrub_codes(t)
+                # imported under its own name: the uncalled-function scan
+                # reads references, and an alias hides one (12-21)
+                from .pairing import scrub_codes
+                _clean = scrub_codes(t)
                 if _clean != t:
                     t = _clean
                     item["text"] = t

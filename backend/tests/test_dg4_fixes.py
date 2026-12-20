@@ -129,7 +129,13 @@ def test_done_report_naming_a_missing_login_reclassifies_blocked(tmp_path):
     srv.stop()
     reply = next(t for t in _texts(app) if t.startswith("Blocked: I need"))
     assert "hdfc" in reply.lower(), reply
-    assert "granted" in reply, reply                 # the grant path
+    # THE GRANT PATH IS PLAIN WORDS NOW (no-commands E, 12-21). This asserted
+    # the literal keyword "granted <slug>", which the ruling removed: a product
+    # whose rule is plain words cannot ask him to copy a keyword out of a
+    # sentence. What the reply must still carry is the way to carry on, and the
+    # reader for it is _maybe_grant_resume - pinned here by the words the line
+    # actually uses, not by the retired keyword.
+    assert "tell me to carry on" in reply, reply    # the grant path
     assert "rather not grant it" in reply, reply     # the alternative
     assert not any(k == "doc" for k, _ in app.tg.sent)   # no stand-in
     r = app.store.db.execute(

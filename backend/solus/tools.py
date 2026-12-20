@@ -14177,13 +14177,25 @@ async def _change(args, ctx, app):
     if kind not in _CHANGE_KINDS:
         return ("error: kind must be unschedule, restore, memory_restore or "
                 "update")
-    handler = getattr(app, "_change_" + kind, None) if app is not None else None
-    if handler is None:
+    if app is None:
         # the card lives on the app; a call with no app behind it cannot show
         # him one, so nothing is changed and the reason is said
         return ("error: there is no chat to ask you on, so nothing was "
                 "changed")
-    return await handler(args, ctx)
+    # THE FOUR ARE NAMED, NOT SPELLED (12-21). This was
+    # `getattr(app, "_change_" + kind, None)`, which is correct at runtime and
+    # invisible to the uncalled-function scan - so the scan reported
+    # `_change_unschedule` as a function nothing reaches and the build went
+    # red on a wiring that was fine. A table of the four methods is the same
+    # dispatch with the names where a reader and the scan can both see them,
+    # and it keeps the four in one place instead of in a prefix.
+    handlers = {
+        "unschedule": app._change_unschedule,
+        "restore": app._change_restore,
+        "memory_restore": app._change_memory_restore,
+        "update": app._change_update,
+    }
+    return await handlers[kind](args, ctx)
 
 
 def _skills_dir(ctx, learned=False):
