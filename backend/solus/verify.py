@@ -30,14 +30,22 @@ from __future__ import annotations
 import os
 import re
 
-# what a tool call that actually sends something is called, in this repo.
-# `send_person` is the one the product has: it is how a message reaches
-# another person on WhatsApp or Telegram, and without it here every true "I
-# sent it to him" was rewritten to "Nothing was sent" - the same wrong
-# sentence in the other direction. `send_download` is not on this list on
-# purpose: it delivers a file to him, not to anyone else.
+# WHAT BACKS A SEND CLAIM IS AN OUTCOME, NOT A TOOL NAME (#289, 12-20).
+#
+# This list used to hold tool names, and the audit row's ok flag is
+# "the result does not start with error/denied/no such/no task". So a tool
+# whose own result says "Not sent: he said no to the card", or "accepted ...
+# I cannot confirm it landed", or "refused: sending is his call" wrote a
+# successful row - and the claim check then used that row to back "Sent it to
+# Suresh". Adding `send_person` here would have made a denied card the
+# evidence for the one sentence this whole path exists to stop, on the front
+# lane where the reply is checked against the turn's own rows.
+#
+# `send_confirmed` is written by the send itself, only where the channel gave
+# back the id that proves it has the words (tools._send_person). No other
+# outcome writes it, so no other outcome can back the word "sent".
 SEND_ACTS = frozenset({
-    "send_person",
+    "send_confirmed",
     "mail_send", "message_send", "whatsapp_send", "reply_send",
     "telegram_send", "sms_send", "phone_send", "share_send",
 })

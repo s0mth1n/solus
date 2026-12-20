@@ -11588,6 +11588,19 @@ async def _send_person(args, ctx, app):
     row = _ob.ledger_add(store, person, key, words, sent.state, added=added,
                          address=address, message_id=sent.message_id)
     if sent.confirmed:
+        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME (#289). The tool
+        # call's own audit row is ok for every result that is not an error
+        # prefix, so it cannot tell a send from a denial, a queue or a
+        # refusal - and a claim check reading that row would take a refused
+        # card as evidence that a message went. This row is written by the
+        # send, only when the channel gave back an id.
+        try:
+            _mid = getattr(app, "_current_msg_id", None)
+            store.audit_add("front", "send_confirmed",
+                            f"msg={_mid}" if _mid else "", True)
+        except Exception:      # noqa: BLE001 - a record, never the reply
+            pass
+    if sent.confirmed:
         # what he sent them is a fact about that person only when it went
         _ppl.add_fact(store, int(person["id"]), "sent", words,
                       source="delivery ledger")

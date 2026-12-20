@@ -1015,13 +1015,6 @@
     "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_sentence_that_opens_with_the_verb_is_a_send_claim"
   },
   {
-    "name": "a real send does not count as one, so a true sentence is rewritten",
-    "file": "backend/solus/verify.py",
-    "find": "    \"send_person\",\n",
-    "replace": "",
-    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_claim_with_the_send_behind_it_is_left_as_written"
-  },
-  {
     "name": "the late marker quotes the brief the app wrote",
     "file": "backend/solus/agent.py",
     "find": "        label = _late_brief_label(_his_own_brief(task_brief)) \\\n            if task_brief else \"\"",
@@ -1041,5 +1034,12 @@
     "find": "        from .outbound import Sent\n        return Sent(\"sent\", str(last)) if last not in (None, \"\") \\\n            else Sent(\"accepted\", \"\")",
     "replace": "        from .outbound import Sent\n        return Sent(\"sent\", str(last or \"\"))",
     "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_send_to_reports_an_id_and_no_id_as_different_facts"
+  },
+  {
+    "name": "a denied card's audit row counts as a send",
+    "file": "backend/solus/tools.py",
+    "find": "    if sent.confirmed:\n        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME (#289).",
+    "replace": "    if True:\n        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME (#289).",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_denied_card_does_not_back_a_sent_claim"
   }
 ]

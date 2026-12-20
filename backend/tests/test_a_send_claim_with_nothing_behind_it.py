@@ -52,12 +52,85 @@ def test_a_claim_with_no_send_behind_it_is_replaced_by_what_happened(tmp_path):
         srv.stop()
 
 
-def test_a_claim_with_the_send_behind_it_is_left_as_written():
-    """The other direction, so the guard cannot pass by rewriting everything:
-    a run whose record holds the send keeps its sentence."""
+def test_the_tool_name_alone_never_backs_a_send_claim():
+    """#289's hold: the audit row for a send_person call is ok for every
+    result that is not an error prefix, so a denied card, a queued message and
+    a worker's refusal all wrote a successful row. Reading the tool's name as
+    the evidence would make a refused card the proof that a message went."""
     out, dropped, _emptied = verify.worker_result(
         CLAIM, acts={"send_person"}, recorded=True)
+    assert out == TRUTH and dropped == ["send"], (out, dropped)
+
+
+def test_a_claim_with_a_confirmed_send_behind_it_is_left_as_written():
+    """The other direction: the act the send itself records, and only where
+    the channel gave back an id, keeps the sentence."""
+    out, dropped, _emptied = verify.worker_result(
+        CLAIM, acts={"send_confirmed"}, recorded=True)
     assert out == CLAIM and dropped == [], (out, dropped)
+
+
+def test_a_denied_card_does_not_back_a_sent_claim(tmp_path):
+    """Through the front door: he says no to the card, and the turn's own
+    record must not then support "Sent it to Suresh"."""
+    from test_outbound import _app, _person, _tool_turn
+
+    app, srv = _app(tmp_path, [{"content": "ok"}])
+    try:
+        _person(app, "Suresh", 5550123)
+        app._current_msg_id = 7
+        got = _tool_turn(app, answer="deny", name="Suresh",
+                         words="Running late.")
+        assert got.startswith("Not sent"), got
+        acts, recorded = app._front_acts(7)
+        assert recorded, "the turn's own record could not be read"
+        assert "send_confirmed" not in acts, acts
+        out, dropped, _e = verify.worker_result(
+            CLAIM, acts=acts, only=("send",), recorded=True)
+        assert out == TRUTH and dropped == ["send"], (out, dropped)
+    finally:
+        srv.stop()
+
+
+def test_a_send_with_no_id_back_does_not_back_the_claim(tmp_path):
+    from test_outbound import _app, _person, _tool_turn
+
+    app, srv = _app(tmp_path, [{"content": "ok"}])
+    try:
+        _person(app, "Suresh", 5550123)
+
+        async def no_id(chat_id, text):
+            app.tg.outbound.append((int(chat_id), text))
+            return None
+        app.tg.send_to = no_id
+        app._current_msg_id = 7
+        got = _tool_turn(app, name="Suresh", words="Running late.")
+        assert got.startswith("Telegram accepted the message for Suresh"), got
+        acts, recorded = app._front_acts(7)
+        assert recorded and "send_confirmed" not in acts, acts
+        out, dropped, _e = verify.worker_result(
+            CLAIM, acts=acts, only=("send",), recorded=True)
+        assert out == TRUTH and dropped == ["send"], (out, dropped)
+    finally:
+        srv.stop()
+
+
+def test_a_confirmed_send_writes_the_act_the_claim_check_reads(tmp_path):
+    from test_outbound import _app, _person, _tool_turn
+
+    app, srv = _app(tmp_path, [{"content": "ok"}])
+    try:
+        _person(app, "Suresh", 5550123)
+        app._current_msg_id = 7
+        got = _tool_turn(app, name="Suresh", words="Running late.")
+        assert got.startswith("Sent to Suresh on Telegram:"), got
+        acts, recorded = app._front_acts(7)
+        assert recorded and "send_confirmed" in acts, acts
+        out, dropped, _e = verify.worker_result(
+            CLAIM, acts=acts, only=("send",), recorded=True)
+        assert out == CLAIM and dropped == [], (out, dropped)
+    finally:
+        srv.stop()
 
 
 # ------------------------------------- the tool's own result word (#289 root)
