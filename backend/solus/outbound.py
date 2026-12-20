@@ -12,6 +12,10 @@ that nothing leaves without him seeing it first:
   the ledger   every attempt is a row: sent, denied or failed, with the
                reason. "Did I tell Suresh" is answered from these rows, and
                a failed send never reads as a sent one.
+  the failure  a send that did not go says what is wrong out there, in the
+               channel's own words about the world - never the class of the
+               exception that noticed it, which is the ledger row's and the
+               trace's (#93).
   the channel  a registry. Telegram and WhatsApp are the entries; an email
                entry is added with register() and neither the card nor the
                ledger changes. WhatsApp was the hole (row 74, main 12-17):
@@ -26,9 +30,106 @@ from __future__ import annotations
 import time
 
 
+class SendFailed(Exception):
+    """A send that did not go, in the words of what is wrong out there.
+
+    `str()` is the sentence the model reads and may repeat to him, and it is
+    composed from the address and the channel that were tried - never from
+    the class of the exception that noticed the failure (#93). That
+    exception is kept on `.raw`, because its class and its own text are the
+    delivery ledger's fact and the trace's: his sentence and the record have
+    two different readers, and neither gets the other's words.
+    """
+
+    def __init__(self, said: str, raw: BaseException | None = None):
+        super().__init__(said)
+        self.raw = raw
+
+
+def raw_of(e: BaseException) -> BaseException:
+    """The failure the channel actually hit, not the wrapper carrying its
+    sentence."""
+    return getattr(e, "raw", None) or e
+
+
+def raw_failure(e: BaseException) -> str:
+    """The class and the text of what actually failed, for the ledger row.
+
+    The one place that shape is written, so a row reads the same whether the
+    channel refused in its own words or raised raw.
+    """
+    raw = raw_of(e)
+    return f"{type(raw).__name__}: {raw}"[:200]
+
+
+def why_not_sent(e: BaseException) -> str:
+    """What he reads as the reason: a sentence about the world, or none.
+
+    An exception that never became a SendFailed carries no sentence about
+    the world, so it is not repeated as if it did: the send did not go, the
+    row has the detail, and that is the whole of what is known.
+    """
+    if isinstance(e, SendFailed):
+        return str(e)
+    return "it did not go, and the reason is in the delivery ledger"
+
+
+def _telegram_says(e: BaseException) -> str:
+    """Why Telegram did not take it, in the terms of what is wrong there.
+
+    The Bot API answers with a machine's sentence - a dict of ok, error_code
+    and description, or "Forbidden: bot was blocked by the user" - so the
+    failures it names are said plainly and anything else is admitted rather
+    than repeated (#93). "invalid literal for int() with base 10" is a fact
+    about this program, not about his evening.
+    """
+    from .telegram import NEVER_LEFT_SIGNS, classify_send_error
+    said = str(e or "").lower()
+    if "chat not found" in said:
+        return ("Telegram does not know that chat, so the id on their record "
+                "is wrong or the chat is gone")
+    if "blocked" in said:
+        return ("they have blocked the bot, so nothing reaches them on "
+                "Telegram until they unblock it")
+    if "can't initiate" in said or "cant initiate" in said:
+        return ("they have never started a chat with the bot, so it cannot "
+                "write to them first")
+    if "deactivated" in said:
+        return "that Telegram account is deactivated"
+    if "not enough rights" in said or "chat_write_forbidden" in said:
+        return "the bot is not allowed to post in that chat"
+    if "nothing to send" in said:
+        return "there were no words to send"
+    kind, wait = classify_send_error(said)
+    if kind == "flood":
+        return ("Telegram is rate-limiting sends right now"
+                + (f" and asked for {int(wait)} seconds" if wait else ""))
+    if kind == "reconnect":
+        return "the connection to Telegram dropped before the message went"
+    if kind == "dead":
+        return "Telegram refused that chat"
+    if any(sign in said for sign in NEVER_LEFT_SIGNS):
+        return "the box could not reach Telegram"
+    return "Telegram refused it for a reason this box does not recognise"
+
+
 async def _telegram(app, address: str, words: str):
-    """Telegram is the one running gateway in this build."""
-    return await app.tg.send_to(int(address), words)
+    """Telegram is the one running gateway in this build.
+
+    The chat id is parsed here rather than inside the call, so a record whose
+    id is not a number is refused in words about the record (#93): int()'s
+    own ValueError was what he read, and the class and text of it belong in
+    the ledger row, which send_person writes from `.raw`.
+    """
+    try:
+        chat_id = int(str(address).strip())
+    except ValueError as e:
+        raise SendFailed("the chat id on their record is not a number",
+                         raw=e) from None
+    try:
+        return await app.tg.send_to(chat_id, words)
+    except Exception as e:            # noqa: BLE001 - said, not handed on raw
+        raise SendFailed(_telegram_says(e), raw=e) from None
 
 
 def _field(person, key: str) -> str:
@@ -161,7 +262,8 @@ async def _whatsapp(app, address: str, words: str):
     """
     wa = getattr(app, "wa", None)
     if wa is None:
-        raise RuntimeError("WhatsApp is not set up on this box")
+        raise SendFailed("WhatsApp is not set up on this box",
+                         raw=RuntimeError("WhatsApp is not set up on this box"))
     from .whatsapp import WA_TO
     token = WA_TO.set(str(address))
     try:
@@ -261,9 +363,22 @@ def messages_for(channel: str, words: str) -> tuple[int, int]:
 
 
 async def deliver(app, channel: str, address: str, words: str):
-    """Hand the words to the channel. A channel that cannot send raises, and
-    the caller turns that into a line that says why."""
+    """Hand the words to the channel. A channel that cannot send raises.
+
+    Whatever goes wrong comes back as a SendFailed: its sentence is what he
+    reads, its `.raw` is the ledger row and the trace. A channel that raises
+    past its own words - a new entry, or a bug in one - still gets a sentence
+    about the channel rather than an exception handed to the model (#93).
+    """
     ch = CHANNELS.get(str(channel))
     if not ch:
-        raise RuntimeError(f"no {channel} channel")
-    return await ch["send"](app, address, words)
+        raise SendFailed(f"there is no {channel} channel on this box",
+                         raw=RuntimeError(f"no {channel} channel"))
+    try:
+        return await ch["send"](app, address, words)
+    except SendFailed:
+        raise
+    except Exception as e:            # noqa: BLE001 - a channel raised raw
+        raise SendFailed(
+            f"{ch.get('name') or channel} did not take it, and the reason is "
+            "in the delivery ledger", raw=e) from None

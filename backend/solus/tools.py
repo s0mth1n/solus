@@ -11565,13 +11565,19 @@ async def _send_person(args, ctx, app):
     try:
         mid = await _ob.deliver(app, key, address, words)
     except Exception as e:            # noqa: BLE001 - the reason is the answer
-        err = f"{type(e).__name__}: {e}"[:200]
+        # WHAT HE IS TOLD IS WHAT WENT WRONG OUT THERE (#93). The class and
+        # the text of the failure are the ledger row's and the trace's; the
+        # sentence is the channel's, because "invalid literal for int() with
+        # base 10" is a fact about this program and not about his evening.
+        raw = _ob.raw_of(e)
+        err = _ob.raw_failure(e)
         _ob.ledger_add(store, person, key, words, "failed", added=added,
                        error=err, address=address)
-        # the ledger above keeps the class; what he reads is the sentence
+        ctx.trace("send_failed", channel=key, exc=type(raw).__name__,
+                  why=str(raw)[:160])
         return (f"error: could not send to {person['name']} on "
-                f"{channel_name}: {_words(e)}. Nothing was sent. Tell him, and say "
-                "retry if he wants it tried again.")
+                f"{channel_name}: {_ob.why_not_sent(e)}. Nothing was sent. "
+                "Tell him, and say retry if he wants it tried again.")
     row = _ob.ledger_add(store, person, key, words, "sent", added=added,
                          address=address, message_id=str(mid or ""))
     _ppl.add_fact(store, int(person["id"]), "sent", words,

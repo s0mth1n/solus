@@ -209,7 +209,10 @@ def test_a_failed_send_says_why_and_a_retry_goes_out(tmp_path):
     app.tg.send_to = boom
     got = _tool_turn(app, name="Suresh", words="Running late.")
     assert got.startswith("error: could not send to Suresh on Telegram")
-    assert "chat not found" in got
+    # the sentence names the chat, not the transport's own words (#93): what
+    # Telegram actually said is the ledger's fact, asserted below
+    assert "Telegram does not know that chat" in got
+    assert "sendMessage" not in got
     assert "Nothing was sent" in got
     assert "retry" in got
     row = app.store.outbound_last(pid)

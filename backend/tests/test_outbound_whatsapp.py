@@ -95,7 +95,9 @@ def test_no_transport_is_a_sentence_not_a_traceback(tmp_path):
     app, _srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         _run(outbound.deliver(app, "whatsapp", "919000000001", "hi"))
-    except RuntimeError as e:
+    # the failure is a SendFailed now (#93): what it carries is the sentence
+    # about the box, and the raw RuntimeError stays on `.raw` for the ledger
+    except outbound.SendFailed as e:
         assert "not set up on this box" in str(e), e
     else:
         raise AssertionError("a box with no WhatsApp transport sent anyway")
