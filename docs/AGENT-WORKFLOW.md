@@ -45,6 +45,14 @@ Then move on to the next issue. Do not guess your way past a blocker, do not wor
 - An issue labelled `question` wants an opinion, not a build: reply with your pick, why, and the risks, and build nothing. The other side makes the call.
 - When you need a decision, open an issue labelled `agent-handoff` and `question` with the options, and keep working on other issues while you wait.
 
+## Keeping the queue moving
+
+Three rules, from the owner, and they are not suggestions.
+
+- **Old PRs first, and at most ten open at once.** Every PR that was sent back gets fixed before any new work starts. When the queue is at ten, a lane that has something else ready comments on its issue and waits - it does not open an eleventh.
+- **Ready means rebased.** Every PR opens as a **draft**. Before it is marked ready: rebase it on the latest `origin/main`, run the full test suite, and say in the PR that you did both. A PR marked ready without those two is a rule break, not a shortcut.
+- **No hand-edited board counts.** A script computes the totals on `docs/COMPARISON.md` from its rows, and a CI check fails when the two disagree. Never hand-edit those numbers - not to fix a count, not to make a sentence read better. Regenerate, or fix the row the number comes from.
+
 ## Problems that keep repeating
 
 Some defects come back in a new shape because the shape was never the problem. Those are tracked in one place, not in a comment each time they appear.
