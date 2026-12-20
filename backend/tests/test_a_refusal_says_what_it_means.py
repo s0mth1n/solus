@@ -63,11 +63,16 @@ def test_no_site_still_claims_the_old_sentence():
     and prove nothing, so the count of sites that DO build a sentence from
     outside_line is asserted too."""
     pkg = pathlib.Path(tools.__file__).parent
+    # EVERY MODULE, NOT A LIST OF FOUR (12-21). A fixed tuple only guards the
+    # files someone remembered; a sixth site in a module nobody listed would
+    # carry the old sentence and pass. The package is scanned whole, and the
+    # count of files scanned is asserted so an empty glob cannot pass either.
+    files = sorted(pkg.glob("*.py"))
+    assert len(files) >= 20, [f.name for f in files]
     hits = []
-    for name in ("agent.py", "tools.py", "codeexec.py", "shellrun.py"):
-        text = (pkg / name).read_text(encoding="utf-8")
-        if OLD in text:
-            hits.append(name)
+    for f in files:
+        if OLD in f.read_text(encoding="utf-8"):
+            hits.append(f.name)
     assert hits == [], hits
     src = (pkg / "shellrun.py").read_text(encoding="utf-8")
     assert "def outside_line(" in src
