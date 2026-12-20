@@ -171,9 +171,18 @@ def line(rec: dict | None, restarts_in_hour: int = 0) -> str:
                 "asked for it: a service manager's stop produces a status "
                 "too, so I cannot tell you whether it ended by itself.")
     else:
-        said = ("I restarted without warning and I could not find out why: "
-                "the service manager's record of the last exit was not "
-                f"readable ({c['why']}). I am not going to guess at a cause.")
+        # NOT A FALLBACK - A CONTRADICTION (12-21). `_restart_cause` reads the
+        # box's own record when the unit record states nothing, so this
+        # function is never called with an unknown cause: there is no boot on
+        # which this product says it could not find out why it restarted. An
+        # unreachable branch that composes "I could not find out why" is
+        # exactly what gets re-wired in six months and says something false, so
+        # the limit is deliberate here rather than accidental: if this is ever
+        # reached, the caller's contract has changed and it should say so
+        # loudly rather than answer with a sentence nobody can back.
+        raise ValueError(
+            "unitrecord.line: unknown cause - the caller resolves the box's "
+            "own record before asking for a sentence")
     if restarts_in_hour >= 3:
         said += (f" That is {restarts_in_hour} restarts in the last hour, "
                  "so something is wrong with me rather than with the box.")
