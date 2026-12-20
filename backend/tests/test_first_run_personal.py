@@ -96,6 +96,14 @@ def test_the_zone_question_does_not_invent_a_box_reading(monkeypatch,
     assert key == "timezone", (key, q)
     assert "could not read one from this box" in q, q
     assert "This box says" not in q, q
+    # THE OFFER IS THE POINT, NOT THE APOLOGY (main 12-20). The sentence that
+    # names the guess is what makes "ok" one word here as it is on a box that
+    # states a zone; without these two lines the wording could go away and
+    # every test in this file would still pass, which is what the reviewer
+    # found on #350. The guess is Asia/Calcutta and _host_timezone() cannot
+    # return empty, so naming it is not a vacuous assertion.
+    assert "I would assume" in q, q
+    assert firstrun._host_timezone() in q, q
     # and the guess first-run would keep on "ok" is still there to confirm
     assert firstrun._host_timezone() == "Asia/Calcutta"
 
