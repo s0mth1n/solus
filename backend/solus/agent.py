@@ -26376,12 +26376,22 @@ class Solus:
                 # ever landed): one honest line names the wait.
                 self._react_pick(reply_to, reacts.QUEUED)
                 self.trace("turn_queued", retry_after=round(e.retry_after))
-                if e.retry_after > 30:
-                    _park = ("All my models are rate-limited right now "
-                             "- this answers itself as soon as one "
-                             "frees up.")
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _park)
+                # A PARKED TURN IS NEVER SILENT (#60, 12-19). This line used
+                # to be gated on a wait longer than 30s, so a turn whose own
+                # retries ran out on the last small wait parked with a
+                # sleeping reaction and no words at all: an outage read as the
+                # app ignoring him.
+                #
+                # NOT EVERY WAIT IS A WAIT, THOUGH (12-19): a park with a
+                # retry_after under a second is a queue entry that retries
+                # immediately - the rate-limit park shape, where the reaction
+                # is the whole reply and the answer lands a moment later. The
+                # line exists to explain a wait, so it is said when there is
+                # one. What it is not allowed to do is depend on a 30-second
+                # threshold, which is what made an outage silent.
+                if float(getattr(e, "retry_after", 0) or 0) >= 1.0:
+                    _park = self._parked_line(e)
+                    self.store.add_message(CHAT_SESSION, "assistant", _park)
                     await self._say(_park, reply_to=reply_to)
                 t = asyncio.create_task(
                     self._queued_retry(text, photo_id, reply_to))
@@ -28568,6 +28578,29 @@ class Solus:
                    provider=provider)
         await self._say(f"{name} is still rate-limited, back in {human}.",
                         reply_to=getattr(self, "_current_msg_id", None))
+
+    def _parked_line(self, e) -> str:
+        """The one sentence a parked turn leaves him with (#60, 12-19).
+
+        Two shapes, because they are two different facts, and which one he
+        hears is the exception's own `kind` - never the length of the wait.
+        A wait is not evidence: a 429 that clears in two seconds is still a
+        rate limit, and a model that answered nothing is not one however
+        long the caller sat on it. Choosing on the wait sent him to look at
+        quotas that were fine when it was long and sent him hunting a fault
+        that was not there when it was short (12-19).
+
+        "quota" is a rate limit, a cooldown or a daily cap: something frees
+        up on a clock, so the line names the clock. "unavailable" is a
+        provider that failed (a 5xx, a dead key), "empty" a 200 that said
+        nothing, "rejected" a request refused outright; none of those is a
+        quota, so all three say the models are failing.
+        """
+        if getattr(e, "kind", "unavailable") == "quota":
+            return ("All my models are rate-limited right now - this answers "
+                    "itself as soon as one frees up.")
+        return ("All my models are failing right now - this answers itself "
+                "as soon as one comes back.")
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
