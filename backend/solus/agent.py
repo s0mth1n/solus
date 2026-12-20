@@ -1780,6 +1780,74 @@ def _orphan_line(items: list) -> str:
             "from them.")
 
 
+_TB_FRAME = re.compile(r'File "[^"]+", line \d+')
+
+
+def _is_traceback(value: str) -> bool:
+    """Does this value carry Python frames? Then its DEEP end is the news."""
+    return bool(_TB_FRAME.search(value or ""))
+
+
+def _cut_value(value: str, keep: int) -> str:
+    """Shorten a value to `keep` characters, keeping the end a reader needs.
+
+    A TRACEBACK IS READ FROM THE BOTTOM UP (#302). This used to shorten every
+    long field from the front, so a `turn_error`'s `tb` kept the frame that
+    caught the exception and dropped the eight frames below it - the one that
+    raised. The raise is at the TAIL of a traceback and at the HEAD of
+    everything else (a command line, a path, a message), so the value's own
+    shape decides which end survives.
+    """
+    text = str(value or "")
+    if len(text) <= keep or keep <= 1:
+        return text[:max(0, keep)]
+    if _is_traceback(text):
+        tail = text[-(keep - 1):]
+        # start on a whole line: half a frame reads as corruption
+        nl = tail.find("\n")
+        if 0 <= nl < len(tail) - 1:
+            tail = tail[nl + 1:]
+        return "\u2026" + tail
+    return text[:keep - 1] + "\u2026"
+
+
+def _fit_trace(safe: dict, limit: int = 1400) -> dict:
+    """The fields, shortened until the JSON line fits, never cut mid-JSON.
+
+    ORDER OF SACRIFICE (main 12-20, #302): a traceback is the reason the line
+    exists, so ordinary long fields are shortened first, and a traceback is
+    only shortened when nothing else is left - and then from the front, so
+    the frame that raised is the one that survives.
+    """
+    line = json.dumps(safe)
+    if len(line) <= limit:
+        return safe
+    out = dict(safe)
+    # 1. the ordinary long fields go to 80, head-first as before
+    for k, v in list(out.items()):
+        if isinstance(v, str) and len(v) > 80 and not _is_traceback(v):
+            out[k] = _cut_value(v, 80)
+    if len(json.dumps(out)) <= limit:
+        return out
+    # 2. halve the longest until it fits; a traceback still keeps its tail
+    while len(json.dumps(out)) > limit:
+        long = [(len(v), k) for k, v in out.items()
+                if isinstance(v, str) and len(v) > 8]
+        if not long:
+            break
+        _n, k = max(long)
+        out[k] = _cut_value(out[k], max(40, len(out[k]) // 2))
+    if len(json.dumps(out)) <= limit:
+        return out
+    # 3. last resort: keep the tail of any traceback, drop the rest of the
+    #    long strings entirely rather than leaving a field that reads as if
+    #    it were complete
+    for k, v in list(out.items()):
+        if isinstance(v, str) and len(v) > 40:
+            out[k] = (_cut_value(v, 300) if _is_traceback(v) else "")
+    return out
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -2485,28 +2553,13 @@ class Solus:
                     safe[k], _n = scrub_log_obj(v)
                 except Exception:
                     safe[k] = v
+            # shorten values until the line fits, never cut the line: a
+            # truncated dump is not JSON. WHICH END SURVIVES IS THE POINT
+            # (#302): a traceback keeps the frame that raised.
+            # the budget is for the fields: ts and the event name ride on
+            # top of them, so the whole line still fits inside 1400
+            safe = _fit_trace(safe, 1330)
             line = json.dumps({"ts": time.time(), "event": event, **safe})
-            if len(line) > 1400:
-                # shorten values until the line fits, never cut the line:
-                # a truncated dump is not JSON
-                for k in list(safe):
-                    if isinstance(safe[k], str) and len(safe[k]) > 80:
-                        safe[k] = safe[k][:80]
-                line = json.dumps({"ts": time.time(), "event": event, **safe})
-                while len(line) > 1400:
-                    long = [(len(v), k) for k, v in safe.items()
-                            if isinstance(v, str) and len(v) > 8]
-                    if not long:
-                        break
-                    _n, k = max(long)
-                    safe[k] = safe[k][:len(safe[k]) // 2]
-                    line = json.dumps({"ts": time.time(), "event": event,
-                                       **safe})
-                if len(line) > 1400:
-                    keep = {k: v for k, v in safe.items()
-                            if not isinstance(v, str) or len(v) <= 40}
-                    line = json.dumps({"ts": time.time(), "event": event,
-                                       **keep})
         except Exception:
             return
         try:
@@ -16551,7 +16604,8 @@ class Solus:
                     "session",
                     f"{self._local_now().strftime('%Y-%m-%d')}: {line}",
                     source="chat")
-                self.store.daily_note_add(line)
+                self.store.daily_note_add(
+                    line, day=self._local_now().strftime("%Y-%m-%d"))
         except Exception as e:
             self.trace("session_summary_failed", error=str(e)[:200])
 
@@ -16923,12 +16977,22 @@ class Solus:
         except ValueError:
             parked = []
         parked.append({"title": task["title"], "brief": task["brief"] or "",
-                       "origin": self._origin(tid), "ts": time.time()})
+                       "origin": self._origin(tid), "ts": time.time(),
+                       # THE ROW, NOT ONLY THE WORDS (12-20): a resume that
+                       # has the id moves that row back to running; one that
+                       # has only the title can do nothing but start a second
+                       # row, which is a duplicate of the job he parked.
+                       "id": tid})
         self.store.kv_set("parked_tasks", json.dumps(parked[-10:]))
         self.store.add_message(CHAT_SESSION, "user", text)
         self._react_pick(msg_id, reacts.QUEUED)     # 😴 parked
-        line = (f"Parked {task['title'][:60]}. Say resume when you want "
-                "it back.")
+        # THE SENTENCE HE READS WHEN HE PARKS SOMETHING (#290, 12-20): it was
+        # "Parked Three laptop." - a fragment, because the title it carries is
+        # the row's own clipped one. Quoted and after a colon, the same words
+        # read as a title rather than as a broken sentence, whatever the
+        # clipping did to it.
+        line = (f'Parked: "{_clip(task["title"], 60)}". Say resume when you '
+                "want it back.")
         if child_lines:
             line += " " + "; ".join(child_lines) + "."
         self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -17004,12 +17068,45 @@ class Solus:
             return False
         parked.remove(best)
         self.store.kv_set("parked_tasks", json.dumps(parked))
-        await self.delegate(best["title"], best["brief"],
-                            origin=best.get("origin") or msg_id,
-                            same_origin_ok=True)
+        # THE PARKED ROW IS THE JOB (12-20). This used to delegate the brief
+        # again, which starts a second row and leaves the parked one sitting
+        # there as "cancelled": two rows for one job, and the one he resumed
+        # was not the one that ran. The row is reopened instead, so the job
+        # that was parked is the job that runs and there is only ever one of
+        # it. An entry parked before this change has no id and keeps the old
+        # shape, because there is no row to move.
+        _tid = int(best.get("id") or 0)
+        _moved = bool(_tid) and self.store.task_full(_tid) is not None \
+            and self.store.task_reopen(_tid)
+        if _moved:
+            self._task_reopen(_tid)     # clear what the failed run left
+            _origin = best.get("origin")
+            if _origin:
+                # the new run answers the same request, so the duplicate
+                # guard must not eat its line (the retry path's rule)
+                self._dup_forget(_origin)
+                self._task_msg[_tid] = _origin
+            self._start_worker(_tid, best["title"],
+                               self._resume_brief(_tid, best["brief"]))
+            self._emit_app("task_status", id=_tid, status="running")
+        else:
+            await self.delegate(best["title"], best["brief"],
+                                origin=best.get("origin") or msg_id,
+                                same_origin_ok=True)
+        # A RESUME ALWAYS ANSWERS (rule 08, 12-20). The old path delegated and
+        # said nothing at all: the worker's own ack is the first thing he
+        # would hear, and for a job that then sat for minutes that is a
+        # resume that looks like the app ignoring him.
+        _line = (f'Picked "{_clip(best["title"], 60)}" back up.'
+                 if _moved else
+                 f'Picked "{_clip(best["title"], 60)}" back up as a fresh '
+                 "run.")
         self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", _line)
+        await self._say(_line, reply_to=msg_id)
         self._react_pick(msg_id, reacts.work_group(best["title"]))
-        self.trace("task_resumed", title=best["title"][:60])
+        self.trace("task_resumed", title=best["title"][:60], row=_tid,
+                   moved=_moved)
         return True
 
     async def _steer(self, task: dict, text: str) -> None:
@@ -26136,7 +26233,9 @@ class Solus:
                 _note = text[_notecue.end():].strip(" .!:;-")
                 if len(_note.split()) >= 2:
                     try:
-                        self.store.daily_note_add(_note[:200])
+                        self.store.daily_note_add(
+                            _note[:200],
+                            day=self._local_now().strftime("%Y-%m-%d"))
                         self.trace("daily_note_from_finding",
                                    chars=len(_note))
                     except Exception as e:
@@ -35781,6 +35880,16 @@ class Solus:
                             ctx.declared_blocked = True
                             status, text = self._blocked_worker_result(
                                 task_id, ctx, text)
+                        elif declared == "failed":
+                            # A REPORT THAT SAYS IT FAILED IS NOT DONE (#318).
+                            # BLOCKED had this branch and FAILED did not, so a
+                            # worker that wrote STATUS: FAILED - the source
+                            # page would not load was recorded done, with its
+                            # raw line in the row and "(The worker did not
+                            # report whether it finished.)" in the sentence.
+                            # The report's own verdict only ever lowers the
+                            # row (REG-254), which is what this is.
+                            status = "failed"
                         elif declared == "partial":
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
@@ -44446,15 +44555,23 @@ def _split_status(text: str) -> tuple[str | None, str]:
     (prompt survey #5/#16). Returns (declared, text without the line).
     A trailing note on the line goes with it (never owner-visible), and
     a DONE whose own note admits unfinished work counts as PARTIAL."""
-    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)\b([^\n]*)$",
-                  text or "")
+    # FAILED IS A VERDICT THE PARSER DID NOT KNOW (#318, #334). The protocol
+    # offers DONE / PARTIAL / BLOCKED - the nudge that chases a missing STATUS
+    # line asks for exactly those three - so a worker that wrote
+    # "STATUS: FAILED - the source page would not load" was writing a fourth
+    # verdict nothing had offered it. It was recorded as done with the raw line
+    # still in its report, while BLOCKED in the same build gave a blocked row.
+    # The parser honours it now; teaching the prompt to offer it is #339, which
+    # is a separate change to the worker prompt and is not in this branch.
+    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED|FAILED)"
+                  r"\b([^\n]*)$", text or "")
     if not m:
         # the protocol asks for the status on its own line; a report that
         # types it inline at the end of its last sentence still carries the
         # run's verdict, and leaving it unrecognised shipped "STATUS: DONE"
         # to the owner while the note path called that same report
         # unfinished (dogfood 12-12, REG-704)
-        m = re.search(r"(?i)\s*\bSTATUS:\s*(DONE|PARTIAL|BLOCKED)"
+        m = re.search(r"(?i)\s*\bSTATUS:\s*(DONE|PARTIAL|BLOCKED|FAILED)"
                       r"([^\n]*?)\s*[.!]?\s*$", text or "")
     if not m:
         return None, text
@@ -44719,6 +44836,11 @@ def _one_verdict(status: str, text: str) -> tuple:
         return status, text, None
     if declared == "blocked" and status == "done":
         status = "blocked"
+    # A REPORT THAT SAYS IT FAILED IS NOT A FINISHED ROW (#318): the same
+    # lowering BLOCKED already got, for the verdict that says the work did
+    # not happen at all.
+    if declared == "failed" and status in ("done", "partial", "blocked"):
+        status = "failed"
     return status, rest, declared
 
 

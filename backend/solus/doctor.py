@@ -1365,6 +1365,29 @@ def doctor(app, cfg_path: str = "") -> dict:
                 "and install ffmpeg for the ogg/opus encoder.")
     except Exception:
         pass
+    # THE TRANSLITERATOR IS DECLARED, AND A BOX CAN STILL BE WITHOUT IT (#316).
+    # solus/translit.py imports it lazily and reports AVAILABLE/MISSING, which
+    # is what keeps the app booting when it is gone - but booting is not the
+    # whole of it: without the library every voice note reaches the turn in
+    # Devanagari, so the names and dates the Latin parsers look for are simply
+    # not in the text, and nothing in the reply says why. This is the surface
+    # he reads, so the absence is a warn with the one-line fix, not a silence.
+    try:
+        from . import translit as _translit
+        if getattr(_translit, "AVAILABLE", True):
+            add("translit", "ok",
+                "Voice notes are transliterated from Devanagari to Latin.")
+        else:
+            add("translit", "warn",
+                "Voice notes stay in Devanagari: the transliterator is not "
+                "installed, so a Hinglish note's names and dates are missed "
+                "by the parsers that read Latin. Text notes are unaffected.",
+                "pip install indic-transliteration, or reinstall from "
+                "backend/requirements.txt.")
+    except Exception as e:      # noqa: BLE001 - a check never breaks doctor
+        add("translit", "warn",
+            "the transliterator could not be checked (" + _words(e) + ").",
+            "Reinstall from backend/requirements.txt.")
     # phone accessibility bridge
     if cfg.phone_enabled:
         from . import phone
