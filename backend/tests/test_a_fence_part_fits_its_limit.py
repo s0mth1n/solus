@@ -70,7 +70,19 @@ def test_a_long_line_between_short_ones_keeps_the_order():
     parts = msgshape.split(text, LIMIT)
     assert all(msgshape._m(p) <= LIMIT for p in parts), (
         [msgshape._m(p) for p in parts])
-    assert "".join(_code_lines(parts)) == "first" + "z" * 5000 + "last"
+    # EVERY BODY LINE IS A WHOLE SOURCE LINE, or a piece of the one long
+    # line: no two source lines are merged. A character join cannot see a
+    # merge, and merging two short lines inside a cut block is invisible to
+    # _flat by design - so the place to notice it is here, where the lines
+    # are produced, and the next person to edit _split_fence is exactly the
+    # person who would make that edit.
+    merged: list[str] = []
+    for ln in _code_lines(parts):
+        if merged and ln and set(ln) == {"z"} and set(merged[-1]) == {"z"}:
+            merged[-1] += ln
+        else:
+            merged.append(ln)
+    assert merged == ["first", "z" * 5000, "last"], [len(m) for m in merged]
 
 
 def test_an_ordinary_fence_still_splits_between_lines():
