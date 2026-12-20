@@ -14,6 +14,7 @@ A clone carries committed revisions only, so both rehearse the committed tree.
 """
 import os
 import shutil
+import signal
 import subprocess
 import time
 
@@ -172,8 +173,17 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     })
     log = tmp_path / "install.log"
     with open(log, "wb") as f:
+        # ITS OWN SESSION, SO THE KILL BELOW REACHES ITS CHILDREN (12-20). The
+        # installer waits out the soak in a `sleep 5` and the health timeout in
+        # a `sleep 60`; a SIGKILL takes the installer and leaves those, and the
+        # suite's host guard counts a process still carrying this test's tag as
+        # a leak - so on CI this test failed at teardown ("it left processes
+        # running (killed now): sleep 5") with every assertion in it passing.
+        # The daemon is started with `setsid -f`, so it is reparented to init,
+        # is not in this group, and the assertion that it outlives the
+        # installer still means what it says.
         proc = subprocess.Popen(["bash", SCRIPT], env=env, stdout=f,
-                                stderr=subprocess.STDOUT)
+                                stderr=subprocess.STDOUT, start_new_session=True)
     try:
         # wait until it is inside the soak, then kill it the way a flaky VPS
         # or an OOM reaper would
@@ -187,6 +197,10 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
             time.sleep(0.25)
         proc.kill()
         proc.wait(timeout=30)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)      # the soak's own sleep
+        except OSError:
+            pass
         time.sleep(1.0)
         lock = root / "var/lock/solus-install.lock"
         assert lock.exists(), "the install lock was never made"
@@ -206,6 +220,10 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     finally:
         if proc.poll() is None:
             proc.kill()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
         pid_file = root / "var/lib/solus/data/solus.pid"
         if pid_file.exists():
             try:

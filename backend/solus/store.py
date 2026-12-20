@@ -8562,6 +8562,81 @@ class Store:
             " ORDER BY id DESC LIMIT 1", (chat, msg_id)).fetchone()
         return bool(r and r["stage"] == "answered")
 
+    def turn_newest_for_text(self, text: str, without_id: bool = False):
+        """The newest turn row for these words, whatever its stage.
+
+        A turn that answered a line and was then cut mid-reply is closed as
+        `answered`, so `turns_open` does not know it - but its row is still
+        the record that this message had a turn, and `ts` is when that turn
+        began. The boot reads it to tell "never began" from "began, and did
+        something" (issue #79)."""
+        t = " ".join(str(text or "").split())
+        if not t:
+            return None
+        # THE SAME WORDS ARE NOT THE SAME MESSAGE (12-20, #79 review): this
+        # lookup is a fallback for a turn row written before the message id
+        # was carried, so it only ever matches rows with no id. A row that
+        # has an id belongs to that message and to no other.
+        _only = " AND msg_id IS NULL" if without_id else ""
+        r = self.db.execute(
+            "SELECT id, msg_id, chat, text, ts, stage FROM turns"
+            " WHERE text=?" + _only + " ORDER BY id DESC LIMIT 1",
+            (t,)).fetchone()
+        if r is None:
+            # the in-flight record keeps 300 characters of his message, so a
+            # long one does not compare equal to the turn's own row. The
+            # opening of the message is enough to find it, and finding it is
+            # the safe direction: a turn that is not found reads as "never
+            # began", which is the offer to run it again.
+            r = self.db.execute(
+                "SELECT id, msg_id, chat, text, ts, stage FROM turns"
+                " WHERE substr(text,1,80)=?" + _only +
+                " ORDER BY id DESC LIMIT 1", (t[:80],)).fetchone()
+        return dict(r) if r else None
+
+    def turn_for_msg(self, msg_id):
+        """The newest turn row for this message id.
+
+        THE ID, NOT THE WORDS (12-20, #79 review): a message id is what the
+        in-flight record is keyed by, and it is the only key that cannot
+        collide with another message. The same words sent twice are two
+        messages with two turns, and a lookup by text hands the second one
+        the first one's work."""
+        if msg_id in (None, ""):
+            return None
+        try:
+            mid = int(msg_id)
+        except (TypeError, ValueError):
+            return None
+        r = self.db.execute(
+            "SELECT id, msg_id, chat, text, ts, stage FROM turns"
+            " WHERE msg_id=? ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
+        return dict(r) if r else None
+
+    def actions_since(self, ts: float, limit: int = 5) -> list:
+        """What the action log recorded at or after `ts`, newest first.
+
+        The action log is written by the stores that leave a row - a
+        reminder, a memory write, a schedule, a rule - so it answers "did
+        this turn do something that will happen twice if it runs again"
+        without asking each store in turn (issue #79)."""
+        try:
+            since = float(ts)
+        except (TypeError, ValueError):
+            return []
+        return [dict(r) for r in self.db.execute(
+            "SELECT id, ts, kind, ref_id, note FROM actions WHERE ts >= ?"
+            " ORDER BY id DESC LIMIT ?", (since, int(limit))).fetchall()]
+
+    def reminder_get(self, rid):
+        try:
+            r = self.db.execute(
+                "SELECT id, due, text, fired, msg_id FROM reminders"
+                " WHERE id=?", (int(rid),)).fetchone()
+        except (TypeError, ValueError):
+            return None
+        return dict(r) if r else None
+
     def memory_dump(self, limit: int = 40, now: float | None = None) -> list:
         """What he holds NOW: live rows only, newest first. A superseded
         row is history, not a current fact - offering it beside its

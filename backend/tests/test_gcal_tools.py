@@ -237,17 +237,64 @@ def test_an_all_day_event_reports_the_exclusive_end(rec):
 # ---------- update / delete / respond ----------
 
 def test_update_patches_only_what_is_named(rec):
+    """A field the ask does not name is not in the patch. A start is the one
+    exception, and it is a move rather than a field: the end comes with it,
+    which the move tests below pin (12-20)."""
     # read the event first (to know whether it is a series), then the patch,
     # then the read-back that confirms it
     r = rec([ev(), ev(summary="Dentist moved"), ev(summary="Dentist moved")])
     out = run(gcal.calendar_manage(
         {"action": "update", "event_id": "e1",
-         "start": "2026-12-18T10:00"}, Ctx()))
+         "summary": "Dentist moved"}, Ctx()))
     assert r.calls[1]["method"] == "PATCH"
+    assert r.calls[1]["json"] == {"summary": "Dentist moved"}
+    assert "updated" in out
+
+
+# ---- a move keeps the length ----------------------------------------------
+
+def test_a_move_keeps_the_events_length(rec):
+    """A new start with no end is a move. Patching the start alone left the
+    old end where it was, which is an empty range for a move later in the day
+    and a longer event for a move earlier (12-20)."""
+    r = rec([ev(), ev(), ev()])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "e1",
+         "start": "2026-12-18T10:00"}, Ctx()))
     assert r.calls[1]["json"] == {
         "start": {"dateTime": "2026-12-18T10:00",
-                  "timeZone": "Asia/Calcutta"}}
+                  "timeZone": "Asia/Calcutta"},
+        "end": {"dateTime": "2026-12-18T10:15:00+05:30",
+                "timeZone": "Asia/Calcutta"}}, r.calls[1]["json"]
     assert "updated" in out
+
+
+def test_a_move_of_a_whole_day_keeps_its_days(rec):
+    day = ev(start={"date": "2026-12-17"}, end={"date": "2026-12-18"})
+    r = rec([day, day, day])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "e1", "start": "2026-12-20"}, Ctx()))
+    assert r.calls[1]["json"]["end"] == {"date": "2026-12-21"}, \
+        r.calls[1]["json"]
+    assert "updated" in out
+
+
+def test_a_move_between_a_time_and_a_whole_day_is_refused(rec):
+    rec([ev()])
+    with pytest.raises(gcal.CalError) as e:
+        run(gcal.calendar_manage(
+            {"action": "update", "event_id": "e1", "start": "2026-12-20"},
+            Ctx()))
+    assert "no length to keep" in str(e.value), str(e.value)
+
+
+def test_an_update_that_names_both_ends_is_a_resize(rec):
+    r = rec([ev(), ev(), ev()])
+    run(gcal.calendar_manage(
+        {"action": "update", "event_id": "e1",
+         "start": "2026-12-18T10:00", "end": "2026-12-18T11:00"}, Ctx()))
+    assert r.calls[1]["json"]["end"] == {"dateTime": "2026-12-18T11:00",
+                                        "timeZone": "Asia/Calcutta"}
 
 
 def test_update_with_nothing_to_change_is_refused():
@@ -393,6 +440,94 @@ def test_freebusy_needs_a_window():
     with pytest.raises(gcal.CalError) as e:
         run(gcal.calendar_freebusy({"time_min": "2026-12-17T15:00"}, Ctx()))
     assert "time_min and time_max" in str(e.value), str(e.value)
+
+
+# ---- the slot: the gap a length needs -------------------------------------
+
+def test_freebusy_names_the_gap_a_slot_needs(rec):
+    """"Find us a slot" is a question about the gaps, and the busy blocks are
+    only the material. Asked with a length, the answer is the gap."""
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T15:00:00+05:30",
+         "end": "2026-12-17T15:30:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "duration": 45}, Ctx()))
+    assert "free for 45m or more: Thu 15:30-Thu 17:00" in out, out
+
+
+def test_a_slot_has_to_be_free_on_every_calendar(rec):
+    """Two people's meetings that overlap leave one busy stretch, not two:
+    the slot after the later of them is the first one that is free for both."""
+    rec([_fb({"primary": {"busy": [
+                {"start": "2026-12-17T15:00:00+05:30",
+                 "end": "2026-12-17T15:30:00+05:30"}]},
+              "a@example.com": {"busy": [
+                {"start": "2026-12-17T15:15:00+05:30",
+                 "end": "2026-12-17T16:00:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "calendars": ["primary", "a@example.com"], "duration": 60}, Ctx()))
+    assert "free for 1h or more: Thu 16:00-Thu 17:00" in out, out
+    assert "Thu 15:30-Thu 16:00" not in out, out
+
+
+def test_no_slot_of_that_length_says_the_longest_gap_instead(rec):
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T15:00:00+05:30",
+         "end": "2026-12-17T15:50:00+05:30"},
+        {"start": "2026-12-17T16:00:00+05:30",
+         "end": "2026-12-17T17:00:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "duration": 30}, Ctx()))
+    assert "no gap of 30m in the window" in out, out
+    assert "the longest is 10m" in out, out
+
+
+def test_a_window_with_no_free_minute_says_so(rec):
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T14:00:00+05:30",
+         "end": "2026-12-17T18:00:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "duration": 15}, Ctx()))
+    assert "no gap of 15m in the window" in out, out
+    assert "booked the whole time" in out, out
+
+
+def test_a_meeting_before_the_window_does_not_hide_the_slot_after_it(rec):
+    """The API clips a block that started before the window; the slot after it
+    begins where that block really ends, not at the window's edge."""
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T14:00:00+05:30",
+         "end": "2026-12-17T15:20:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T16:00",
+         "duration": 30}, Ctx()))
+    assert "free for 30m or more: Thu 15:20-Thu 16:00" in out, out
+
+
+def test_a_slot_is_not_a_yes_when_a_calendar_could_not_be_read(rec):
+    """A calendar nobody could read is not a free one: the gaps are said, and
+    the sentence in front of them says they are not a yes."""
+    rec([_fb({"primary": {"busy": []},
+              "c@example.com": {"errors": [{"reason": "notFound"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T17:00",
+         "calendars": ["primary", "c@example.com"], "duration": 60}, Ctx()))
+    assert "not a yes" in out, out
+    assert "c@example.com could not be read" in out, out
+    assert "free for 1h or more" in out, out
+
+
+def test_a_duration_that_is_not_a_length_is_refused():
+    for bad in (0, -30, "soon"):
+        with pytest.raises(gcal.CalError) as e:
+            run(gcal.calendar_freebusy(
+                {"time_min": "2026-12-17T15:00",
+                 "time_max": "2026-12-17T17:00", "duration": bad}, Ctx()))
+        assert "minute" in str(e.value), str(e.value)
 
 
 # ---- who gets emailed: the default, and the card that says it --------------
