@@ -16374,12 +16374,22 @@ class Solus:
         except ValueError:
             parked = []
         parked.append({"title": task["title"], "brief": task["brief"] or "",
-                       "origin": self._origin(tid), "ts": time.time()})
+                       "origin": self._origin(tid), "ts": time.time(),
+                       # THE ROW, NOT ONLY THE WORDS (12-20): a resume that
+                       # has the id moves that row back to running; one that
+                       # has only the title can do nothing but start a second
+                       # row, which is a duplicate of the job he parked.
+                       "id": tid})
         self.store.kv_set("parked_tasks", json.dumps(parked[-10:]))
         self.store.add_message(CHAT_SESSION, "user", text)
         self._react_pick(msg_id, reacts.QUEUED)     # 😴 parked
-        line = (f"Parked {task['title'][:60]}. Say resume when you want "
-                "it back.")
+        # THE SENTENCE HE READS WHEN HE PARKS SOMETHING (#290, 12-20): it was
+        # "Parked Three laptop." - a fragment, because the title it carries is
+        # the row's own clipped one. Quoted and after a colon, the same words
+        # read as a title rather than as a broken sentence, whatever the
+        # clipping did to it.
+        line = (f'Parked: "{_clip(task["title"], 60)}". Say resume when you '
+                "want it back.")
         if child_lines:
             line += " " + "; ".join(child_lines) + "."
         self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -16455,12 +16465,45 @@ class Solus:
             return False
         parked.remove(best)
         self.store.kv_set("parked_tasks", json.dumps(parked))
-        await self.delegate(best["title"], best["brief"],
-                            origin=best.get("origin") or msg_id,
-                            same_origin_ok=True)
+        # THE PARKED ROW IS THE JOB (12-20). This used to delegate the brief
+        # again, which starts a second row and leaves the parked one sitting
+        # there as "cancelled": two rows for one job, and the one he resumed
+        # was not the one that ran. The row is reopened instead, so the job
+        # that was parked is the job that runs and there is only ever one of
+        # it. An entry parked before this change has no id and keeps the old
+        # shape, because there is no row to move.
+        _tid = int(best.get("id") or 0)
+        _moved = bool(_tid) and self.store.task_full(_tid) is not None \
+            and self.store.task_reopen(_tid)
+        if _moved:
+            self._task_reopen(_tid)     # clear what the failed run left
+            _origin = best.get("origin")
+            if _origin:
+                # the new run answers the same request, so the duplicate
+                # guard must not eat its line (the retry path's rule)
+                self._dup_forget(_origin)
+                self._task_msg[_tid] = _origin
+            self._start_worker(_tid, best["title"],
+                               self._resume_brief(_tid, best["brief"]))
+            self._emit_app("task_status", id=_tid, status="running")
+        else:
+            await self.delegate(best["title"], best["brief"],
+                                origin=best.get("origin") or msg_id,
+                                same_origin_ok=True)
+        # A RESUME ALWAYS ANSWERS (rule 08, 12-20). The old path delegated and
+        # said nothing at all: the worker's own ack is the first thing he
+        # would hear, and for a job that then sat for minutes that is a
+        # resume that looks like the app ignoring him.
+        _line = (f'Picked "{_clip(best["title"], 60)}" back up.'
+                 if _moved else
+                 f'Picked "{_clip(best["title"], 60)}" back up as a fresh '
+                 "run.")
         self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", _line)
+        await self._say(_line, reply_to=msg_id)
         self._react_pick(msg_id, reacts.work_group(best["title"]))
-        self.trace("task_resumed", title=best["title"][:60])
+        self.trace("task_resumed", title=best["title"][:60], row=_tid,
+                   moved=_moved)
         return True
 
     async def _steer(self, task: dict, text: str) -> None:
