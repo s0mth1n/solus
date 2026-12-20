@@ -51,7 +51,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
 ## Commits
 
 - Author and committer are `s0mth1n <227421947+s0mth1n@users.noreply.github.com>`. No trailers.
-- After a history rewrite, re-clone fresh so the old history is never pushed back.
+- History is only ever added to, never rewritten - see "never force-push" above. If you find a branch whose history someone else rewrote, re-clone fresh rather than pushing the old objects back over it.
 
 ## Every change
 
@@ -62,7 +62,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
 - **Do not touch** `/opt/solus`, `/var/lib/solus`, the delivery sweep, receipts and task ledger code in `agent.py`, deploys or server work, unless an issue says otherwise.
 - **CI** compares against `backend/tests/ci_known_red.txt`: a PR adds no new reds. When CI cannot run, run the suite locally and put the result in the PR body, saying which command produced it.
 - **A rule is a rule once it is in main, and the check reads main rather than the branch.** Three of tonight's rules were written, merged, and then found to be one commit short: the line was the commit after the one the PR merged at, so the rule lived on a branch whose PR was already closed. Before you call a rule done, read the merged file - `git show origin/main:docs/AGENT-WORKFLOW.md` and look for the sentence you wrote - and treat a rule that only exists on a branch as not written. It is the same shape as a generated line naming a commit the branch does not contain: the check has to read the tree that ships.
-- **A generated line is regenerated at the head that will merge.** The completion sentence, the headline figure and any other line a script writes name the commit they were computed at, so a rebase orphans them. After a rebase, run the generator (`scripts/score_audit.py --completion`) at the new head and commit what it writes - never pick a side of that conflict by hand - and say in the PR that you regenerated it. A stale generated line is a red, not a doc nit: it names a commit the branch does not contain.
+- **A generated line is regenerated at the head that will merge.** The completion sentence, the headline figure and any other line a script writes name the commit they were computed at, so a head that moves orphans them. When the head moves - another commit, or a merge from main - run the generator (`scripts/score_audit.py --completion`) at the new head and commit what it writes - never pick a side of that conflict by hand - and say in the PR that you regenerated it. A stale generated line is a red, not a doc nit: it names a commit the branch does not contain.
 
 ## When you are stuck
 
