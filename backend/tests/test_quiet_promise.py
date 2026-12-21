@@ -53,16 +53,29 @@ def test_a_job_outside_quiet_hours_says_nothing_extra(tmp_path):
         srv.stop()
 
 
-def test_a_move_into_quiet_hours_says_the_same_thing(tmp_path):
+def test_a_move_into_quiet_hours_makes_the_time_his(tmp_path):
+    """A move is him choosing the time (owner decision 12-21, #286).
+
+    This read "quiet ... 07:00" until the policy was decided: a time he
+    names fires then, quiet hours or not, so the reply must not promise a
+    hold the row will not keep.
+    """
     app, srv = _app(tmp_path)
     try:
         app.schedule_from_text("every day at 07:30", "check the tank")
         ctx = tools.ToolContext(app.cfg, app.store)
-        out = tools._schedule_move({"when": "23:45"},
-                                   ctx, "check the tank",
-                                   app.store.schedules()[0], app=app)
+        from solus.agent import _TURN_TEXT
+        token = _TURN_TEXT.set("move it to 23:45")
+        try:
+            out = tools._schedule_move({"when": "23:45"},
+                                       ctx, "check the tank",
+                                       app.store.schedules()[0], app=app)
+        finally:
+            _TURN_TEXT.reset(token)
         assert out.startswith("moved"), out
-        assert "quiet" in out.lower(), out
-        assert "07:00" in out, out
+        assert "quiet" not in out.lower(), out
+        assert "07:00" not in out, out
+        row = app.store.schedule_get(app.store.schedules()[0]["id"])
+        assert row["time_from"] == "owner", row["time_from"]
     finally:
         srv.stop()
