@@ -188,7 +188,11 @@ def test_an_arm_that_could_not_be_sent_is_retried_on_a_later_pass(tmp_path):
         await fake.start()
         app.phone = PhoneTools(token_file="", port=fake.port)
         app._wake_try_at = 0.0                        # the retry window passed
-        await app._wake_check()
+        app._wake_check()                             # spawns the send
+        for _ in range(100):                          # and it lands
+            if fake.arms():
+                break
+            await asyncio.sleep(0.02)
 
     try:
         run(asyncio.wait_for(go(), timeout=10))
@@ -196,7 +200,12 @@ def test_an_arm_that_could_not_be_sent_is_retried_on_a_later_pass(tmp_path):
         assert arms, "the retry never armed the alarm"
         assert arms[0].get("at") == _ms(now + 30 * 60), arms[0]
         fake.calls.clear()
-        run(asyncio.wait_for(app._wake_check(), timeout=10))
+
+        async def again():
+            app._wake_check()
+            await asyncio.sleep(0.2)     # time for a spawned attempt to land
+
+        run(asyncio.wait_for(again(), timeout=10))
         assert fake.arms() == [], "a pass re-armed a time already armed"
     finally:
         fake.stop()

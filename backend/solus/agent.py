@@ -8693,15 +8693,22 @@ class Solus:
         self.trace("wake_armed", why=why, at=self._wake_armed_ms)
         return due
 
-    async def _wake_check(self) -> None:
-        """The scheduler's re-arm: cheap on a pass where nothing moved.
+    def _wake_check(self) -> None:
+        """The scheduler's re-arm: the store read inline, the socket spawned.
 
-        A socket call happens only when the next due time is not the one the
-        app was last armed for and the retry window has passed, so the
-        30-second pass asks the phone nothing in the ordinary case. This is
-        what recovers an arming that could not be sent - the app was not
-        running when the reminder was set, the call failed, or the reminder
-        was more than a day out and only came inside the day later.
+        The read is cheap and the early return needs it; the send is not
+        waited on, because this runs between the reminder fires and the
+        schedule fires in the loop whose whole job is that one thing never
+        waits behind another. A hung app then costs the loop nothing - the
+        spawned task is bounded by WAKE_ARM_TIMEOUT_S - and the retry window
+        is set BEFORE the spawn, so a later pass cannot stack a second
+        attempt on one still in flight.
+
+        A pass where nothing moved asks the phone nothing, so the ordinary
+        30-second pass costs one SELECT. This is what recovers an arming that
+        could not be sent: the app was not running when the reminder was set,
+        the call failed, or the reminder was more than a day out and only
+        came inside the day later.
         """
         now = time.time()
         due, _skip = self._next_wake_at(now)
@@ -8712,7 +8719,11 @@ class Solus:
             return
         if now - self._wake_try_at < self._wake_retry_s:
             return
-        await self._arm_next_wake("schedule")
+        # the window that stops the next pass repeating this attempt while it
+        # is still in flight; the task refines it when it lands
+        self._wake_try_at = now
+        self._wake_retry_s = self.WAKE_RETRY_S
+        self._spawn(self._arm_next_wake("schedule"))
 
     def _schedule_config_dead(self) -> bool:
         """A scheduled fire must not burn tokens against a config that
@@ -9116,8 +9127,9 @@ class Solus:
                     await self._fire_reminder(r, now)
                 # the alarm that wakes the phone for the next reminder: a
                 # pass re-arms when the target moved or an earlier attempt
-                # did not land (#507)
-                await self._wake_check()
+                # did not land (#507). The send is spawned, so a socket that
+                # hangs cannot hold the loop that fires reminders.
+                self._wake_check()
                 for r in ([] if self.paused else self.store.schedules_due(now)):
                     sid = r["id"]
                     if sid in self._schedule_runs:
