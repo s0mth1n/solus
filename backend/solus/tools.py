@@ -2963,7 +2963,13 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
             if isinstance(e, _gauth.GoogleTimeout):
                 return google_timeout_words(name, e)
             if isinstance(e, _gauth.GoogleError):
-                return e.msg
+                # A GOOGLE REFUSAL IS A FAILED TOOL RESULT (main 12-21). The
+                # sentence stays exactly as it is - it is the one thing to do
+                # - and "error: " in front of it is the marker every reader of
+                # a tool result decides by: the audit row's ok flag, the claim
+                # check, the reply guards. Without it a read that never ran was
+                # recorded as ok and answered as "no calendar events".
+                return "error: " + e.msg
         except ImportError:
             pass
         if isinstance(e, ValueError) and "path outside data directory" in str(e):
