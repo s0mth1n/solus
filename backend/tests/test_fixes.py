@@ -7239,7 +7239,9 @@ def test_a_failed_job_never_claims_no_reason_was_given():
     from solus.agent import _stopped_line
     line = _stopped_line("Free LLM providers", "")
     assert "no reason" not in line.lower(), line
-    assert line.startswith("Free LLM providers stopped partway."), line
+    # THE TITLE IS NAMED AS A TITLE (#384, 12-21): unquoted, "Free LLM
+    # providers stopped partway" reads as though the ask itself stopped.
+    assert line.startswith('The job "Free LLM providers" stopped partway.')
     line = _stopped_line("Free LLM providers", "MemoryError: killed.")
     assert "MemoryError: killed" in line and "no reason" not in line.lower()
     assert _stopped_line("", "") == ("That stopped partway. Say the word "
@@ -10897,7 +10899,9 @@ def test_the_failure_line_carries_the_retry_offer_once():
                                       "something broke on my side"))
     assert line.lower().count("try it again") == 1, line
     assert ".." not in line, line
-    assert line.startswith("That one failed: Flights Pune to Delhi")
+    # the title is quoted now (#384): unquoted it read as the start of the
+    # sentence rather than the name of the job
+    assert line.startswith('That one failed: The job "Flights Pune to Delhi')
     # an outcome that already carries the offer gets no second one
     twice = _failed_line(line)
     assert twice.lower().count("try it again") == 1, twice
