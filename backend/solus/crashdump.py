@@ -18,10 +18,10 @@ anything the app sets for itself is dropped. That is the #535 shape, a setting
 the app has and the child does not inherit, and it is answered here by not
 depending on the environment at all: the worker arms this itself.
 
-SOLUS_FAULTHANDLER=0 turns it off, which is what a rehearsal needs - to
-reproduce a death with the default handler, or to compare the two. Unset or 1
-means on. The default is on, because a crash nobody could read is the thing
-this exists to stop.
+Setting SOLUS_FAULTHANDLER to "0" turns it off, which is what a rehearsal
+needs - to reproduce a death with the default handler, or to compare the two.
+Unset, or any other value, means on. The default is on, because a crash nobody
+could read is the thing this exists to stop.
 """
 from __future__ import annotations
 

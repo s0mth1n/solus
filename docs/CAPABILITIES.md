@@ -212,7 +212,8 @@ Plumbing that backs the lines above rather than being a capability of its own.
 The coverage test reads this list; a module goes here only if it adds nothing
 he could ask for.
 
-`__init__` `__main__` `atomicwrite` `config` `deadmark` `dirlock` `elide`
+`__init__` `__main__` `atomicwrite` `config` `crashdump` `deadmark` `dirlock`
+`elide`
 `envcheck` `figures` `ftsquery` `lookup` `lookup_asks` `lookup_devset`
 `lookup_exam` `lookup_metrics` `mcpshape` `messaging` `prompts`
 `runningbuild` `runstate` `shellheredoc` `shelllex` `shellquotes`
