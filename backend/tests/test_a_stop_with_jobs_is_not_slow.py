@@ -21,6 +21,8 @@ import pytest
 
 from solus import bgjob
 
+import waiting
+
 
 def _dead(pattern: str) -> int:
     r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
@@ -75,7 +77,13 @@ def test_the_count_is_what_this_stop_stopped(tmp_path):
     ids = _start_jobs(tmp_path, 2, tag)
     rows = bgjob._read_registry(str(tmp_path))
     os.killpg(int(rows[ids[1]]["pid"]), signal.SIGKILL)
-    time.sleep(0.3)                       # it ended on its own before the stop
+    # IT ENDED ON ITS OWN BEFORE THE STOP - so wait until it has, rather than
+    # for 0.3s (flaky, 1 of 16 runs on 12-20: the count came back 2 because
+    # the killed child had not been reaped when the stop counted). The state
+    # is "one of the two is gone", and a loaded runner takes longer than 0.3s
+    # to reap it.
+    waiting.until(lambda: _dead(f"sleep 31 # {tag}") == 1,
+                  what="the killed job to be reaped")
     assert bgjob.stop_many(ids, data_dir=str(tmp_path)) == 1
     assert _dead(f"sleep 31 # {tag}") == 0
 

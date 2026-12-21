@@ -2,7 +2,7 @@
 IronClaw's recall framing prompt - "near drop-in for the recall injection").
 
 The mechanism is one sentence, and it exists because a fact recalled with no
-framing reads as current state: the model repeats "he lives in Pune" from a
+framing reads as current state: the model repeats "he lives in Exampletown" from a
 row that is three months old, with no check and no mention that something
 newer may exist. The frame says three things: these are recollections, verify
 before claiming, newer evidence wins.

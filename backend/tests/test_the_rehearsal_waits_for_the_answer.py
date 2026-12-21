@@ -224,3 +224,39 @@ def test_the_digest_is_pinned_for_the_run(tmp_path):
 
 def test_pinning_needs_a_store_to_pin(tmp_path):
     assert rehearsal._pin_weekly_digest(str(tmp_path)) is False
+
+
+# --------------------------------------- against a log the app itself wrote
+def test_the_apps_own_log_says_no_turn_after_a_plain_answer(tmp_path):
+    """A PARSER TESTED ON FIXTURES IS TESTED ON ITS AUTHOR'S ASSUMPTIONS.
+
+    The first version of _turn_in_flight was green on logs written by hand and
+    wrong on the app's own: _mark writes turn_path and the turn's finally wrote
+    turn_end BEFORE it, so an ordinary answer's last two lines were its end and
+    then its start, and the opening lived to the cap (12-20, review). This
+    reads the log the app writes.
+    """
+    import os
+    from test_core import make_app, run
+    app, srv = make_app(tmp_path, [{"content": "hello"}])
+    try:
+        run(app.handle({"text": "hi", "message_id": 1}))
+    finally:
+        srv.stop()
+    log = os.path.join(str(app.cfg.data_dir), "log.jsonl")
+    assert rehearsal._turn_in_flight(log) is False
+
+
+def test_a_button_tap_does_not_leave_a_turn_open(tmp_path):
+    """A callback reaches the backstop turn_end, which carried no id."""
+    import os
+    from test_core import make_app, run
+    app, srv = make_app(tmp_path, [{"content": "hello"}])
+    try:
+        run(app.handle({"text": "hi", "message_id": 1}))
+        run(app.handle({"text": "", "message_id": 2, "callback_id": "c1",
+                        "callback_data": "noop"}))
+    finally:
+        srv.stop()
+    log = os.path.join(str(app.cfg.data_dir), "log.jsonl")
+    assert rehearsal._turn_in_flight(log) is False

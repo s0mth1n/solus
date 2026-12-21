@@ -131,16 +131,22 @@ def test_an_oom_kill_says_the_box_ran_out_of_memory(tmp_path, monkeypatch):
     assert "ran out of memory" in said[0], said[0]
 
 
-def test_an_unreadable_record_does_not_assert_a_cause(tmp_path, monkeypatch):
-    # THE FOURTH CASE: no note and no record is not evidence of a host kill.
-    # The line has to say it could not find out, and name nobody.
+def test_an_unreadable_service_record_falls_back_to_the_boxes_own(
+        tmp_path, monkeypatch):
+    # #297 CHANGED THIS ONE, AND THE PRODUCT IS RIGHT (12-21). This used to
+    # assert "could not find out why", which was the defect: a box with no
+    # systemctl is not a box with no record - the boot record in the same
+    # second says prev_exit killed, and that is a cause. What must still hold
+    # is that nothing beyond the record is claimed: no signal, no host, no
+    # crash, because none of those is in it.
     app, said = _boot(tmp_path, 10, record=None, monkeypatch=monkeypatch)
     assert len(said) == 1, said
-    assert "could not find out why" in said[0], said[0]
-    assert "not going to guess" in said[0], said[0]
-    for claimed in ("host", "without warning - ", "killed me", "crashed"):
+    assert "killed from outside" in said[0], said[0]
+    assert "could not find out why" not in said[0], said[0]
+    for claimed in ("signal", "ran out of memory", "dumped core",
+                    "the host", "crashed"):
         assert claimed not in said[0], (claimed, said[0])
-    assert _traced(app, "restart_explained")[-1]["cause"] == "unknown"
+    assert _traced(app, "restart_explained")[-1]["cause"] == "killed"
 
 
 def test_a_clean_stop_says_nothing(tmp_path, monkeypatch):

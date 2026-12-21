@@ -1222,6 +1222,39 @@ def doctor(app, cfg_path: str = "") -> dict:
             "(" + _words(e) + "), so which commit is running is not known.",
             "Install from a checkout so the box can say what it runs.")
 
+    # THE WORKER'S CEILING IS MEASURED, NOT READ OFF THE CONFIG (issue #300,
+    # main 12-20). worker_mem_mb used to become RLIMIT_AS, and on bionic a
+    # 384 MB cap stopped every background job existing: a limit that lives
+    # only in a file is worse than a stated absence, so this says which
+    # ceiling this box really has.
+    try:
+        from . import agent as _ag
+        _pkg = os.path.dirname(os.path.abspath(_ag.__file__))
+        _cap = int(getattr(cfg, "worker_mem_mb", 384) or 384)
+        _cv = _ag.child_vmsize_mb(
+            {"PYTHONPATH": _ag._child_pythonpath(sys.path, _pkg)})
+        _as, _why = _ag.worker_as_cap_mb(_cap, _cv)
+        if _cap <= 0:
+            add("worker_mem", "warn",
+                "worker_mem_mb is 0, so a background worker has no memory "
+                "ceiling at all.", "Set limits.worker_mem_mb.")
+        elif _as:
+            add("worker_mem", "ok",
+                f"A background worker is capped at {_cap} MB, as resident "
+                f"memory and as address space.")
+        else:
+            add("worker_mem", "warn",
+                f"A background worker is capped at {_cap} MB of resident "
+                f"memory, which the worker enforces itself. No "
+                f"address-space cap is applied here: {_why}.",
+                "Nothing to fix: the resident ceiling still holds. A "
+                "larger worker_mem_mb also gets the address-space cap "
+                "back.")
+    except Exception as e:      # noqa: BLE001 - a check never breaks doctor
+        add("worker_mem", "warn",
+            "The worker's memory ceiling could not be checked "
+            "(" + _words(e) + ").", "Nothing to fix.")
+
     # a current secret in the journal, the log, the store or the backups
     try:
         rep = secret_exposure(cfg)
@@ -1365,6 +1398,29 @@ def doctor(app, cfg_path: str = "") -> dict:
                 "and install ffmpeg for the ogg/opus encoder.")
     except Exception:
         pass
+    # THE TRANSLITERATOR IS DECLARED, AND A BOX CAN STILL BE WITHOUT IT (#316).
+    # solus/translit.py imports it lazily and reports AVAILABLE/MISSING, which
+    # is what keeps the app booting when it is gone - but booting is not the
+    # whole of it: without the library every voice note reaches the turn in
+    # Devanagari, so the names and dates the Latin parsers look for are simply
+    # not in the text, and nothing in the reply says why. This is the surface
+    # he reads, so the absence is a warn with the one-line fix, not a silence.
+    try:
+        from . import translit as _translit
+        if getattr(_translit, "AVAILABLE", True):
+            add("translit", "ok",
+                "Voice notes are transliterated from Devanagari to Latin.")
+        else:
+            add("translit", "warn",
+                "Voice notes stay in Devanagari: the transliterator is not "
+                "installed, so a Hinglish note's names and dates are missed "
+                "by the parsers that read Latin. Text notes are unaffected.",
+                "pip install indic-transliteration, or reinstall from "
+                "backend/requirements.txt.")
+    except Exception as e:      # noqa: BLE001 - a check never breaks doctor
+        add("translit", "warn",
+            "the transliterator could not be checked (" + _words(e) + ").",
+            "Reinstall from backend/requirements.txt.")
     # phone accessibility bridge
     if cfg.phone_enabled:
         from . import phone

@@ -8,13 +8,13 @@ from solus.store import Store
 ANDROID = """12/31/23, 9:41 PM - Messages and calls are end-to-end encrypted.
 12/31/23, 9:41 PM - Asha: my sister Meera lives in Goa
 and works at a bank
-12/31/23, 9:42 PM - Cormac: I'm moving to Pune in March
+12/31/23, 9:42 PM - Tester: I'm moving to Exampletown in March
 1/2/24, 10:05 AM - Asha: <Media omitted>
-1/2/24, 10:06 AM - Cormac: ok
+1/2/24, 10:06 AM - Tester: ok
 1/3/24, 11:00 PM - Asha: my password is hunter2hunter2 lol
 """
 IOS = """[31/12/2023, 21:41:05] Asha: planning a trip to Jaipur
-[01/01/2024, 08:00:00] Cormac: I prefer window seats always
+[01/01/2024, 08:00:00] Tester: I prefer window seats always
 """
 
 
@@ -31,7 +31,7 @@ def cfg(**kw):
 def test_parse_android_ios_and_order():
     r = W.parse(ANDROID)
     assert r["order"] == "mdy" and r["system"] == 1 and r["skipped"] == 1
-    assert [m["sender"] for m in r["messages"]] == ["Asha", "Cormac", "Cormac", "Asha"]
+    assert [m["sender"] for m in r["messages"]] == ["Asha", "Tester", "Tester", "Asha"]
     assert "works at a bank" in r["messages"][0]["text"]       # continuation joined
     assert time.localtime(r["messages"][0]["ts"])[:3] == (2023, 12, 31)
     i = W.parse(IOS)
@@ -66,12 +66,12 @@ def test_stage_start_validation(tmp_path):
         W.stage(st, b"hello there")
     out = W.stage(st, ANDROID.encode(), "Asha chat")
     assert out["status"] == "staged" and out["total"] == 4
-    assert {s["name"] for s in out["senders"]} == {"Asha", "Cormac"}
+    assert {s["name"] for s in out["senders"]} == {"Asha", "Tester"}
     with pytest.raises(ValueError):
         W.start(st, out["id"], "Nobody", approve=True)
-    assert W.start(st, out["id"], "Cormac", approve=True)["status"] == "running"
+    assert W.start(st, out["id"], "Tester", approve=True)["status"] == "running"
     with pytest.raises(ValueError):
-        W.start(st, out["id"], "Cormac", approve=True)          # already running
+        W.start(st, out["id"], "Tester", approve=True)          # already running
 
 
 def _chat(facts_by_call, calls):
@@ -85,15 +85,15 @@ def _chat(facts_by_call, calls):
 def test_batches_attribution_trust_and_cleanup(tmp_path):
     st = Store(str(tmp_path))
     out = W.stage(st, ANDROID.encode())
-    W.start(st, out["id"], "Cormac", approve=True)
+    W.start(st, out["id"], "Tester", approve=True)
     calls = []
     facts = [[{"kind": "fact", "text": "Asha's sister Meera lives in Goa", "who": "Asha"},
-              {"kind": "plan", "text": "Cormac is moving to Pune in March", "who": "owner"},
+              {"kind": "plan", "text": "Tester is moving to Exampletown in March", "who": "owner"},
               {"kind": "fact", "text": "password is hunter2hunter2 for the bank", "who": "Asha"}]]
     asyncio.run(W.drive(st, _chat(facts, calls), cfg(import_batch_messages=10)))
     imp = W.get(st, out["id"])
     assert imp["status"] == "done" and imp["done"] == 4 and imp["facts"] == 2
-    assert "OWNER: I'm moving to Pune" in calls[0] and "Asha: my sister" in calls[0]
+    assert "OWNER: I'm moving to Exampletown" in calls[0] and "Asha: my sister" in calls[0]
     assert "hunter2hunter2" not in calls[0]                     # masked before the call
     rows = {r["text"]: r for r in st.db.execute("SELECT * FROM memory")}
     a = rows["Asha's sister Meera lives in Goa"]
@@ -104,7 +104,7 @@ def test_batches_attribution_trust_and_cleanup(tmp_path):
     # bare sentence, so it went red the day the annotation landed while the
     # fact itself was still stored exactly as intended.
     b = next(r for r in rows.values()
-             if r["text"].startswith("Cormac is moving to Pune in March"))
+             if r["text"].startswith("Tester is moving to Exampletown in March"))
     assert " (resolved: in march = " in b["text"], b["text"]
     assert (a["status"], a["trust"], a["source"]) == ("tentative", "peer", "whatsapp_import")
     assert (b["status"], b["trust"]) == ("tentative", "owner")
@@ -115,11 +115,11 @@ def test_batches_attribution_trust_and_cleanup(tmp_path):
 
 
 def test_resume_after_kill_no_double_apply(tmp_path):
-    big = "\n".join(f"1/{(i % 28) + 1}/24, 9:{i % 60:02d} AM - {'Cormac' if i % 2 else 'Asha'}: message number {i} about plans"
+    big = "\n".join(f"1/{(i % 28) + 1}/24, 9:{i % 60:02d} AM - {'Tester' if i % 2 else 'Asha'}: message number {i} about plans"
                     for i in range(25))
     st = Store(str(tmp_path))
     out = W.stage(st, big.encode())
-    W.start(st, out["id"], "Cormac", approve=True)
+    W.start(st, out["id"], "Tester", approve=True)
     calls = []
     c = cfg(import_batch_messages=10)
     n = {"k": 0}
@@ -142,14 +142,14 @@ def test_resume_after_kill_no_double_apply(tmp_path):
     assert W.boot_recover(st2, True) == []
     # auto_resume off: interrupted, not running
     st3 = Store(str(tmp_path / "b"))
-    o3 = W.stage(st3, big.encode()); W.start(st3, o3["id"], "Cormac", approve=True)
+    o3 = W.stage(st3, big.encode()); W.start(st3, o3["id"], "Tester", approve=True)
     W.boot_recover(st3, False)
     assert W.get(st3, o3["id"])["status"] == "interrupted"
 
 
 def test_failure_pauses_with_error_and_caps(tmp_path):
     st = Store(str(tmp_path))
-    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Cormac", approve=True)
+    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Tester", approve=True)
 
     async def boom(m):
         raise RuntimeError("provider down")
@@ -158,12 +158,12 @@ def test_failure_pauses_with_error_and_caps(tmp_path):
     assert imp["status"] == "paused" and "provider down" in imp["error"] and imp["done"] == 0
     W.cancel(st, out["id"])                       # an open import dedupes a re-stage
     # fact cap
-    out2 = W.stage(st, ANDROID.encode()); W.start(st, out2["id"], "Cormac", approve=True)
+    out2 = W.stage(st, ANDROID.encode()); W.start(st, out2["id"], "Tester", approve=True)
     many = [{"kind": "fact", "text": f"distinct fact number {i} here", "who": "owner"} for i in range(5)]
     asyncio.run(W.drive(st, _chat([many], []), cfg(import_max_facts=2, import_facts_per_batch=8)))
     assert W.get(st, out2["id"])["facts"] == 2
     # garbage model output adds nothing and still finishes
-    out3 = W.stage(st, IOS.encode()); W.start(st, out3["id"], "Cormac", approve=True)
+    out3 = W.stage(st, IOS.encode()); W.start(st, out3["id"], "Tester", approve=True)
     async def junk(m): return "I cannot do that"
     asyncio.run(W.drive(st, junk, cfg()))
     assert W.get(st, out3["id"])["status"] == "done" and W.get(st, out3["id"])["facts"] == 0
@@ -171,14 +171,14 @@ def test_failure_pauses_with_error_and_caps(tmp_path):
 
 def test_pause_cancel(tmp_path):
     st = Store(str(tmp_path))
-    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Cormac", approve=True)
+    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Tester", approve=True)
     assert W.pause(st, out["id"])["status"] == "paused"
     asyncio.run(W.drive(st, _chat([[]], []), cfg()))           # nothing running
     assert W.get(st, out["id"])["done"] == 0
     assert W.cancel(st, out["id"])["status"] == "cancelled"
     assert st.db.execute("SELECT count(*) FROM import_msgs").fetchone()[0] == 0
     with pytest.raises(ValueError):
-        W.start(st, out["id"], "Cormac", approve=True)
+        W.start(st, out["id"], "Tester", approve=True)
 
 
 def test_config_knobs_validate():
@@ -202,7 +202,7 @@ def test_char_cap_splits_batches_without_skipping(tmp_path):
     assert all(f"line {i} " in seen for i in range(12))        # every line reached a call
 
 
-AMBIG = "01/02/24, 9:00 AM - Asha: I start my new job on Monday\n02/03/24, 9:05 AM - Cormac: congrats on the job\n"
+AMBIG = "01/02/24, 9:00 AM - Asha: I start my new job on Monday\n02/03/24, 9:05 AM - Tester: congrats on the job\n"
 
 
 def test_ambiguous_dates_need_a_choice_and_redate(tmp_path):
@@ -210,11 +210,11 @@ def test_ambiguous_dates_need_a_choice_and_redate(tmp_path):
     out = W.stage(st, AMBIG.encode())
     assert out["dates_ambiguous"] is True
     with pytest.raises(ValueError, match="approval"):
-        W.start(st, out["id"], "Cormac")
+        W.start(st, out["id"], "Tester")
     with pytest.raises(ValueError, match="date_order"):
-        W.start(st, out["id"], "Cormac", approve=True)
+        W.start(st, out["id"], "Tester", approve=True)
     first_dmy = out["first_ts"]
-    W.start(st, out["id"], "Cormac", approve=True, date_order="mdy")
+    W.start(st, out["id"], "Tester", approve=True, date_order="mdy")
     imp = W.get(st, out["id"])
     assert imp["date_order"] == "mdy" and not imp["dates_ambiguous"]
     assert time.localtime(imp["first_ts"])[1:3] == (1, 2) and imp["first_ts"] != first_dmy
@@ -222,12 +222,12 @@ def test_ambiguous_dates_need_a_choice_and_redate(tmp_path):
 
 def test_facts_keep_original_dates_and_never_supersede(tmp_path):
     st = Store(str(tmp_path))
-    live = st.remember("fact", "Cormac lives in Mumbai", trust="owner")
-    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Cormac", approve=True)
-    facts = [[{"kind": "fact", "text": "Cormac lives in Pune now", "who": "owner", "date": "2023-12-31"},
+    live = st.remember("fact", "Tester lives in Mumbai", trust="owner")
+    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Tester", approve=True)
+    facts = [[{"kind": "fact", "text": "Tester lives in Exampletown now", "who": "owner", "date": "2023-12-31"},
               {"kind": "fact", "text": "Meera works at a bank in Goa", "who": "Asha", "date": "2030-01-01"}]]
     asyncio.run(W.drive(st, _chat(facts, []), cfg()))
-    r = st.db.execute("SELECT ts, source FROM memory WHERE text='Cormac lives in Pune now'").fetchone()
+    r = st.db.execute("SELECT ts, source FROM memory WHERE text='Tester lives in Exampletown now'").fetchone()
     assert time.localtime(r["ts"])[:3] == (2023, 12, 31) and r["source"] == "whatsapp_import"
     r2 = st.db.execute("SELECT ts FROM memory WHERE text LIKE 'Meera works%'").fetchone()
     assert time.localtime(r2["ts"])[:3] != (2030, 1, 1)           # out-of-range date ignored
@@ -237,7 +237,7 @@ def test_facts_keep_original_dates_and_never_supersede(tmp_path):
 
 def test_reimport_is_idempotent_and_receipt(tmp_path):
     st = Store(str(tmp_path))
-    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Cormac", approve=True)
+    out = W.stage(st, ANDROID.encode()); W.start(st, out["id"], "Tester", approve=True)
     f = [[{"kind": "fact", "text": "Meera lives in Goa for work", "who": "Asha", "date": "2023-12-31"}]]
     asyncio.run(W.drive(st, _chat(f, []), cfg()))
     rc = W.get(st, out["id"])["receipt"]
@@ -263,7 +263,7 @@ def test_forget_scrubs_import_rows(tmp_path):
 def test_peer_and_import_never_confirmed(tmp_path):
     st = Store(str(tmp_path))
     i = st.remember("fact", "Asha says the sky is green", status="confirmed", source="whatsapp_import", trust="peer")
-    j = st.remember("fact", "Cormac likes tea a lot", status="confirmed", source="whatsapp_import", trust="owner")
+    j = st.remember("fact", "Tester likes tea a lot", status="confirmed", source="whatsapp_import", trust="owner")
     for x in (i, j):
         assert st.db.execute("SELECT status FROM memory WHERE id=?", (x,)).fetchone()[0] == "tentative"
 
@@ -278,7 +278,7 @@ def test_cjk_and_dotted_headers():
     assert m and time.localtime(m[0]["ts"])[3] == 21
 
 
-MIXED = "2024/03/15, 14:30 - Asha: iso style line here\n3/16/24, 2:31 PM - Cormac: us style line here\n"
+MIXED = "2024/03/15, 14:30 - Asha: iso style line here\n3/16/24, 2:31 PM - Tester: us style line here\n"
 
 
 def test_ymd_line_does_not_corrupt_dmy_mdy_lines(tmp_path):
@@ -337,7 +337,7 @@ def test_provider_weather_waits_out_not_parks(tmp_path):
     from solus.llm import AllProvidersDown, BudgetPaused
     st = Store(str(tmp_path))
     out = W.stage(st, ANDROID.encode())
-    W.start(st, out["id"], "Cormac", approve=True)
+    W.start(st, out["id"], "Tester", approve=True)
     calls = []
 
     async def chat(m):
@@ -355,7 +355,7 @@ def test_provider_weather_waits_out_not_parks(tmp_path):
     # sustained outage: stalls exhausted, the import parks with the error
     st2 = Store(str(tmp_path / "two"))
     out2 = W.stage(st2, ANDROID.encode())
-    W.start(st2, out2["id"], "Cormac", approve=True)
+    W.start(st2, out2["id"], "Tester", approve=True)
 
     async def down(m):
         raise AllProvidersDown(60.0)
@@ -371,7 +371,7 @@ def test_provider_weather_waits_out_not_parks(tmp_path):
     # the daily budget is not weather: parks without waiting it out
     st3 = Store(str(tmp_path / "three"))
     out3 = W.stage(st3, ANDROID.encode())
-    W.start(st3, out3["id"], "Cormac", approve=True)
+    W.start(st3, out3["id"], "Tester", approve=True)
 
     async def poor(m):
         raise BudgetPaused()
@@ -390,7 +390,7 @@ def test_import_progress_is_a_registered_outbox_event():
 def test_drive_emits_progress_events(tmp_path):
     st = Store(str(tmp_path))
     out = W.stage(st, ANDROID.encode())
-    W.start(st, out["id"], "Cormac", approve=True)
+    W.start(st, out["id"], "Tester", approve=True)
     seen = []
     asyncio.run(W.drive(st, _chat([[]], []), cfg(import_batch_messages=2),
                         emit=lambda t, **kw: seen.append((t, kw))))

@@ -23,6 +23,20 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "android_16kb_check.py"
 
 
+def _elf_only(monkeypatch):
+    """Make the zip half answer "aligned", so a test measures the ELF scan.
+
+    THE RUNNER'S ZIPALIGN WAS ANSWERING FOR THESE TESTS (12-20). The APKs built
+    here are synthetic: a zip with a made-up ELF and nothing aligning it. On a
+    runner with a `zipalign` on PATH, `-c -P 16` exits 1 for such an APK, and
+    since a failed alignment is a real failure (it used to be ignored),
+    `test_a_16kb_library_passes` failed on run 50622011264 with `assert 1 == 0`
+    - a machine property the test never meant to assert. The zipalign half has
+    its own tests below, which set their own PATH and ANDROID_HOME.
+    """
+    monkeypatch.setattr(check, "zipalign_check", lambda _apk: (True, "stub"))
+
+
 def _load_script():
     spec = importlib.util.spec_from_file_location("android_16kb_check", SCRIPT)
     module = importlib.util.module_from_spec(spec)
@@ -72,7 +86,8 @@ def test_alignments_are_read_from_the_program_header_offset():
     assert alignments == [4096, 16384]
 
 
-def test_a_4kb_library_is_flagged(tmp_path):
+def test_a_4kb_library_is_flagged(tmp_path, monkeypatch):
+    _elf_only(monkeypatch)
     apk = make_apk(tmp_path / "app-debug.apk", {
         "lib/arm64-v8a/libbad.so": make_elf([4096]),
         "lib/arm64-v8a/libgood.so": make_elf([16384]),
@@ -80,7 +95,8 @@ def test_a_4kb_library_is_flagged(tmp_path):
     assert check.main(["android_16kb_check.py", str(apk)]) == 1
 
 
-def test_a_16kb_library_passes(tmp_path):
+def test_a_16kb_library_passes(tmp_path, monkeypatch):
+    _elf_only(monkeypatch)
     apk = make_apk(tmp_path / "app-debug.apk", {
         "lib/arm64-v8a/libgood.so": make_elf([16384]),
     })
@@ -96,3 +112,56 @@ def test_a_library_inside_a_chaquopy_archive_is_checked(tmp_path):
         "assets/chaquopy/requirements-common.imy": inner.read_bytes(),
     })
     assert check.main(["android_16kb_check.py", str(apk)]) == 1
+
+
+def _fake_zipalign(directory, exit_code, body="Verification succesful"):
+    """A zipalign stand-in that answers like build-tools at `exit_code`."""
+    path = directory / "zipalign"
+    path.write_text(f"#!/bin/sh\necho '{body}'\nexit {exit_code}\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_an_older_zipalign_is_not_read_as_a_failed_check(tmp_path, monkeypatch):
+    """build-tools 34 exits 2 on -P 16, and the old code called that FAILED.
+
+    The glob that found it returned whatever the filesystem kept first, so a
+    clean APK could be reported as badly zip-aligned on a box that also had
+    build-tools 35 installed. The newest capable tool has to be the one
+    asked.
+    """
+    old = tmp_path / "sdk" / "build-tools" / "34.0.0"
+    new = tmp_path / "sdk" / "build-tools" / "35.0.0"
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+    _fake_zipalign(old, 2, "zipalign: unknown option -P")
+    capable = _fake_zipalign(new, 0)
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "sdk"))
+    monkeypatch.setenv("PATH", str(tmp_path))     # no zipalign on PATH
+
+    verdict, tool = check.zipalign_check(str(tmp_path / "app-debug.apk"))
+
+    assert verdict is True
+    assert tool == str(capable)
+
+
+def test_no_capable_zipalign_is_said_in_words_not_failed(tmp_path, monkeypatch, capsys):
+    """A check that cannot run is not a check that failed."""
+    old = tmp_path / "sdk" / "build-tools" / "34.0.0"
+    old.mkdir(parents=True)
+    _fake_zipalign(old, 2, "zipalign: unknown option -P")
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "sdk"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert check.zipalign_check(str(tmp_path / "app-debug.apk")) == (None, None)
+
+    apk = make_apk(tmp_path / "app-debug.apk", {
+        "lib/arm64-v8a/libgood.so": make_elf([16384]),
+    })
+    # A CHECK THAT DID NOT RUN EXITS 3, NOT 0 (12-20). Returning 0 here was
+    # the same defect this change fixes, one level up: a CI step would report
+    # success for a zip alignment nobody measured.
+    assert check.main(["android_16kb_check.py", str(apk)]) == 3
+    out = capsys.readouterr().out
+    assert "not checked" in out
+    assert "FAILED" not in out

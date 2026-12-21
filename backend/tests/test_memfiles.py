@@ -113,11 +113,11 @@ def test_prompt_block_sees_an_edit_that_keeps_the_same_mtime(tmp_path):
 
 def test_agent_edit_add_replace_remove_and_trust_tag(env):
     d, st = env
-    assert M.agent_edit(d, st, "user", "add", "lives in Pune") == "added"
+    assert M.agent_edit(d, st, "user", "add", "lives in Exampletown") == "added"
     assert "[agent " in M.read(d, "user")
-    assert M.agent_edit(d, st, "user", "add", "lives in Pune") == "already there"
-    assert M.agent_edit(d, st, "user", "replace", "lives in Goa", "Pune") == "updated"
-    assert "Goa" in M.read(d, "user") and "Pune" not in M.read(d, "user")
+    assert M.agent_edit(d, st, "user", "add", "lives in Exampletown") == "already there"
+    assert M.agent_edit(d, st, "user", "replace", "lives in Goa", "Exampletown") == "updated"
+    assert "Goa" in M.read(d, "user") and "Exampletown" not in M.read(d, "user")
     assert M.agent_edit(d, st, "user", "remove", find="Goa") == "removed"
     assert "Goa" not in M.read(d, "user")
 
