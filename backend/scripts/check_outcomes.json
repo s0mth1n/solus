@@ -12,11 +12,12 @@
     },
     {
       "script": "backend/scripts/ci_compare.py",
-      "question": "did this run add a red that is not on the known-red list",
+      "question": "did this run add a red that is not on the known-red list, and did the tests that must run actually run",
       "invoked_as": "python3 backend/scripts/ci_compare.py junit.xml tests/ci_known_red.txt",
       "outcomes": {"pass": 0, "failed": 1, "could_not_check": 2},
-      "cannot_look": "there is no junit report, or it holds fewer cases than the collected floor - a run that did not exercise the suite",
-      "proved_by": "tests/test_ci_compare_proves_it_ran.py::test_a_missing_report_is_not_a_pass"
+      "cannot_look": "there is no junit report, it holds fewer cases than the collected floor - a run that did not exercise the suite - or tests/ci_must_run.txt cannot be read, so what must run is unknown",
+      "proved_by": "tests/test_ci_compare_proves_it_ran.py::test_a_missing_report_is_not_a_pass",
+      "proved_by_also": "tests/test_ci_workflow.py::test_a_missing_must_run_list_is_not_a_pass"
     },
     {
       "script": "backend/scripts/pr_body_check.py",

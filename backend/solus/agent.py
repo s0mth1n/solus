@@ -10384,6 +10384,65 @@ class Solus:
         self._kick_skip_notices()
         return words
 
+    def _schedule_named_in(self, body: str):
+        """(when, job) when this body is a schedule-gate card, else None.
+
+        A card quotes the request it asks about on one line:
+        "> schedule: every day at 15:59 -> say good night". Reading it back
+        is what lets the delivery paths ask the question a card cannot ask
+        itself: has this already happened (#494)."""
+        m = _SCHED_GATE_CARD.search(str(body or ""))
+        if not m:
+            return None
+        return (" ".join(m.group(1).split()), " ".join(m.group(2).split()))
+
+    def _job_already_exists(self, when: str, text: str):
+        """The live job this request already IS, or None (#494).
+
+        A card asks for permission to create something. When the thing
+        already exists, the card is a question about the past - he is asked
+        to approve a job that was approved, written, and may already have
+        run. The `schedules` row is the authority on whether the action
+        happened; the card is only a request to make it happen, so the row
+        decides and the card is dropped.
+
+        The text is the identity (same words, same job - the rule
+        schedule_from_text already applies), and the cadence has to match
+        too: the same words at a different time is a change he may want,
+        and refusing that would lose it."""
+        try:
+            live = self.store.schedule_live_recurring_by_text(text)
+        except Exception:          # noqa: BLE001 - no read, no claim
+            return None
+        if live is None:
+            return None
+        try:
+            parsed = _parse_when(when, self.cfg.timezone,
+                                 now=self._local_now().timestamp())
+        except _WhenError:
+            # A "when" THAT READ FINE AND CANNOT BE USED NAMES NO JOB (#498).
+            # "today at 5pm" said at 6pm is the phrase this is about: it
+            # parsed, it has passed, and there is no stored cadence it could
+            # match, so None is this helper's answer. The gate then proceeds
+            # as it does for any job that does not exist yet - which is the
+            # right direction, because a job that cannot be described cannot
+            # already be running.
+            return None
+        except Exception:          # noqa: BLE001 - a clock or a zone
+            return None
+        if not parsed:
+            return None
+        every = parsed[0] if len(parsed) > 0 else None
+        cron = parsed[2] if len(parsed) > 2 else None
+        try:
+            if int(live["every_seconds"] or 0) != int(every or 0):
+                return None
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        if str(live["cron"] or "") != str(cron or ""):
+            return None
+        return dict(live)
+
     def _mark_deferred(self, sid: int, target: float) -> None:
         """Remember that the fire now due is one quiet hours held, so the
         day it lands on is spent when it runs (12-17)."""
@@ -10762,6 +10821,21 @@ class Solus:
         """Send what was held overnight, once, in order, at the start of day."""
         from . import quiet as _quiet
         held = self.store.held_all()
+        # A HELD CARD IS NOT RELEASED FOR A JOB THAT ALREADY FIRED (#494).
+        # A card is a question about an action; if the action has happened
+        # by the time the window ends, the question is dead on arrival and
+        # answering it has no subject. Dropped here, before the batch line
+        # is composed, so the count in it is the truth as well.
+        _done = []
+        for h in held:
+            _ask = self._schedule_named_in(h.get("text") or "")
+            if _ask and self._job_already_exists(*_ask):
+                _done.append(h["id"])
+                self.trace("quiet_held_dropped_done", held=h["id"],
+                           when=_ask[0][:40], job=_ask[1][:40])
+        if _done:
+            self.store.held_drop(_done)
+            held = [h for h in held if h["id"] not in _done]
         if not held:
             return False
         win = _quiet.window(self.cfg)
@@ -11429,6 +11503,17 @@ class Solus:
                     r"(?i)\s*(every|daily|\*|\d+\s+\S+\s+\S+\s+\S+)", when):
                 self.trace("when_from_turn", model=when[:40], used=_tw)
                 when = _tw
+        # A CARD ASKS ABOUT THE FUTURE, AND THIS ONE HAS ALREADY HAPPENED
+        # (#494, 12-21). The job exists with this exact text and cadence, so
+        # there is nothing left to approve: asking again is a question about
+        # the past, and a second row is the duplicate he never asked for.
+        _already = self._job_already_exists(when, text)
+        if _already is not None:
+            self.trace("schedule_gate_already", id=_already["id"],
+                       when=when[:40], text=text[:40])
+            return (f"already scheduled #{int(_already['id'])} with that "
+                    "cadence: nothing to approve and nothing was added. Say "
+                    "it is already set; do not claim a change.")
         from .tools import hinglish_remind_ask as _hi_ask
         if task_id is None and _turn and not (_TIME_ASK.search(_turn)
                                                or _TIME_IMPERATIVE.search(_turn)
@@ -51337,6 +51422,8 @@ def _reminder_object(text: str) -> str:
     return t
 
 
+_SCHED_GATE_CARD = re.compile(
+    r"schedule:\s*([^\n>]+?)\s*->\s*([^\n>]+)")
 _SCHED_CUE = re.compile(
     r"(?i)\b(remind me|set (?:a |an )?reminder|reminder|schedule|every "
     r"(?:day|morning|evening|night|week|weekday|\d+)|daily|each (?:day|"

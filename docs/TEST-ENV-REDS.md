@@ -19,11 +19,15 @@ says it: `exit 0 (no sandbox: the sandbox could not start (bwrap: ...))`.
 
 ## tests/test_rollback_rehearsal.py and tests/test_upgrade_rehearsal.py
 
-Both install the older revision `solus.rehearsal.OLD_REV` first, and that
-revision is frozen history with two needs of its own: it has to be in the
-checkout (a shallow clone does not have it; `git fetch --unshallow`), and its
-preflight refuses to start without bubblewrap (the landlock fallback came
-later). Where either is missing the tests now skip and the reason names it,
+Both install the older revision `solus.rehearsal.OLD_REV_REF` first - the tag
+`rehearsal-old`, resolved to a commit by `rehearsal.old_rev()`, with
+`OLD_REV_FALLBACK` only for a checkout that has the commit and no tag (a bare
+sha was orphaned by a rewrite on 12-21 and both tests skipped for two days,
+#490). That revision is frozen history with needs of its own: it has to be in
+the checkout (a shallow clone does not have it; `git fetch --unshallow` or
+`git fetch origin tag rehearsal-old`), and its preflight refuses to start
+without bubblewrap (the landlock fallback came later). Where either is missing
+the tests now skip and the reason names it,
 from `rehearsal.old_rev_needs()`; the rehearsals themselves stop at a FAIL that
 says the same. Before 12-19 a shallow clone surfaced as "Remote branch
 rehearsal-old not found" from the install, and the upgrade rehearsal then
