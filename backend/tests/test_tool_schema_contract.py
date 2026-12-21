@@ -13,12 +13,15 @@ offered, the required list, every enum and every property type. Descriptions
 are free to change and are deliberately not captured. A diff here means the
 schema pass changed how a tool is called, and the commit has to say why.
 
-Two entries added to the current contract are deliberate, not schema drift:
+Three entries added to the current contract are deliberate, not schema drift:
 `fact_history` lets a front turn inspect the history behind a recalled fact,
-and `delegate_group` lets a plain turn start parallel work wherever it can
-already start one task. The reasons are documented beside their schema and
-gate in `solus/tools.py`. Revisit those decisions rather than blindly copying
-live output when this fixture changes.
+`delegate_group` lets a plain turn start parallel work wherever it can
+already start one task, and `mark_new_topic` (12-21, D of the no-commands
+work) is how the front marks a change of subject in the one continuous chat
+without a word typed - it takes one optional `subject` and nothing else. The
+reasons are documented beside their schema and gate in `solus/tools.py`.
+Revisit those decisions rather than blindly copying live output when this
+fixture changes.
 """
 
 import json

@@ -50,7 +50,7 @@ def _push(message="one thing changed") -> bytes:
     return json.dumps({
         "ref": "refs/heads/main",
         "repository": {"full_name": "s0mth1n/solus"},
-        "pusher": {"name": "cormac"},
+        "pusher": {"name": "tester"},
         "commits": [{"message": message}],
     }).encode()
 

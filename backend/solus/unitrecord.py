@@ -137,8 +137,13 @@ def cause(rec: dict | None) -> dict:
 def line(rec: dict | None, restarts_in_hour: int = 0) -> str:
     """One sentence: what the record says happened, in plain words.
 
-    It never says the host took him down unless the record says so, and when
-    the record says nothing it says that instead of picking a cause."""
+    It never says the host took him down unless the record says so. **It does
+    not render an unknown record and it does not compose "I could not find out
+    why": it raises.** Its only product caller, `_restart_cause`, reads the
+    box's own record when the unit record states nothing, so a known cause is
+    guaranteed before this is called - and if that contract ever changes, a
+    raise is louder than a sentence nobody can back (12-21).
+    """
     c = cause(rec)
     kind = c["kind"]
     if kind == "core":
@@ -171,9 +176,42 @@ def line(rec: dict | None, restarts_in_hour: int = 0) -> str:
                 "asked for it: a service manager's stop produces a status "
                 "too, so I cannot tell you whether it ended by itself.")
     else:
-        said = ("I restarted without warning and I could not find out why: "
-                "the service manager's record of the last exit was not "
-                f"readable ({c['why']}). I am not going to guess at a cause.")
+        # NOT A FALLBACK - A CONTRADICTION (12-21). `_restart_cause` reads the
+        # box's own record when the unit record states nothing, so this
+        # function is never called with an unknown cause: there is no boot on
+        # which this product says it could not find out why it restarted. An
+        # unreachable branch that composes "I could not find out why" is
+        # exactly what gets re-wired in six months and says something false, so
+        # the limit is deliberate here rather than accidental: if this is ever
+        # reached, the caller's contract has changed and it should say so
+        # loudly rather than answer with a sentence nobody can back.
+        raise ValueError(
+            "unitrecord.line: unknown cause - the caller resolves the box's "
+            "own record before asking for a sentence")
+    if restarts_in_hour >= 3:
+        said += (f" That is {restarts_in_hour} restarts in the last hour, "
+                 "so something is wrong with me rather than with the box.")
+    return said
+
+
+def killed_line(restarts_in_hour: int = 0) -> str:
+    """What this box's own record says when no service manager can be read.
+
+    `prev_exit` is "killed" only when the last process wrote no clean-stop
+    marker: it did not run its shutdown. A crash the process could catch
+    leaves a note behind (crashnote is written from the exception handler),
+    and there is none, so what is left is a process cut off from outside -
+    which is what a kill is. On a Termux install there is no systemd at all,
+    and the line used to say "I could not find out why" over a record that
+    says exactly this (#297).
+
+    The signal is not in this record, so it is not named: "from outside" is
+    as specific as this box gets, and it is enough for him to know that
+    nothing he asked for did it.
+    """
+    said = ("I was killed from outside: my last run was cut off before it "
+            "could shut down and it left no crash note, so it did not exit "
+            "and nothing I could catch went wrong.")
     if restarts_in_hour >= 3:
         said += (f" That is {restarts_in_hour} restarts in the last hour, "
                  "so something is wrong with me rather than with the box.")
@@ -193,4 +231,7 @@ def short_line(kind: str) -> str:
                     "not you;",
         "timeout": "The service manager's timeout killed me, not you;",
         "exit": "I ended on my own without a shutdown, not you;",
+        # THE BOX'S OWN RECORD (#297): no service manager could be read, and
+        # the record still says the last run was killed rather than closed.
+        "killed": "I was killed from outside, not you;",
     }.get(kind, "I could not read why I stopped, and I will not guess;")

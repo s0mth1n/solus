@@ -181,7 +181,7 @@ def test_a_group_turn_names_the_member_it_is_answering(tmp_path):
 def test_his_own_message_in_a_group_is_named_as_his(tmp_path):
     app, srv = _app(tmp_path)
     got = _turn(app, srv, text="tell them I am late", from_id=OWNER,
-                from_name="Srinivas")
+                from_name="Tester")
     assert got.startswith("In the group Badminton, he asks:"), got
     srv.stop()
 

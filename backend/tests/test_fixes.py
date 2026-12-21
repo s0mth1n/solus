@@ -2785,7 +2785,13 @@ def test_worker_prompt_carries_todays_date(tmp_path):
         await app.workers[tid]
     run(go())
     system = srv.requests[0]["messages"][0]["content"]
-    import time as _t
+    # HIS DATE (12-21): the prompt carries his day, so asking the process for
+    # "today" asks a different question on a UTC runner. The zone comes from the
+    # app's own config here, which is the only way to be sure it is the zone the
+    # app used.
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    _t = datetime.now(ZoneInfo(app.cfg.timezone))
     assert _t.strftime("%Y-%m-%d") in system and "out of date" in system
     srv.stop()
 
@@ -4276,22 +4282,36 @@ def test_park_pauses_the_task_and_reacts_sleepy(tmp_path):
                     "message_id": 3}))
     srv.stop()
     assert (3, "😴") in app.tg.reacts
-    assert any(t.startswith("Parked Deserts table") for t, _ in sent)
+    assert any(t.startswith('Parked: "Deserts table"') for t, _ in sent)
     assert app.store.task_get(tid)["status"] == "cancelled"
 
 
 def test_resume_restarts_the_parked_task(tmp_path):
+    """THE PARKED ROW IS THE JOB THAT RUNS (#290, 12-20).
+
+    This asserted two rows: the parked one left cancelled and a second row
+    carrying the brief. That is the duplicate #290 files, pinned as the
+    expectation - the resumed job was a new row, so its history and its folder
+    did not carry over, and the row he parked was never the row that ran. One
+    row now, the same id, reopened with its brief intact.
+    """
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}],
                                    "front": []})
-    app.store.task_create("Deserts table", "make a deserts table")
+    tid = app.store.task_create("Deserts table", "make a deserts table")
+    sent = _capture(app)
     run(app.handle({"text": "park the deserts table for now",
                     "message_id": 3}))
+    assert app.store.task_get(tid)["status"] == "cancelled"
     run(app.handle({"text": "resume the deserts table", "message_id": 4}))
     srv.stop()
     rows = app.store.db.execute(
-        "SELECT title, brief FROM tasks ORDER BY id").fetchall()
-    assert len(rows) == 2
-    assert rows[-1]["brief"] == "make a deserts table"
+        "SELECT id, title, brief, status FROM tasks ORDER BY id").fetchall()
+    assert len(rows) == 1, [dict(r) for r in rows]
+    assert rows[0]["id"] == tid
+    assert rows[0]["brief"] == "make a deserts table"
+    assert rows[0]["status"] != "cancelled"
+    # and the resume said so, naming the job
+    assert any("back up" in t and "Deserts table" in t for t, _ in sent), sent
 
 
 def test_done_with_nothing_bounces_back_once(tmp_path):
@@ -4618,14 +4638,15 @@ def test_bare_resume_resumes_the_only_parked_task(tmp_path):
 def test_a_resumed_task_that_answers_first_never_sends_the_start_line(tmp_path):
     """The other half of the deferred line: the answer arrived, so the start
     line is dropped rather than queued behind it - one message, not two."""
+    # THE FIXTURE IS AN ASK THAT DELEGATES, NOT A RESUME (#290, 12-20): a
+    # resume is answered by the product itself now - it moves the parked row
+    # and says so - so it no longer arms the start line this test is about.
+    # What is asserted below is unchanged.
     app, srv = make_app(tmp_path, [])
-    app.store.kv_set("parked_tasks", json.dumps(
-        [{"title": "Deserts table", "brief": "make a deserts table",
-          "origin": 1, "ts": 1.0}]))
     sent = _capture(app)
 
     async def go():
-        await app.handle({"text": "resume", "message_id": 6})
+        await app.handle({"text": "make a deserts table", "message_id": 6})
         for _ in range(200):
             if sent:
                 break
@@ -5029,11 +5050,11 @@ def test_short_tasks_get_no_checkpoint(tmp_path):
 def test_memory_update_old_to_new(tmp_path):
     app, srv = make_app(tmp_path, [])
     out = run(tools.run_tool("memory_update",
-                             {"new": "Cormac, 19, Pune."},
+                             {"new": "Tester, 19, Exampletown."},
                              tools.ToolContext(app.cfg, app.store), app))
     assert "updated" in out
     out = run(tools.run_tool("memory_update",
-                             {"old": "Pune", "new": "Pune. Prefers short "
+                             {"old": "Exampletown", "new": "Exampletown. Prefers short "
                                                    "answers"},
                              tools.ToolContext(app.cfg, app.store), app))
     assert "updated" in out
@@ -5334,11 +5355,18 @@ def test_stop_drains_queued_steer_notes(tmp_path):
 
 def test_daily_notes_load_today_and_yesterday_only(tmp_path):
     app, srv = make_app(tmp_path, [])
-    old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 5 * 86400))
-    yest = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+    # HIS DAYS (12-21): the reader loads today and yesterday in the configured
+    # zone, so a date computed with the process clock is a different day on a
+    # UTC runner and the notes land outside the window.
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    _now = datetime.now(ZoneInfo(app.cfg.timezone))
+    old = (_now - timedelta(days=5)).date().isoformat()
+    yest = (_now - timedelta(days=1)).date().isoformat()
+    today = _now.date().isoformat()
     app.store.daily_note_add("ancient chat", day=old)
     app.store.daily_note_add("yesterday chat", day=yest)
-    app.store.daily_note_add("today chat")
+    app.store.daily_note_add("today chat", day=today)
     sysmsg = app._front_messages("hello")[0]["content"]
     srv.stop()
     assert "today chat" in sysmsg and "yesterday chat" in sysmsg
@@ -7274,16 +7302,16 @@ def test_auto_remember_retries_once_when_providers_are_busy(tmp_path):
         calls.append(1)
         if len(calls) == 1:
             raise AllProvidersDown(0.01)
-        return {"content": "fact: lives in Pune"}
+        return {"content": "fact: lives in Exampletown"}
     app._auto_remember_call = flaky
-    run(app._auto_remember("I live in Pune and I use an A34 phone"))
+    run(app._auto_remember("I live in Exampletown and I use an A34 phone"))
     srv.stop()
     assert len(calls) == 2
 
 
 def test_grounded_in_accepts_owner_words_and_rejects_inventions():
-    msg = "I live in Pune and I use a Galaxy A34 phone for everything"
-    assert tools.grounded_in("lives in Pune", msg)
+    msg = "I live in Exampletown and I use a Galaxy A34 phone for everything"
+    assert tools.grounded_in("lives in Exampletown", msg)
     assert tools.grounded_in("uses a Galaxy A34 phone", msg)
     assert not tools.grounded_in("has a dog named Rex and likes surfing", msg)
     assert not tools.grounded_in("", msg)
@@ -7293,14 +7321,14 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     app, srv = make_app(tmp_path, {"front": []})
 
     async def call(text):
-        return {"content": "fact: lives in Pune\nfact: owns a yacht in Goa\n"
+        return {"content": "fact: lives in Exampletown\nfact: owns a yacht in Goa\n"
                            "preference: password is Abc@12345"}
     app._auto_remember_call = call
-    run(app._auto_remember("I live in Pune and my password is Abc@12345"))
+    run(app._auto_remember("I live in Exampletown and my password is Abc@12345"))
     srv.stop()
     saved = [r["text"] for r in app.store.db.execute(
         "SELECT text FROM memory").fetchall()]
-    assert saved == ["lives in Pune"]
+    assert saved == ["lives in Exampletown"]
 
 
 def test_a_correction_survives_the_extractor_writing_the_same_sentence(tmp_path):
@@ -8686,22 +8714,22 @@ def test_memory_keeps_a_first_person_fact_and_a_third_person_one(tmp_path):
     break the other."""
     app, srv = make_app(tmp_path, {"front": []})
     answers = {
-        "i work at zepto as a backend engineer": "NOTHING",
-        "cormac works at zepto as a backend engineer":
-            "fact: Cormac works at Zepto as a backend engineer",
+        "i work at grocerly as a backend engineer": "NOTHING",
+        "tester works at grocerly as a backend engineer":
+            "fact: Tester works at Grocerly as a backend engineer",
     }
 
     async def extract(text, one_thought=False):
         return {"content": answers[text]}
 
     app._auto_remember_call = extract
-    run(app._auto_remember("i work at zepto as a backend engineer", 1))
-    run(app._auto_remember("cormac works at zepto as a backend engineer", 2))
+    run(app._auto_remember("i work at grocerly as a backend engineer", 1))
+    run(app._auto_remember("tester works at grocerly as a backend engineer", 2))
     srv.stop()
     rows = [r["text"] for r in app.store.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
-    assert "i work at zepto as a backend engineer" in rows   # his words, verbatim
-    assert "Cormac works at Zepto as a backend engineer" in rows
+    assert "i work at grocerly as a backend engineer" in rows   # his words, verbatim
+    assert "Tester works at Grocerly as a backend engineer" in rows
 
 
 def test_a_front_turn_stores_a_first_person_fact_end_to_end(tmp_path):
@@ -8722,14 +8750,14 @@ def test_a_front_turn_stores_a_first_person_fact_end_to_end(tmp_path):
     app._auto_remember_call = nothing
 
     async def go():
-        await app._route({"text": "i work at zepto as a backend engineer",
+        await app._route({"text": "i work at grocerly as a backend engineer",
                           "message_id": 1})
         await asyncio.sleep(0.6)
     run(go())
     srv.stop()
     rows = [r["text"] for r in app.store.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
-    assert any("zepto" in r.lower() for r in rows), rows
+    assert any("grocerly" in r.lower() for r in rows), rows
 
 
 def test_first_person_floor_never_stores_a_question_request_secret_or_mood(
@@ -8743,10 +8771,10 @@ def test_first_person_floor_never_stores_a_question_request_secret_or_mood(
 
     app._auto_remember_call = nothing
     for i, msg in enumerate([
-            "do i work at zepto?",
-            "write a note about my job at zepto",
+            "do i work at grocerly?",
+            "write a note about my job at grocerly",
             "my password is Abc@12345",
-            "i'd like to work at zepto as a backend engineer",
+            "i'd like to work at grocerly as a backend engineer",
             "maybe i should move to goa as a backend engineer",
             "if i move to goa it would be for the backend work"], 1):
         run(app._auto_remember(msg, i))
@@ -8762,19 +8790,19 @@ def test_first_person_floor_stores_one_row_for_a_repeat(tmp_path):
         return {"content": "NOTHING"}
 
     app._auto_remember_call = nothing
-    run(app._auto_remember("i work at zepto as a backend engineer", 1))
-    run(app._auto_remember("i work at zepto as a backend engineer", 2))
+    run(app._auto_remember("i work at grocerly as a backend engineer", 1))
+    run(app._auto_remember("i work at grocerly as a backend engineer", 2))
     srv.stop()
     live = app.store.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
-    assert [r["text"] for r in live] == ["i work at zepto as a backend engineer"]
+    assert [r["text"] for r in live] == ["i work at grocerly as a backend engineer"]
 
 
 def test_looks_secret_catches_phrased_and_grouped_secrets():
     assert tools.looks_secret("my password is Abc@12345")
     assert tools.looks_secret("card 4111 1111 1111 1111 exp 12/29")
     assert tools.looks_secret("aadhaar 1234 5678 9012")
-    assert not tools.looks_secret("I live in Pune and use an A34")
+    assert not tools.looks_secret("I live in Exampletown and use an A34")
     assert not tools.looks_secret("call me at 9000000001")
     assert not tools.looks_secret("order 4111 1111 11 was late")
 
@@ -13488,7 +13516,7 @@ out["note"] = (strip_note(stripped) + "\n" + checked_close(stripped)
 tmp = pathlib.Path(tempfile.mkdtemp())
 st = Store(str(tmp))
 for t in ["the dentist appointment is on Monday 14 Dec 2026",
-          "i work at zepto as a backend engineer",
+          "i work at grocerly as a backend engineer",
           "the bike service is on 20 Dec 2026"]:
     st.remember("fact", t)
 out["memory"] = "\n".join(st.memory_dump(20))
@@ -17253,10 +17281,11 @@ def test_a_wall_with_a_grant_route_names_the_route():
     from solus.agent import _name_the_grant_route
     wall = "I need access to your HDFC netbanking to download the statement."
     out = _name_the_grant_route(wall)
-    assert "granted" in out, out
+    # plain words, not a keyword (no-commands E, 12-21)
+    assert "carry on" in out and "granted" not in out.lower(), out
     assert out.startswith(wall), out
-    routed = ("I need access to your HDFC netbanking. Reply \"granted hdfc\" "
-              "once it is set up and I resume from there.")
+    routed = ("I need access to your HDFC netbanking. Put the login in "
+              "place and tell me to carry on, and I resume from there.")
     assert _name_the_grant_route(routed) == routed
     plain = "The fare is Rs 5,499 on the page."
     assert _name_the_grant_route(plain) == plain
@@ -18844,7 +18873,7 @@ def test_a_new_inbound_file_expires_the_held_offer(tmp_path):
 
 _NOTE = ("Dear Sir,\nDate: [DATE]\nRe: the deposit for flat 4B\n\n"
          "I am writing about the deposit. Please confirm when it will be "
-         "returned.\n\nRegards,\nCormac")
+         "returned.\n\nRegards,\nTester")
 
 
 def _he_got_inline(app, body, when):
@@ -19003,10 +19032,10 @@ def test_an_inline_edit_without_the_asked_value_is_not_done(tmp_path):
 
 def test_the_asked_values_skip_what_the_text_already_holds(tmp_path):
     app, srv = make_app(tmp_path, [{"content": "ok"}])
-    vals = app._asked_values("change flat 4B to 5C and call me \"Cormac\"",
+    vals = app._asked_values("change flat 4B to 5C and call me \"Tester\"",
                              "Flat 4B, regards")
     labels = [l for l, _f in vals]
-    assert "5C" in labels and "Cormac" in labels, labels
+    assert "5C" in labels and "Tester" in labels, labels
     assert "4B" not in labels, labels         # the old value is not asserted
     srv.stop()
 
