@@ -206,12 +206,19 @@ def test_tts_failure_falls_back_to_text(tmp_path, monkeypatch):
 def test_voice_command_sets_mode_and_off_silences(tmp_path, monkeypatch):
     app, srv, voices, synth = _voice_app(
         tmp_path, "Your flight is at six.", monkeypatch)
-    _go(app, {"text": "/voice off", "message_id": 20})
+    # F (12-21) took /voice off the chat path. "turn voice off" is the phrase
+    # table's own entry (agent._SETTING_WORDS) and writes through
+    # settings.apply - the same function set_setting calls - so the setting,
+    # not a command, is what the first half drives.
+    _go(app, {"text": "turn voice off", "message_id": 20})
     assert app.store.kv_get("voice_out") == "off"
-    assert any("Voice replies: off" in t for k, t in app.tg.sent)
+    assert any("Voice replies is now off" in t for k, t in app.tg.sent)
     _go(app, {"voice_file_id": "v1", "message_id": 21, "text": ""})
     assert voices == []
-    _go(app, {"text": "/voice always", "message_id": 22})
+    # "always" has no plain phrase yet (the table carries on/off only), so the
+    # third mode goes through the kept handler. Filed as a gap with the
+    # /retry one rather than invented here.
+    run(app._command("/voice always", {"message_id": 22}))
     assert app.store.kv_get("voice_out") == "always"
     srv.stop()
 

@@ -82,7 +82,8 @@ def _request_after_a_compaction(tmp_path, said, question):
         await app.handle({"text": said, "message_id": 1})
         for i in range(14):
             await app.handle({"text": FILLER, "message_id": 10 + i})
-        await app.handle({"text": "/compress", "message_id": 90})
+        # the kept handler: compression is automatic now (part D) (F, 12-21)
+        await app._command("/compress", {"message_id": 90})
         await app.handle({"text": question, "message_id": 91})
         return json.dumps(srv.requests[-1]["messages"]).lower()
     try:

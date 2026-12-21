@@ -45,7 +45,9 @@ def _drive(tmp_path, said, question, turns=14):
         await app.handle({"text": said, "message_id": 1})
         for i in range(turns):
             await app.handle({"text": FILLER, "message_id": 10 + i})
-        await app.handle({"text": "/compress", "message_id": 90})
+        # the kept handler: compression is automatic now (part D), so
+        # nothing in plain words forces one (F, 12-21)
+        await app._command("/compress", {"message_id": 90})
         note = next((str(r["content"] or "")
                      for r in app.store.history("chat", 400)
                      if "summarised to fit the context" in str(r["content"] or "")),
