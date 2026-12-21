@@ -10,7 +10,10 @@ takes that path.
 
     python3 scripts/dangling_names.py backend/solus
 
-Exit 0 when nothing dangles, 1 when a module attribute does.
+Exit 0 when nothing dangles, 1 when a module attribute does, 2 when there
+is no Python under the path to read - a check that walked nothing is not a
+clean tree, and "nothing dangles" about a path that is not there is the one
+answer nobody investigates.
 
 THE HARD ARM. `mod.attr`, where `mod` is bound by `from . import mod` in that
 file and `attr` is neither a module-level name of that module nor defined
@@ -163,9 +166,23 @@ def check(root: str):
     return dangling, advisory
 
 
+COULD_NOT_CHECK = 2
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     root = argv[0] if argv else "backend/solus"
+    # A CHECK THAT WALKED NOTHING IS NOT A CLEAN TREE (12-20). os.walk on a
+    # path that is not there yields nothing, and the answer for a tree this
+    # check never read was "0 dangling name(s)" and exit 0 - the same shape
+    # as a guard that matches nothing and passes. A path with no Python under
+    # it cannot answer the question, so it says so, and 2 is neither a pass
+    # nor a finding.
+    if not _files(root):
+        print(f"could not check {root}: no Python file under it, so nothing "
+              "was read and 'nothing dangles' is not an answer",
+              file=sys.stderr)
+        return COULD_NOT_CHECK
     dangling, advisory = check(root)
     for f, line, what, why in dangling:
         print(f"DANGLING {f}:{line}: {what}  ({why})")
