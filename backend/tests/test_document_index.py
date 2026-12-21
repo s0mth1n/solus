@@ -8,7 +8,7 @@ import os
 from fpdf import FPDF
 
 from solus import docindex
-from test_core import make_app, run
+from test_core import make_app, run, tool_texts
 
 
 def pdf(path, pages):
@@ -106,8 +106,10 @@ def test_a_file_he_sends_is_searchable_from_chat(tmp_path):
     """The front door: send a document, then ask about it."""
     from test_core import FakeTG
 
-    app, srv = make_app(tmp_path, [{"content": "It says 4291 rupees."},
-                                   {"content": "ok"}])
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "It says 4291 rupees."},
+        {"tool_calls": [("his_things", {"kind": "docs", "words": "freight"})]},
+        {"content": "ok"}], "worker": []})
     path = pdf(tmp_path / "invoice.pdf",
                ["Shipping notes.", "Packing notes.",
                 "The freight total is 4291 rupees."])
@@ -122,8 +124,9 @@ def test_a_file_he_sends_is_searchable_from_chat(tmp_path):
         run(app.handle({"text": "what does it say?", "message_id": 1,
                         "document_file_id": "f1",
                         "document_name": "invoice.pdf"}))
-        run(app.handle({"text": "/docs freight", "message_id": 2}))
-        said = [b for k, b in app.tg.sent if k == "text"]
+        run(app.handle({"text": "what does the invoice say about freight?",
+                        "message_id": 2}))
+        said = tool_texts(srv)
     finally:
         srv.stop()
     assert any("invoice.pdf page 3" in t for t in said), said
@@ -131,19 +134,25 @@ def test_a_file_he_sends_is_searchable_from_chat(tmp_path):
 
 
 def test_docs_with_no_query_lists_the_files_he_sent(tmp_path):
-    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("his_things", {"kind": "docs"})]},
+        {"content": "ok"},
+        {"tool_calls": [("his_things", {"kind": "docs"})]},
+        {"content": "ok"}], "worker": []})
     try:
-        run(app.handle({"text": "/docs", "message_id": 1}))
-        empty = [b for k, b in app.tg.sent if k == "text"][-1]
+        run(app.handle({"text": "what files have I sent you?",
+                        "message_id": 1}))
+        empty = tool_texts(srv)[0]
         path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
         docindex.index_document(app.store, path, "invoice.pdf")
-        run(app.handle({"text": "/docs", "message_id": 2}))
-        listed = [b for k, b in app.tg.sent if k == "text"][-1]
+        run(app.handle({"text": "what files can you search?",
+                        "message_id": 2}))
+        listed = tool_texts(srv)[1]
     finally:
         srv.stop()
     assert "not indexed anything yet" in empty, empty
     assert "invoice.pdf" in listed, listed
-    assert "/docs <words>" in listed, listed
+    assert "Say what you are looking for" in listed, listed
 
 
 def test_each_page_is_cited_as_the_page_it_is_on(tmp_path):
@@ -241,14 +250,21 @@ def test_a_second_pass_does_not_redo_the_first(tmp_path):
 def test_docs_backfill_walks_his_existing_folder(tmp_path):
     """The row: files already there are invisible until something walks them,
     and the answer says what it did and how much of the budget is used."""
-    app, srv = make_app(tmp_path / "data", [{"content": "ok"}])
+    app, srv = make_app(tmp_path / "data", {"front": [
+        {"tool_calls": [("his_things", {"kind": "docs",
+                                        "words": "backfill"})]},
+        {"content": "ok"},
+        {"tool_calls": [("his_things", {"kind": "docs", "words": "freight"})]},
+        {"content": "ok"}], "worker": []})
     inbox = _inbox(tmp_path)
     pdf(inbox / "old-invoice.pdf", ["The freight total is 4291 rupees."])
     try:
-        run(app.handle({"text": "/docs backfill", "message_id": 1}))
-        said = [b for k, b in app.tg.sent if k == "text"][-1]
-        run(app.handle({"text": "/docs freight", "message_id": 2}))
-        found = [b for k, b in app.tg.sent if k == "text"][-1]
+        run(app.handle({"text": "index the files already in my folder",
+                        "message_id": 1}))
+        said = tool_texts(srv)[0]
+        run(app.handle({"text": "what do they say about freight?",
+                        "message_id": 2}))
+        found = tool_texts(srv)[1]
     finally:
         srv.stop()
     assert "indexed 1 files" in said, said
@@ -307,16 +323,22 @@ def test_a_store_that_opens_with_chunks_and_no_index_rebuilds_it(tmp_path):
 def test_a_listing_that_is_cut_says_how_many_it_left_out(tmp_path):
     """list_files was silently capped at 100 once; the same defect with a
     different name is a /docs listing that stops at ten and says nothing."""
-    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("his_things", {"kind": "docs"})]},
+        {"content": "ok"},
+        {"tool_calls": [("his_things", {"kind": "docs", "words": "freight"})]},
+        {"content": "ok"}], "worker": []})
     try:
         for i in range(12):
             app.store.index_chunks(f"doc{i}.txt", f"/doc{i}.txt",
                                    [{"text": f"note {i} about freight",
                                      "page": 1, "idx": 0}])
-        run(app.handle({"text": "/docs", "message_id": 1}))
-        listed = [b for k, b in app.tg.sent if k == "text"][-1]
-        run(app.handle({"text": "/docs freight", "message_id": 2}))
-        found = [b for k, b in app.tg.sent if k == "text"][-1]
+        run(app.handle({"text": "what files can you search?",
+                        "message_id": 1}))
+        listed = tool_texts(srv)[0]
+        run(app.handle({"text": "what do they say about freight?",
+                        "message_id": 2}))
+        found = tool_texts(srv)[1]
     finally:
         srv.stop()
     assert "And 2 more" in listed, listed

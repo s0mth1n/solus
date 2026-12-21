@@ -96,6 +96,7 @@ def test_a_long_gap_marks_a_new_topic(tmp_path, monkeypatch, words):
     app, srv = make_app(tmp_path, {"front": [{"content": "Morning."},
                                              {"content": "Here you go."}]})
     marks = _watch_boundaries(app)
+    app.store.remember("fact", "the bike is a Himalayan 450")
     start = datetime(2026, 12, 21, 9, 0, tzinfo=IST)
     pin_both(monkeypatch, app, start)
     _say(app, "morning", 11)
@@ -105,6 +106,12 @@ def test_a_long_gap_marks_a_new_topic(tmp_path, monkeypatch, words):
     pin_both(monkeypatch, app, start + timedelta(hours=7))
     _say(app, words, 12)
     assert marks == ["New topic"], marks
+    # AND IT KEEPS THE THREAD AND EVERY MEMORY. That was /new's promise, and
+    # test_help_new.py pinned it against the command; the marker is what
+    # remains reachable, so the assertion moved here with its subject.
+    kept = " ".join(str(r["content"]) for r in _rows(app))
+    assert "morning" in kept, kept
+    assert "Himalayan" in app.store.recall("what bike do I have")[0]
     srv.stop()
 
 

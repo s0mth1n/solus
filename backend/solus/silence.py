@@ -215,6 +215,13 @@ REGISTRY = {
         "is spoken there through the goal's own send funnel"),
     "agent.py:stop_all:task_finish:1": _c(
         "stop-all returns the count and both callers put it in the answer"),
+    # THE STRAY-ROW SWEEP (F, 12-21). A row marked running with no live
+    # worker behind it is finished cancelled here, not left for a boot that
+    # may not come. It is counted in the same number and named in the same
+    # "Stopped: ..." line as the live ones, so it speaks the same way.
+    "agent.py:stop_all:task_finish:2": _c(
+        "the stray-row sweep is counted in the same number and named in the "
+        "same Stopped line the bare stop sends him"),
     "agent.py:_front_tool_inner:task_finish:1": _c(
         "the stop tool returns 'task N stopped' and the front turn says it"),
     "agent.py:_jobs_spec:job_delete:1": _c(

@@ -106,12 +106,56 @@ def test_a_stop_with_jobs_answers_the_owner_at_once(tmp_path):
                 break
             await asyncio.sleep(0.02)
         t0 = asyncio.get_running_loop().time()
-        await app.handle({"text": "/stop", "message_id": 2})
+        # THE PLAIN WORD, ON THE ONE STOP PATH (F, 12-21): a message that
+        # names nothing runs stop_all(), the same sweep /stop ran, so the
+        # background-command lane is included. This used to leave these four
+        # jobs alive.
+        await app.handle({"text": "stop", "message_id": 2})
         return asyncio.get_running_loop().time() - t0
 
     try:
         took = asyncio.run(go())
         assert took < 2.0, f"/stop took {took:.2f}s with four jobs"
         assert _dead("sleep 31 # j") == 0
+    finally:
+        srv.stop()
+
+
+def test_a_plain_stop_takes_the_watches_and_the_jobs(tmp_path):
+    """One stop path means one sweep: a bare "stop" cancels the live watch
+    and kills the detached job, and says both.
+
+    The watch cancel lived only in the plain branch, so moving bare "stop"
+    onto stop_all() would have gained the jobs lane and lost the watches -
+    the one lane where silence means a stream of messages he asked to stop.
+    """
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+    from test_core import make_app
+
+    tag = f"w{os.getpid()}"          # the file's own rule: one tag per worker
+    script = {"front": [{"tool_calls": [
+        ("start_command", {"command": f"sleep 31 # {tag}"})]},
+        {"content": "Started."}]}
+    app, srv = make_app(tmp_path, script)
+    app.store.watch_add("https://example.com/price", "changed", None, 1800,
+                        time.time() + 60)
+
+    async def go():
+        await app.handle({"text": "start it", "message_id": 1})
+        for _ in range(400):
+            if bgjob.listing(str(app.cfg.data_dir)):
+                break
+            await asyncio.sleep(0.02)
+        await app.handle({"text": "stop", "message_id": 2})
+
+    try:
+        asyncio.run(go())
+        assert _dead(f"sleep 31 # {tag}") == 0, (
+            "the job outlived a plain stop")
+        live = [w for w in app.store.watch_list() if w["active"]]
+        assert live == [], f"the watch is still firing: {live}"
+        said = " ".join(b for k, b in app.tg.sent if k == "text")
+        assert "Stopped watching" in said, said
     finally:
         srv.stop()
