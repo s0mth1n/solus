@@ -114,6 +114,14 @@ chaquopy {
             install("PyYAML>=6.0")
             install("fpdf2>=2.7")
             install("pypdf>=4.0")
+            // FreeType at 16 KB page alignment (#37). Pillow's Android wheel requires
+            // chaquopy-freetype, and Chaquopy's published 2.9.1-2 links libfreetype.so
+            // at 4 KB, which an Android 15+ device on 16 KB pages refuses to load. The
+            // wheel in android/wheels/ is the same 2.9.1 source rebuilt with
+            // -Wl,-z,max-page-size=16384; docs/ANDROID-BUILD.md says how it is built,
+            // checked and licensed, and backend/tests/test_android_16kb.py holds the pin.
+            options("--find-links", rootProject.file("wheels").absolutePath)
+            install("chaquopy-freetype==2.9.1.post3")
         }
     }
     sourceSets {

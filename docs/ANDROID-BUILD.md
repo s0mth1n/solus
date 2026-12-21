@@ -117,6 +117,40 @@ is a killed daemon, which fails that invocation outright; re-run it.
 **Trap 5, no wrapper.** `./gradlew` does not exist here. Use the `gradle` from
 the toolchain, at 8.9 or newer.
 
+**Trap 6, a 1 CPU / 2 GB box and Gradle's default heap.** Measured 12-21 while
+building the freetype wheel's APK. Gradle's daemon wants 3 GB by default and the
+kernel kills it mid-build; all the build prints is
+`Gradle build daemon disappeared unexpectedly (it may have been killed or may
+have crashed)`, and the reason is only in `dmesg` (`Out of memory: Killed process
+<java>`). Put this in `$GRADLE_USER_HOME/gradle.properties` and pass
+`--no-daemon`:
+
+```properties
+org.gradle.jvmargs=-Xmx1100m -XX:MaxMetaspaceSize=400m -XX:+UseSerialGC
+org.gradle.workers.max=1
+org.gradle.parallel=false
+kotlin.compiler.execution.strategy=in-process
+```
+
+A killed attempt can also leave a Kotlin compile daemon behind holding ~800 MB at
+its own `-Xmx3g`, which is enough on this box to make the next attempt fail the
+same way. Check for it before retrying (`ps -o pid,rss,cmd -C java`) and kill it.
+With those settings the build runs at about 1.1 GB and takes ~5 minutes on one
+core, resuming from cache across the 120-second command cap.
+
+**Trap 7, an inherited `PYTHONPATH`.** If the shell exports `PYTHONPATH`, it
+reaches Chaquopy's pip, which then walks every `sys.path` entry while installing
+requirements. A sandbox exporting `PYTHONPATH=/pkg/:/root/` fails the build with
+
+```
+PermissionError: [Errno 13] Permission denied: '/root'
+ERROR: pip returned exit status 2. For advice, see https://chaquo.com/chaquopy/doc/current/faq.html#faq-pip.
+> Execution failed for task ':app:installDebugPythonRequirements'.
+```
+
+which never says where `/root` came from. `unset PYTHONPATH` before invoking
+gradle; nothing in this build wants one.
+
 ## What this proves, and what it does not
 
 A successful `assembleDebug` proves the app module compiles against the real
@@ -198,6 +232,54 @@ and `fpdf2` needs Pillow, so the PDF path is the one that would still fail on a
 16 KB device until that wheel is rebuilt. `docgen.available()` and the pdf
 tool's refusal keep that a lost PDF rather than a crash, which
 `backend/tests/test_pdf_without_a_renderer.py` holds.
+
+### FreeType, the last 4 KB library (#37, 12-21)
+
+Dropping the freetype wheel would have made the check go green by taking
+TrueType text and image-based PDFs off every device, so it was rebuilt instead.
+The app now installs a wheel of the same source with 16 KB alignment:
+
+| Build input | Libraries below 16 KB |
+| --- | --- |
+| Chaquopy 17.2.0 + the rebuilt freetype wheel (measured 12-21) | 0 |
+
+- `android/wheels/chaquopy_freetype-2.9.1.post3-py3-none-android_21_arm64_v8a.whl`
+is FreeType 2.9.1 built with Chaquopy's own configure line
+(`--without-harfbuzz --without-png`) plus `-Wl,-z,max-page-size=16384`, for the
+same ABI and API level Chaquopy tagged its wheel with. `android/wheels/build-freetype-wheel.py`
+builds it; `android/wheels/README.md` has the hash and the rebuild command.
+- `android/app/build.gradle.kts` pins `chaquopy-freetype==2.9.1.post3` and points
+pip at `android/wheels` with `--find-links`. The wheel lives in the repo rather
+than on a host, so the build needs no network for it, every branch has it, and
+nothing depends on chaquo.com still serving an artifact we did not build.
+- The alignment is measured, never assumed. Read it out of the wheel and out of
+the APK the build produces:
+
+```sh
+unzip -p android/wheels/chaquopy_freetype-2.9.1.post3-*.whl chaquopy/lib/libfreetype.so > /tmp/libfreetype.so
+readelf -lW /tmp/libfreetype.so | grep LOAD        # 0x4000 on all three segments
+python3 scripts/android_16kb_check.py android/app/build/outputs/apk/debug/app-debug.apk
+# OK  assets/chaquopy/requirements-common.imy!chaquopy/lib/libfreetype.so PT_LOAD align=16384
+# 79 native libraries, 0 below 16384 bytes
+```
+
+The rebuild exports the same 232 symbols as the published wheel, links the same
+libraries (`libz.so`, `libdl.so`, `libc.so`) and keeps the same SONAME
+(`libfreetype.so`), so Pillow's `_imagingft` loads it the way it loaded the old
+one.
+
+**Licence.** FreeType 2.9.1 is dual-licensed, FTL or GPLv2, mutually exclusive
+(`docs/LICENSE.TXT` in its archive), and this project elects the FTL. FTL §2
+requires, for redistribution in binary form, "a disclaimer that states that the
+software is based in part of the work of the FreeType Team, in the distribution
+documentation". The APK is the distribution here, so the notice is in the app:
+`android/app/src/main/assets/licenses/NOTICES.txt` carries the disclaimer
+sentence and `FTL.TXT` carries the licence text, both shown at
+Settings > About > Third-party notices (`Notices.kt`). `FTL.TXT` also ships
+inside the wheel's `.dist-info`, as Chaquopy's own wheel does.
+
+`backend/tests/test_android_16kb.py` holds the pin, the wheel's alignment and the
+notice sentence, so none of the three can quietly go away.
 
 `backend/tests/test_android_16kb.py` holds the version floor (Chaquopy 16.1.0,
 AGP 8.5.1) so a downgrade cannot take the app back off 16 KB devices without a

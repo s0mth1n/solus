@@ -6,3 +6,13 @@ licensed under the Apache License 2.0. Modified files say so in their header com
 - Gradle layout (core + app modules) and dependency versions: gradle/libs.versions.toml.
 - Accessibility service configuration: app/src/main/res/xml/accessibility_service.xml (modified).
 Everything else is original code for Solus. Mika's agent loop, relay, sandbox and branding are not included.
+
+FreeType 2.9.1 (chaquopy/lib/libfreetype.so inside the APK, built from
+android/wheels/): Copyright 1996-2002, 2006 by David Turner, Robert Wilhelm, and
+Werner Lemberg. Licensed under the FreeType License (FTL), elected from
+FreeType's dual FTL/GPLv2 licence; the full text is android/wheels/FTL.TXT and it
+also ships in the wheel's .dist-info. Portions of this software are copyright
+(c) 2018 The FreeType Project (www.freetype.org). All rights reserved. This
+software is based in part of the work of the FreeType Team. The same notice is on
+the device at Settings > About > Third-party notices
+(app/src/main/assets/licenses/NOTICES.txt).
