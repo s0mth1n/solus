@@ -2,6 +2,12 @@
 # 50505193418 (ubuntu-latest, non-root, bubblewrap, network, Python 3.11).
 # ci_compare.py fails a PR only on a failure not listed here.
 #
+# An entry is a red on main with a named owner and an issue, and it is removed
+# in the commit that fixes it. A red that is a function of when or where the
+# suite runs is never an entry - it is a defect in the test and it gets an
+# issue like any other (see #392, #395). A red that nobody owns is never an
+# entry either; an unowned red is how a gate starts excusing itself.
+#
 # RECONCILED 12-20 (#355). Every line was checked against a real run:
 # workflow_dispatch 50692020210, main 5a32f024, tests job 23:12:08Z-23:37:39Z.
 # Its compare step printed "6 red, 6 new, 22 known-red now pass". All 22 lines
@@ -18,8 +24,9 @@
 #          compared against his zone, red for 5.5 hours a day on a UTC runner.
 #   #396 - test_e2e::test_delegate_worker_file_delivery: the store losing its
 #          WAL mid-run. That is a product defect, not a line.
-#   #397 - a bwrap child outliving its test. This one does red on the CI box,
-#          so it is listed below with its issue beside it.
+#   #397 - a bwrap child outliving its test. It does red on the CI box, so it
+#          is listed below as three tests, and all three come out when #397
+#          lands.
 #
 # On the record and deliberately NOT a line: #398, the deploy rehearsal's
 # whole-box test failing at step 5 of 7 on pre-merge main 2f312024. It is a box
