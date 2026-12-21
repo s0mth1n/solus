@@ -11,6 +11,8 @@ import time
 import pytest
 
 from solus import bgjob
+
+import waiting
 from test_core import make_app, run
 
 
@@ -30,13 +32,17 @@ def test_stop_all_halts_a_running_background_job(tmp_path):
         rec = bgjob.start("sleep 30", data_dir=str(tmp_path),
                           cwd=str(work))
         jid = rec["id"]
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            st = bgjob.status(jid, data_dir=str(tmp_path))
-            if st.get("status") == "running":
-                break
-            time.sleep(0.05)
-        assert bgjob.status(jid, data_dir=str(tmp_path))["status"] == "running"
+        # A BOUND, NOT THE EXPECTED TIME (flaky, 3 of 16 runs on 12-20). This
+        # was `deadline = time.time() + 5`: five seconds is how long the start
+        # takes on an idle box, so on a loaded runner the loop gave up while
+        # the child was still coming up and the assertion read whatever the
+        # record said in between ('gone', on the run that failed). The state is
+        # the thing to wait for; 20s is a hundred times the real start and
+        # still well under the 30s the command itself runs for, so a start
+        # that is actually broken still fails.
+        waiting.until(
+            lambda: bgjob.status(jid, data_dir=str(tmp_path)).get("status") == "running",
+            what=f"the job {jid} to report running")
 
         n = run(app.stop_all())
 

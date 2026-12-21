@@ -288,7 +288,12 @@ class Config:
                                        # env, own session + rlimits, pgroup kill
                                        # on timeout). auto = on at >= ~1.5 GB
                                        # RAM, off on the Nano (512 MB)
-    worker_mem_mb: int = 384           # RLIMIT_AS for the worker subprocess
+    # THE CEILING THE WORKER ACTUALLY HAS (issue #300). Resident memory, not
+    # address space: an RLIMIT_AS cap is added only where this interpreter can
+    # start under it, and on Termux/bionic a 384 MB cap aborted every worker
+    # before it ran a line. The number here is enforced by the worker watching
+    # its own RSS; `solus doctor` says which of the two ceilings this box has.
+    worker_mem_mb: int = 384
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
     # the free image provider's per-network slot, in seconds: image_generate
@@ -353,6 +358,13 @@ class Config:
     # window to expire, and without this the turn waited until they
     # stopped. 0 disables the cap.
     front_timeout: int = 240     # hard cap on one chat turn, seconds
+    topic_gap_hours: float = 6.0  # a silence this long starts a new topic in
+    # the one continuous chat (agent._idle_topic_mark): the marker /new used to
+    # write, with nothing typed. 0 turns it off. Six hours is the day's shape -
+    # the gap between an evening and the next morning is a new subject, a gap
+    # inside one working stretch is the same one. The shape is taken from
+    # Hermes Agent's idle compaction (v1.0.0, MIT), which folds an idle chat
+    # after a set silence; no code is copied, so PROVENANCE carries no line.
     loop_lag_seconds: float = 10  # heartbeat staleness that dumps stacks
     brief_enabled: bool = True   # one short daily brief from real rows
     brief_hour: int = 8          # local hour it goes out (quiet hours win)
@@ -518,6 +530,9 @@ class Config:
                 or self.chain_hold < 0 or self.chain_max_hold < 0 \
                 or self.burst_max_wait < 0 or self.burst_max_items < 0:
             problems.append("debounce windows must be >= 0")
+        if self.topic_gap_hours < 0:
+            problems.append("topic_gap_hours must be >= 0 (0 = no idle "
+                            "topic marker)")
         if self.heartbeat_minutes < 0:
             problems.append("heartbeat_minutes must be >= 0")
         if self.selfmon_minutes < 0:
@@ -905,6 +920,7 @@ def load(path: str) -> Config:
         burst_max_wait=float(raw.get("burst_max_wait", 30.0)),
         burst_max_items=int(raw.get("burst_max_items", 8)),
         front_timeout=int(raw.get("front_timeout", 240)),
+        topic_gap_hours=float(raw.get("topic_gap_hours", 6.0)),
         loop_lag_seconds=float(raw.get("loop_lag_seconds", 10)),
         brief_enabled=bool(raw.get("brief_enabled", True)),
         brief_hour=int(raw.get("brief_hour", 8)),

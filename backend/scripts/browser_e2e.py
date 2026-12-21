@@ -14,7 +14,7 @@ async def main():
         out = await run("browser_open", {"url": "https://httpbin.org/forms/post"})
         rec("open", "Customer name" in out, out[:60])
         out = await run("browser_fill", {"fields": [
-            {"selector": "input[name=custname]", "value": "Cormac"},
+            {"selector": "input[name=custname]", "value": "Tester"},
             {"label": "Telephone", "value": "555-1234"},
             {"selector": "input[name=custemail]", "value": "c@example.com"},
             {"selector": "input[name=size]", "value": "large"},
@@ -23,7 +23,7 @@ async def main():
             {"selector": "textarea[name=comments]", "value": "ring the bell"}]})
         rec("fill text/radio/checkbox/textarea", "FAILED" not in out, out.replace("\n"," | "))
         out = await run("browser_click", {"text": "Submit order"})
-        rec("submit form", "Cormac" in out and "bacon" in out and "large" in out, out[:200].replace("\n"," "))
+        rec("submit form", "Tester" in out and "bacon" in out and "large" in out, out[:200].replace("\n"," "))
         # select, checkbox page
         await run("browser_open", {"url": "https://the-internet.herokuapp.com/dropdown"})
         out = await run("browser_fill", {"fields": [{"selector": "#dropdown", "value": "Option 2"}]})

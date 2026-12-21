@@ -12,6 +12,7 @@ and change events. Both come from one Google grant, so one setup turns on both.
 | `mail_draft` | writes a draft into his Gmail, nothing sent | no (it sits in his own mailbox) |
 | `mail_send` | sends as him, or answers a message with `reply_to` (subject, threading and recipient come from the original) | **yes: approval card first** |
 | `calendar_list` | events in a window (`time_min`/`time_max`), or one event by id; both ends, the zone, the weekday, the id | no |
+| `calendar_freebusy` | who is busy in a window, per calendar, and whether everybody is free; with `duration` (minutes) the stretches that long or longer which are free on every calendar read, or the longest gap when none is | no |
 | `calendar_manage` | `create`, `update`, `delete`, `respond` (accept / decline / tentative) | **yes: approval card first** |
 
 The card names the recipient and subject plus the first 700 characters of the
@@ -22,7 +23,10 @@ not carded: it cannot reach anyone until he sends it.
 
 A bare time is his own zone (the `timezone` in the config, `Asia/Calcutta`
 here), so "dentist Thursday 3pm" becomes `2026-12-17T15:00` in that zone, not
-UTC. A date with no time is an all-day event. A time that carries its own offset
+UTC. A change that names only a new start is a move: the end travels with it
+so the event keeps its length, an all-day event keeps its days, and a move
+between a time and a whole day is refused in words rather than given a
+guessed end. A date with no time is an all-day event. A time that carries its own offset
 is kept as it is. Each end of an event keeps the zone it was authored in, so a
 flight that leaves in one zone and lands in another reports both wall clocks
 correctly instead of shifting one of them.

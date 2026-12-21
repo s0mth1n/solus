@@ -44,8 +44,15 @@ def test_status_reports_last_nights_prune(tmp_path):
 def test_a_prune_that_stopped_days_ago_says_so(tmp_path):
     app, srv = _app(tmp_path)
     try:
-        four_days = time.strftime("%Y-%m-%d",
-                                  time.localtime(time.time() - 4 * 86400))
+        # FOUR DAYS BY HIS CLOCK, NOT THE PROCESS'S (12-21). time.localtime is
+        # the process zone, and the answer this asserts is counted in the
+        # configured one, so on a UTC runner the two disagree after midnight
+        # IST and the date landed a day early. Same class of bug as the code
+        # this tests: two clocks, one answer.
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        four_days = (datetime.now(ZoneInfo(app.cfg.timezone))
+                     - timedelta(days=4)).date().isoformat()
         app.store.kv_set("last_prune", four_days)
         run(app._command("/status", {"message_id": 1}))
         said = _said(app)

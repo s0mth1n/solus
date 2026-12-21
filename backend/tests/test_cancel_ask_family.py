@@ -37,7 +37,23 @@ def _drive(tmp_path, reminders, ask=ASK):
     app.trace = lambda e, **f: (events.append((e, f)), orig(e, **f))
 
     async def go():
-        await app.handle({"text": ask, "message_id": 1})
+        # A CANCEL IS SHOWN BEFORE IT HAPPENS (no-commands, part C): the turn
+        # parks on a card, so the drive answers it the way he would and then
+        # lets the turn finish. A test that only awaited handle() would sit
+        # on the card until the harness timed out.
+        task = asyncio.create_task(app.handle({"text": ask,
+                                               "message_id": 1}))
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            live = [k for k, p in app.pending_approvals.items()
+                    if not p.get("answered")]
+            if live:
+                tid = max(live)
+                await app._callback({"data": f"ap:{tid}",
+                                     "callback_id": "cb",
+                                     "message_id": 91})
+                break
+        await asyncio.wait_for(task, 60)
         for _ in range(40):
             await asyncio.sleep(0.02)
     try:
