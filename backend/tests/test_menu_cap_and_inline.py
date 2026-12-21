@@ -84,7 +84,7 @@ def test_a_stranger_gets_an_empty_list_not_the_catalog():
     """The edge: an inline query arrives from a chat the bot is not in."""
     tg = telegram.Telegram("123:abc", [424242])
     out = _poll(tg, [{"update_id": 1, "inline_query": {
-        "id": "iq1", "from": {"id": 999}, "query": "new", "offset": ""}}])
+        "id": "iq1", "from": {"id": 999}, "query": "start", "offset": ""}}])
     answers = [j for m, j in tg.calls if m == "answerInlineQuery"]
     assert answers and answers[0]["results"] == [], tg.calls
     assert out == [], out

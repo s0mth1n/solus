@@ -695,8 +695,8 @@
   {
     "name": "the context breakdown is answered by the model",
     "file": "backend/solus/agent.py",
-    "find": "        if cmd in (\"/context\", \"/ctx\"):",
-    "replace": "        if False:  # mutation: the command falls through to the model",
+    "find": "        if isinstance(text, str) and _CONTEXT_PLAIN.match(text):",
+    "replace": "        if isinstance(text, str) and False:  # mutation: the context read falls through to the model",
     "test": "tests/test_context_command.py::test_context_is_counted_here_with_no_model_call"
   },
   {
@@ -975,8 +975,8 @@
   {
     "name": "the stop reply says stopped and nothing stops",
     "file": "backend/solus/agent.py",
-    "find": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = await self.stop_all()",
-    "replace": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = 1  # the reply says stopped, nothing is stopped",
+    "find": "                _n = await self.stop_all()",
+    "replace": "                _n = 1  # the reply says stopped, nothing is stopped",
     "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
   },
   {
