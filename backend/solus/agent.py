@@ -35480,6 +35480,21 @@ class Solus:
             kw["timeout"] = timeout
         self.workers[task_id] = asyncio.create_task(
             self._worker(task_id, title, brief, **kw))
+        if self.__dict__.get("progress_after") is None:
+            # NO CADENCE, NO WATCH (12-21). A watch narrates a long task at a
+            # cadence the app sets in __init__; an app without one cannot
+            # narrate, and arming a watch that raises on its first line turns
+            # every delegate from a partially-built app into a task death the
+            # loop handler pins on whichever test is running when it lands.
+            # Measured: tests/test_toolsets.py and tests/test_fixes.py build a
+            # Solus with object.__new__ and run the real delegate, so the
+            # watch was created with no progress_after and died with
+            # AttributeError (test_vision_surface caught the fall-out).
+            # Traced rather than silent: an app that SHOULD have a cadence and
+            # does not is still worth seeing.
+            getattr(self, "trace", lambda *a, **k: None)(
+                "progress_watch_skipped", id=task_id, why="no progress_after")
+            return
         _old = self._progress.get(task_id)
         if _old is not None and not _old.done():
             # one watcher per task: two armed nudges sent the same line twice
@@ -35754,7 +35769,17 @@ class Solus:
         that.
         """
         try:
-            delay = float(self.progress_after)
+            # A TOLERANT READ, THE WAY THESE PATHS READ ELSEWHERE (12-21): the
+            # cadence is instance state, and an app torn down under a watch it
+            # already armed must not raise out of a fire-and-forget task.
+            # Missing is "no cadence", a watch with nothing to do, not an
+            # error.
+            _after = self.__dict__.get("progress_after")
+            if _after is None:
+                getattr(self, "trace", lambda *a, **k: None)(
+                    "progress_watch_no_cadence", id=task_id)
+                return
+            delay = float(_after)
             for _n in range(int(self.progress_cap)):
                 await asyncio.sleep(delay)
                 if not self._task_running(task_id):

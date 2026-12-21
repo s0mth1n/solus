@@ -195,7 +195,7 @@ def _no_inherited_environment():
 
 
 @_pytest.fixture(autouse=True)
-def _close_what_a_test_built():
+def _close_what_a_test_built(request):
     """A test's app and its scripted server do not outlive the test.
 
     make_app builds a real Solus and a real MockLLMServer, and nothing closed
@@ -211,15 +211,41 @@ def _close_what_a_test_built():
     unexplained. This is a leak closed, not a symptom fixed, and it is landed
     separately for that reason.
 
+    A TASK THE TEST STARTED IS JUDGED BEFORE THE CLOSE (12-21). Closing the
+    store is what turns a leaked task into a lost write: the task keeps going,
+    writes to a closed database, sqlite3 raises `ProgrammingError: Cannot
+    operate on a closed database`, and asyncio reports it on the loop's own
+    handler where pytest does not read it - so the test passed, the write is
+    gone, and the next test in the file is the one a reader blames (issue
+    #396 is that shape; the arms in tests/host_guard.py make it visible, and
+    neither claims #396's cause). So the snapshot is taken before the test
+    runs, the tasks still running are named and cancelled before the store
+    close, and a loop error a task reported under this test's tag fails it
+    with the exception's own text.
+
     The socket is released as well as the serve_forever loop, so a later test
     cannot find a port still held. Both closers are best-effort: a teardown
-    that raises would hide the test's own result.
+    that raises would hide the test's own result - which is why the two
+    findings below are collected and raised once, at the end.
     """
+    import host_guard as _hg
+    # THE BEFORE-PICTURE HANGS ON THE ITEM, NOT ON THE TAG (12-21): the tag is
+    # set by _no_host_side_effects, and under this pytest that fixture's setup
+    # runs AFTER this one's, so a tag read here is empty. The item is the same
+    # object in the fixture and in the report hook either way.
+    request.node._solus_tasks_before = _hg.tasks_snapshot()
     yield
+    problems = []
+    before = getattr(request.node, "_solus_tasks_before", None)
+    if before is not None:
+        # the call phase never reported - a setup error, or a file whose test
+        # body never ran - so nothing has judged this test's tasks yet
+        problems.extend(_leaked_task_problems(
+            before, os.environ.get(_hg.TAG_VAR, "")))
     try:
         import test_core as _tc
     except Exception:            # a file that never imported the harness
-        return
+        _tc = None
     for srv in list(getattr(_tc, "SERVERS", [])):
         for closer in (getattr(srv, "stop", None),
                        getattr(getattr(srv, "httpd", None), "server_close", None)):
@@ -238,6 +264,8 @@ def _close_what_a_test_built():
             except Exception:    # noqa: BLE001 - already closed
                 pass
     getattr(_tc, "APPS", []).clear()
+    if problems:
+        _pytest.fail("\n".join(problems), pytrace=False)
 
 
 @_pytest.fixture(autouse=True)
@@ -315,22 +343,62 @@ def _a_turn_cannot_outgrow_its_script():
 
 @_pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
-    """A script violation is the test's failure, in the call phase."""
+    """A script violation is the test's failure, in the call phase.
+
+    SO IS A TASK THE TEST LEFT RUNNING (12-21), for the reason above it: a
+    teardown that raises is reported as "1 passed, 1 error", and a run whose
+    line reads as a pass is the blindness in a new place. The call phase is
+    also the last moment before the store close, which is what turns a leaked
+    task into a lost write - so the leak is named and cancelled HERE, and the
+    fixture's teardown only closes what the test built.
+    """
     outcome = yield
     report = outcome.get_result()
     if call.when != "call":
         return
+    said = []
+    import host_guard as _hg
+    tag = os.environ.get(_hg.TAG_VAR, "")
+    before = getattr(item, "_solus_tasks_before", None)
+    if before is not None:
+        del item._solus_tasks_before        # judged once, here or in teardown
+        said.extend(_leaked_task_problems(before, tag))
+    _hg.note_test(tag, getattr(item, "nodeid", ""))
     mod = sys.modules.get("test_core")
-    if mod is None:
-        return
-    bad = [(srv, v) for srv in mod.SERVERS for v in srv.violations]
-    if not bad:
+    bad = ([(srv, v) for srv in mod.SERVERS for v in srv.violations]
+           if mod is not None else [])
+    if bad:
+        said.append(
+            "a turn made a model call its script did not answer for (keyed "
+            "scripts answer per inbound message id):\n"
+            + "\n".join(f"  {v}  (script={srv.script!r})" for srv, v in bad))
+    if not said:
         return
     report.outcome = "failed"
-    report.longrepr = (
-        "a turn made a model call its script did not answer for (keyed "
-        "scripts answer per inbound message id):\n"
-        + "\n".join(f"  {v}  (script={srv.script!r})" for srv, v in bad))
+    report.longrepr = "\n".join(said)
+
+
+def _leaked_task_problems(before: dict, tag: str) -> list:
+    """What a test left running, named and cancelled; plus what it reported.
+
+    The cancel comes first so the store close a few lines later cannot turn a
+    leaked task into the swallowed ProgrammingError this exists to name, and
+    both arms are read here rather than in the fixture: a leaked task is the
+    test's FAILURE, and a fixture that raises in teardown only makes an error.
+    """
+    import host_guard as _hg
+    said = []
+    leaked = _hg.tasks_leaked(before)
+    if leaked:
+        for _where, task in leaked:
+            _hg.cancel(task)
+        said.append(
+            "it left tasks running (cancelled now, before the store close "
+            "that would have lost their writes): "
+            + "; ".join(where for where, _t in leaked))
+    for _tag, where, text in (_hg.task_faults(tag) if tag else []):
+        said.append(f"a task it started failed after it: {text} ({where})")
+    return said
 
 
 def pytest_sessionstart(session):
@@ -394,6 +462,35 @@ REACH_MIN_ITEMS = 500           # below this the run is not the suite
 _REACH_NODES = {"started": 0, "reports": []}
 _REACH_FINDING: list = []
 
+# ---- what a loop reported after its test was over ----------------------
+# The snapshot arm judges a leaked task at teardown; a task that dies LATER
+# (when the loop finally closes, or when its last reference goes) is reported
+# by the loop's handler with the test that started it already finished, so it
+# cannot fail that test in place. It is still that test's failure, and it is
+# named here rather than pinned on whichever test happened to be running.
+_TASK_NODES: list = []          # worker reports, controller side
+_TASK_FINDING: list = []
+
+
+def task_verdict(rows: list):
+    """(head, line) for the faults no test was still running to receive."""
+    if not rows:
+        return None, ""
+    said = "; ".join(f"{node}: {text} ({where})" for node, where, text in rows)
+    return ("FAILED",
+            "a task a test left running failed after its test was over, so "
+            "that test reported a result it never established: " + said)
+
+
+def judge_task_faults(session, rows: list) -> None:
+    """A fault a test was no longer running for still fails the run."""
+    head, line = task_verdict(rows)
+    if head is None:
+        return
+    _TASK_FINDING.append((head, line))
+    if session.exitstatus == _pytest.ExitCode.OK:
+        session.exitstatus = _pytest.ExitCode.TESTS_FAILED
+
 
 def reach_verdict(started: int, reports: list):
     """(unreached, why) for the union of the workers' reports.
@@ -428,16 +525,21 @@ def pytest_testnodedown(node, error):
     out = getattr(node, "workeroutput", None) or {}
     if "solus_reach" in out:
         _REACH_NODES["reports"].append(out["solus_reach"])
+    for row in out.get("solus_task_faults") or ():
+        _TASK_NODES.append(tuple(row))
 
 
 def pytest_sessionfinish(session, exitstatus):
+    import host_guard as _hg
     out = getattr(session.config, "workeroutput", None)
     if out is not None:                 # a worker: ship what it saw
         from solus import tools as _t
         out["solus_reach"] = {"items": len(getattr(session, "items", ())),
                               "reached": sorted(REACHED_TOOLS),
                               "impls": sorted(_t._IMPLS)}
+        out["solus_task_faults"] = _hg.late_faults()
         return
+    judge_task_faults(session, _hg.late_faults() + _TASK_NODES)
     if not _REACH_NODES["started"]:     # serial: the test judged already
         return
     unreached, why = reach_verdict(_REACH_NODES["started"],
@@ -456,6 +558,10 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def pytest_terminal_summary(terminalreporter):
+    for head, line in _TASK_FINDING:
+        terminalreporter.section("a task a test left running is that test's "
+                                 "failure", red=head == "FAILED")
+        terminalreporter.write_line(f"{head}: {line}")
     for head, line in _REACH_FINDING:
         terminalreporter.section("every registered impl is reached (all "
                                  "workers)", red=head == "FAILED")
