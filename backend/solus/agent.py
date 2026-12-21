@@ -44135,7 +44135,8 @@ _ACK_CLEAR_PLAIN = re.compile(
     r"^\s*(?:please\s+)?"
     r"(?:clear|ack|acknowledge|dismiss|forget|stop counting|stop showing)"
     r"\b[\w\s,'-]{0,30}?"
-    r"(?:not[\s-]?delivered|never[\s-]?arrived|undelivered|"
+    r"(?:not[\s-]?delivered|never[\s-]?delivered|never[\s-]?arrived|"
+    r"undelivered|"
     r"missing answers?|stale (?:answers?|rows?)|delivery (?:rows?|gaps?))"
     r"[\w\s,'-]{0,12}[.!]?\s*$", re.I)
 # A PROJECT IS A NAME, AND THE NAME IS WHAT MAKES THIS SAFE TO MATCH. "new
