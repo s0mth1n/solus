@@ -11025,6 +11025,23 @@ class Solus:
         """
         return bool(getattr(self, "_reminder_ack_mids", None))
 
+    def _reminder_refused(self) -> None:
+        """Record that set_reminder refused THIS message's ask (main 12-21).
+
+        A refusal is a decision, not a gap: the backstop is for the turn where
+        the model never called the tool, and a row written after a refusal
+        undoes the refusal. Keyed on the message id like the ack set, because a
+        flag would stand the backstop down for the rest of the process.
+        """
+        try:
+            mid = int(getattr(self, "_current_msg_id", 0) or 0)
+        except (TypeError, ValueError):
+            mid = 0
+        mids = self.__dict__.setdefault("_reminder_refused_mids", set())
+        mids.add(mid)
+        while len(mids) > 50:
+            mids.discard(min(mids))
+
 
     async def _reminder_backstop(self, text: str, reply: str = "") -> None:
         """Create the reminder his own message asks for when the turn set
@@ -11032,7 +11049,32 @@ class Solus:
         from .tools import _reminder_asked
         if not text or not _reminder_asked(text):
             return
-        when = _when_from_turn(text)
+        _mid_now = getattr(self, "_current_msg_id", None)
+        if _mid_now is not None and _mid_now in (
+                getattr(self, "_reminder_refused_mids", None) or ()):
+            # A REFUSAL STANDS (main 12-21). This backstop exists for a turn
+            # where the model did NOT call set_reminder; when it was called and
+            # refused, the product has already decided no row is right, and a
+            # row written here silently undoes that decision. Live 12-21: the
+            # call was refused "he named a day but gave no time" and a row was
+            # written three minutes out, from another clause's offset, with the
+            # merge marker in its text and that marker spoken back to him.
+            self.trace("reminder_backstop_after_refusal", mid=str(_mid_now))
+            return
+        # THE TIME IS THE ONE IN THE CLAUSE HE ASKED IN (main 12-21):
+        # "I'll be there in 3 minutes, remind me to call Sam tomorrow" wrote a
+        # row three minutes out, from the other clause's offset.
+        _t = _ask_time_text(text, self.cfg.timezone,
+                                 self._local_now().timestamp())
+        _why_day = _past_day_reason(_t, self.cfg.timezone,
+                                    self._local_now().timestamp())
+        if _why_day:
+            # A DAY THAT HAS GONE IS NOT A DAY TO SET (main 12-21): the word
+            # was dropped and the clock rolled forward to today. The ask lane
+            # below answers him; no row is written here.
+            self.trace("reminder_backstop_past_day", why=_why_day[:60])
+            return
+        when = _when_from_turn(_t)
         if when:
             try:
                 parsed = _parse_when(when, self.cfg.timezone,
@@ -11052,7 +11094,13 @@ class Solus:
             # so the row is written whether or not the model cooperates, and
             # everything below (the object, the ack, the dedupe) is shared
             # with the clock case rather than copied for it.
-            _rel = _relative_minutes(text)
+            _rel = _relative_minutes(_t)
+            if _rel is not None and _rel < 0:
+                # A BACKWARDS OFFSET WRITES NO ROW (main 12-21). It used to
+                # land in the future, because the sign was read away, and he
+                # was told a time nobody chose. The ask below answers him.
+                self.trace("reminder_backstop_past_offset", mins=_rel)
+                return
             if not _rel:
                 return
             when = f"in {_rel} minutes"
@@ -11230,7 +11278,15 @@ class Solus:
         if task_id is None:
             # the clock phrase in HIS message wins over the model's own
             # arithmetic ("in 12 hours 30 minutes" for "at 6pm", live 12-09)
-            _tw = _when_from_turn(_turn)
+            #
+            # THE CLOCK IS THE ONE IN THE CLAUSE HE ASKED IN (main 12-21).
+            # Read whole, "the meeting is at 6pm, remind me to call Sam
+            # tomorrow" gave this override "at 6pm" - another clause's clock -
+            # and a job he asked for tomorrow was set for tonight and fired
+            # unattended. A reminder is annoying; a scheduled job runs.
+            _tw = _when_from_turn(_ask_time_text(
+                _turn, self.cfg.timezone,
+                self._local_now().timestamp()))
             if _tw and _tw != when and not re.match(
                     r"(?i)\s*(every|daily|\*|\d+\s+\S+\s+\S+\s+\S+)", when):
                 self.trace("when_from_turn", model=when[:40], used=_tw)
@@ -29728,6 +29784,13 @@ class Solus:
         rest = re.sub(r"(?is)^again\b[\s,:]*", "", rest).strip()
         if not rest:
             return None
+        # A TIME BETWEEN THE CUE AND THE ACTION IS NOT THE ACTION (main
+        # 12-21): "remind me in -3 minutes to stretch" and "remind me tomorrow
+        # to call Sam" left the time where the infinitive was expected, so the
+        # ask had no action and the lane stood down - silence on a message that
+        # plainly asks for a reminder. The time comes off by span, and the "to"
+        # it was hiding stays where the action is read from.
+        rest = _strip_leading_time(rest, keep_to=True) or rest
         # A question about the past has no action: never guess at one.
         if re.match(r"(?is)^(?:what|when|where|who|whom|whose|why|how|which"
                     r"|that|if|whether|about)\b", rest):
@@ -29746,12 +29809,65 @@ class Solus:
         to bypass the default completely."""
         from . import tools as _tools
         turn = text if isinstance(text, str) else ""
-        if not turn or not _TIME_ASK.search(turn) \
-                or _turn_has_a_time(turn, self.cfg.timezone,
-                                    self._local_now().timestamp()) \
-                or _tools._DAY_WORDS.search(turn):
+        if not turn or not _TIME_ASK.search(turn):
             return reply
-        body = self._reminder_action_from(turn)
+        _tz = self.cfg.timezone
+        _now = self._local_now().timestamp()
+        # THE TIME IS THE ONE IN THE CLAUSE HE ASKED IN (main 12-21), for the
+        # same reason the backstop reads it there.
+        _t = _ask_time_text(turn, _tz, _now)
+        _rel = _relative_minutes(_t)
+        _why_day = _past_day_reason(_t, _tz, _now)
+        if _why_day:
+            # A DAY THAT HAS GONE IS A QUESTION, NOT A ROW (main 12-21). At
+            # 08:08 "remind me for yesterday at 5" set 5pm TODAY and said so.
+            if _TURN_REMINDER.get() or getattr(self, "_reminder_acked", False):
+                return reply
+            if not self._reminder_action_from(_t):
+                return reply
+            if reply and "?" in reply:
+                # THE MODEL'S QUESTION IS TRUE (main 12-21): suppress what is
+                # false (the ack) and keep what is true. A richer question of
+                # its own is not replaced by a thinner one of ours.
+                return reply
+            self.trace("reminder_past_day_asked", why=_why_day[:60])
+            return _failure_note(_why_day)
+        if _rel is not None and _rel < 0:
+            # A TIME THAT HAS PASSED IS A QUESTION, NOT A ROW (main 12-21).
+            # "remind me in -3 minutes to stretch" was set three minutes
+            # AHEAD, with an ack naming it, because the minus was read away.
+            # Nothing is set, and he is told what he said and what the forward
+            # reading would be - the same answer a passed clock gets.
+            if _TURN_REMINDER.get() or getattr(self, "_reminder_acked", False):
+                return reply
+            if not self._reminder_action_from(_t):
+                return reply
+            if reply and "?" in reply:
+                return reply      # the model's own question is true
+            self.trace("reminder_past_offset_asked", mins=_rel)
+            return _failure_note(_past_offset_reason(_rel))
+        _day = _tools._DAY_WORDS.search(_t)
+        if _day and not _tools._PART_OF_DAY.search(_t) \
+                and not _time_he_gave(_t, _tz, _now):
+            # A DAY WITH NO CLOCK ASKS FOR THE CLOCK (main 12-21). The lane
+            # below used to stand down on a day word, so a reminder he asked
+            # for on a day - "remind me to call Sam tomorrow" - was answered
+            # with whatever the model wrote and no row. The tool asks the same
+            # question when it is the one reached; this is that question, with
+            # the day he named in it, and nothing is set.
+            if _TURN_REMINDER.get() or getattr(self, "_reminder_acked", False):
+                return reply
+            if not self._reminder_action_from(_t):
+                return reply
+            if reply and "?" in reply:
+                return reply      # the model's own question is true
+            _d = _day.group(1).lower()
+            self.trace("reminder_day_no_clock_asked", day=_d)
+            return (f"What time {_d} should I remind you? Say it and I'll set "
+                    "it - I have not set anything yet.")
+        if _turn_has_a_time(_t, _tz, _now) or _tools._DAY_WORDS.search(_t):
+            return reply
+        body = self._reminder_action_from(_t)
         if not body:
             # no action to name: "remind me what the wifi password was" is a
             # question, not a request for a future reminder. The model
@@ -34735,6 +34851,11 @@ class Solus:
         finally:
             if ctx.network_ok:
                 ctx.network_ok = False
+        if name == "set_reminder" and str(out or "").startswith("error"):
+            # THE REFUSAL IS RECORDED WHERE EVERY REFUSAL PASSES (main
+            # 12-21): one latch at the dispatch, not a flag on each of the
+            # tool's error returns, so a refusal added later is covered too.
+            self._reminder_refused()
         # WHAT THIS TURN DID, IN THE ONE TABLE THAT OUTLIVES IT (12-18).
         # The front restates a tool result in its own words and nothing read
         # that sentence against the run: the claim checker existed and was
@@ -41223,16 +41344,25 @@ def _relative_minutes(turn: str):
     just a space add up, and the number words people actually say ("forty
     five", "twenty five", "a couple of", "2 and a half") are read here rather
     than only in the digits.
+
+    THE SIGN IS PART OF THE OFFSET (main 12-21). The tokenizer carried no
+    minus, so "remind me in -3 minutes to stretch" read as "in 3 minutes" and
+    the row landed three minutes AHEAD of the ask, with an ack naming a time
+    he never chose. A negative offset is a moment that has passed: it is
+    returned as he said it, and the reminder lanes refuse it with a question
+    (_past_offset_reason) instead of quietly flipping it forward.
     """
-    tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?|,", (turn or "").lower())
+    tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?|,|-", (turn or "").lower())
     for i, w in enumerate(tokens):
         if w != "in":
             continue
-        j, total, last_mult, got = i + 1, 0.0, None, False
+        j, total, last_mult, got, sign = i + 1, 0.0, None, False, 1
         while j < len(tokens):
             if tokens[j] in (",", "and"):
                 j += 1
                 continue
+            if tokens[j] == "-" and j + 1 < len(tokens):
+                sign, j = -1, j + 1
             q, nj = _rel_qty(tokens, j)
             if q is None:
                 break
@@ -41250,8 +41380,116 @@ def _relative_minutes(turn: str):
                 continue
             break
         if got:
-            return int(round(total))
+            return int(round(sign * total))
     return None
+
+
+def _past_offset_reason(mins: int) -> str:
+    """The question a backwards offset is answered with (main 12-21).
+
+    "remind me in -3 minutes to stretch" is three minutes AGO. It is not a
+    time in the future and it must never become one: the sign was dropped, so
+    the row was written three minutes ahead and the ack named it. A time that
+    has passed is the shape the resolver already refuses with a question -
+    "5pm today has passed - did you mean tomorrow at 5pm?" - and an offset
+    gets the same answer, naming what he said and what the forward reading
+    would be.
+    """
+    n = abs(int(mins))
+    if n % 60 == 0:
+        # the unit he used, where it is whole hours: "in -2 hours" is not
+        # answered "in -120 minutes"
+        h = n // 60
+        unit = "hour" if h == 1 else "hours"
+        n = h
+    else:
+        unit = "minute" if n == 1 else "minutes"
+    return f"in -{n} {unit} has passed - did you mean in {n} {unit}?"
+
+
+_PAST_DAY_SAID = re.compile(
+    r"(?i)\b(?:yesterday|the day before yesterday|last\s+(?:night|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|week))\b")
+
+
+def _past_day_asked(text: str) -> str:
+    """The day word he used for THIS ask when that day has already gone.
+
+    "remind me for yesterday at 5 to call Sam" is a reminder for a day that is
+    over. The word was dropped and "at 5" rolled forward, so at 08:08 it set
+    5pm TODAY and said so - a confident wrong day, which is worse than a
+    question. A day that has gone is refused with a question, the same answer a
+    clock that has passed already gets.
+
+    A past word that is NOT the ask's day is left alone: "remind me at 5 to
+    call Sam about yesterday" is a reminder for 5pm about a past thing, and
+    refusing it would be the same fault in the other direction. So the word
+    counts only where a day is said - at the start of the ask, or with a time
+    after it.
+    """
+    t = (text or "").strip()
+    m = _PAST_DAY_SAID.search(t)
+    if not m:
+        return ""
+    before, after = t[:m.start()], t[m.end():]
+    opens = not re.search(r"(?i)\b(?:about|since|from|of|on|in|for)\s*$",
+                          before)
+    timed = bool(re.match(
+        r"(?i)\s*,?\s*(?:at|by|around|about)\b|\s*\d|\s*(?:morning|"
+        r"afternoon|evening|night|noon|midnight)\b", after))
+    return m.group(0).lower() if (opens or timed) else ""
+
+
+def _clock_ahead(clock: str, tz: str = "",
+                 now: float | None = None) -> float | None:
+    """The next time this clock is still ahead of now, or None.
+
+    "at 5" is today's 5pm while it is still to come and tomorrow's once it has
+    gone; a question about a day that has passed has to offer the reading that
+    is still ahead, so the resolver is asked again a day out rather than the
+    alternative being invented.
+    """
+    if not clock:
+        return None
+    _now = time.time() if now is None else now
+    for shift in (0, 86400, 2 * 86400):
+        try:
+            p = _parse_when(clock, tz or "UTC", now=_now + shift)
+        except _WhenError:
+            continue
+        except Exception:      # noqa: BLE001 - the next reading, not a crash
+            return None
+        if p and p[0] is None and p[1]:
+            return float(p[1])
+    return None
+
+
+def _past_day_reason(text: str, tz: str = "",
+                     now: float | None = None) -> str:
+    """The question a day word that has gone is answered with, or "".
+
+    The same shape as a passed clock: what he said, that it has passed, and
+    the reading that is still ahead ("yesterday at 5" at 08:08 is "today at
+    5pm"). No clock to offer means the question is the day itself.
+    """
+    said = _past_day_asked(text)
+    if not said:
+        return ""
+    _now = time.time() if now is None else now
+    alt = ""
+    try:
+        due = _clock_ahead(_when_from_turn(text), tz, _now)
+        if due:
+            when = _tz_dt(due, tz or "UTC")
+            today = _tz_dt(_now, tz or "UTC").date()
+            day = "today" if when.date() == today else "tomorrow"
+            hm = when.strftime("%-I:%M%p").lower().replace(":00", "")
+            alt = f"{day} at {hm}"
+    except Exception:      # noqa: BLE001 - a question, never a traceback
+        alt = ""
+    if alt:
+        return f"{said} has passed - did you mean {alt}?"
+    return f"{said} has passed - which day did you mean?"
 
 
 _DAY_PART_IN_TEXT = re.compile(
@@ -42610,7 +42848,12 @@ def downgraded_jobs(store) -> list:
 
 #: the shapes a time takes in his sentence, matched in HIS words
 _TIME_SPANS = (
-    r"\b(?:in|after)\s+\d+\s*(?:minute|min|hour|hr|day|week)s?\b",
+    r"\b(?:in|after)\s+-?\d+\s*(?:minute|min|hour|hr|day|week)s?\b",
+    # a day that has gone is still a time he said, and it leads the ask the
+    # same way ("remind me for yesterday at 5 to call Sam"): the object is
+    # what follows it, and the ask lane refuses the day itself (main 12-21)
+    r"\b(?:for|on|at|by)?\s*(?:yesterday|last\s+(?:night|monday|tuesday|"
+    r"wednesday|thursday|friday|saturday|sunday|week))\b",
     r"\b(?:day after tomorrow|tomorrow|today|tonight)\b",
     r"\b(?:at|by|around|about)\s+\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?\b",
     r"\b\d{1,2}(?:[:.]\d{2})\s*(?:am|pm)?\b",
@@ -42631,7 +42874,7 @@ _TIME_SPANS = (
 )
 
 
-def _strip_leading_time(text: str) -> str:
+def _strip_leading_time(text: str, keep_to: bool = False) -> str:
     """His object with a TIME THAT LEADS IT removed, as he said it.
 
     A reminder whose stored text begins with the time ("7 to take the bins
@@ -42654,7 +42897,8 @@ def _strip_leading_time(text: str) -> str:
                 break
         else:
             break
-    out = re.sub(r"(?i)^(?:to|again|that)\s+", "", out).strip()
+    if not keep_to:
+        out = re.sub(r"(?i)^(?:to|again|that)\s+", "", out).strip()
     return out
 
 
@@ -50727,18 +50971,94 @@ _REMIND_ASK_S = re.compile(
     r"(?i)\b(?:remind me|set (?:a |an )?reminder(?: for me)?)\b")
 
 
+# NOT _CLAUSE_SPLIT: that name is the FACT extractor's, and a module-level
+# name defined twice is one meaning for code that never looked at it (the
+# hygiene test caught exactly this: a sentence with three facts stored one).
+_ASK_CLAUSE_SPLIT = re.compile(r"[,;.!?\n]+")
+# the cues that start an ask which writes a row: a reminder, a scheduled job,
+# a follow-up. Not a second time reader - the readers below answer the time;
+# this only says which clause the ask lives in.
+_ASK_CUE_ANY = re.compile(
+    r"(?i)\b(?:remind|reminders?|schedule[sd]?|scheduling|follow[ -]?up|"
+    r"check back|ping me|nudge)\b")
+
+
+def _ask_clause(text: str) -> str:
+    """The clause of his message that carries the ask (main 12-21).
+
+    "I'll be there in 3 minutes, remind me to call Sam tomorrow" is two
+    statements: an offset about being there, and a reminder with a day of its
+    own. Read whole, the reminder took the FIRST clause's three minutes and
+    its object was built across both ("I'll be there , to call Sam"). The thing
+    he asked to be reminded of belongs to the clause he asked in, so that
+    clause is what the object is taken from.
+
+    It serves every ask that writes a row - a reminder, a scheduled job, a
+    follow-up - because all three read a time out of his message, and the
+    clause is the only place that says which time is the ask's.
+
+    The message as he wrote it when no clause carries a cue, which is every
+    single-clause ask and every message whose cue the reader does not know.
+    """
+    t = (text or "").strip()
+    if not t:
+        return ""
+    parts = [p.strip() for p in _ASK_CLAUSE_SPLIT.split(t) if p.strip()]
+    for p in parts:
+        if _ASK_CUE_ANY.search(p):
+            return p
+    return t
+
+
+# the day words a reminder's own time can be: _turn_has_a_time reads the
+# weekdays through _DAY_WORDS and "tomorrow" through nothing at all, and a
+# clause that says "tomorrow" carries the reminder's time as plainly as one
+# that says "friday"
+_REMIND_DAY_WORDS = re.compile(
+    r"(?i)\b(?:day after tomorrow|tomorrow|today|tonight|next week|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b")
+
+
+def _ask_time_text(text: str, tz: str = "",
+                   now: float | None = None) -> str:
+    """The text an ask's TIME is read from (main 12-21).
+
+    The clause he asked in, when that clause carries a time of its own: the
+    day in "remind me to call Sam tomorrow" is the reminder's day, and the
+    "in 3 minutes" beside it is about something else. When the cue clause
+    carries no time at all the whole message is read instead, because a time
+    written in front of the ask is still the ask's time - "at 5pm, remind me
+    to call Sam" must not lose its 5pm to the comma.
+    """
+    t = (text or "").strip()
+    if not t:
+        return ""
+    clause = _ask_clause(t)
+    if clause and clause != t and (
+            _turn_has_a_time(clause, tz, now)
+            or _REMIND_DAY_WORDS.search(clause)):
+        return clause
+    return t
+
+
 def _reminder_object(text: str) -> str:
     """What the reminder is about, taken from his own sentence: the cue and
-    the time phrase come out, the rest stays as he wrote it."""
+    the time phrase come out, the rest stays as he wrote it.
+
+    FROM THE CLAUSE HE ASKED IN (main 12-21): a message that also says
+    something else - "I'll be there in 3 minutes, remind me to call Sam" -
+    kept the other clause in the object, so the row read "I'll be there , to
+    call Sam". The other statement is not part of the reminder."""
     t = re.sub(r"(?i)^\s*(?:ok(?:ay)?,?\s+|hey,?\s+|please\s+|also\s+|"
-               r"and\s+|btw,?\s+)*", "", text or "")
+               r"and\s+|btw,?\s+)*", "", _ask_clause(text))
     t = re.sub(r"(?i)\b(?:can|could|would)\s+you\s+", "", t)
     t = _REMIND_ASK_S.sub(" ", t)
     t = re.sub(r"(?i)\b(?:tomorrow|today|tonight|day after tomorrow|"
                r"(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
                " ", t)
     t = re.sub(r"(?i)\bat\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", " ", t)
-    t = re.sub(r"(?i)\bin\s+\d+\s*(?:minute|min|hour|hr|day)s?\b", " ", t)
+    t = re.sub(r"(?i)\bin\s+-?\d+\s*(?:minute|min|hour|hr|day)s?\b", " ",
+               t)
     # "remind me AGAIN at 11:15pm to call Deepa" left "again to call Deepa"
     # as the stored line: "again" is how he framed the ask, not part of the
     # thing to be reminded of, and the loop runs twice so a leftover "to"
