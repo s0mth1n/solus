@@ -12,7 +12,108 @@ status, the access manifest and grant-resume work unchanged.
 import asyncio
 import json
 import os
+import signal
 import sys
+import threading
+import time
+
+
+def memory_ceiling_line(cap_mb: int, resident_mb: int) -> str:
+    """The line this worker writes when it is over its ceiling, or "".
+
+    RLIMIT_AS cannot be the ceiling on every platform (issue #300: on bionic
+    the cap stops the interpreter before it runs a line), so the ceiling that
+    is left measures what the process actually holds. Resident memory is that
+    number; address space is not.
+    """
+    if cap_mb > 0 and resident_mb > cap_mb:
+        return (f"worker over its memory ceiling: resident {resident_mb} MB "
+                f"over the {cap_mb} MB ceiling - stopping this job")
+    return ""
+
+
+def rss_mb() -> int:
+    """This process's resident memory in MB, 0 when it cannot be read."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def die_over_memory(line: str) -> None:
+    """Say it, then die the way the kernel's own out-of-memory kill does.
+
+    The line goes to stderr first and is flushed: the parent holds this
+    child's stderr as a FILE, not a pipe, so what is written before the
+    signal is on disk even though the kill lands mid-flight. A worker that
+    dies saying nothing is the defect #300 is about.
+    """
+    try:
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+    except Exception:      # noqa: BLE001 - the death stands either way
+        pass
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def limits_event() -> dict:
+    """What this worker actually got, as the kernel tells it.
+
+    The parent logs this before anything else the child says. #300: a
+    configured ceiling that never reached the child looks exactly like one
+    that did and was too small, and on the phone that ambiguity cost an
+    evening - the lane raised worker_mem_mb to 16384 and the worker still did
+    not start, with nothing on the box able to say whether the number had
+    arrived.
+    """
+    import resource
+    ev = {"kind": "limits", "pid": os.getpid()}
+    for name, hard_name, which, div in (
+            ("as_mb", "as_hard_mb", resource.RLIMIT_AS, 1024 * 1024),
+            ("cpu_s", "cpu_hard_s", resource.RLIMIT_CPU, 1),
+            ("fsize_mb", "fsize_hard_mb", resource.RLIMIT_FSIZE,
+             1024 * 1024)):
+        try:
+            soft, hard = resource.getrlimit(which)
+        except (OSError, ValueError):
+            continue
+        ev[name] = (-1 if soft == resource.RLIM_INFINITY
+                    else int(soft // div))
+        ev[hard_name] = (-1 if hard == resource.RLIM_INFINITY
+                         else int(hard // div))
+    ev["rss_mb"] = rss_mb()
+    return ev
+
+
+def start_memory_watch(cap_mb: int, interval: float = 0.5,
+                       rss=None, die=None):
+    """Watch this worker's resident memory against cap_mb; 0 = no watch.
+
+    A thread, not a timer on the loop: the job this catches is the one that
+    is holding the loop. Daemon, so it can never be the reason a worker stays
+    alive. Returns the thread, so a test can join it.
+    """
+    if cap_mb <= 0:
+        return None
+    rss = rss or rss_mb
+    die = die or die_over_memory
+
+    def loop() -> None:
+        while True:
+            time.sleep(interval)
+            line = memory_ceiling_line(cap_mb, rss())
+            if line:
+                die(line)
+                return
+
+    t = threading.Thread(target=loop, name="solus-worker-memory",
+                         daemon=True)
+    t.start()
+    return t
 
 
 class LineTG:
@@ -91,6 +192,15 @@ def _forward_result(app) -> None:
 
 
 def main() -> None:
+    # THE CEILING THAT WORKS EVERYWHERE, FIRST (issue #300): started before
+    # the heavy imports, so a worker that is already too big is caught while
+    # it can still say so. 0 = no ceiling configured.
+    try:
+        _cap = int(os.environ.get("SOLUS_WORKER_MEM_MB") or 0)
+    except ValueError:
+        _cap = 0
+    start_memory_watch(_cap)
+    print(json.dumps(limits_event()), flush=True)
     # the worker is a process of its own, so it owns its umask: set first,
     # before anything is written (12-19, row 140 - the app object no longer
     # sets it for whoever constructs one)
