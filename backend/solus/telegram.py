@@ -725,6 +725,17 @@ class Telegram:
         except Exception:        # noqa: BLE001
             pass
 
+    def can_poll(self) -> bool:
+        """Whether this client has a token to poll with at all (12-21).
+
+        NOT "is the token good" - that is the Bot API's answer, and the
+        supervisor's ladder is what says "check the token in solus.env". This
+        is the fact that needs no network: a client built with no token cannot
+        get an update, so starting its poller only puts a 401 in flight. It is
+        what keeps a runner that cannot have a token from starting one (#465).
+        """
+        return bool(str(getattr(self, "token", "") or "").strip())
+
     @property
     def poll_failures(self) -> int:
         """Failed getUpdates round-trips since the last answered one.
