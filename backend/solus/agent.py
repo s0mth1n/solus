@@ -3734,6 +3734,13 @@ class Solus:
             # file descriptors, and this is the cheapest place to look.
             try:
                 _orph = self.store.orphaned()
+                # A REBUILT WAL-INDEX IS NOT AN ORPHAN (#406): the -shm was
+                # removed under this connection and SQLite rebuilds it from the
+                # -wal, which still holds every frame. The write path asks the
+                # same function the same question, so this loop cannot call an
+                # orphan what a commit has already adopted.
+                if _orph and self.store.adopt_rebuilt_wal_index(_orph):
+                    _orph = {}
             except Exception as e:      # noqa: BLE001 - the check never stops the pulse
                 self.trace("store_orphan_check_failed", err=type(e).__name__)
                 _orph = {}

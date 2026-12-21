@@ -10620,12 +10620,72 @@ class Store:
                 "deleted": sorted(set(hits)),
                 "replaced": sorted(set(replaced))}
 
+    #: the side whose loss needs no repair: SQLite rebuilds the wal-index from
+    #: the -wal, which is the file the frames are actually in
+    _REBUILT_SIDE = "-shm"
+
+    def lost_sides(self, orph: dict | None = None) -> list:
+        """Which sides of the database a verdict says are lost, as suffixes.
+
+        Read from `targets`, which is the one field every producer of a verdict
+        sets. `deleted` and `replaced` say HOW a side was lost, and they are
+        not always there: a caller that only knows what moved - the alive
+        loop's verdict, a test's - must get the same answer as one holding the
+        full scan, or the two paths disagree about the same files (#406).
+        """
+        orph = self.orphaned() if orph is None else (orph or {})
+        path = os.path.join(self.data_dir, "solus.db")
+        out = set()
+        for t in (orph or {}).get("targets") or []:
+            t = str(t)
+            if t.endswith(" (deleted)"):
+                t = t[:-len(" (deleted)")]
+            if t == path or t.startswith(path + "-"):
+                out.add(t[len(path):])
+        return sorted(out)
+
+    def wal_index_only(self, orph: dict | None = None) -> bool:
+        """Is the only thing lost the wal-index, which SQLite rebuilds?
+
+        A -shm removed under this connection is not a lost write: the frames
+        are in the -wal, which is untouched, and the next opener recovers the
+        index from them. On the box it was reported as a lost WAL all the same,
+        and the price was a reopen and a replay per worker exit - a row written
+        twice (12-20) and the window the crash came through (#406).
+        """
+        sides = self.lost_sides(orph)
+        return bool(sides) and all(s == self._REBUILT_SIDE for s in sides)
+
+    def adopt_rebuilt_wal_index(self, orph: dict | None = None) -> bool:
+        """Carry on when the only side lost is a rebuilt wal-index.
+
+        The files on disk are this connection's from here on, so they are
+        adopted as its own and `sides_moved()` stops asking about a -shm that
+        is already gone. True means the verdict was adopted and there is
+        nothing to repair; False means a real orphan, and the caller repairs it
+        exactly as before.
+
+        THE DECISION IS ONE FUNCTION, NOT ONE PER CALLER (#406): the write path
+        and the alive loop both ask here, so a verdict cannot be an orphan on
+        one and nothing on the other.
+        """
+        if not self.wal_index_only(orph):
+            return False
+        self._ids = self._identities()
+        self._log_line("store_wal_index_rebuilt",
+                       targets=list((orph or {}).get("targets") or []),
+                       sides=self.lost_sides(orph))
+        return True
+
     def _connection_is_orphaned(self) -> dict:
         """The write-path question, cheap first: the stats decide whether the
         descriptor scan is worth running."""
         if not self.sides_moved():
             return {}
-        return self.orphaned()
+        orph = self.orphaned()
+        if orph and self.adopt_rebuilt_wal_index(orph):
+            return {}
+        return orph
 
     def _note_write(self, sql, args) -> None:
         """Remember what the transaction in flight wrote, so a commit that has
