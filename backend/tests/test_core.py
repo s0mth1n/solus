@@ -507,6 +507,28 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def tool_texts(srv):
+    """Every tool result the model was handed, in order (F, 12-21).
+
+    A plain-words turn answers from a tool, and the sentence he is told is
+    that tool's return value; the reply in `app.tg.sent` is the scripted
+    model's own fixture, so a test that asserts it would be asserting its
+    script. These read the result instead.
+    """
+    out = []
+    for body in srv.requests:
+        for m in (body.get("messages") or []):
+            if (m or {}).get("role") == "tool":
+                out.append(str(m.get("content") or ""))
+    return out
+
+
+def tool_text(srv):
+    """The last tool result the model was handed."""
+    got = tool_texts(srv)
+    return got[-1] if got else ""
+
+
 async def wait_for_text(app, wait=40.0):
     """Wait for a text to be sent, INSIDE the event loop (measured 12-16).
 
@@ -731,7 +753,13 @@ def test_new_keeps_the_thread_and_memory(tmp_path):
     app, srv = make_app(tmp_path, [])
     app.store.add_message("chat", "user", "old")
     app.store.remember("fact", "owner lives in Exampletown")
-    run(app.handle({"text": "/new", "message_id": 1}))
+    # F (12-21) took /new off the chat path: a topic boundary is marked by a
+    # long silence or by the model's own mark_new_topic tool, and neither
+    # sends this confirmation. What this test pins is /new's own answer - a
+    # marker and one line, with the thread and every memory left alone - so
+    # it calls the kept handler directly, which the plan allows for a test
+    # whose subject is the handler's own answer.
+    run(app._command("/new", {"message_id": 1}))
     # A BOUNDARY, NOT A RESET (docs/APP_INTERFACE.md): the row he wrote is
     # still the first thing in the thread, and the confirmation is the one
     # line /new adds. That line is a row because every user-facing send
@@ -757,7 +785,8 @@ def test_stop_cancels(tmp_path):
     async def go():
         await app.handle({"text": "slow task", "message_id": 1})
         await asyncio.sleep(0.2)
-        await app.handle({"text": "/stop", "message_id": 2})
+        # F (12-21): the plain word, which row 7 proved equal to /stop
+        await app.handle({"text": "stop", "message_id": 2})
 
     run(asyncio.wait_for(go(), timeout=60))
     assert any("Stopped: slow" in b for k, b in app.tg.sent if k == "text")
@@ -1355,11 +1384,15 @@ def test_heartbeat_silent_and_speaking(tmp_path):
     srv.stop()
 
 
-def test_wyd_command(tmp_path):
-    app, srv = make_app(tmp_path, [])
-    run(app.handle({"text": "/wyd", "message_id": 1}))
-    assert app.tg.sent[-1] == ("text", "Idle, just chatting with you.")
+def test_wyd_from_plain_words(tmp_path):
+    """F (12-21): /wyd is off the chat path; the words reach work_state,
+    whose wyd readout is the same sentence the command gave."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("work_state", {"kind": "wyd"})]},
+        {"content": "Idle, just chatting with you."}], "worker": []})
+    run(app.handle({"text": "what's the state of things?", "message_id": 1}))
     srv.stop()
+    assert tool_text(srv) == "Idle, just chatting with you."
 
 
 def test_album_merges_into_one_turn(tmp_path):
@@ -2758,11 +2791,14 @@ def test_new_request_not_steered(tmp_path):
 # ---------- /tasks elapsed ----------
 
 def test_tasks_shows_elapsed_for_running(tmp_path):
-    app, srv = make_app(tmp_path, [])
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("work_state", {"kind": "tasks"})]},
+        {"content": "Here is what is running."}], "worker": []})
     app.store.task_create("running thing", "brief")
-    run(app.handle({"text": "/tasks", "message_id": 1}))
+    run(app.handle({"text": "which tasks are running?", "message_id": 1}))
     srv.stop()
-    out = next(b for k, b in app.tg.sent if k == "text" and "running" in b)
+    out = tool_text(srv)
+    assert "running thing" in out, out
     assert "(<1m)" in out or "(1m)" in out
 
 
@@ -3076,20 +3112,26 @@ def test_boot_parks_interrupted_tasks(tmp_path):
 
 
 def test_tasks_shows_only_running(tmp_path):
-    app, srv = make_app(tmp_path, [])
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("work_state", {"kind": "tasks"})]},
+        {"content": "Nothing running."},
+        {"tool_calls": [("work_state", {"kind": "tasks"})]},
+        {"content": "One thing."},
+        {"tool_calls": [("work_state", {"kind": "history"})]},
+        {"content": "Two things."}], "worker": []})
     app.store.task_create("finished thing", "b")
     tid = app.store.tasks()[0]["id"]
     app.store.task_finish(tid, "done", "x", [])
-    run(app.handle({"text": "/tasks", "message_id": 1}))
-    assert any("Nothing running." == b for k, b in app.tg.sent
-               if k == "text")
+    run(app.handle({"text": "which tasks are running?", "message_id": 1}))
     app.store.task_create("live thing", "b")
-    run(app.handle({"text": "/tasks", "message_id": 2}))
-    run(app.handle({"text": "/history", "message_id": 3}))
+    run(app.handle({"text": "which tasks are running?", "message_id": 2}))
+    run(app.handle({"text": "what have you been working on?",
+                    "message_id": 3}))
     srv.stop()
-    texts = [b for k, b in app.tg.sent if k == "text"]
-    tasks_out = texts[-2]
-    history_out = texts[-1]
+    outs = tool_texts(srv)
+    assert any("Nothing running." == o for o in outs), outs
+    tasks_out = outs[-2]
+    history_out = outs[-1]
     assert "live thing" in tasks_out and "finished thing" not in tasks_out
     assert "finished thing" in history_out and "live thing" in history_out
 
@@ -3172,7 +3214,7 @@ def test_stop_and_restart_never_revive_and_no_contamination(tmp_path):
         t1 = app.store.task_create("Budget phones India", "b", origin_msg=10)
         app.workers[t1] = asyncio.create_task(hang())
         app._task_msg[t1] = 10
-        await app.handle({"text": "/stop", "message_id": 11})
+        await app.handle({"text": "stop", "message_id": 11})
         # 2. sync task interrupted by a restart
         t2 = app.store.task_create("Syncthing vs Resilio", "b", origin_msg=12)
         await app._boot_recovery()

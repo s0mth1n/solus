@@ -577,9 +577,15 @@ class Telegram:
                     f"{type(me).__name__} {str(me)[:80]!r}, not a bot object "
                     "(check the token and SOLUS_TG_API)")
             self.bot_username = me.get("username", "")
-            from .agent import Solus     # lazy: agent imports this module
+            # TWO COMMANDS, TELEGRAM ONLY (F of the no-commands plan, 12-21).
+            # The owner's rule: /start and /help, the way Instinct's own bot
+            # has them, and nothing on any other surface. The menu is built
+            # from Solus.COMMANDS, which holds exactly those two, so this call
+            # and the catalog cannot disagree - and it clears whatever an
+            # earlier boot registered.
+            from .agent import Solus as _Solus
             await self._post("setMyCommands",
-                             json={"commands": bot_commands(Solus.COMMANDS)})
+                             json={"commands": bot_commands(_Solus.COMMANDS)})
         except (httpx.HTTPError, RuntimeError) as e:
             print(f"[setup] {e}", flush=True)
         try:

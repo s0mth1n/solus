@@ -52,12 +52,12 @@ def test_pin_is_a_tool_and_review_is_a_command():
     assert "memory_pin" in _front_schema_names(), (
         "memory_pin is in the catalogue but not in the schema a front turn is "
         "sent, so no model can ask for it")
-    # review costs no schema bytes: /memory answers it, and the same renderer
-    # backs the memory_list tool for a turn that switches the group on
+    # review costs no schema bytes: his_things(kind="memory") answers it
+    # (F of the no-commands plan took the /memory command away, so the tool
+    # is the only door), and the same renderer backs the memory_list tool for
+    # a turn that switches the group on
     from solus import tools as _t
     assert hasattr(_t, "memory_view")
-    from solus.agent import Solus
-    assert any(c[0] == "/memory" for c in Solus.COMMANDS)
 
 
 def test_a_fact_pinned_from_chat_is_kept_in_every_prompt(tmp_path):
@@ -247,7 +247,6 @@ def test_the_memory_command_answers_in_chat(tmp_path):
         asyncio.run(app._command("/memory", {"message_id": 1}))
         assert said, "no answer"
         assert "flight" in said[0], said
-        assert any(name == "/memory" for name, *_ in app.COMMANDS)
     finally:
         srv.stop()
 

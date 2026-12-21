@@ -32,6 +32,16 @@ async def _wait_card(app, needle, tries=400):
     raise AssertionError(f"no card with {needle!r}: {app.tg.sent}")
 
 
+def _tool_results(srv):
+    """Every tool result the model was handed, in order (F, 12-21)."""
+    out = []
+    for body in srv.requests:
+        for m in (body.get("messages") or []):
+            if (m or {}).get("role") == "tool":
+                out.append(str(m.get("content") or ""))
+    return out
+
+
 def _texts(app):
     return " ".join(b for k, b in app.tg.sent if k == "text")
 
@@ -183,12 +193,17 @@ def test_an_app_choice_that_cannot_be_kept_says_what_happened(tmp_path):
 def test_rules_says_what_a_standing_rule_covers(tmp_path):
     """/rules listed the rules and never said what a rule cannot cover, so a
     person reading it would believe "always" works everywhere."""
-    app, srv = make_app(tmp_path, [])
+    # F (12-21): the rules readout is his_things(kind="rules"), from plain
+    # words; the words he is shown are the tool's own.
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("his_things", {"kind": "rules"})]},
+        {"content": "Here they are."}], "worker": []})
 
     async def go():
-        await app.handle({"text": "/rules", "message_id": 1})
+        await app.handle({"text": "what are my standing rules?",
+                          "message_id": 1})
     _run(go())
-    said = _texts(app)
+    said = " ".join(_tool_results(srv))
     srv.stop()
     assert "No standing approvals." in said, said
     assert "one exact command that is offline, inside my folder" in said, said
