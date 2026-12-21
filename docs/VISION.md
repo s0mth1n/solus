@@ -2,7 +2,7 @@
 
 Solus is a personal agent for one person, living on their own small VPS. It should work the way a capable assistant like Claude or Instinct does: you tell it things in plain words, it works out what you mean, and it gets on with it.
 
-**Solus has no commands.** Everything goes through plain words, plus buttons on cards where a choice is needed. The one exception is Telegram's own /start, which Telegram needs to open a chat. <!--claim: vision_no_commands | test=tests/test_the_command_surface_only_shrinks.py::test_no_command_was_added -->
+**Solus has no commands.** Everything goes through plain words, plus buttons on cards where a choice is needed. Nothing in a chat is a command: a message that starts with "/" is read as the words after it, and the dispatcher is not reached from chat at all. The one exception is Telegram's own /start, which Telegram needs to open a chat. <!--claim: vision_no_commands | test=tests/test_no_commands.py::test_a_slash_word_is_read_as_plain_text -->
 
 **It is one chat agent that does everything itself.** There are no sessions, side chats, modes, profiles or "new conversation" for the owner to manage.
 

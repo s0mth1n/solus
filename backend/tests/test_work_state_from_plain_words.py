@@ -186,6 +186,32 @@ def test_a_readout_reaches_him_from_plain_words(
         f"a plain turn entered the command dispatcher: {command_spy}")
 
 
+def test_a_topic_watch_is_listed_with_the_page_ones(tmp_path, command_spy):
+    """A watch row is a page (kind=url) or a search topic (kind=topic, stored
+    with no url), and the readout lists both.
+
+    test_help_watches.py pinned this against /watches until F took the command
+    off the chat path. The readout is the plain door now, so the assertion
+    moved with its subject rather than going with the file.
+    """
+    app, srv = make_app(tmp_path, {"front": [{
+        "tool_calls": [("work_state", {"kind": "watches"})]},
+        {"content": "Here it is."}]})
+    try:
+        due = time.time() + 60
+        app.store.watch_add("https://example.com/prices", "changed", None,
+                            3600, due)
+        app.store.watch_add("", "topic", None, 3600, due, kind="topic",
+                            topic="solus agent release")
+        run(app.handle({"text": "what are you watching", "message_id": 1}))
+        got = _tool_text(srv)
+        assert "changed" in got and "topic" in got, got
+        assert "solus agent release" in got, got
+    finally:
+        srv.stop()
+    assert command_spy == [], command_spy
+
+
 def test_every_kind_is_named_in_the_schema_the_model_reads():
     """A kind the description never names is a readout no plain sentence can
     reach, which is the whole point of the tool."""
