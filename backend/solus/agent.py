@@ -47,7 +47,7 @@ import threading
 import time
 import types
 
-from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
+from . import (bgtasks, docread, lookup, memfiles, photo_doc, photo_pdf,
                prompts, reacts,
                risk,
                rows as rowsmod, sources, summ, tools, vision)
@@ -2551,6 +2551,9 @@ class Solus:
         handling = self.__dict__.setdefault("_handling", set())
         handling.add(t)
         t.add_done_callback(self._spawn_done)
+        # the failure is this method's to report (_spawn_done says the line),
+        # so the loop-wide guard in bgtasks must not trace the same death twice
+        t.solus_report = False
         return t
 
     def _hold_task(self, name: str, coro, oneshot: bool = False) -> asyncio.Task:
@@ -2575,6 +2578,8 @@ class Solus:
             self._task_stopped(_name, t, _oneshot)
 
         task.add_done_callback(_done)
+        # reported by _task_stopped, by name, so not traced twice (bgtasks)
+        task.solus_report = False
         # THE START AND THE END ARE WRITTEN DOWN, NOT ONLY TRACED (main 12-17):
         # health is a separate process (solus --health, the doctor, the box
         # report) and it cannot see this registry, which is memory inside the
@@ -3151,6 +3156,12 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - a pulse never stops a boot
             self.trace("alive_ts_reset_failed", err=type(e).__name__)
         self._loop = asyncio.get_running_loop()
+        # EVERY TASK THIS LOOP CREATES HAS ITS EXCEPTION RETRIEVED FROM HERE ON
+        # (12-21, #465): a background task that dies with nobody reading it is
+        # reported by asyncio at collection time - "Task exception was never
+        # retrieved" - and that report lands on whatever runs next. See
+        # solus/bgtasks.py for the guard and the two defects it closes.
+        bgtasks.watch(self._loop)
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
         # EVERY LOOP COMES FROM THE REGISTRY (main 12-16): one list, one
@@ -7659,7 +7670,11 @@ class Solus:
         retry, what to say, and when to stop trying (main 12-16)."""
         while not self._stopping:
             self._loop_waiting("poll", "Telegram to answer the long poll")
-            self._poll_task = asyncio.ensure_future(self.tg.poll())
+            self._poll_task = bgtasks.start(
+                self.tg.poll(), name="telegram:poll", owner=self,
+                needs=self._poll_cannot_run)
+            if self._poll_task is None:
+                return              # nothing to poll with: not a death
             try:
                 await asyncio.wait({self._poll_task})
             except asyncio.CancelledError:
@@ -7674,7 +7689,16 @@ class Solus:
                     f"{time.monotonic() - self._poll_last_ok_mono:.0f}s")
             if self._poll_task.cancelled():
                 continue                # the client was swapped: poll anew
-            items = self._poll_task.result()
+            try:
+                items = self._poll_task.result()
+            except BaseException:
+                # THIS DEATH IS THE POLL TASK'S, AND bgtasks ALREADY NAMED IT
+                # (12-21): the guard traced bg_task_failed with the coroutine
+                # and the error when the task died. Marked so the supervisor's
+                # own line points at that record instead of pasting the same
+                # 401 a second time (see poll_died below).
+                self.__dict__["_poll_death_of"] = "telegram:poll"
+                raise
             # AN EMPTY BATCH IS NOT AN ANSWER (12-19): poll() returns [] after
             # a failed round-trip too, and stamping that as the last good poll
             # had /status read "up, last poll 5s ago" through a whole network
@@ -7797,6 +7821,28 @@ class Solus:
         except Exception:      # noqa: BLE001 - a boot flag never blocks boot
             pass
 
+    def _poll_cannot_run(self) -> str:
+        """Why this box cannot poll at all, or "" when it can (12-21).
+
+        NOT "is the token good": that is the Bot API's answer, and the ladder
+        in _poll_supervisor is what says "check the token in solus.env". This
+        is the one fact knowable without asking anyone - a client built with
+        no token cannot get an update - and it is the half of #465 that keeps
+        a runner which cannot have a token from starting a poller at all. A
+        transport that does not declare `can_poll` (a test's fake) is taken at
+        its word.
+        """
+        tg = getattr(self, "tg", None)
+        if tg is None:
+            return "no Telegram client"
+        can = getattr(tg, "can_poll", None)
+        if can is None:
+            return ""
+        try:
+            return "" if can() else "no bot token"
+        except Exception:       # noqa: BLE001 - a client that cannot answer
+            return ""           # may poll: the API's answer is the real one
+
     async def _poll_supervisor(self) -> None:
         """A channel poll loop that dies is restarted, with backoff, and he
         is told once that it died and once that it came back.
@@ -7812,6 +7858,44 @@ class Solus:
         self._clear_poll_stopped()
         fails = 0
         while not self._stopping:
+            why = self._poll_cannot_run()
+            if why:
+                # A BOX THAT CANNOT POLL STARTS NO POLLER (#465). A client
+                # with no bot token cannot get an update from Telegram, so
+                # starting the loop only puts a 401 in flight - and on CI,
+                # where no runner can have a token, that failure was charged
+                # to whichever test happened to run when the task was
+                # collected. The loop waits instead of dying, so a token
+                # paired later starts polling without a restart, and health
+                # reads a loop that is waiting rather than one that stopped.
+                #
+                # AN IDLE POLLER MUST NOT LOOK LIKE A DEAD ONE (12-21): "the
+                # poller stopped and said nothing" is the exact shape this row
+                # exists to end, so the transition is said once - traced, and
+                # in the field /status reads - rather than once every re-arm.
+                if self.__dict__.get("_poll_idle_why") != why:
+                    self.__dict__["_poll_idle_why"] = why
+                    self.trace("poll_not_started", why=why)
+                    try:
+                        self.store.kv_set(
+                            "poll_last_error",
+                            "no bot token: the poller is idle until one is "
+                            "paired")
+                    except Exception:   # noqa: BLE001 - a status field
+                        pass
+                    if getattr(self.cfg, "telegram_on", False):
+                        # said only where Telegram is expected: an app-only box
+                        # has no token by design, and a line every boot about a
+                        # thing that is working as configured is noise
+                        self._say_soon(
+                            "My Telegram poller is idle: there is no bot "
+                            "token, so nothing can reach me there yet. It "
+                            "starts as soon as one is paired.")
+                self._loop_waiting("poll", "a bot token (" + why + ")",
+                                   self.POLL_REARM_S)
+                await asyncio.sleep(self.POLL_REARM_S)
+                continue
+            self.__dict__.pop("_poll_idle_why", None)
             started = time.time()
             # a new generation: its stall age is measured from here, so a
             # fresh attempt is not judged by the last one's silence
@@ -7910,7 +7994,23 @@ class Solus:
                     pass
                 self.store.kv_set("poll_fail_streak", str(fails))
                 self.store.kv_set("poll_last_error", _words)
-                self.trace("poll_died", n=fails, err=err)
+                _of = self.__dict__.pop("_poll_death_of", "")
+                if _of:
+                    # THE SAME FAILURE IS WRITTEN ONCE (12-21). bg_task_failed
+                    # is the mechanism - which coroutine raised, with what
+                    # error. This is the supervisor's verdict - how many
+                    # deaths, what it does next - so it points at that record
+                    # rather than pasting the same text again and leaving a
+                    # reader to work out the two lines are one event. What he
+                    # reads in /status is still the sentence (poll_last_error,
+                    # above), not this line.
+                    self.trace("poll_died", n=fails,
+                               err=type(e).__name__, of="bg_task_failed",
+                               task=_of)
+                else:
+                    # a death from somewhere else in the loop (handling a
+                    # batch), which no guard line covers: the text is here
+                    self.trace("poll_died", n=fails, err=err)
                 if fails >= self.POLL_MAX_FAILS:
                     self.store.kv_set("poll_stopped", _words)
                     self.trace("poll_gave_up", n=fails)
@@ -35500,8 +35600,12 @@ class Solus:
             # one watcher per task: two armed nudges sent the same line twice
             # (captest2 D1), and a re-armed task would restart the cadence
             _old.cancel()
-        self._progress[task_id] = asyncio.create_task(
-            self._progress_watch(task_id, title))
+        # THE SAME GUARD AS THE POLLER (#425, #465): a watch that dies with
+        # nobody reading it was charged to whichever test ran when asyncio
+        # collected it. bgtasks retrieves it and names it.
+        self._progress[task_id] = bgtasks.start(
+            self._progress_watch(task_id, title),
+            name="progress:" + str(task_id), owner=self)
 
     def _task_reopen(self, task_id: int) -> None:
         """An interrupted task with a checkpoint runs again.
