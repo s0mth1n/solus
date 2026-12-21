@@ -128,11 +128,16 @@ def test_noon_is_still_noon():
             datetime(2026, 12, 17, 12, 30, tzinfo=IST), (phrase, due)
 
 
-def test_the_half_past_midnight_job_survives_his_quiet_window(tmp_path,
-                                                              monkeypatch):
-    """00:30 is inside quiet hours 23-7, so the job is held to 07:00 and
-    runs then - the case the whole deferral rule exists for. It must not be
-    dropped, and the day must not run twice."""
+def test_the_half_past_midnight_job_runs_at_the_time_he_named(
+        tmp_path, monkeypatch):
+    """00:30 is inside quiet hours 23-7, and that time is HIS.
+
+    This test read "held to 07:00" until the owner decided the policy on
+    12-21 (#286): a fire at a time he chose runs at that time - quiet hours
+    exist to stop us interrupting him, not to overrule him - so the job
+    fires at 00:30, once, and the next slot is the following night. The
+    held half of the policy (a time WE chose) is pinned in
+    tests/test_a_quiet_hold_is_on_the_record.py."""
     import time as _time
 
     class Clock:
@@ -169,16 +174,13 @@ def test_the_half_past_midnight_job_survives_his_quiet_window(tmp_path,
 
     async def go():
         clock.at = datetime(2026, 12, 18, 0, 31, tzinfo=IST).timestamp()
-        await tick()                        # 00:30 is quiet: held
-        row = app.store.schedule_get(sid)
-        assert datetime.fromtimestamp(row["next_due"], IST) == \
-            datetime(2026, 12, 18, 7, 0, tzinfo=IST), row["next_due"]
-        clock.at = row["next_due"]          # 07:00: it runs
-        await tick()
+        await tick()                        # 00:30 was his time: it fires
         after = app.store.schedule_get(sid)
+        assert "held for quiet hours" not in (after["last_status"] or ""), \
+            after["last_status"]
         assert after["last_status"] or app.store.schedule_runs(sid, 5), after
         nxt = datetime.fromtimestamp(after["next_due"], IST)
-        assert nxt > datetime(2026, 12, 18, 7, 0, tzinfo=IST), nxt
+        assert nxt == datetime(2026, 12, 19, 0, 30, tzinfo=IST), nxt
         assert app.store.schedule_get(sid)["active"] == 1
 
     asyncio.run(go())

@@ -30,7 +30,19 @@ class FakeProvider:
         self.calls.append(query)
         if self.down:
             raise S.SearchDown("fake: down")
-        return list(self.results)
+        # THE PROVIDER CONTRACT IS LINES, NOT ROWS (12-21). chain_search's
+        # caller ranks these with rank_results(), which calls .lower() on each
+        # one - so a row handed back raw is an AttributeError swallowed into
+        # the loop's handler, and the search under test never happens. A line
+        # passes through; a row (title/url/snippet) is formatted the way every
+        # real provider formats one.
+        out = []
+        for row in self.results:
+            if isinstance(row, str):
+                out.append(row)
+            else:
+                out.extend(S._lines([row]))
+        return out
 
 
 def install_fake_search(monkeypatch, cfg, results=None, down=False,
