@@ -66,7 +66,7 @@ def _bytes(name):
         return f.read()
 
 
-async def _send_album(app, caption, names, mid=1):
+async def _send_album(app, caption, names, mid=1, wait=40.0):
     tg = Telegram("x", allowed_users=[1])
     updates = []
     for i, name in enumerate(names):
@@ -86,12 +86,21 @@ async def _send_album(app, caption, names, mid=1):
     app.tg.file_bytes = file_bytes
     for item in await tg.poll():
         await app._route(item)
+    # WAIT FOR THE REPLY, NOT FOR THE FLUSH (12-20). The album is merged by a
+    # debounce task that takes itself off _album_tasks the moment it spawns the
+    # turn, so "no album task pending" means the turn has STARTED, not that it
+    # has answered - and the 0.05s that followed gave a three-page turn 50ms to
+    # read every page, correct it and build the PDF. On a loaded runner it took
+    # longer than that, the file was not in tg.sent when the test looked, and
+    # two tests on main read that as "no PDF at all" (IndexError, no sentence).
+    # The file is delivered before the summary line, so a text in tg.sent means
+    # the document is there too.
     import asyncio
-    for _ in range(80):
-        await asyncio.sleep(0.05)
-        if not [t for t in app._album_tasks.values() if not t.done()]:
-            break
-    await asyncio.sleep(0.05)
+    deadline = asyncio.get_running_loop().time() + wait
+    while asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.1)
+        if _texts(app):
+            return
 
 
 def _texts(app):
@@ -194,32 +203,13 @@ def test_when_nothing_is_a_page_it_says_so(tmp_path):
 
 
 async def _send_album_until_text(app, caption, names, mid=1, wait=40.0):
-    """Send as an album and wait inside the loop for a reply."""
-    import asyncio
-    tg = Telegram("x", allowed_users=[1])
-    updates = []
-    for i, name in enumerate(names):
-        updates.append({"update_id": mid + i, "message": {
-            "message_id": mid + i, "from": {"id": 1},
-            "chat": {"id": 1, "type": "private"}, "date": 0,
-            "media_group_id": "g1", "caption": caption if i == 0 else "",
-            "photo": [{"file_id": name, "width": 620, "height": 840}]}})
+    """Send as an album and wait inside the loop for a reply.
 
-    async def fake_post(method, **kw):
-        return updates if method == "getUpdates" else True
-
-    async def file_bytes(fid):
-        return _bytes(fid)
-
-    tg._post = fake_post
-    app.tg.file_bytes = file_bytes
-    for item in await tg.poll():
-        await app._route(item)
-    deadline = asyncio.get_running_loop().time() + wait
-    while asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.2)
-        if _texts(app):
-            return
+    The wait lives in _send_album now, so this is the same call under the name
+    the tests that came later use; kept as a name rather than a second copy of
+    the update-building above (12-20).
+    """
+    return await _send_album(app, caption, names, mid=mid, wait=wait)
 
 
 def test_a_failed_read_says_so_and_promises_no_file(tmp_path):
