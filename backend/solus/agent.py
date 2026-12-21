@@ -11780,17 +11780,39 @@ class Solus:
         # it with files_done 0. The verdict is partial when there is other
         # work to hand over and the claim was not the whole report, and the
         # reason says which file is missing so the notice can name it.
+        # THE WORKER'S OWN CWD, NOT A RECONSTRUCTION OF IT (12-21): the
+        # spawn runs the child in _task_scratch(task_id) - the same call,
+        # so the same folder - and an in-process worker runs in this
+        # process, whose cwd is os.getcwd(). Those are the folders a
+        # relative claim means, so those are what is checked; the data dir
+        # stays for a box with no usable workspace.
         _missing = []
-        if "file" in dropped and not emptied:
+        if "file" in dropped:
             try:
                 _roots = [str(getattr(self.cfg, "data_dir", "") or ""),
-                          os.getcwd()]
-                from . import shellrun as _sr1
-                _roots.append(os.path.join(_sr1.scratch_root(), str(tid)))
+                          self._task_scratch(tid), os.getcwd()]
             except Exception:      # noqa: BLE001 - a check, not a crash
                 _roots = [str(getattr(self.cfg, "data_dir", "") or "")]
             _missing = _missing_claimed(text, files, _roots)
-        _failed = bool(emptied and res.get("ok"))
+        # A CLAIM THE DISK BACKS IS NOT AN UNBACKED ONE (12-21). The
+        # emptied branch used to answer two questions with one condition:
+        # "the whole report was the claim" skipped the disk check, so a
+        # report naming a file that IS there still ended failed, and one
+        # naming a file that is not there ended failed with no reason on
+        # the record. The disk is asked whether or not the claim was the
+        # whole report; `emptied` decides only the verdict - failed when
+        # the claim was all there was, partial when there was other work
+        # to hand over.
+        # A CLAIM THE PARSER COULD NOT READ IS NOT A CLAIM THE DISK
+        # BACKED (12-21): _missing comes back empty for two different
+        # reasons - the file is there, or _CLAIMED_PATH could not read
+        # the name at all, which is what an absolute path is. Read as
+        # "backed", the second one accepts a claim nothing checked, so
+        # "nothing missing" only backs the claim when a claim was parsed.
+        _parsed = bool(_claimed_files(text))
+        _unbacked = [k for k in dropped
+                     if not (k == "file" and _parsed and not _missing)]
+        _failed = bool(emptied and res.get("ok") and _unbacked)
         try:
             # the row is the record: a redelivery repeats the honest line,
             # never the claim the run could not back
@@ -11813,10 +11835,14 @@ class Solus:
                     keep_checkpoint=True)
                 if _missing:
                     try:
+                        # THE OUTCOME DESCRIBES THE ROW (12-21): a claim
+                        # that was the whole report ends the row failed,
+                        # and an outcome saying "partial" beside it
+                        # described a different run than the row does.
                         self.store.kv_set(f"task_outcome:{tid}", json.dumps({
-                            "state": "partial",
+                            "state": "failed" if _failed else "partial",
                             "stop_reason": _CLAIMED_FILE_MISSING,
-                            "partial": True, "failed_tools": [],
+                            "partial": not _failed, "failed_tools": [],
                             "missing": _missing}))
                     except Exception:      # noqa: BLE001
                         pass
@@ -37381,9 +37407,44 @@ class Solus:
                             # row (REG-254), which is what this is.
                             status = "failed"
                         elif declared == "partial":
-                            if not re.search(r"(?i)partial|unfinished|"
-                                             r"could not verify|couldn't",
-                                             text or ""):
+                            # A JOB THAT DID NO WORK HAS NOTHING TO HAVE
+                            # FINISHED (#421, 12-21). The sentence stops a
+                            # bare done reaching him for work whose finish the
+                            # worker never declared; on a job he scheduled
+                            # that answered in one line and called no tool it
+                            # is a caveat about nothing - "say good morning"
+                            # delivered "Good morning." plus "(The worker did
+                            # not report whether it finished.)". A job has no
+                            # owner message, and a run that called no tool
+                            # produced nothing that could be part-finished, so
+                            # its answer is the whole of it. A job that DID
+                            # call a tool keeps the sentence: that run has
+                            # work in it and its finish is worth naming. An
+                            # owner's own task keeps it either way - he asked
+                            # for something and is owed the declaration, which
+                            # is the case the 12-17 rule was written for.
+                            #
+                            # A CUT ANSWER IS NOT A FINISHED ONE (#423,
+                            # 12-21). "No tools, no origin" cannot say on
+                            # its own that the run finished: a scheduled
+                            # job whose answer was cut by the token cap is
+                            # undeclared, has no tool counts and no origin
+                            # too, so the branch above sent him a line that
+                            # stops mid-thought with nothing saying so -
+                            # the defect the sentence exists to prevent,
+                            # arriving through the door this fix opened.
+                            # The answer has to end like a sentence before
+                            # it can stand alone; a cut one rarely does.
+                            _ends_a_sentence = (text or "").rstrip()[-1:] \
+                                in (".", "!", "?")
+                            _job_no_work = (undeclared and not tool_counts
+                                            and _ends_a_sentence
+                                            and not self.store.task_origin(
+                                                task_id))
+                            if not _job_no_work and not re.search(
+                                    r"(?i)partial|unfinished|"
+                                    r"could not verify|couldn't",
+                                    text or ""):
                                 text = (text.rstrip() + (
                                     "\n(The worker did not report whether "
                                     "it finished.)" if undeclared else

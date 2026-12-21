@@ -16,6 +16,11 @@ usage:
 
 Prints one test file per line, sorted, and exits 1 when a changed module has
 no test file importing it (a change nothing covers is worth seeing).
+
+Exits 2 when it could not answer: no argument said what changed, or git could
+not read the range it was given. "No package modules changed" about a commit
+that does not resolve is the same sentence as "nothing to run", and it is
+the one a reader acts on by running nothing.
 """
 import ast
 import os
@@ -27,6 +32,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
 PKG = os.path.join(BACKEND, "solus")
 TESTS = os.path.join(BACKEND, "tests")
+
+#: the third outcome, shared by every check in this tree: not 0 (nothing to
+#: report) and not 1 (a change with no test), but "I could not look".
+COULD_NOT_CHECK = 2
 
 
 def module_name(path):
@@ -127,16 +136,35 @@ def reaches(deps, seeds, helper_graph, depth=6):
 def main(argv):
     changed = []
     if "--since" in argv:
-        sha = argv[argv.index("--since") + 1]
-        files = subprocess.run(
+        at = argv.index("--since")
+        if at + 1 >= len(argv):
+            print("could not check: --since needs a commit to read",
+                  file=sys.stderr)
+            return COULD_NOT_CHECK
+        sha = argv[at + 1]
+        # GIT'S EXIT CODE IS THE ANSWER TO "COULD YOU LOOK" (12-20). A sha
+        # that does not resolve, or a parent that is not in a shallow clone,
+        # used to leave stdout empty - so the tool printed "no package
+        # modules changed" and exited 0, which reads as "run no tests".
+        res = subprocess.run(
             ["git", "diff", "--name-only", sha + "^", sha],
-            cwd=BACKEND, capture_output=True, text=True).stdout.split()
+            cwd=BACKEND, capture_output=True, text=True)
+        if res.returncode != 0:
+            why = (res.stderr or "").strip().splitlines()
+            print(f"could not check: git could not read {sha}^..{sha}"
+                  + (f" ({why[-1]})" if why else ""), file=sys.stderr)
+            return COULD_NOT_CHECK
+        files = res.stdout.split()
         changed = [f[len("backend/"):] if f.startswith("backend/") else f
                    for f in files]
         changed = [f for f in changed if f.startswith("solus/")
                    and f.endswith(".py")]
     else:
         changed = [a for a in argv if a.endswith(".py")]
+        if not changed:
+            print("could not check: nothing said what changed. Pass --since "
+                  "<sha>, or the files this branch touches.", file=sys.stderr)
+            return COULD_NOT_CHECK
     seeds = {module_name(os.path.basename(p)) for p in changed}
     if not seeds:
         print("# no package modules changed")
