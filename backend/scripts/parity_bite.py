@@ -23,15 +23,20 @@ E = "solus/egress.py"
 R = "solus/redact.py"
 G = "solus/groups.py"
 O = "solus/outgoing.py"
+RES = "solus/research.py"
 
 ENTRIES = [
     ("A3", A, "            for _a in atts:",
      "            for _a in atts[:1]:", "only the first frame"),
     ("B3", S, '        rows, sims = self._vec_recall(query or "", rows, limit * 3)',
      "        rows, sims = rows, {}", "no meaning lane"),
-    ("C3", T, 'def _recall(args, ctx, app):\n    q = args["query"]',
-     'def _recall(args, ctx, app):\n    return "- nothing remembered about that"\n    q = args["query"]',
-     "recall never answers"),
+    ("C3",
+     ('solus/tools.py',
+      'def _recall(args, ctx, app):\n    from .store import StoreUnreadable\n',
+      'def _recall(args, ctx, app):\n'
+      '    return "- nothing remembered about that"\n'
+      '    from .store import StoreUnreadable\n'),
+     'recall never answers (anchor refreshed: the body is _recall_reads)'),
     ("C7", S, "    def _tombstoned(self, text: str) -> bool:",
      "    def _tombstoned(self, text: str) -> bool:\n        return False",
      "no tombstone"),
@@ -84,10 +89,83 @@ ENTRIES = [
      '    if not written:', "the path wall is off"),
     ("I2", E, "    return check_addresses(url, allowed)[0]",
      '    return ""', "egress allows everything"),
-    ("J1", R, 'still reads."""\n    if not text:\n        return text\n'
-     '    for lit in sorted(_LITERALS, key=len, reverse=True):',
-     'still reads."""\n    if not text:\n        return text\n'
-     '    for lit in []:', "no literal scrub on the way out"),
+    ("J1",
+     [('solus/redact.py',
+       '    for lit in sorted(_LITERALS, key=len, reverse=True):\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    text, held = hold_placeholders(text)\n',
+       '    for lit in []:\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    text, held = hold_placeholders(text)\n'),
+      ('solus/redact.py',
+       '    text, _held = hold_placeholders(text)\n'
+       '    for lit in sorted(_LITERALS, key=len, reverse=True):\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    from . import secrets\n'
+       '    text = secrets.scrub(text)\n'
+       '    def _sub(m: re.Match) -> str:',
+       '    text, _held = hold_placeholders(text)\n'
+       '    for lit in []:\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    from . import secrets\n'
+       '    text = secrets.scrub(text)\n'
+       '    def _sub(m: re.Match) -> str:'),
+      ('solus/redact.py',
+       '    if not text:\n'
+       '        return text\n'
+       '    text, _held = hold_placeholders(text)\n'
+       '    for lit in sorted(_LITERALS, key=len, reverse=True):\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    from . import secrets\n'
+       '    text = secrets.scrub(text)\n'
+       '    text = _scrub_credential_classes(text)\n'
+       '    text = _SSN_RE.sub("[redacted]", text)\n'
+       '    text = _scrub_cards(text)',
+       '    if not text:\n'
+       '        return text\n'
+       '    text, _held = hold_placeholders(text)\n'
+       '    for lit in []:\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    from . import secrets\n'
+       '    text = secrets.scrub(text)\n'
+       '    text = _scrub_credential_classes(text)\n'
+       '    text = _SSN_RE.sub("[redacted]", text)\n'
+       '    text = _scrub_cards(text)'),
+      ('solus/redact.py',
+       '    text, held = hold_placeholders(text)\n'
+       '    for lit in sorted(_LITERALS, key=len, reverse=True):\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    from . import secrets\n'
+       '    text = secrets.scrub(text)\n'
+       '    # (the key shapes run inside',
+       '    text, held = hold_placeholders(text)\n'
+       '    for lit in []:\n'
+       '        if lit in text:\n'
+       '            text = text.replace(lit, "[redacted]")\n'
+       '    text = _redact_pem(text)\n'
+       '    from . import secrets\n'
+       '    text = secrets.scrub(text)\n'
+       '    # (the key shapes run inside'),
+      ('solus/redact.py',
+       '    text = _sub_shapes(text, _CHAT_SHAPES)[0]\n'
+       '    return release_placeholders(text, held)\n',
+       '    return release_placeholders(text, held)\n')],
+     'no scrub on the way out: the literal loop in all four sinks and the '
+     '_CHAT_SHAPES gate (the union of the doors is pinned, no single door is)'),
     ("J2", R, "def scrub_log_obj(v):",
      "def scrub_log_obj(v):\n    return (v, 0)", "the log boundary keeps secrets"),
     ("K1", S, "            for r in _scan + _older:",
@@ -114,6 +192,68 @@ ENTRIES = [
     ("L5", G, "    try:\n        cid = int(chat_id)",
      '    return {"mode": "answer", "line": "", "owner": True}\n    try:\n        cid = int(chat_id)',
      "the group gate answers everyone"),
+    # ---- the nine that had no mutation before 12-21 (measured at 5a32f024)
+    ("A1",
+     ('solus/agent.py',
+      '    total = sum(len(i.get("text") or "") for i in items)\n'
+      '    wait = getattr(cfg, "burst_debounce", 5.0)',
+      '    return 0.0      # mutation: no merge window at all\n'
+      '    total = sum(len(i.get("text") or "") for i in items)\n'
+      '    wait = getattr(cfg, "burst_debounce", 5.0)'),
+     'the burst window is zero, so every fragment is its own turn'),
+    ("A4",
+     ('solus/agent.py',
+      '            extracted, _read_meta = await asyncio.to_thread(\n'
+      '                docread.read_document, path)',
+      '            extracted, _read_meta = "", {}   # mutation: never read'),
+     'the file is never read'),
+    ("A5",
+     ('solus/agent.py',
+      '        mid = await self._say(line, reply_to=origin)',
+      '        mid = None      # mutation: the start line never goes out'),
+     "the start line is never sent (the check reds on 'one line only, so "
+     "nothing said it started', not on an AttributeError from a later use of "
+     'mid)'),
+    ("C1",
+     ('solus/agent.py',
+      '    if not items:\n'
+      '        return False\n'
+      '    last = (items[-1].get("text") or "").strip()',
+      '    return False    # mutation: the chain never holds\n'
+      '    if not items:\n'
+      '        return False\n'
+      '    last = (items[-1].get("text") or "").strip()'),
+     'the chain never holds'),
+    ("C5",
+     ('solus/agent.py',
+      '                status="tentative" if _hedged else "confirmed")',
+      '                status="confirmed")   # mutation: no hedge'),
+     'a maybe is stored as confirmed'),
+    ("C6",
+     ('solus/agent.py',
+      '        if tools.looks_secret(q):\n'
+      '            # A CARD NUMBER IN A DAY STATEMENT WAS STORED WITH',
+      '        if False:\n'
+      '            # A CARD NUMBER IN A DAY STATEMENT WAS STORED WITH'),
+     'the day-fact writer stores a card number'),
+    ("C6-extract",
+     ('solus/agent.py',
+      '        if tools.looks_secret(fact):\n'
+      '            # refusal is scoped to the secret-shaped sentence',
+      '        if False:\n'
+      '            # refusal is scoped to the secret-shaped sentence'),
+     'the extractor stores a card number the model handed it'),
+    ("C9",
+     ('solus/agent.py',
+      '    delta = (_WD_NUM[word] - today.weekday()) % 7',
+      '    delta = ((_WD_NUM[word] - today.weekday()) % 7) + 1   # mutation: '
+      'the date is off by a day'),
+     'the computed date is a day off, so the weekday is wrong'),
+    ("F3",
+     ('solus/research.py',
+      '                "single": len(sids) == 1,',
+      '                "single": False,   # mutation: no single-source flag'),
+     'a single-source figure is not flagged'),
 ]
 
 
