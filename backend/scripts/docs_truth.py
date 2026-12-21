@@ -43,7 +43,17 @@ Kinds:
 
 Fails (exit 1) when: a marked claim has lost its backing, the behaviour a
 test marker names is gone, a row is built-and-off without saying so, or a
-marker cannot be parsed. No network, no browser, under a second.
+marker cannot be parsed. Exit 2 when a doc it was told to read is not there
+and nothing else went wrong: that is "could not check", not a claim that
+failed - no claim in a document nobody could open was measured, and a report
+that calls it a failed claim sends the next reader to the wrong place.
+
+WHICH CODE WINS WHEN BOTH HAPPEN (12-20): a real finding outranks an
+inability. A run with a false claim in one doc and an unreadable second doc
+exits 1, because a reader who sees only "could not check" would go looking
+for a missing file and never learn that a claim is false. 2 is for the run
+that has nothing to report except that it could not look. No network, no
+browser, under a second.
 """
 import argparse
 import dataclasses
@@ -55,6 +65,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 BACKEND = os.path.join(ROOT, "backend")
+
+#: the third outcome, shared by every check in this tree: not 0 (every claim
+#: holds) and not 1 (a claim that does not), but "I could not look".
+COULD_NOT_CHECK = 2
 DOCS = ["README.md", "docs/COMPARISON.md", "docs/DESIGN.md",
         # THE RULE THE WHOLE SPEC HANGS ON IS CHECKED NOW (issue: VISION had no
         # guard). Only the rules that name something checkable carry a marker;
@@ -397,11 +411,13 @@ def check(docs=None) -> list:
             texts[d] = _read(d)
         except Fail as e:
             texts[d] = ""
-            results_missing = {"doc": d, "claim": "", "line": 0,
-                               "status": "failed", "detail": str(e)}
-            yield_one = results_missing
-            # a missing doc is itself a failed claim about the docs
-            yield yield_one
+            # A DOC THAT IS NOT THERE WAS NOT CHECKED (12-20). It used to be
+            # reported as a failed claim, which is a different statement: no
+            # claim in a document nobody opened was measured, and "1 failed"
+            # reads as a claim that is false. It is its own outcome and its
+            # own exit code, so a reader can tell the two apart.
+            yield {"doc": d, "claim": "", "line": 0,
+                   "status": "unreadable", "detail": str(e)}
             continue
     for d in docs:
         for i, line in enumerate(texts[d].splitlines(), 1):
@@ -472,9 +488,12 @@ def check(docs=None) -> list:
 
 def report(results: list) -> str:
     n = {k: sum(1 for r in results if r["status"] == k)
-         for k in ("checked", "unverified", "stale", "failed")}
+         for k in ("checked", "unverified", "stale", "failed", "unreadable")}
     lines = [f"docs truth: {len(results)} claims marked in "
              f"{len({r['doc'] for r in results})} docs"]
+    for r in results:
+        if r["status"] == "unreadable":
+            lines.append(f"COULD NOT CHECK  {r['doc']}  - {r['detail']}")
     for r in results:
         if r["status"] == "failed":
             lines.append(f"FAIL  {r['doc']}:{r['line']}  {r['claim']}"
@@ -486,19 +505,38 @@ def report(results: list) -> str:
     by_doc = {}
     for r in results:
         d = by_doc.setdefault(r["doc"], {"checked": 0, "unverified": 0,
-                                        "stale": 0, "failed": 0})
+                                        "stale": 0, "failed": 0,
+                                        "unreadable": 0})
         d[r["status"]] += 1
     lines.append("")
     for d, why in sorted(OUT_OF_SCOPE.items()):
         lines.append(f"  {d}: not checked - {why}")
     for d, c in sorted(by_doc.items()):
         lines.append(f"  {d}: {c['checked']} checked, {c['unverified']} "
-                     f"unverified, {c['stale']} stale, {c['failed']} failed")
+                     f"unverified, {c['stale']} stale, {c['failed']} failed, "
+                     f"{c['unreadable']} unreadable")
     lines.append(f"{n['checked']} claims checked and backed, "
                  f"{n['unverified']} could not be backed, "
                  f"{n['stale']} stale and needing a re-score, "
-                 f"{n['failed']} failed")
+                 f"{n['failed']} failed, "
+                 f"{n['unreadable']} could not be read at all")
     return "\n".join(lines)
+
+
+def exit_code(results: list) -> int:
+    """The run's answer, with the precedence spelled out: a finding outranks
+    an inability to look.
+
+    Both are non-zero, so no gate is fooled either way. What this protects is
+    the reader of the code alone: "could not check" sends someone to a
+    missing file, and a run that also has a false claim in it would never say
+    so. 2 is for a run whose only news is that it could not look.
+    """
+    if any(r["status"] in ("failed", "stale") for r in results):
+        return 1
+    if any(r["status"] == "unreadable" for r in results):
+        return COULD_NOT_CHECK
+    return 0
 
 
 def main(argv=None) -> int:
@@ -513,10 +551,13 @@ def main(argv=None) -> int:
     # is what the score is read from: a green run over five claims that are no
     # longer true is worse than a red one, because the red is true.
     bad = any(r["status"] in ("failed", "stale") for r in res)
+    # a doc nobody could open is its own outcome and its own code (12-20)
+    unreadable = any(r["status"] == "unreadable" for r in res)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
-            json.dump({"results": res, "ok": not bad}, fh, indent=2)
-    return 1 if bad else 0
+            json.dump({"results": res, "ok": not bad and not unreadable}, fh,
+                      indent=2)
+    return exit_code(res)
 
 
 if __name__ == "__main__":
