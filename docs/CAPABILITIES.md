@@ -39,9 +39,9 @@ it on in the config; the key is named.
 | reply-style | no praise openers, no emoji unless he used one, his formatting rules, in code | `<!-- check: solus.style -->` `<!-- check: solus.outgoing -->` |
 | send-to-others | messages someone else only after he sees the exact words and taps | `<!-- check: solus.outbound -->` `<!-- check: solus.channels -->` |
 | webhooks | one authenticated POST /hook that runs a job; a burst of deliveries for one name becomes one turn, and an MCP server's events can arrive on the same path (off by default) | `<!-- check: solus.hook -->` `<!-- check: solus.hooks -->` `<!-- check: solus.hook_coalesce:Coalescer -->` `<!-- check: solus.hook_mcp_events -->` |
-| commands | slash commands: /status /tasks /board /todo /project /why /docs /usage /voice /brief and more | `<!-- check: solus.agent:Solus -->` |
+| plain words | nothing in a chat is a command: a message starting with "/" is read as the words after it, and every former job answers from what he says (a readout, a card, or a matcher for stop and pause). Telegram keeps two, /start and /help, and no other surface has any | `<!-- check: solus.agent:_plain_from_slash -->` `<!-- check: file:backend/tests/test_no_commands.py -->` |
 | why | "why did you say that" answered from the record, not the transcript | `<!-- check: solus.why -->` `<!-- check: solus.receipts -->` |
-| retry | /retry replays his last ask when it is safe to | `<!-- check: solus.retrycmd -->` |
+| retry | saying "retry" replays a turn that was dropped, and the agent offers the last ask again when it is safe to | `<!-- check: solus.retrycmd -->` |
 
 ## Memory
 
@@ -190,7 +190,7 @@ it on in the config; the key is named.
 | --- | --- | --- |
 | install | one command from a fresh VPS, with upgrade, rollback and uninstall | `<!-- check: file:deploy/install.sh -->` |
 | install-proof | the install proves the chat path works; a smoke test and a full deploy rehearsal | `<!-- check: solus.installcheck -->` `<!-- check: solus.smoke -->` `<!-- check: solus.rehearsal -->` |
-| update | updates from a chat command; upgrades that roll back if they go wrong | `<!-- check: solus.update -->` `<!-- check: solus.upgrade -->` |
+| update | an update asked for in plain words, behind a card; upgrades that roll back if they go wrong | `<!-- check: solus.update -->` `<!-- check: solus.upgrade -->` |
 | releases | a version number, a build hash, and a changelog written for him | `<!-- check: solus.releases:version -->` `<!-- check: solus.buildinfo -->` |
 | doctor | a self-check with the repairs that cannot lose data | `<!-- check: solus.doctor:doctor -->` |
 | health | a health check that tells the truth about process, store, channel, providers | `<!-- check: solus.watch:Watcher -->` `<!-- check: solus.health -->` |
@@ -198,11 +198,11 @@ it on in the config; the key is named.
 | budget | every store that grows has a bound and a rollup | `<!-- check: solus.budget:enforce -->` |
 | disk | says what is filling the disk; a full disk never half-writes | `<!-- check: solus.diskguard -->` `<!-- check: solus.diskfull -->` |
 | memory-pressure | stops taking work before the kernel kills it | `<!-- check: solus.mempressure -->` |
-| backups | weekly backups that are restore-tested; /backups and /restore | `<!-- check: solus.backupcheck -->` |
+| backups | weekly backups that are restore-tested; ask what backups there are, and say which one to put back | `<!-- check: solus.backupcheck -->` |
 | migrations | a schema version, numbered migrations, one way back | `<!-- check: solus.migrations:apply -->` |
 | config-safety | a bad config edit rolls back to the last good one; changes from chat land in the file | `<!-- check: solus.configguard -->` `<!-- check: solus.generations -->` `<!-- check: solus.settings -->` |
 | crash-notes | why the last process died, said at the next boot | `<!-- check: solus.crashnote -->` `<!-- check: solus.unitrecord -->` |
-| loops | every background loop supervised, and a run that ends silently is caught | `<!-- check: solus.loops -->` `<!-- check: solus.silence -->` |
+| loops | every background loop supervised, and a run that ends silently is caught, including a background task nobody awaited, whose failure is named to the thing that started it | `<!-- check: solus.loops -->` `<!-- check: solus.silence -->` `<!-- check: solus.bgtasks -->` |
 | score | the project's parity score from the board, on request | `<!-- check: solus.scoreboard -->` `<!-- check: solus.scoreline -->` |
 | soak | drives the app on fakes for a long run and measures what grows, so a leak shows up here and not on his box after weeks | `<!-- check: solus.soak -->` |
 

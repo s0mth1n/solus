@@ -417,14 +417,23 @@ def _remove_root(root: str, datadirs=(), wait_s: float = 15.0) -> bool:
 
 
 def _messages(datadir: str) -> list:
-    """Every stored message, oldest first, read the way anything else would."""
+    """Every stored message, oldest first, as (id, role, content).
+
+    THE ID IS PART OF THE ROW (main 12-21, #398). The reboot check compared
+    row COUNTS before and after the restart, and this table is not only the
+    conversation: the app writes its own boot lines into it (on a fresh
+    install the backup notice is row 1). A boot that says something new then
+    changed the count with nothing lost, and the check called that data loss.
+    Rows are compared by id and content now, so a line added after the reboot
+    is not a loss and a line that is gone is named.
+    """
     path = os.path.join(datadir, "solus.db")
     if not os.path.exists(path):
         return []
     conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
     try:
         return conn.execute(
-            "SELECT role, content FROM messages ORDER BY id").fetchall()
+            "SELECT id, role, content FROM messages ORDER BY id").fetchall()
     except sqlite3.Error:
         return []
     finally:
@@ -741,16 +750,11 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   age is not None and age <= POLL_AGE_LIMIT_S,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
-        rep.say("        waiting for the next poll stamp")
-        stamp2, busy = _wait_stamp_or_turn(datadir, log1, stamp1)
-        fresh = bool(stamp1 and stamp2 and stamp2 > stamp1)
-        rep.check("a new poll round-trip is stamped when no turn is in flight",
-                  fresh or busy,
-                  f"{stamp1} -> {stamp2}"
-                  + ("" if fresh else
-                     (" (a turn was in flight: a quiet poller here is the "
-                      "turn, #196)" if busy else
-                      " (no stamp and no turn: the poller is wedged)")))
+        rep.say("        waiting up to "
+                f"{POLL_STAMP_WAIT_S:.0f}s for the next poll stamp")
+        round_trip, busy, why = _poll_round_trip(datadir, log1, stamp1)
+        rep.check("a new poll round-trip is stamped inside the app's own "
+                  "stall limit", round_trip, why)
         rep.check("the poll age is still inside the limit",
                   _poll_age_ok(datadir) or busy,
                   f"{_poll_age(datadir)}"
@@ -810,22 +814,17 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   age is not None and age <= POLL_AGE_LIMIT_S,
                   "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
         stamp1 = _poll_stamp(datadir)
-        rep.say("        waiting for the next poll stamp")
-        stamp2, busy = _wait_stamp_or_turn(datadir, log1, stamp1)
-        fresh = bool(stamp1 and stamp2 and stamp2 > stamp1)
-        rep.check("a new poll round-trip is stamped when no turn is in flight",
-                  fresh or busy,
-                  f"{stamp1} -> {stamp2}"
-                  + ("" if fresh else
-                     (" (a turn was in flight: a quiet poller here is the "
-                      "turn, #196)" if busy else
-                      " (no stamp and no turn: the poller is wedged)")))
+        rep.say("        waiting up to "
+                f"{POLL_STAMP_WAIT_S:.0f}s for the next poll stamp")
+        round_trip, busy, why = _poll_round_trip(datadir, log1, stamp1)
+        rep.check("a new poll round-trip is stamped inside the app's own "
+                  "stall limit", round_trip, why)
         rep.check("the poll age is still inside the limit",
                   _poll_age_ok(datadir) or busy,
                   f"{_poll_age(datadir)}"
                   + (" (a turn was in flight)" if busy else ""))
-        # the two messages above added rows, so the "nothing was lost" count
-        # below has to start from here, not from the first exchange
+        # the two messages above added rows, so the rows the reboot has to
+        # keep start from here, not from the first exchange
         before = _messages(datadir)
 
         # ------------------------------------------------------ 6. reboot
@@ -846,10 +845,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         # ---------------------------------------- 7. nothing was lost
         rep.step(7, 7, "what it knew before the reboot, it still knows")
         after = _messages(datadir)
-        kept = any(smoke.REPLY[:20] in str(row[1]) for row in after)
-        rep.check("the first answer survived the restart",
-                  kept and len(after) == len(before),
-                  f"{len(after)} rows, same as before")
+        survived, why = _survival(before, after)
+        rep.check("the first answer survived the restart", survived, why)
         n_sent = len(tg.sent)
         n_model = model.requests
         tg.push(OWNER_ID, "ping again")
@@ -1001,23 +998,26 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
     return bare, "rehearsal-old", "rehearsal-new"
 
 
-#: how old the app's own last-poll stamp may be before the rehearsal calls the
-#: poller stopped. agent._note_poll writes it at most every 20s, and a healthy
-#: poll completes inside the 45s read timeout, so 60s is one throttle window
-#: plus one poll - tight enough to catch a wedge, loose enough not to fire on
-#: a healthy quiet bot.
-POLL_AGE_LIMIT_S = 60.0
-#: How long the stamp check waits before it asks the log whether a turn
-#: explains the quiet.
+#: How stale the app's own poll stamp may be, and how long the rehearsal waits
+#: for a fresh one, before it calls the poller stopped.
 #:
-#: THE WAIT IS A CONVENIENCE AND NEVER THE THING THAT FAILS A POLLER (12-20,
-#: review). 45s is below one hung read - POLL_TOTAL_S 45 plus the client's 5s
-#: backoff - so on its own it would fail a healthy poller; what decides is the
-#: log question below. It is short because there is nothing to tune: the run
-#: continues either way and the next check asks the same question. It is also
-#: counted from the call and not from stamp1, so the accepted gap is however
-#: long the last stamp had already been idle plus this.
-POLL_STAMP_WAIT_S = 45.0
+#: THE PRODUCT'S OWN LINE, NOT A TIGHTER ONE (main 12-21, #398). Both numbers
+#: used to be shorter than a healthy poller's worst case, so they failed it for
+#: being slow:
+#:   * one hung read costs 50s - the client caps a request at POLL_TOTAL_S (45s)
+#:     and then sleeps min(5 * fails, 60) before retrying - so a 45s window
+#:     could not see the round-trip that follows it (measured: 51s);
+#:   * a turn runs inside the poll loop (`await self._route(item)`), so no
+#:     stamp moves while it runs, and 45s of turn is an ordinary turn;
+#:   * and 60s of age is below the same 50s-plus-a-turn.
+#: health.POLL_DEAF_S is 150 for exactly this reason ("the long-poll window is
+#: 50s and the stall watch fires at 150s") and agent.Solus.POLL_STALL_S is 150
+#: too, "twice the worst case". A rehearsal that calls a poller wedged before
+#: the app itself does is measuring its own patience. Pinned to both by
+#: test_the_poll_limit_is_the_products_own_rule.
+POLL_DEAF_LIMIT_S = 150.0
+POLL_AGE_LIMIT_S = POLL_DEAF_LIMIT_S
+POLL_STAMP_WAIT_S = POLL_DEAF_LIMIT_S
 
 #: How long an open front turn excuses a quiet poller: the product's own rule
 #: for "this turn is still work" - `front_timeout` (240 by default) plus
@@ -1129,6 +1129,74 @@ def _wait_stamp_or_turn(datadir: str, log_path: str, old,
             return now, False
         time.sleep(1.0)
     return _poll_stamp(datadir), _turn_in_flight(log_path)
+
+
+def _poll_round_trip(datadir: str, log_path: str, old,
+                     seconds: float = POLL_STAMP_WAIT_S) -> tuple:
+    """(did it round-trip, was a live turn open, what to say about it).
+
+    THE VERDICT AS ITS OWN FUNCTION, SO IT CAN BE ASKED A SHORT QUESTION
+    (main 12-21, #398). Written inline, the only thing that could exercise it
+    was a four-minute deploy, and the window it used was never tried against a
+    healthy poller that was merely slow - which is how 45s survived two
+    reviews and then failed #398 twice. The tests drive this with a window of
+    a second and get the same verdict the deploy gets, and the deploy's window
+    is the app's own (see POLL_DEAF_LIMIT_S).
+    """
+    stamp2, busy = _wait_stamp_or_turn(datadir, log_path, old, seconds)
+    fresh = bool(old and stamp2 and stamp2 > old)
+    age = _poll_age(datadir)
+    age_txt = "no stamp at all" if age is None else f"stamp {age:.0f}s old"
+    if fresh:
+        return True, busy, f"{old} -> {stamp2} inside {seconds:.0f}s"
+    if busy:
+        return True, True, (f"{old} -> {stamp2} inside {seconds:.0f}s (a turn "
+                            "was in flight: a quiet poller here is the turn, "
+                            "#196)")
+    return False, False, (f"{old} -> {stamp2} inside {seconds:.0f}s with no "
+                          f"turn in the log: the poller is wedged by the "
+                          f"app's own rule (no round-trip in {seconds:.0f}s, "
+                          f"{age_txt})")
+
+
+def _survival(before: list, after: list) -> tuple:
+    """(did the reboot keep what it knew, what to say about it).
+
+    TWO QUESTIONS, TWO ANSWERS (main 12-21, #398). The old check ANDed "the
+    reply text is in some row" with "the row count did not change", and its
+    detail line read "9 rows, same as before" whatever had happened - so a red
+    could not say whether rows were lost, the reply was missing, or a boot had
+    added a line, and those are three different findings:
+      * rows gone across the reboot is real data loss and outranks everything
+        else in the queue;
+      * every row kept and the reply in none of them means the answer is not
+        where this check looks, which is the store path's question;
+      * a row ADDED is not a loss at all - the app writes its own boot lines
+        into `messages`, so the count was never the conversation.
+    Rows are compared as (id, content): a row still there with the same text
+    survived, and anything added since is named without failing.
+    """
+    have = {(int(r[0]), str(r[2])) for r in after}
+    lost = [r for r in before if (int(r[0]), str(r[2])) not in have]
+    carries = any(smoke.REPLY[:20] in str(r[2]) for r in after)
+    added = len(after) - (len(before) - len(lost))
+    if lost:
+        ids = ", ".join(str(r[0]) for r in lost[:6])
+        more = "" if len(lost) <= 6 else f" and {len(lost) - 6} more"
+        detail = (f"{len(lost)} of {len(before)} rows are gone after the "
+                  f"reboot (ids {ids}{more})")
+        if not carries:
+            detail += "; no surviving row carries the reply either"
+        return False, detail
+    if not carries:
+        return False, (f"all {len(before)} rows survived, but none of them "
+                       f"carries the reply ({smoke.REPLY[:20]!r}): the answer "
+                       "is not in the column this check reads")
+    detail = f"all {len(before)} rows kept, the reply among them"
+    if added > 0:
+        detail += (f"; {added} row(s) added since the reboot (a boot line is "
+                   "not a loss)")
+    return True, detail
 
 
 def _pin_weekly_digest(datadir: str) -> bool:

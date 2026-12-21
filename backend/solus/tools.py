@@ -617,8 +617,8 @@ FRONT_TOOLS = [
         "in his zone, so never filter the dates yourself.",
         {"day": {"type": "string"}}, []),
     _fn("set_setting", "Change a setting in one sentence: quiet_hours, "
-        "voice, model, cap, shell, browser, allowlist. undo reverts the "
-        "last one.",
+        "voice, brief, model, cap, shell, browser, allowlist. undo reverts "
+        "the last one. brief takes on, off, or a time like 07:30.",
         {"action": {"type": "string",
                     "enum": ["set", "undo", "list"]},
          "key": {"type": "string"},
@@ -14878,31 +14878,6 @@ async def _need_access(args, ctx, app=None, tid=None):
 _HIS_KINDS = ("docs", "backups", "archives", "skills", "memory",
               "memory-log", "rules", "todo", "project", "goal", "help")
 
-# TWO READERS STILL POINT AT COMMANDS (12-21). _docs_text and _backups_text end
-# by naming the command that used to reach them, and part F removes those
-# commands, so a reply telling him to type /backups all would be a pointer to
-# nothing. The rewrite is here, in one place and easy to delete, until those
-# two readers say the plain words themselves.
-_HIS_HINTS = (
-    ("\n/docs <words> finds a passage in them.",
-     "\nSay what you are looking for and I will search them."),
-    (" /docs lists what I can search.",
-     " Say what you are looking for and I will search what I have."),
-    (" - /backups all lists them.", " - ask for all the backups to see them."),
-    ("\n/restore <name> puts one back; a date or the start of the name is "
-     "enough if it picks only one.",
-     "\nSay which one to put back - a date or the start of its name is "
-     "enough if it picks only one."),
-)
-
-
-def _his_plain(text: str) -> str:
-    """The same answer, with no pointer to a command that is going away."""
-    for old, new in _HIS_HINTS:
-        text = text.replace(old, new)
-    return text
-
-
 def _his_archives(app, words: str) -> str:
     """His archived conversations: the list, one page of it, or a search.
 
@@ -15102,14 +15077,14 @@ async def his_things(kind: str, words: str | None = None, *, app,
     if ctx is None:
         ctx = ToolContext(getattr(app, "cfg", None), app.store)
     if k == "docs":
-        return _his_plain(app._docs_text(said))
+        return app._docs_text(said)
     if k == "backups":
         # 'all', 'everything', 'the older ones': the reader's long list. Any
         # other words leave it at the newest twelve, which is what he asked
         # for by not asking for more.
         show_all = bool(re.search(r"\b(all|everything|older|more)\b",
                                   said.lower()))
-        return _his_plain(app._backups_text(show_all=show_all))
+        return app._backups_text(show_all=show_all)
     if k == "archives":
         return _his_archives(app, said)
     if k == "skills":

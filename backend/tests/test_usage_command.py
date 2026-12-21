@@ -72,7 +72,3 @@ def test_usage_makes_no_model_call(tmp_path):
     assert said
 
 
-def test_usage_is_in_the_command_list(tmp_path):
-    app, _said = _app(tmp_path)
-    names = [c["name"] for c in app._commands()["commands"]]
-    assert "/usage" in names
