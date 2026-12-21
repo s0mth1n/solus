@@ -524,12 +524,21 @@ def _reexec_under_override() -> None:
     # symlink to the system one, so comparing realpaths made the override
     # look like the interpreter already running and the re-exec never
     # happened - measured: `CANFAIL_PYTHON=./venv/bin/python python3
-    # scripts/canfail.py` still refused. execv sets sys.executable to the
-    # path it was given, so the plain path is what tells the two apart, and
-    # it is also what stops the re-exec from looping.
-    if os.path.abspath(want) == os.path.abspath(sys.executable):
-        return
+    # scripts/canfail.py` still refused.
+    #
+    # THE RESOLVED PATH, BECAUSE A BARE NAME NEVER MATCHES ON ITS OWN (12-21,
+    # #499). Comparing `abspath(want)` to `sys.executable` held only for a
+    # path: with `CANFAIL_PYTHON=python` the first process resolved `python`
+    # and exec'd it, the second one's `want` was still the bare word, and
+    # `abspath("python")` is cwd-relative - so it never equalled the
+    # interpreter it was already running and it exec'd itself again, for
+    # ever. Measured: exit 124 with no output at all, the loop eating the
+    # whole timeout. Resolving through `which` first makes the comparison
+    # true on the second pass, and the venv/symlink distinction above still
+    # holds because both sides are resolved the same way.
     exe = shutil.which(want) or (want if os.path.exists(want) else "")
+    if exe and os.path.abspath(exe) == os.path.abspath(sys.executable):
+        return
     if not exe:
         print("canfail: refusing to run - CANFAIL_PYTHON is set to %r and "
               "that is not an interpreter on this box" % want, file=sys.stderr)

@@ -205,10 +205,10 @@ jobs:
     # was invisible until somebody ran the sweep by hand.
     #
     # ITS OWN JOB, NOT A STEP IN `tests`. It writes a mutation into a product
-    # file, runs one test, and restores the file, 158 times over; doing that
+    # file, runs one test, and restores the file, 156 times over; doing that
     # beside four xdist workers reading the same tree would be measuring a
-    # tree another process is editing. Measured on a dev box: ~2s an entry,
-    # so about 20 minutes here, and the timeout is the guard on that.
+    # tree another process is editing. Measured on a dev box: 10-16s an
+    # entry, so 25-30 minutes here, and the timeout is the guard on that.
     #
     # IT NEEDS WHAT THE SUITE NEEDS. A registered test that cannot pass on a
     # clean tree comes back `red_without_the_mutation`, which is a red about
