@@ -9,8 +9,8 @@
   {
     "name": "a long message is sent as the excerpt the card showed, losing his words",
     "file": "backend/solus/tools.py",
-    "find": "        mid = await _ob.deliver(app, key, address, words)",
-    "replace": "        mid = await _ob.deliver(app, key, address, words[:1500])",
+    "find": "        got = await _ob.deliver(app, key, address, words)",
+    "replace": "        got = await _ob.deliver(app, key, address, words[:1500])",
     "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
   },
   {
