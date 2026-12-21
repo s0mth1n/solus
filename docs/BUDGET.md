@@ -35,6 +35,7 @@ process: 0.33s cpu, 49.1 MB rss, 7 fds, data 26.56 MB, 506422 MB free on disk
 | memory | 2000 facts and 4 MB of text | a monthly digest of the oldest facts: their ids and first line |
 | out/ | 14 days and 200 MB | how many files and how many bytes went |
 | log.jsonl | 4 MB per file, 3 kept | how many bytes were rotated |
+| crash.log | 4 MB per file, 3 kept (the same sweep as `log.jsonl`) | how many bytes were rotated, and which of the two files rolled, in `budget:rolled:log_files` |
 | checkpoints/ (file copies) | 200 MB in all, 50 versions per file; task checkpoints: the newest 20 tasks, 8 MB per copied file, 32 MB and 300 changed files per task | a copy given back to stay under 200 MB stays named in its task's manifest with why, so the list says it cannot be put back; the newest task's copies are never given back |
 
 Nothing is deleted without a record of it. The record lives in kv under
