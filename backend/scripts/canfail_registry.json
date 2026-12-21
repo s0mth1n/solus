@@ -392,6 +392,13 @@
     "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
   },
   {
+    "name": "a reminder the backstop wrote is denied in the same message",
+    "file": "backend/solus/agent.py",
+    "find": "        if (_row is not None and reply and REMINDER_NO_WRITE in reply",
+    "replace": "        if (False and _row is not None and reply and REMINDER_NO_WRITE in reply",
+    "test": "tests/test_a_reminder_set_is_not_denied_in_the_same_message.py::test_the_message_he_reads_is_the_ack_and_not_a_denial_of_it"
+  },
+  {
     "name": "a report whose origin cannot be replied to is not replied to",
     "file": "backend/solus/agent.py",
     "find": "        return n < 0 and bool(getattr(self, \"appapi\", None))",
