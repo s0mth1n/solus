@@ -37,6 +37,17 @@ def _ask(app, text, mid=1, frm=OWNER):
     run(app.handle({"text": text, "message_id": mid, "from_id": frm}))
 
 
+def _entry(app, mid=20, frm=OWNER):
+    """The bare /setup entry, on the kept handler.
+
+    F (12-21) took /setup off the chat path; the plain words for setup reopen
+    ONE item ("change my key"), where this entry shows the status line and
+    walks every question, which is the subject of these tests. The answers
+    that follow still go through handle, because they are firstrun's turn.
+    """
+    run(app._command("/setup", {"message_id": mid, "from_id": frm}))
+
+
 def _set_up(app, key=KEY):
     for i, (text, _m) in enumerate((("424242", 1), ("openrouter", 2),
                                     (key, 3), ("app", 4), ("Tester", 5),
@@ -55,7 +66,7 @@ def test_a_non_owner_cannot_reopen_setup(tmp_path):
         _set_up(app)
         before = cfg_path.read_text()
         said.clear()
-        _ask(app, "/setup", 20, frm=777)
+        _entry(app, 20, frm=777)
         assert said and "Only my owner" in said[-1], said
         st = firstrun.load(app.cfg.data_dir)
         assert not st.get("repair"), st
@@ -71,7 +82,7 @@ def test_a_repair_keeps_an_unchanged_answer_and_changes_only_what_he_changes(
         _set_up(app)
         first = cfg_path.read_text()
         said.clear()
-        _ask(app, "/setup", 20)
+        _entry(app, 20)
         # the status line comes first, and it says what is set
         assert said[0].startswith("Setup: "), said
         assert "key set" in said[0], said[0]
@@ -97,7 +108,7 @@ def test_a_repair_never_shows_the_key(tmp_path):
     try:
         _set_up(app)
         said.clear()
-        _ask(app, "/setup", 20)
+        _entry(app, 20)
         for i, answer in enumerate(("ok", "ok", "ok", "ok", "ok"), start=21):
             _ask(app, answer, i)
         joined = " ".join(said)
@@ -116,7 +127,7 @@ def test_changing_the_provider_asks_for_its_key_again(tmp_path):
     try:
         _set_up(app)
         said.clear()
-        _ask(app, "/setup", 20)
+        _entry(app, 20)
         for i in (21, 22, 23, 24):
             _ask(app, "ok", i)              # name, timezone, quiet, approval
         _ask(app, "groq", 25)               # provider: change

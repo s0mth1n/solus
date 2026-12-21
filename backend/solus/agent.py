@@ -47,7 +47,7 @@ import threading
 import time
 import types
 
-from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
+from . import (bgtasks, docread, lookup, memfiles, photo_doc, photo_pdf,
                prompts, reacts,
                risk,
                rows as rowsmod, sources, summ, tools, vision)
@@ -2097,30 +2097,44 @@ def _fit_trace(safe: dict, limit: int = 1400) -> dict:
     return out
 
 
-# THE READ-ONLY CONTROLS IN PLAIN WORDS (12-21, docs/plans/no-commands.md step
-# 1, group A). Each phrase is a control that only reports, mapped to the command
-# it is, so the plain path and the command path are ONE handler and cannot
-# drift. Keyed on the whole message, normalized - never on a substring -
-# because "my todos are a mess" is a sentence about his todos, not a request for
-# the list.
-#: THE TABLE IS ONLY WHAT HAS NO TOOL (ruling, 12-21). Every other control
-#: here has a front tool now - A's `work_state` and B's `his_things` - and the
-#: tools are the durable design: they run through the front turn with the model
-#: choosing, so they answer phrasings nobody anticipated, while an exact-phrase
-#: table answers only the phrases someone typed into it (its own caveat admits
-#: "what's on my plate" falls through). Routing to `_command` is also the old
-#: path F retires, so an entry kept beside a tool would make the tool dead code
-#: the moment the table matched first. What is left is the two controls with no
-#: tool: voice and brief.
-#:
-#: F MUST NOT DELETE `_command`: these two entries call it as an internal
-#: handler. Remove its chat-facing dispatch, not the function.
-_PLAIN_CONTROLS = {
-    "turn voice off": "/voice off",
-    "turn voice on": "/voice on",
-    "brief on": "/brief on",
-    "brief off": "/brief off",
+# THE TWO SETTINGS THAT ARE NOT IN THE FRONT SCHEMA (F, 12-21). A to E's
+# ruling left voice and brief in a phrase table that hopped into _command;
+# chat may not reach the dispatcher any more, and set_setting is behind the
+# admin reveal, so an ordinary turn is not offered it (measured: the call
+# comes back "not one of the tools this turn was given"). The phrases stay
+# here and write through settings.apply, which is the same function
+# set_setting calls - one handler, no second implementation, and no schema
+# bytes. Keyed on the whole message, normalized, never on a substring.
+_SETTING_WORDS = {
+    "turn voice off": ("voice", "off"),
+    "turn the voice off": ("voice", "off"),
+    "turn voice on": ("voice", "on"),
+    "reply in text from now on": ("voice", "off"),
+    "answer in text from now on": ("voice", "off"),
+    "brief on": ("brief", "on"),
+    "turn the brief on": ("brief", "on"),
+    "brief off": ("brief", "off"),
+    "turn the brief off": ("brief", "off"),
+    "switch the morning brief off": ("brief", "off"),
 }
+
+
+def _plain_from_slash(text):
+    """A message that starts with "/" read as plain words, except /start.
+
+    F of the no-commands plan (12-21). Telegram sends "/start" when he taps
+    Start, and "/start@thebot" in a group, so that one keeps its slash and is
+    the only name COMMANDS carries. Everything else loses the slash and goes
+    on as the sentence it is: "/tasks" is "tasks", which the front turn
+    answers with the same readout as "what's running?".
+    """
+    if not isinstance(text, str) or not text.startswith("/"):
+        return text
+    head = text.split()[0].split("@")[0].lower()
+    if head in ("/start", "/help"):
+        return text
+    rest = text[1:].strip()
+    return rest or text
 
 
 class Solus:
@@ -2551,6 +2565,9 @@ class Solus:
         handling = self.__dict__.setdefault("_handling", set())
         handling.add(t)
         t.add_done_callback(self._spawn_done)
+        # the failure is this method's to report (_spawn_done says the line),
+        # so the loop-wide guard in bgtasks must not trace the same death twice
+        t.solus_report = False
         return t
 
     def _hold_task(self, name: str, coro, oneshot: bool = False) -> asyncio.Task:
@@ -2575,6 +2592,8 @@ class Solus:
             self._task_stopped(_name, t, _oneshot)
 
         task.add_done_callback(_done)
+        # reported by _task_stopped, by name, so not traced twice (bgtasks)
+        task.solus_report = False
         # THE START AND THE END ARE WRITTEN DOWN, NOT ONLY TRACED (main 12-17):
         # health is a separate process (solus --health, the doctor, the box
         # report) and it cannot see this registry, which is memory inside the
@@ -3151,6 +3170,12 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - a pulse never stops a boot
             self.trace("alive_ts_reset_failed", err=type(e).__name__)
         self._loop = asyncio.get_running_loop()
+        # EVERY TASK THIS LOOP CREATES HAS ITS EXCEPTION RETRIEVED FROM HERE ON
+        # (12-21, #465): a background task that dies with nobody reading it is
+        # reported by asyncio at collection time - "Task exception was never
+        # retrieved" - and that report lands on whatever runs next. See
+        # solus/bgtasks.py for the guard and the two defects it closes.
+        bgtasks.watch(self._loop)
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
         # EVERY LOOP COMES FROM THE REGISTRY (main 12-16): one list, one
@@ -4710,89 +4735,36 @@ class Solus:
 
     # ---- model, reasoning level, command catalog, context, usage ----
 
-    # name, usage, summary, mobile_safe. mobile_safe is the builder's
-    # call: harmless to run from the app (no pairing, approvals, secrets,
-    # audit or rule edits, which belong on the owner's own chat).
+    # ONE NAME, AND IT IS TELEGRAM'S (F of the no-commands plan, 12-21).
+    # This table held 48 commands. VISION.md says Solus has no commands, and
+    # each of them now has a plain-words path - the front tools A to E added,
+    # or a matcher in _plain_command_inner for the controls that must never be
+    # missed - so the table is not what makes them reachable any more. /start
+    # stays because Telegram's Start button sends it: it is not a word he
+    # types, and the plan keeps it as the one exception.
+    #
+    # name, usage, summary, telegram_only. The app reads _commands(), which
+    # answers with nothing: the palette on every non-Telegram surface is
+    # empty (F, 12-21).
+    # TWO COMMANDS, TELEGRAM ONLY (F of the no-commands plan, 12-21; the
+    # owner's rule "Only /start and /help like instinct has on telegram only
+    # for telegram as well"). This tuple is the Telegram bot's menu and
+    # nothing else: /start is the button Telegram sends, /help is the one
+    # thing a person types when they want to know what it can do. No other
+    # surface has a command, and every other slash word is plain text.
     COMMANDS = (
-        ("/new", "/new", "Mark a new topic in this chat", False),
-        # not mobile-safe: it reopens pairing, the key and the channel, which
-        # belong on his own chat, not the app palette
-        ("/setup", "/setup",
-         "Reopen setup: shows what is set, asks only what you change", False),
-        ("/stop", "/stop", "Stop everything that is running", True),
-        ("/ps", "/ps", "Background processes: what is running and how the "
-                       "rest ended", True),
-        ("/pause", "/pause", "Pause new automatic work", True),
-        ("/resume", "/resume [id]",
-         "Resume automatic work, or one paused job by id", False),
-        ("/status", "/status", "Agent status", True),
-        ("/ack", "/ack", "Clear the not-delivered list", True),
-        ("/archives", "/archives [page|restore <id>|search <words>]",
-         "View, search or restore archived conversations", True),
-        ("/tasks", "/tasks [all]", "Running tasks, or recent ones", True),
-        ("/board", "/board", "Task board: running, queued, done, stopped", True),
-        ("/todo", "/todo [text|done <id>|do <id>]",
-         "List, add, check off or start a todo", True),
-        ("/project", "/project [new <name>|<name>|<name> add <text>]",
-         "Projects, and the todos filed under them", True),
-        ("/why", "/why", "Why the last message went out, from the record", True),
-        ("/score", "/score", "The audited and published figure, from the board", True),
-        ("/docs", "/docs [words]", "Files he sent, and what they say", False),
-        ("/backups", "/backups", "The copies you can go back to", False),
-        ("/restore", "/restore <name>", "Put one of those copies back", False),
-        ("/history", "/history", "Recent tasks", True),
-        ("/wyd", "/wyd", "What the agent is doing", True),
-        ("/model", "/model", "Provider and model status", True),
-        ("/schedules", "/schedules", "Scheduled jobs", True),
-        ("/incidents", "/incidents [ack <id>]",
-         "Scheduled jobs that failed and are still open", True),
-        ("/watches", "/watches", "Page and topic watches", True),
-        ("/help", "/help", "List commands", True),
-        ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
-        ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
-        ("/rules", "/rules", "Standing approvals", False),
-        ("/retry", "/retry",
-         "Run the last ask again, or the work I offered to rerun", True),
-        ("/skills", "/skills", "What I know how to do", True),
-        ("/update", "/update [now|apply]",
-         "What is installed, and update it", False),
-        ("/usage", "/usage", "Today's calls and tokens against the cap", False),
-        ("/memory", "/memory [words]",
-         "What I remember about you, with ids and what is kept for good",
-         False),
-        ("/compress", "/compress", "Compress this chat's history now", True),
-        ("/context", "/context [all]",
-         "What the next turn carries, measured here", False),
-        # /ctx is the same handler (agent._command: cmd in ("/context",
-        # "/ctx")) and it was the one handled name the catalog did not carry,
-        # so /help could not tell anyone it exists
-        # (test_hermes_core.py::test_command_catalog_covers_every_handled_command).
-        ("/ctx", "/ctx", "Same as /context", False),
-        ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
-         True),
-        ("/memory-log", "/memory-log", "Memory change history", False),
-        ("/memory-restore", "/memory-restore <kind/slug> [rev]",
-         "Restore a memory page from history", False),
-        ("/audit", "/audit", "Audit log", False),
-        ("/prune-report", "/prune-report",
-         "What the last retention pass kept, and why", False),
-        ("/deliveries", "/deliveries", "What was sent, pending or failed",
-         True),
-        ("/style", "/style", "Reload the voice file", False),
-        ("/voice", "/voice on|off|always", "Voice note replies", False),
-        # the daily brief (solus/brief.py): a command the front door handles,
-        # so the catalog has to list it or the app cannot show it (12-16)
-        ("/brief", "/brief on|off|<HH:MM>", "The daily brief", True),
-        ("/pair", "/pair [code]", "Pair a Telegram account", False),
-        ("/approve", "/approve <id> [always]", "Approve a pending gate",
-         False),
-        ("/deny", "/deny <id>", "Deny a pending gate", False),
+        ("/start", "/start", "Start here", False),
+        ("/help", "/help", "What I can do, in plain words", False),
     )
 
     def _commands(self) -> dict:
-        return {"commands": [
-            {"name": n, "usage": u, "summary": d, "mobile_safe": m}
-            for n, u, d, m in self.COMMANDS]}
+        """The app's command list: empty, on purpose.
+
+        COMMANDS is the Telegram menu (F, 12-21). The app reads this method,
+        and the answer is nothing: there is no command to show him on any
+        surface but Telegram's own "/" menu, which the bot registers itself.
+        """
+        return {"commands": []}
 
     def _chat_settings(self, session: str = CHAT_SESSION) -> dict:
         try:
@@ -7659,7 +7631,11 @@ class Solus:
         retry, what to say, and when to stop trying (main 12-16)."""
         while not self._stopping:
             self._loop_waiting("poll", "Telegram to answer the long poll")
-            self._poll_task = asyncio.ensure_future(self.tg.poll())
+            self._poll_task = bgtasks.start(
+                self.tg.poll(), name="telegram:poll", owner=self,
+                needs=self._poll_cannot_run)
+            if self._poll_task is None:
+                return              # nothing to poll with: not a death
             try:
                 await asyncio.wait({self._poll_task})
             except asyncio.CancelledError:
@@ -7674,7 +7650,16 @@ class Solus:
                     f"{time.monotonic() - self._poll_last_ok_mono:.0f}s")
             if self._poll_task.cancelled():
                 continue                # the client was swapped: poll anew
-            items = self._poll_task.result()
+            try:
+                items = self._poll_task.result()
+            except BaseException:
+                # THIS DEATH IS THE POLL TASK'S, AND bgtasks ALREADY NAMED IT
+                # (12-21): the guard traced bg_task_failed with the coroutine
+                # and the error when the task died. Marked so the supervisor's
+                # own line points at that record instead of pasting the same
+                # 401 a second time (see poll_died below).
+                self.__dict__["_poll_death_of"] = "telegram:poll"
+                raise
             # AN EMPTY BATCH IS NOT AN ANSWER (12-19): poll() returns [] after
             # a failed round-trip too, and stamping that as the last good poll
             # had /status read "up, last poll 5s ago" through a whole network
@@ -7797,6 +7782,28 @@ class Solus:
         except Exception:      # noqa: BLE001 - a boot flag never blocks boot
             pass
 
+    def _poll_cannot_run(self) -> str:
+        """Why this box cannot poll at all, or "" when it can (12-21).
+
+        NOT "is the token good": that is the Bot API's answer, and the ladder
+        in _poll_supervisor is what says "check the token in solus.env". This
+        is the one fact knowable without asking anyone - a client built with
+        no token cannot get an update - and it is the half of #465 that keeps
+        a runner which cannot have a token from starting a poller at all. A
+        transport that does not declare `can_poll` (a test's fake) is taken at
+        its word.
+        """
+        tg = getattr(self, "tg", None)
+        if tg is None:
+            return "no Telegram client"
+        can = getattr(tg, "can_poll", None)
+        if can is None:
+            return ""
+        try:
+            return "" if can() else "no bot token"
+        except Exception:       # noqa: BLE001 - a client that cannot answer
+            return ""           # may poll: the API's answer is the real one
+
     async def _poll_supervisor(self) -> None:
         """A channel poll loop that dies is restarted, with backoff, and he
         is told once that it died and once that it came back.
@@ -7812,6 +7819,44 @@ class Solus:
         self._clear_poll_stopped()
         fails = 0
         while not self._stopping:
+            why = self._poll_cannot_run()
+            if why:
+                # A BOX THAT CANNOT POLL STARTS NO POLLER (#465). A client
+                # with no bot token cannot get an update from Telegram, so
+                # starting the loop only puts a 401 in flight - and on CI,
+                # where no runner can have a token, that failure was charged
+                # to whichever test happened to run when the task was
+                # collected. The loop waits instead of dying, so a token
+                # paired later starts polling without a restart, and health
+                # reads a loop that is waiting rather than one that stopped.
+                #
+                # AN IDLE POLLER MUST NOT LOOK LIKE A DEAD ONE (12-21): "the
+                # poller stopped and said nothing" is the exact shape this row
+                # exists to end, so the transition is said once - traced, and
+                # in the field /status reads - rather than once every re-arm.
+                if self.__dict__.get("_poll_idle_why") != why:
+                    self.__dict__["_poll_idle_why"] = why
+                    self.trace("poll_not_started", why=why)
+                    try:
+                        self.store.kv_set(
+                            "poll_last_error",
+                            "no bot token: the poller is idle until one is "
+                            "paired")
+                    except Exception:   # noqa: BLE001 - a status field
+                        pass
+                    if getattr(self.cfg, "telegram_on", False):
+                        # said only where Telegram is expected: an app-only box
+                        # has no token by design, and a line every boot about a
+                        # thing that is working as configured is noise
+                        self._say_soon(
+                            "My Telegram poller is idle: there is no bot "
+                            "token, so nothing can reach me there yet. It "
+                            "starts as soon as one is paired.")
+                self._loop_waiting("poll", "a bot token (" + why + ")",
+                                   self.POLL_REARM_S)
+                await asyncio.sleep(self.POLL_REARM_S)
+                continue
+            self.__dict__.pop("_poll_idle_why", None)
             started = time.time()
             # a new generation: its stall age is measured from here, so a
             # fresh attempt is not judged by the last one's silence
@@ -7910,7 +7955,23 @@ class Solus:
                     pass
                 self.store.kv_set("poll_fail_streak", str(fails))
                 self.store.kv_set("poll_last_error", _words)
-                self.trace("poll_died", n=fails, err=err)
+                _of = self.__dict__.pop("_poll_death_of", "")
+                if _of:
+                    # THE SAME FAILURE IS WRITTEN ONCE (12-21). bg_task_failed
+                    # is the mechanism - which coroutine raised, with what
+                    # error. This is the supervisor's verdict - how many
+                    # deaths, what it does next - so it points at that record
+                    # rather than pasting the same text again and leaving a
+                    # reader to work out the two lines are one event. What he
+                    # reads in /status is still the sentence (poll_last_error,
+                    # above), not this line.
+                    self.trace("poll_died", n=fails,
+                               err=type(e).__name__, of="bg_task_failed",
+                               task=_of)
+                else:
+                    # a death from somewhere else in the loop (handling a
+                    # batch), which no guard line covers: the text is here
+                    self.trace("poll_died", n=fails, err=err)
                 if fails >= self.POLL_MAX_FAILS:
                     self.store.kv_set("poll_stopped", _words)
                     self.trace("poll_gave_up", n=fails)
@@ -14896,7 +14957,8 @@ class Solus:
             tail = ("" if not more
                     else f"\nAnd {total - 10} more.")   # said, not silently cut
             return ("Files I can search:\n" + "\n".join(lines) + tail
-                    + "\n/docs <words> finds a passage in them.")
+                    + "\nSay what you are looking for and I will search "
+                      "them.")
         from . import index as _index
         if query.strip().lower() in ("vectors", "vector", "semantic",
                                      "vector half", "embeddings"):
@@ -14904,7 +14966,7 @@ class Solus:
         hits = _index.retrieve(self.store, self.cfg, query, k=4)
         if not hits:
             return (f"Nothing in the files I have mentions {query!r}. "
-                    "/docs lists what I can search.")
+                    "Ask me what files I can search and I will list them.")
         out = "\n".join(docindex.cite(h) for h in hits[:3])
         if len(hits) > 3:
             out += "\n(more match; say more of the words to narrow it)"
@@ -20585,14 +20647,18 @@ class Solus:
         # with no turn of improvisation in between.
         if await self._recipe_turn(text, item):
             return
-        if text.startswith("/"):
-            if await self._command(text, item):
-                return
-            if getattr(self, "_retry_text", None):
-                # /retry: the turn it asked for is this one, with his own
-                # words as the ask (a re-send, not a new message from him)
-                text = self._retry_text
-                self._retry_text = None
+        # A SLASH WORD IS PLAIN TEXT NOW (F of the no-commands plan, 12-21;
+        # VISION.md "Solus has no commands"). Dispatch is off, so "/tasks" is
+        # read as the words after the slash and reaches the same readout
+        # "what's running?" does through A's work_state. Telegram's /start is
+        # the one exception: the Start button sends it, so it keeps its slash
+        # and its name in COMMANDS.
+        text = _plain_from_slash(text)
+        if getattr(self, "_retry_text", None):
+            # the plain "retry" matcher parked this turn's words for the turn
+            # it asked for (a re-send, not a new message from him)
+            text = self._retry_text
+            self._retry_text = None
 
         if item.get("photo_file_id"):
             _toobig = int(item.get("photo_too_big") or 0)
@@ -21320,6 +21386,35 @@ class Solus:
         "People in his life", "Notes that match this message",
         "Notes from today and yesterday", "Owner profile", "Kept for good",
         "Recent chat")
+
+    def _prune_report_text(self) -> str:
+        """What the last retention pass kept and removed, in one line.
+
+        ONE READER (F, 12-21): /prune-report and the plain words that ask the
+        same question both call this, so the two cannot disagree.
+        """
+        raw = self.store.kv_get("last_prune_report")
+        if not raw:
+            return ("Retention has not run yet, so there is nothing to "
+                    "report.")
+        try:
+            rep = json.loads(raw) if isinstance(raw, str) else dict(raw)
+        except (TypeError, ValueError):
+            return "The last retention report could not be read."
+        kept_src = int(rep.get("kept_current_fact_sources") or 0)
+        kept_msg = int(rep.get("kept_uncheckpointed_messages") or 0)
+        gone = int(rep.get("messages") or 0)
+        parts = []
+        if kept_src:
+            parts.append(f"{kept_src} current or pinned fact-source "
+                         f"row{'s' if kept_src != 1 else ''}")
+        if kept_msg:
+            parts.append(f"{kept_msg} live message"
+                         f"{'s' if kept_msg != 1 else ''} with no summary "
+                         f"covering {'them' if kept_msg != 1 else 'it'}")
+        kept = (" and ".join(parts)) if parts else "nothing that was protected"
+        return (f"Last retention pass kept {kept} and removed "
+                f"{gone} eligible old message{'s' if gone != 1 else ''}.")
 
     def _context_report(self, everything: bool = False) -> str:
         """What the next turn carries, measured on this box (find 18, 12-17).
@@ -23153,6 +23248,78 @@ class Solus:
                                          dropped.get("message_id"),
                                          _queue=False))
             return True
+        if isinstance(text, str) and _HELP_CMD.match(text):
+            mid = item.get("message_id")
+            out = self._can_do_line()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="help_plain")
+            self.trace("help_plain")
+            return True
+        if isinstance(text, str) and _PRUNE_PLAIN.match(text):
+            mid = item.get("message_id")
+            out = self._prune_report_text()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="prune_plain")
+            self.trace("prune_plain", text=text[:40])
+            return True
+        if isinstance(text, str):
+            _m = _TODO_ADD_PLAIN.match(text)
+            if _m:
+                # the same tag parser and the same writer the /todo branch
+                # uses, so "add X to my list !high" and "/todo X !high" agree
+                _what = _m.group("what").strip()
+                if _m.group("tag"):
+                    _what += " " + _m.group("tag")
+                _words_t, _pr = self._todo_priority(_what)
+                mid = item.get("message_id")
+                if not _words_t:
+                    await self._send_and_record(
+                        "What should the todo say?", reply_to=mid,
+                        path="todo_add_ask")
+                    return True
+                _tid = self.store.todo_add(_words_t, priority=_pr)
+                out = f"Todo {_tid} added."
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="todo_add_plain")
+                self.trace("todo_add_plain", id=_tid, pr=_pr)
+                return True
+        if isinstance(text, str) and _USAGE_PLAIN.match(text):
+            # a local read, answered here so it costs no model call and works
+            # with the model down (F, 12-21)
+            from . import usage as _usage_mod
+            mid = item.get("message_id")
+            out = _usage_mod.report(self.store, self.cfg)
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="usage_plain")
+            self.trace("usage_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _CONTEXT_PLAIN.match(text):
+            # the same: measured on this box, never sent to a provider
+            mid = item.get("message_id")
+            out = self._context_report()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="context_plain")
+            self.trace("context_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _HEALTH_PLAIN.match(text):
+            # THE STATUS QUESTION GOES TO THE HEALTH READER (main 12-21).
+            # /status was the only door to these four facts and the dispatch
+            # came off chat, so the words landed on the work-state readout
+            # instead. Same lines, one implementation, no model call.
+            mid = item.get("message_id")
+            out = "\n".join(self._health_lines())
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="health_plain")
+            self.trace("health_plain", text=text[:40])
+            return True
         if _STATUS_PLAIN.match(text):
             lines = self._working_lines()
             live = (getattr(self, "_live_turn_text", "") or "").strip()
@@ -23227,6 +23394,62 @@ class Solus:
             _plural = (not everything and not _withdrawn
                        and subj <= _STOP_PLURAL
                        and (bool(subj) or _plural_word))
+            # BARE "STOP" IS THE ONE STOP PATH (F, 12-21). /stop called
+            # stop_all(), which sweeps front turns, queued turns, awaiters,
+            # workers AND the background-command lane. This branch was a
+            # second implementation that stopped tasks and a task's shell
+            # children and never looked at bgjob, so four detached jobs
+            # outlived a plain "stop" - the premise the plan rested on (row 7,
+            # "the plain stop path is proven equal first") was incomplete.
+            # A message that names nothing now runs the same stop_all(); a
+            # message that names a subject keeps the selective path below,
+            # which /stop never had.
+            if ((not subj or everything) and not _withdrawn
+                    and not _plural_word and not keep_words):
+                # THE GATE RUNS FIRST WHEN A BARE STOP HAS MORE THAN ONE
+                # CANDIDATE (main 12-21). _stop_offer_line was reachable at
+                # two call sites and the gate was still dead for the case it
+                # was built for: a bare "stop" against two live workers
+                # swept both before the offer was ever reached, so it killed
+                # work he had not named. A call site proves the code exists,
+                # not that the path arrives. Bare "stop" with ONE thing live
+                # still sweeps - that is the widening - and "everything"
+                # still means everything.
+                if not everything:
+                    _pend_bare = [m for m, tt in self._tt()[0].items()
+                                  if m != mid and not tt.done()]
+                    _qt_bare = getattr(self, "_queued_turns", {})
+                    _live_bare = (
+                        [_clip(t["title"], 50) for t in running]
+                        + [_clip(self._tt()[1].get(m) or _qt_bare.get(m)
+                                 or "", 50) for m in _pend_bare]
+                        + [_clip(w["url"], 50)
+                           for w in self.store.watch_list() if w["active"]])
+                    if len(_live_bare) > 1:
+                        line = _stop_offer_line(_live_bare)
+                        self.store.add_message(CHAT_SESSION, "user", text)
+                        self.store.add_message(CHAT_SESSION, "assistant", line)
+                        await self._send_and_record(line, reply_to=mid)
+                        self.trace("plain_stop_offer_bare",
+                                   n=len(_live_bare))
+                        return True
+                _names = [_clip(t["title"], 50) for t in running]
+                _n = await self.stop_all()
+                _left = int(getattr(self, "_stop_unstopped", 0) or 0)
+                _tail = (f" {_left} command(s) would not stop."
+                         if _left else "")
+                _watched = list(getattr(self, "_stop_watched", []) or [])
+                if _watched:
+                    _tail += (" Stopped watching " + ", ".join(_watched)
+                              + ".")
+                _line = (("Stopped: " + "; ".join(_names) + ".")
+                         if _n and _names else
+                         f"Stopped {_n} task(s)." if _n else
+                         "Nothing is running.") + _tail
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(_line, reply_to=mid)
+                self.trace("plain_stop_all", n=_n, left=_left)
+                return True
             if _plural:
                 # ONE TURN IS ONE THING, WHICHEVER MAP HOLDS IT (measured on
                 # the reported shape: one task running, one parked turn, and
@@ -23481,14 +23704,16 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
         if isinstance(text, str):
-            _ctrl = _PLAIN_CONTROLS.get(
+            _want = _SETTING_WORDS.get(
                 " ".join(text.lower().split()).strip("?.!"))
-            if _ctrl:
-                # ONE HANDLER: the plain words ARE the command, not a second
-                # implementation of it (12-21, group A of the no-commands
-                # plan). Placed last on purpose - every matcher above is more
-                # specific and wins over this table.
-                return await self._command(_ctrl, item)
+            if _want:
+                # ONE HANDLER: settings.apply is what set_setting calls, so
+                # the plain words, the tool and the command cannot disagree.
+                from . import settings as _settings
+                _res = _settings.apply(self.cfg, self.store, *_want)
+                await self._say(_res.get("line")
+                                or ("error: " + str(_res.get("error"))))
+                return True
         return False
 
     async def _voice(self, item: dict) -> None:
@@ -24416,31 +24641,7 @@ class Solus:
                 await self._say("Recent actions:\n" + "\n".join(lines))
             return True
         if cmd == "/prune-report":
-            raw = self.store.kv_get("last_prune_report")
-            if not raw:
-                await self._say("Retention has not run yet, so there is "
-                                "nothing to report.")
-                return True
-            try:
-                rep = json.loads(raw) if isinstance(raw, str) else dict(raw)
-            except (TypeError, ValueError):
-                await self._say("The last retention report could not be read.")
-                return True
-            kept_src = int(rep.get("kept_current_fact_sources") or 0)
-            kept_msg = int(rep.get("kept_uncheckpointed_messages") or 0)
-            gone = int(rep.get("messages") or 0)
-            parts = []
-            if kept_src:
-                parts.append(f"{kept_src} current or pinned fact-source "
-                             f"row{'s' if kept_src != 1 else ''}")
-            if kept_msg:
-                parts.append(f"{kept_msg} live message"
-                             f"{'s' if kept_msg != 1 else ''} with no summary "
-                             f"covering {'them' if kept_msg != 1 else 'it'}")
-            kept = (" and ".join(parts)) if parts else "nothing that was protected"
-            await self._say(f"Last retention pass kept {kept} and removed "
-                            f"{gone} eligible old message"
-                            f"{'s' if gone != 1 else ''}.")
+            await self._say(self._prune_report_text())
             return True
         if cmd == "/pair":
             code = text[len("/pair"):].strip()
@@ -24481,6 +24682,9 @@ class Solus:
             n = await self.stop_all()
             _left = int(getattr(self, "_stop_unstopped", 0) or 0)
             _tail = (f" {_left} command(s) would not stop." if _left else "")
+            _watched = list(getattr(self, "_stop_watched", []) or [])
+            if _watched:
+                _tail += (" Stopped watching " + ", ".join(_watched) + ".")
             await self._say(
                 ("Stopped: " + "; ".join(names) + "." if n and names
                  else f"Stopped {n} task(s)." if n
@@ -25169,7 +25373,9 @@ class Solus:
                 if rows else "Nothing outstanding: everything got through.")
             return True
         if cmd == "/status":
-            # Y: pure local health, no model call
+            await self._say("\n".join(self._health_lines()))
+            return True
+        if False:                        # the block below moved to _health_lines
             up = int(time.time() - self._boot_ts)
             h, m = up // 3600, (up % 3600) // 60
             lines = [f"up {h}h {m}m" if h else f"up {m}m",
@@ -25214,8 +25420,11 @@ class Solus:
             await self._say("\n".join(lines))
             return True
         if cmd == "/help":
-            # the catalog the app reads, so the two cannot disagree (12-16)
-            await self._say(" ".join(u for _n, u, _d, _m in self.COMMANDS))
+            # PLAIN WORDS, NO LIST (F, 12-21). This was the catalog's usage
+            # lines joined together, which is a menu of commands - the one
+            # thing /help must not be. It is the same sentence "what can you
+            # do?" gives, so the two cannot disagree.
+            await self._say(self._can_do_line())
             return True
         return False
 
@@ -27067,6 +27276,61 @@ class Solus:
                 mid, f"{what}: {why}." if what else f"Task: {why}.",
                 verbatim=bool(what))
 
+    def _health_lines(self) -> list:
+        """The local health readout: up, rss, poller, prune, paused, model,
+        running, queued, last task, db, gaps. No model call, no network.
+
+        Lifted out of the /status block (F, 12-21) because that block stopped
+        being reachable from chat when the dispatch came off it: the four
+        facts it holds - uptime, rss, db size, last task - had no door left,
+        and "what's running?" reached the work-state readout instead and
+        answered "Here is what I am on: - phones (running, 1s)". The command
+        and the plain words now read the same lines, so they cannot disagree.
+        """
+        up = int(time.time() - self._boot_ts)
+        h, m = up // 3600, (up % 3600) // 60
+        lines = [f"up {h}h {m}m" if h else f"up {m}m",
+                 f"rss {_rss_mb():.0f} MB"]
+        try:        # a flapping poller shows here, not as idle
+            from . import doctor as _doc
+            lines.append(_doc.poller_line(_doc.poller_state(self)))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            lines.append(self.prune_line())
+        except Exception:      # noqa: BLE001 - status never dies on a line
+            pass
+        if self.paused:
+            note = self.pause_note()
+            since = note.get("since")
+            why = str(note.get("reason") or "").strip()
+            when = (_owner_str(self.cfg, float(since), "%a %H:%M")
+                    if isinstance(since, (int, float)) else "")
+            # no slash word in a reply (the no-commands rule): "say resume"
+            lines.append("paused" + (f" since {when}" if when else "")
+                         + (f": {why[:80]}" if why else "")
+                         + " (say resume to turn automatic work back on)")
+        lines += self.llm.status_lines()
+        running = self.store.running_tasks()
+        lines.append("running: " + (", ".join(
+            _clip(t["title"], 30) for t in running) or "none"))
+        if self._queued:
+            lines.append(f"queued: {len(self._queued)}")
+        last = self.store.db.execute(
+            "SELECT title, status FROM tasks ORDER BY id DESC "
+            "LIMIT 1").fetchone()
+        if last:
+            lines.append(f"last task: {last['status']} - "
+                         f"{last['title'][:40]}")
+        try:
+            mb = os.path.getsize(os.path.join(
+                self.cfg.data_dir, "solus.db")) / (1024 * 1024)
+            lines.append(f"db {mb:.1f} MB")
+        except OSError:
+            pass
+        lines += _gap_lines(self.store)
+        return lines
+
     async def stop_all(self) -> int:
         """Stop everything running for him, and say how much stopped.
 
@@ -27094,6 +27358,32 @@ class Solus:
                     if t is not me and not t.done()]
         workers = [(tid, t) for tid, t in list(self.workers.items())
                    if not t.done()]
+        # WATCHES STOP TOO (F, 12-21). The plain branch cancelled every live
+        # watch and this sweep did not, so routing bare "stop" through here
+        # would have gained the background-command lane and lost the watches -
+        # a watch left firing is a stream of messages he asked to stop. Taken
+        # with the other sets, before the first await.
+        # A ROW THAT SAYS RUNNING IS RUNNING TO HIM (F, 12-21). Every set
+        # above is work this process holds a live asyncio task for. A row
+        # left "running" with no live worker behind it - a restart boot has
+        # not resumed yet (tasks_resumable), or a worker that died before it
+        # finished its row - is still on the list he reads, and the bare
+        # "stop" this path serves answered "Nothing is running." while
+        # store.running_tasks() named it. Measured: a running task, "stop",
+        # reply "Nothing is running.", task still running. Taken before the
+        # first await, like every other set here.
+        _live_ids = {tid for tid, _t in workers}
+        strays = []
+        try:
+            strays = [t for t in self.store.running_tasks()
+                      if t["id"] not in _live_ids]
+        except Exception:               # noqa: BLE001 - never block a stop
+            self.trace("stop_strays_failed", err="listing")
+        watches = []
+        try:
+            watches = [w for w in self.store.watch_list() if w["active"]]
+        except Exception:               # noqa: BLE001 - never block a stop
+            self.trace("stop_watches_failed", err="listing")
         jobs = []
         try:
             from . import bgjob as _bg
@@ -27102,6 +27392,14 @@ class Solus:
         except Exception:               # noqa: BLE001 - never block a stop
             self.trace("stop_jobs_failed", err="listing")
         n = 0
+        self._stop_watched = [_clip(w["url"], 50) for w in watches]
+        for w in watches:
+            try:
+                self.store.watch_cancel(w["id"])
+            except Exception:           # noqa: BLE001 - never block a stop
+                self.trace("stop_watch_cancel_failed", id=w.get("id"))
+        if watches:
+            self.trace("stop_watches_cancelled", n=len(watches))
         self._pending("clear")  # stopped on purpose: nothing to resume
         # THE COMMAND ITSELF STOPS TOO (12-17). A worker's shell call runs in
         # a thread: cancelling the task below ends the worker but leaves the
@@ -27150,6 +27448,13 @@ class Solus:
             # rather than inherited (row 37)
             self._close_children(tid, "terminate")
             self._react_stopped(self._origin(tid))
+            n += 1
+        for t in strays:
+            # no live task to cancel: the row is the whole of it
+            self.store.task_finish(t["id"], "cancelled", "stopped by owner",
+                                   [])
+            self._close_children(t["id"], "terminate")
+            self._react_stopped(self._origin(t["id"]))
             n += 1
         # DETACHED COMMANDS ARE RUNNING WORK TOO (main 12-17). start_command
         # runs a job in its own process, so cancelling asyncio tasks left it
@@ -31946,10 +32251,11 @@ class Solus:
         if older > 0:
             oldest = _tz_dt(points[-1]["at"] or 0, self.cfg.timezone)
             tail = (f"\nAnd {older} older, back to "
-                    f"{oldest.strftime('%d %b')} - /backups all lists them.")
+                    f"{oldest.strftime('%d %b')} - ask for all the backups "
+                    f"to see them.")
         return ("Restore points, newest first:\n" + "\n".join(rows) + tail
-                + "\n/restore <name> puts one back; a date or the start of "
-                  "the name is enough if it picks only one.")
+                + "\nSay which one to put back - a date or the start of its "
+                  "name is enough if it picks only one.")
 
     def _restore_text(self, arg: str) -> str:
         """Put a named copy back. Restoring throws away everything written
@@ -35527,8 +35833,12 @@ class Solus:
             # one watcher per task: two armed nudges sent the same line twice
             # (captest2 D1), and a re-armed task would restart the cadence
             _old.cancel()
-        self._progress[task_id] = asyncio.create_task(
-            self._progress_watch(task_id, title))
+        # THE SAME GUARD AS THE POLLER (#425, #465): a watch that dies with
+        # nobody reading it was charged to whichever test ran when asyncio
+        # collected it. bgtasks retrieves it and names it.
+        self._progress[task_id] = bgtasks.start(
+            self._progress_watch(task_id, title),
+            name="progress:" + str(task_id), owner=self)
 
     def _task_reopen(self, task_id: int) -> None:
         """An interrupted task with a checkpoint runs again.
@@ -43648,6 +43958,49 @@ _NOTE_EDIT = re.compile(
     r"\s+from\s+(?:the|my|your)\s+(?:note|notes|list)\s*[.!]?\s*$",
     re.I)
 _RETRY_PLAIN = re.compile(r"^\s*(retry|try again)[?.! ]*$", re.I)
+# THE TWO READOUTS THAT MUST NOT COST A CALL (F, 12-21). /usage and /context
+# answered from the store in milliseconds. A plain door that went through the
+# model would cost a call, need the network and fail when the model is down -
+# a regression for a question that is a local read - so they get the same
+# deterministic door the status readout has.
+_USAGE_PLAIN = re.compile(
+    r"^\s*(?:usage|my usage|tokens|my tokens|"
+    r"how (?:much|many tokens) (?:have|did) i (?:used|use|spend|spent)"
+    r"(?: today| so far)?|"
+    r"what (?:have|did) i (?:spent|used?|use)(?: on calls)?(?: today)?|"
+    r"am i near the (?:cap|limit)|what(?:'s| is) my (?:usage|spend))"
+    r"[?.! ]*$", re.I)
+_CONTEXT_PLAIN = re.compile(
+    r"^\s*(?:context|ctx|my context|context window|"
+    r"how (?:big|full) is (?:the|my) context(?: window)?|"
+    r"what (?:does|will) (?:the )?next turn (?:carry|hold)|"
+    r"what(?:'s| is) in (?:the|my) context)[?.! ]*$", re.I)
+# THE ADMINISTRATIVE READS AND THE PRIORITY TAG (F, 12-21). Both were
+# reachable only through /prune-report and /todo, and both are local: a report
+# the store already wrote, and a tag on the line he just added. A model call
+# for either is the same regression /usage and /context had.
+_PRUNE_PLAIN = re.compile(
+    r"^\s*(?:prune[- ]report|retention report|"
+    r"what did (?:the )?(?:prune|retention)(?: pass)? (?:do|remove|keep)|"
+    r"what was pruned)[?.! ]*$", re.I)
+_TODO_ADD_PLAIN = re.compile(
+    r"^\s*(?:add|put)\s+(?P<what>.+?)\s+(?:to|on)\s+my\s+"
+    r"(?:todo|to-do|todos|to-dos|list)\s*"
+    r"(?P<tag>![a-z]+|with \w+ priority)?\s*[.!]?\s*$", re.I)
+# /help IS ONE OF THE TWO TELEGRAM COMMANDS (F, 12-21). It answers here
+# rather than through the dispatcher, so chat still never reaches _command,
+# and the sentence is the same one "what can you do?" gives.
+_HELP_CMD = re.compile(r"^\s*/help(?:@\w+)?\s*$", re.I)
+#: THE HEALTH WORDS, NOT THE WORK WORDS (main 12-21). "what's running?" was
+#: /status on main - the daemon's own health - and is answered by the same
+#: lines here. BARE "status" IS NOT HERE: since 12-17 it has meant the
+#: work-state list ("Here is what I am on: - Running one (running, 3s)"), and
+#: test_fixes::test_list_is_a_command_never_a_dedupe pins that. Checked
+#: BEFORE _STATUS_PLAIN, which keeps its whole set for the callers that use
+#: it as "is this a status ask".
+_HEALTH_PLAIN = re.compile(
+    r"^\s*(?:what'?s running|what is running)"
+    r"(?: (?:right now|now|at the moment|currently))?[?.! ]*$", re.I)
 _STATUS_PLAIN = re.compile(
     r"^\s*(list|status|tasks|task list|what'?s running|what is running|"
     r"running|what'?s the status|what is the status|status update|"

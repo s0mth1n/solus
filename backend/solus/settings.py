@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 from . import doctor
@@ -35,6 +36,18 @@ SPECS = {
         "restart": False, "ask": False,
         "what": "voice replies",
         "bound": "on, off or always",
+    },
+    # THE DAILY BRIEF IS A SETTING NOW (F of the no-commands plan, 12-21).
+    # /brief was the one control with no tool at all: agent._PLAIN_CONTROLS
+    # answered two exact phrases by hopping into _command, and chat may not
+    # reach the dispatcher any more. Its value is one string so on, off and a
+    # time all parse the same way: "off", or the time it comes at ("07:30").
+    # "on" keeps whatever time is already set.
+    "brief": {
+        "home": "store", "kv": "brief_on",
+        "restart": False, "ask": False,
+        "what": "the daily brief",
+        "bound": "on, off, or a time like 07:30",
     },
     "model": {
         "home": "store", "chat_setting": "model",
@@ -80,6 +93,10 @@ def _on_off(value):
     if v in ("off", "false", "no", "0", "disable", "disabled"):
         return False
     return None
+
+
+#: a time the daily brief can come at: 7:30, 07:30, or a bare hour 7
+_BRIEF_TIME = re.compile(r"(\d{1,2})(?::(\d{2}))?")
 
 
 def _parse_hours(value):
@@ -189,6 +206,11 @@ def current(cfg, store, key: str):
         return [cfg.quiet_start, cfg.quiet_end]
     if key == "voice":
         return store.kv_get("voice_out") or "on"
+    if key == "brief":
+        if str(store.kv_get("brief_on", "1")) == "0":
+            return "off"
+        return str(store.kv_get("brief_at")
+                   or f"{int(cfg.brief_hour):02d}:{int(cfg.brief_minute):02d}")
     if key == "model":
         from . import usage  # noqa: F401  (kept for symmetry of imports)
         st = store.kv_get("chat_settings", "{}")
@@ -213,7 +235,7 @@ def current(cfg, store, key: str):
 def _show(key, value) -> str:
     if key == "quiet_hours" and isinstance(value, (list, tuple)):
         return f"{int(value[0]):02d}:00 to {int(value[1]):02d}:00"
-    if key == "voice":
+    if key in ("voice", "brief"):
         return str(value)
     if key == "model":
         return str(value)
@@ -237,6 +259,17 @@ def parse(cfg, key: str, value):
         if v not in ("on", "off", "always"):
             return False, None, f"voice takes {spec['bound']}"
         return True, v, ""
+    if key == "brief":
+        v = str(value).strip().lower()
+        if v in ("on", "off"):
+            return True, v, ""
+        m = _BRIEF_TIME.fullmatch(v)
+        if not m:
+            return False, None, f"the daily brief takes {spec['bound']}"
+        hour, minute = int(m.group(1)), int(m.group(2) or 0)
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return False, None, f"the daily brief takes {spec['bound']}"
+        return True, f"{hour:02d}:{minute:02d}", ""
     if key in ("shell", "browser"):
         v = _on_off(value)
         if v is None:
@@ -334,6 +367,16 @@ def apply(cfg, store, key: str, value) -> dict:
     else:
         if key == "voice":
             store.kv_set("voice_out", new)
+        elif key == "brief":
+            # the same two keys /brief wrote, and the same reason it cleared
+            # brief_last: the next fire builds the brief again instead of
+            # serving the one rendered under the old settings
+            store.kv_set("brief_on", "0" if new == "off" else "1")
+            if new not in ("on", "off"):
+                hour, _sep, minute = new.partition(":")
+                cfg.brief_hour, cfg.brief_minute = int(hour), int(minute)
+                store.kv_set("brief_at", new)
+            store.kv_set("brief_last", "")
         elif key == "model":
             try:
                 st = json.loads(store.kv_get("chat_settings", "{}"))

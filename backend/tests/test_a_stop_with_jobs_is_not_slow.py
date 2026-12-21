@@ -106,7 +106,11 @@ def test_a_stop_with_jobs_answers_the_owner_at_once(tmp_path):
                 break
             await asyncio.sleep(0.02)
         t0 = asyncio.get_running_loop().time()
-        await app.handle({"text": "/stop", "message_id": 2})
+        # THE PLAIN WORD, ON THE ONE STOP PATH (F, 12-21): a message that
+        # names nothing runs stop_all(), the same sweep /stop ran, so the
+        # background-command lane is included. This used to leave these four
+        # jobs alive.
+        await app.handle({"text": "stop", "message_id": 2})
         return asyncio.get_running_loop().time() - t0
 
     try:
@@ -115,3 +119,77 @@ def test_a_stop_with_jobs_answers_the_owner_at_once(tmp_path):
         assert _dead("sleep 31 # j") == 0
     finally:
         srv.stop()
+
+
+def test_a_plain_stop_takes_the_watches_and_the_jobs(tmp_path):
+    """One stop path means one sweep: a bare "stop" cancels the live watch
+    and kills the detached job, and says both.
+
+    The watch cancel lived only in the plain branch, so moving bare "stop"
+    onto stop_all() would have gained the jobs lane and lost the watches -
+    the one lane where silence means a stream of messages he asked to stop.
+    """
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+    from test_core import make_app
+
+    tag = f"w{os.getpid()}"          # the file's own rule: one tag per worker
+    script = {"front": [{"tool_calls": [
+        ("start_command", {"command": f"sleep 31 # {tag}"})]},
+        {"content": "Started."}]}
+    app, srv = make_app(tmp_path, script)
+    app.store.watch_add("https://example.com/price", "changed", None, 1800,
+                        time.time() + 60)
+
+    async def go():
+        await app.handle({"text": "start it", "message_id": 1})
+        for _ in range(400):
+            if bgjob.listing(str(app.cfg.data_dir)):
+                break
+            await asyncio.sleep(0.02)
+        await app.handle({"text": "stop", "message_id": 2})
+
+    try:
+        asyncio.run(go())
+        assert _dead(f"sleep 31 # {tag}") == 0, (
+            "the job outlived a plain stop")
+        live = [w for w in app.store.watch_list() if w["active"]]
+        assert live == [], f"the watch is still firing: {live}"
+        said = " ".join(b for k, b in app.tg.sent if k == "text")
+        assert "Stopped watching" in said, said
+    finally:
+        srv.stop()
+
+def test_a_job_that_ended_on_its_own_is_not_in_the_count(tmp_path):
+    """THE NUMBER AN EMERGENCY STOP MAY NOT OVERSTATE (#7 review, 12-20).
+
+    The row built here is the shape the review named and that nothing in the
+    tree builds: a job that finished on its own before the stop landed - its
+    tracked pid dead, its sessions empty and complete, no process carrying its
+    token. _verify_gone answers "gone" for it, and that answer is true, which
+    is exactly why the count must not take it: this stop did not stop it.
+
+    So the test asks the count, not the verification. The guard in stop_many
+    that skips a job which was not alive, was not signalled and is not still
+    carried is the only thing between this row and an inflated number; its
+    canfail entry removes that guard and this test is what goes red.
+    """
+    proc = subprocess.Popen(["true"])
+    got = bgjob._stat_fields(proc.pid)     # read while the process is still up
+    proc.wait()
+    assert got is not None, "the pid was gone before its start time was read"
+    assert not os.path.exists(f"/proc/{proc.pid}"), \
+        "the job's pid was still in /proc, so this is not a finished job"
+    jid = "j-finished-on-its-own"
+    row = {"id": jid, "command": "true", "pid": proc.pid,
+           "token": f"finished{os.getpid()}", "status": "running",
+           "leader_starttime": got[4], "leader_sid": 0, "leader_pgid": 0,
+           "sessions": [], "sessions_complete": True,
+           "mechanism": "session", "mechanism_reason": "",
+           "created": time.time(), "cwd": str(tmp_path), "log": "",
+           "exit_code": None}
+    bgjob._write_registry(str(tmp_path), {jid: row})
+    # the verification is not what is being tested, and it says the sandbox is
+    # gone: without that, the row would be excluded for the other reason
+    assert bgjob._verify_gone(row) == "gone"
+    assert bgjob.stop_many([jid], data_dir=str(tmp_path)) == 0

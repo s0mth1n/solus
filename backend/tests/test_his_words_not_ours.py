@@ -180,8 +180,11 @@ def test_the_skills_list_does_not_show_him_a_type_name(tmp_path, monkeypatch):
     from solus import tools as tools_mod
     monkeypatch.setattr(tools_mod, "_skills_admin", boom)
     try:
-        run(asyncio.wait_for(app.handle({"text": "/skills", "message_id": 1,
-                                         "chat_id": 555}), timeout=20))
+        # the kept handler: the subject is the reply text it builds around a
+        # failure, and F took /skills off the chat path (12-21)
+        run(asyncio.wait_for(app._command("/skills", {"message_id": 1,
+                                                     "chat_id": 555}),
+                             timeout=20))
     finally:
         srv.stop()
     line = " ".join(said)

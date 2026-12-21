@@ -56,30 +56,35 @@ def test_the_rendered_watches_list_never_says_every_0min(tmp_path):
     # THE GATE'S SECOND POINT: asserting on the helper proves the helper, not
     # the line he reads. This drives /watches with a 30-second watch and
     # reads the text that comes back (main 12-16).
-    from test_core import make_app, run
-    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    from test_core import make_app, run, tool_text
+    # F (12-21): the list he reads is the watches readout, reached from what
+    # he says; the words are the ones A's plain path answers.
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("work_state", {"kind": "watches"})]},
+        {"content": "?"}], "worker": []})
     try:
         app.store.watch_add("https://example.com/x", "change", None, 30,
                             time.time() + 30)
-        run(app.handle({"text": "/watches", "message_id": 1}))
-        said = [b for k, b in app.tg.sent if k == "text"]
+        run(app.handle({"text": "what are you watching", "message_id": 1}))
+        line = tool_text(srv)
     finally:
         srv.stop()
-    line = "\n".join(said)
     assert "every 0min" not in line, line
     assert "every 30s" in line, line
 
 
 def test_the_rendered_schedule_list_never_says_every_0min(tmp_path):
     from test_core import make_app, run
+    # F (12-21): "what have I got scheduled" is answered by the deterministic
+    # schedules readout, with no model call - the same words the command gave.
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
         app.store.schedule_add(30, time.time() + 30, "ping me")
-        run(app.handle({"text": "/schedules", "message_id": 1}))
-        said = [b for k, b in app.tg.sent if k == "text"]
+        run(app.handle({"text": "what have I got scheduled",
+                        "message_id": 1}))
+        line = "\n".join(b for k, b in app.tg.sent if k == "text")
     finally:
         srv.stop()
-    line = "\n".join(said)
     assert "every 0min" not in line, line
     assert "every 30s" in line, line
 
