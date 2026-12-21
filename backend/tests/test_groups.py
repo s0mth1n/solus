@@ -180,7 +180,7 @@ def test_an_autonomous_message_never_lands_in_a_group(tmp_path):
     sent = []
     updates = [{"update_id": 1, "message": {
         "message_id": 1, "text": "@solusbot hello",
-        "from": {"id": OWNER, "first_name": "Cormac"},
+        "from": {"id": OWNER, "first_name": "Tester"},
         "chat": {"id": CHAT, "type": "supergroup", "title": "Badminton"}}}]
 
     async def post(method, **kw):

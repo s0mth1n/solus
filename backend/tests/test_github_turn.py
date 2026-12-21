@@ -16,7 +16,7 @@ SECRET = "s3cret"
 PUSH = {
     "ref": "refs/heads/main",
     "repository": {"full_name": "s0mth1n/solus"},
-    "pusher": {"name": "cormac"},
+    "pusher": {"name": "tester"},
     "compare": "https://github.com/s0mth1n/solus/compare/a...b",
     "commits": [{"message": "fix: the delivery ledger\n\nlonger body"},
                 {"message": "test: the cap"}],
@@ -67,7 +67,7 @@ def test_a_push_arrives_as_a_turn(tmp_path):
         turn = got[0]
         assert turn["source"] == "github" and turn["event"] == "push"
         assert "s0mth1n/solus" in turn["text"] and "main" in turn["text"]
-        assert "cormac" in turn["text"] and "fix: the delivery ledger" in turn["text"]
+        assert "tester" in turn["text"] and "fix: the delivery ledger" in turn["text"]
         # the first line of the message only, not the whole body
         assert "longer body" not in turn["text"]
     asyncio.run(go())

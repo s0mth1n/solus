@@ -67,6 +67,14 @@ FRONT_ONLY_TODAY = {
     # is front-only for the same reason use_toolsets is: the turn that widens
     # what it can do cannot be the turn that is handed away.
     "tool_search",
+    # change (12-20, no-commands part C): "cancel the 7am one" is a direct
+    # request about his own job, copy, memory page or install, and the card it
+    # raises is his decision in this chat. Delegating it would put a card in
+    # front of him from a worker that is refused the tool anyway.
+    "change",
+    "work_state",
+    "his_things",
+    "mark_new_topic",
 }
 
 

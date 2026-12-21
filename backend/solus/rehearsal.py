@@ -1020,7 +1020,12 @@ def _turn_in_flight(log_path: str, now: float | None = None) -> bool:
                     if mid is not None:
                         opened.pop(str(mid), None)
                     continue
-                if "solus up" in line:
+                if line.strip() == "solus up":
+                    # THE BOOT LINE IS A PLAIN PRINT (12-20, review): it is
+                    # `print("solus up")` in __main__, and matching it as a
+                    # substring let any traced line that mentions it - an
+                    # inbound message asking "is solus up?", a reply saying it
+                    # - clear every open turn.
                     opened.clear()
     except OSError:
         return False
