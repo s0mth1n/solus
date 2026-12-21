@@ -200,3 +200,59 @@ def test_a_scheduled_job_that_asks_for_a_pdf_still_needs_one(tmp_path):
     assert rows[0]["status"] == "failed", rows[0]
     assert "worker_no_pdf_retry" in fired["traces"], fired["traces"]
     assert "no pdf was produced" in (rows[0]["note"] or ""), rows[0]
+
+
+# ---------- 3. the worker caveat on a job that did no work (#421) ----------
+# The caveat is a fact about a run's work: the worker did not say whether it
+# finished. A job that answered in one line and called no tool did no work, so
+# there is nothing that could be part-finished - and the sentence, said on
+# every scheduled delivery, is what stops the one true instance being read.
+
+def test_a_job_that_did_no_work_is_not_told_a_worker_did_not_report(tmp_path):
+    """#421: his "say good morning" job delivered "Good morning." plus
+    "(The worker did not report whether it finished.)".
+
+    The worker really ran - two model calls, the second the STATUS nudge - and
+    really declared nothing, so the sentence was not a lie about the worker.
+    It was a caveat about work that never existed: the run called no tool, so
+    its answer is the whole of what it did."""
+    fired = _fired(tmp_path, ASK, [{"content": "Good morning."},
+                                   {"content": "Good morning."}])
+    assert fired["texts"] == ["Good morning."], fired["texts"]
+    assert fired["runs"][0]["status"] == "done", fired["runs"][0]
+    assert "did not report" not in (fired["runs"][0]["note"] or ""), \
+        fired["runs"][0]
+    # the answer still reaches him, and the task closes as delivered
+    assert fired["delivered"] == 1
+
+
+def test_a_job_that_did_work_still_says_the_worker_did_not_report(tmp_path):
+    """The control: a scheduled run that called a tool has work whose finish
+    the worker never declared, and that is the delivery the sentence exists
+    for. Nothing loosened."""
+    fired = _fired(tmp_path, "look in the folder and say what is there", [
+        {"tool_calls": [("shell", {"command": "ls"})]},
+        {"content": "The folder holds 3 files."},
+        {"content": "The folder holds 3 files."}])
+    note = fired["runs"][0]["note"] or ""
+    assert "did not report whether it finished" in note, fired["runs"][0]
+    assert fired["texts"] and "did not report" in fired["texts"][0], \
+        fired["texts"]
+
+
+def test_a_cut_answer_is_told_the_worker_did_not_report(tmp_path):
+    """#423: a job that did no work is not the same as a job that finished.
+
+    A scheduled answer cut by the token cap is undeclared, has no tool counts
+    and no origin either, so the no-caveat branch took it and he read a line
+    that stopped mid-thought with nothing saying so - the defect the sentence
+    exists to prevent, through the door #421 opened. The answer has to end
+    like a sentence before it can stand alone; this one does not."""
+    cut = ("The morning looks clear across the city, with the sun breaking "
+           "through by eight and staying until well past noon, when the "
+           "clouds come back and the wind picks up from the south-west and")
+    assert not cut.rstrip().endswith((".", "!", "?"))
+    fired = _fired(tmp_path, ASK, [{"content": cut}, {"content": cut}])
+    note = fired["runs"][0]["note"] or ""
+    assert "did not report whether it finished" in note, fired["runs"][0]
+    assert any("did not report" in t for t in fired["texts"]), fired["texts"]
