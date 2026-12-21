@@ -118,6 +118,8 @@
     {"script": "backend/scripts/mechanism_status.py", "why": "a module, not a command: docs_truth.py calls its findings() directly"},
     {"script": "backend/scripts/parity_bite.py", "why": "a mutation harness over a list of ids, run by hand; it reports per id rather than answering one question"},
     {"script": "backend/scripts/parse_corpus.py", "why": "a stage-1 measurement over a stored corpus, run by hand"},
+    {"script": "backend/scripts/platform_audit.py", "why": "a measurement: it asks PyPI what each declared pin can install on a non-x86_64 box and prints the answer, with no verdict"},
+    {"script": "backend/scripts/prune_report.py", "why": "an operator viewer: it prints the retention report the store already wrote and runs no check of its own"},
     {"script": "backend/scripts/row_evidence.py", "why": "a report for one board row: it returns 0 whatever it finds, so there is no verdict to give a third outcome to"},
     {"script": "backend/scripts/run.sh", "why": "the dev runner: it starts the app"},
     {"script": "backend/scripts/scrub_secret_facts.py", "why": "a one-off scrub that rewrites rows in the store; it is a repair, not a check"},
