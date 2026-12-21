@@ -152,11 +152,17 @@ def _integrity_ok(path: str) -> bool:
 
 
 def _gap_lines(store, limit: int = 10) -> list:
-    """What never arrived, for /status.
+    """What never arrived, for the status readout.
 
     A stale row is the only durable record that he was owed an answer and
-    never got it: it carries the message's own first line, and it stays in
-    /status until he acknowledges it with /ack (12-16)."""
+    never got it: it carries the message's own first line, and it stays
+    listed until he acknowledges it (12-16).
+
+    THE LAST LINE SAYS HOW (#514). The acknowledgement used to be `/ack`, and
+    the dispatcher is gone: a line that named it named a door that no longer
+    exists, so the count under it could only grow. The words printed now are
+    the ones `_ACK_CLEAR_PLAIN` answers, so the readout and the door cannot
+    drift into two vocabularies."""
     try:
         rows = store.delivery_rows("stale", limit=limit)
     except Exception:              # noqa: BLE001 - status never fails
@@ -167,6 +173,7 @@ def _gap_lines(store, limit: int = 10) -> list:
     for r in rows[:5]:
         first = str(r.get("summary") or "(a file)").split("\n")[0]
         out.append(f"  {first[:50]}")
+    out.append(f"(say {_ACK_CLEAR_WORDS} and I stop counting them)")
     return out
 
 
@@ -4136,8 +4143,8 @@ class Solus:
         transports (telegram.py delivery_dead / delivery_stale /
         delivery_dup_risk, whatsapp.py, and _delivery_close_unconfirmed here)
         and read by the loops that can re-say such a row - the transports'
-        pending, untold and stale handling, /status through _gap_lines, and
-        /ack.
+        pending, untold and stale handling, the status readout through
+        _gap_lines, and the plain ack that clears it.
 
         A DELIVERY ROW IS PROTECTED BY ITS STATE, AND THIS RECORD GUARDS A
         TASK, SO THE TWO NEVER MEET: the delivery table has no task_id column
@@ -23341,6 +23348,24 @@ class Solus:
             await self._send_and_record(out, reply_to=mid, path="help_plain")
             self.trace("help_plain")
             return True
+        if isinstance(text, str) and _ACK_CLEAR_PLAIN.match(text):
+            # THE DOOR THE STATUS LINE PROMISES (#514). /ack read the stale
+            # rows and acked each one; it went with the dispatcher and the
+            # gap line kept printing a number nothing could clear. The same
+            # two store calls, the same two sentences, and no model call: an
+            # ack is a write that must never be missed, and it has to work
+            # when the model is down.
+            mid = item.get("message_id")
+            rows = self.store.delivery_rows("stale", limit=200)
+            for r in rows:
+                self.store.delivery_ack(r["id"])
+            out = (f"Cleared {len(rows)} answer(s) that never arrived."
+                   if rows else "Nothing outstanding: everything got through.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="ack_plain")
+            self.trace("ack_plain", n=len(rows))
+            return True
         if isinstance(text, str) and _PRUNE_PLAIN.match(text):
             mid = item.get("message_id")
             out = self._prune_report_text()
@@ -23371,6 +23396,33 @@ class Solus:
                 await self._send_and_record(out, reply_to=mid,
                                             path="todo_add_plain")
                 self.trace("todo_add_plain", id=_tid, pr=_pr)
+                return True
+        if isinstance(text, str):
+            _pm = _PROJECT_NEW_PLAIN.match(text)
+            if _pm:
+                # THE WRITE HALF OF PROJECTS (#514). Listing them survived
+                # through his_things(kind="project"); creating one did not,
+                # and it cannot be a model-called tool: "create a project
+                # called kitchen" is read as clear work by _clear_work and
+                # delegated to a worker before any model call, so the model
+                # never sees the sentence. The command's own shape, its own
+                # writer, its own sentence.
+                _pname = (_pm.group("a") if _pm.group("a") is not None
+                          else _pm.group("b") or "").strip(" .!")
+                mid = item.get("message_id")
+                if not _pname:
+                    await self._send_and_record(
+                        "What should the project be called?", reply_to=mid,
+                        path="project_new_ask")
+                    return True
+                _pid = self.store.project_add(_pname)
+                _prow = self.store.project_get(_pid)
+                out = f"Project {_pid}: {_prow['name']}."
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="project_new_plain")
+                self.trace("project_new_plain", id=_pid)
                 return True
         if isinstance(text, str) and _USAGE_PLAIN.match(text):
             # a local read, answered here so it costs no model call and works
@@ -44071,6 +44123,33 @@ _TODO_ADD_PLAIN = re.compile(
     r"^\s*(?:add|put)\s+(?P<what>.+?)\s+(?:to|on)\s+my\s+"
     r"(?:todo|to-do|todos|to-dos|list)\s*"
     r"(?P<tag>![a-z]+|with \w+ priority)?\s*[.!]?\s*$", re.I)
+# THE TWO DOORS #485 TOOK WITH THE DISPATCHER (#514). /ack and /project were
+# in no table, so nothing named them a door, and both behaviours went with the
+# command table. An ack is a WRITE and the number it clears is a nag, so it
+# must never be missed: it is answered here, before any model call, in the
+# same shape _TODO_ADD_PLAIN and _PRUNE_PLAIN got. The vocabulary is the one
+# the status line prints, so the words he is told to say are the words that
+# match.
+_ACK_CLEAR_WORDS = "clear the not delivered"
+_ACK_CLEAR_PLAIN = re.compile(
+    r"^\s*(?:please\s+)?"
+    r"(?:clear|ack|acknowledge|dismiss|forget|stop counting|stop showing)"
+    r"\b[\w\s,'-]{0,30}?"
+    r"(?:not[\s-]?delivered|never[\s-]?arrived|undelivered|"
+    r"missing answers?|stale (?:answers?|rows?)|delivery (?:rows?|gaps?))"
+    r"[\w\s,'-]{0,12}[.!]?\s*$", re.I)
+# A PROJECT IS A NAME, AND THE NAME IS WHAT MAKES THIS SAFE TO MATCH. "new
+# project kitchen" is the command's own shape; the other three phrasings
+# require "called" or "named". A tail that opens with a preposition ("new
+# project for the website") is a request for work, so it is left alone and
+# still reaches the worker that was already going to get it.
+_PROJECT_NEW_PLAIN = re.compile(
+    r"^\s*(?:"
+    r"new\s+project(?:\s+(?P<a>(?!(?:for|on|about|to|with|that|which|in|"
+    r"from|of)\b).*?))?"
+    r"|(?:create|start|make|add)\s+(?:a\s+|the\s+)?(?:new\s+)?project\s+"
+    r"(?:called|named)\s+(?P<b>.+?)"
+    r")\s*[.!]?\s*$", re.I)
 # /help IS ONE OF THE TWO TELEGRAM COMMANDS (F, 12-21). It answers here
 # rather than through the dispatcher, so chat still never reaches _command,
 # and the sentence is the same one "what can you do?" gives.
