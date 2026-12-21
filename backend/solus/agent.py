@@ -1552,6 +1552,14 @@ def _material_lines(text: str) -> list:
     return out
 
 
+#: The correction the claim guard composes when a claim has no write behind
+#: it. Named here because a second reader now asks whether a sentence is THIS
+#: one: the backstop writes the row a moment after the guard composed this, so
+#: a denial that predates the write is stale by construction (#284).
+REMINDER_NO_WRITE = ("I did not change your reminders: nothing was written, "
+                     "so nothing changed.")
+
+
 def _own_text(text: str) -> str:
     """The reply's own lines, and nothing he gave us."""
     lines = str(text or "").splitlines()
@@ -10909,8 +10917,33 @@ class Solus:
             # would send: the same sentence twice about two rows for one ask.
             self.trace("reminder_backstop_already_acked", mid=str(mid))
             return
-        self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
-        self.trace("reminder_backstop", when=when[:30], text=obj[:60])
+        _rid = self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
+        self.trace("reminder_backstop", when=when[:30], text=obj[:60],
+                   id=_rid)
+        # A DENIAL COMPOSED BEFORE THIS WRITE IS STALE BY CONSTRUCTION (#284).
+        # The claim guard runs before the backstop, so the model's "Scheduled."
+        # was judged against a store that did not yet hold the reminder and
+        # replaced with "nothing was written" - and the merge then delivered
+        # the true ack and that denial as one message. The row is committed
+        # here and checked against this turn's own reminder id, due time,
+        # text and originating message; only then is the denial known to be
+        # stale, and only for this message. A write that did not land marks
+        # nothing, so a real correction still reaches him.
+        try:
+            _row = self.store.db.execute(
+                "SELECT id, due, text, msg_id FROM reminders WHERE id=?",
+                (int(_rid),)).fetchone() if _rid else None
+        except Exception:      # noqa: BLE001 - an unreadable row proves nothing
+            _row = None
+        if (_row is not None and reply and REMINDER_NO_WRITE in reply
+                and str(_row["msg_id"]) == str(mid)
+                and abs(float(_row["due"]) - float(parsed[1])) < 1.0
+                and str(_row["text"] or "") == obj[:300]):
+            _mids = self.__dict__.setdefault("_stale_denial_mids", set())
+            _mids.add(int(mid or 0))
+            while len(_mids) > 50:
+                _mids.discard(min(_mids))
+            self.trace("stale_denial_marked", mid=str(mid), id=int(_rid))
         # ONE ASK, ONE MESSAGE (main 12-17). The ack used to be sent here and
         # the model's line went out after it as a second message - and in one
         # shape the second message contradicted the first ("Reminder set for
@@ -29059,6 +29092,13 @@ class Solus:
                 # claiming a reminder change reaches him without a row behind
                 # it, whatever the backstop did or did not manage.
                 reply = self._recheck_reminder_claim(reply)
+            # THE DENIAL THE WRITE JUST MADE UNTRUE (#284): dropped AFTER the
+            # ack is merged and a deferred claim is re-judged, not beside the
+            # write. The ack only ever rides a reply - the backstop holds it
+            # when there is one - so dropping the sentence first emptied the
+            # reply, the merge was skipped and the ack was stranded: the
+            # denial-only shape the live lane produced went out as silence.
+            reply = self._stale_denial_dropped(reply, reply_to)
             if getattr(self, "_dup_silence", False):
                 reply = ""          # the one dedupe line was already sent
             if delegated and _is_generic_ack(reply):
@@ -31176,6 +31216,29 @@ class Solus:
                        before=len(before), after=len(reply))
         return reply
 
+    def _stale_denial_dropped(self, reply: str, reply_to) -> str:
+        """Remove the guard's own no-write correction when this message's
+        reminder was written after it was composed (#284).
+
+        Only the sentence the guard composes, and only for a message the
+        backstop confirmed it wrote: every other word of the reply stays, and
+        a correction with no row behind it is left alone - that one is true.
+        """
+        try:
+            marked = self.__dict__.get("_stale_denial_mids") or set()
+            if not reply or int(reply_to or 0) not in marked:
+                return reply
+        except (TypeError, ValueError):
+            return reply
+        if REMINDER_NO_WRITE not in reply:
+            return reply
+        out = " ".join(reply.replace(REMINDER_NO_WRITE, " ").split())
+        if not out:
+            self.trace("stale_denial_dropped", mid=str(reply_to), empty=True)
+            return ""
+        self.trace("stale_denial_dropped", mid=str(reply_to), chars=len(out))
+        return out
+
     def _back_reminder_claim(self, reply: str) -> str:
         """A reply that says a reminder was moved, cancelled or set must
         have the store change behind it (dogfood 12-09 on fcf8756: both
@@ -31412,8 +31475,7 @@ class Solus:
         # different phrasings the model then wrote it back unprompted, with
         # no tool call behind it, four or five times in his chat. This says
         # what did not happen and why, so parroting it is obviously wrong.
-        line = ("I did not change your reminders: nothing was written, so "
-                "nothing changed.")
+        line = REMINDER_NO_WRITE
         if _anchor:
             _rel = _anchor.group(1).lower()
             _thing = _anchor.group(2).lower()
