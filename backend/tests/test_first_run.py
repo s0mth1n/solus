@@ -37,7 +37,7 @@ def _setup_all(app, key="sk-or-v1-abcdef0123456789"):
     _ask(app, "openrouter", 2)
     _ask(app, key, 3)
     _ask(app, "app", 4)
-    _ask(app, "Cormac", 5)
+    _ask(app, "Tester", 5)
     _ask(app, "Asia/Kolkata", 6)
     _ask(app, "22-6", 7)
     _ask(app, "smart", 8)

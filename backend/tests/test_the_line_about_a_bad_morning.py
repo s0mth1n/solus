@@ -30,7 +30,8 @@ def test_a_lost_restart_history_is_named(tmp_path):
             return real_set(key, value)
 
         app.store.kv_set = refuse
-        run(app._say_why_it_restarted("killed", time.time() - 30))
+        # the caller passes the GAP now, not a pulse: one validated value, one unit (#297)
+        run(app._say_why_it_restarted("killed", 30.0))
         assert "restart_history_lost" in traced, traced
     finally:
         srv.stop()
@@ -48,7 +49,8 @@ def test_the_restart_line_still_goes_out_when_the_history_was_lost(tmp_path):
             return real_set(key, value)
 
         app.store.kv_set = refuse
-        run(app._say_why_it_restarted("killed", time.time() - 30))
+        # the caller passes the GAP now, not a pulse: one validated value, one unit (#297)
+        run(app._say_why_it_restarted("killed", 30.0))
         said = [b for k, b in app.tg.sent if k == "text"]
         assert said, "the restart was explained to nobody"
     finally:

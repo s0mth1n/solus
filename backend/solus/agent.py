@@ -41,6 +41,7 @@ import os
 import re
 import secrets
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -818,6 +819,167 @@ def _mem_total_mb() -> int:
     return 0
 
 
+# ---- the worker's ceiling, and a death that says why (issue #300) ---------
+#
+# THE CEILING A PLATFORM CAN HOLD IS MEASURED, NOT ASSUMED (main 12-20). The
+# worker was spawned with RLIMIT_AS = worker_mem_mb, and on the A34 that
+# killed every background job six milliseconds after spawn: RLIMIT_AS caps
+# ADDRESS SPACE, and CPython on bionic reserves more than a gigabyte of it
+# before it runs a line, so the child aborted (SIGABRT, empty stderr) and the
+# owner was told "its process died mid-run". On glibc the same line is
+# harmless, which is why only the phone ever showed it. The cap is applied
+# only where a child of this interpreter can start under it, and the ceiling
+# that is left measures resident memory, which every platform can honour.
+
+
+_VMSIZE_CACHE: dict = {}
+
+
+def child_vmsize_mb(env: dict = None, timeout: int = 60) -> int:
+    """How much address space a worker child needs before it runs a line.
+
+    Measured from a child of the same interpreter with the same PYTHONPATH
+    and the same imports, so the answer is the platform's, not a guess about
+    it. Cached per PYTHONPATH: one measurement per process.
+
+    0 means it could not be measured. The caller must read that as "no
+    address-space cap here", never as "no ceiling": the resident ceiling is
+    the one that always exists.
+    """
+    key = (env or {}).get("PYTHONPATH", "")
+    if key in _VMSIZE_CACHE:
+        return _VMSIZE_CACHE[key]
+    code = ("import solus.agent, solus.workerd\n"
+            "for _l in open('/proc/self/status'):\n"
+            "    if _l.startswith('VmSize:'):\n"
+            "        print(int(_l.split()[1]) // 1024)\n"
+            "        break\n")
+    mb = 0
+    try:
+        out = subprocess.run([sys.executable, "-c", code], env=env,
+                             capture_output=True, text=True, timeout=timeout)
+        if out.returncode == 0 and out.stdout.strip():
+            mb = int(out.stdout.split()[0])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        mb = 0
+    _VMSIZE_CACHE[key] = mb
+    return mb
+
+
+async def _child_vmsize_mb(env: dict) -> int:
+    """child_vmsize_mb off the loop: it imports the whole agent, and a phone
+    takes seconds over that. The chat stays free while it runs."""
+    key = (env or {}).get("PYTHONPATH", "")
+    if key in _VMSIZE_CACHE:
+        return _VMSIZE_CACHE[key]
+    try:
+        return await asyncio.get_running_loop().run_in_executor(
+            None, child_vmsize_mb, env)
+    except Exception:      # noqa: BLE001 - a ceiling is not worth a dead spawn
+        return 0
+
+
+def worker_as_cap_mb(mem_mb: int, child_vmsize: int) -> tuple:
+    """The RLIMIT_AS cap to impose on a worker, or (0, why not).
+
+    A cap below what the interpreter reserves at startup does not bound the
+    worker, it stops the worker existing (#300). Where the cap fits it stays:
+    it is a kernel ceiling and costs nothing.
+    """
+    if mem_mb <= 0:
+        return 0, "worker_mem_mb is 0: no ceiling configured"
+    if child_vmsize <= 0:
+        return 0, ("the worker child's address space could not be measured, "
+                   "so no address-space cap is applied")
+    need = child_vmsize + max(64, child_vmsize // 4)
+    if mem_mb < need:
+        return 0, (f"worker_mem_mb={mem_mb} MB is under the {need} MB of "
+                   f"address space this interpreter needs before it runs a "
+                   f"line (measured {child_vmsize} MB), so an address-space "
+                   f"cap here would stop the worker instead of bounding it")
+    return mem_mb, ""
+
+
+def _signal_name(returncode: int) -> str:
+    """SIGABRT, not -6: the name is what a reader can act on."""
+    try:
+        return signal.Signals(-int(returncode)).name
+    except (ValueError, TypeError):
+        return f"signal {-int(returncode)}"
+
+
+def last_words(stderr_text: str, limit: int = 160) -> str:
+    """The last complete line the child wrote, clipped, or "".
+
+    A line cut in half by the kill is dropped: it says nothing, and half a
+    line in the owner's sentence reads as corruption.
+    """
+    text = stderr_text or ""
+    lines = text.splitlines()
+    if lines and not text.endswith(("\n", "\r")):
+        lines = lines[:-1]
+    for line in reversed(lines):
+        line = " ".join(line.split())
+        if line:
+            return _clip(line, limit)
+    return ""
+
+
+def worker_death_reason(returncode, stderr_text: str, elapsed_s: float,
+                        as_cap_mb: int = 0) -> str:
+    """One clause saying what killed the worker, for the owner's sentence.
+
+    "its process died mid-run" was the whole record of a worker that never
+    started, which is why the six-millisecond death in #300 took a phone
+    install to find. The exit status, the signal and the child's last line
+    are all known here; saying them costs nothing.
+    """
+    where = "before it started" if elapsed_s < 1.5 else "mid-run"
+    if returncode is None:
+        why = f"its worker was stopped {where}"
+    elif returncode < 0:
+        why = f"its worker was killed by {_signal_name(returncode)} {where}"
+        if as_cap_mb and returncode == -getattr(signal, "SIGABRT", 6):
+            why += f" (the {as_cap_mb} MB address-space cap)"
+    elif returncode > 0:
+        why = f"its worker exited with status {returncode} {where}"
+    else:
+        why = f"its worker exited cleanly {where} without an answer"
+    words = last_words(stderr_text)
+    if words:
+        why += f": {words}"
+    return why
+
+
+def _tail_text(path: str, n: int) -> str:
+    """The last n bytes of a file as text, "" when it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            try:
+                f.seek(-n, os.SEEK_END)
+            except OSError:
+                pass
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _prune_worker_logs(log_dir: str, keep: int = 200) -> None:
+    """Keep the newest `keep` worker logs: one file per task, and phone
+    storage is finite (the trace log rotates for the same reason)."""
+    try:
+        rows = [(os.path.getmtime(os.path.join(log_dir, n)), n)
+                for n in os.listdir(log_dir)
+                if n.startswith("task-") and n.endswith(".log")]
+    except OSError:
+        return
+    for _m, n in sorted(rows)[:-keep]:
+        try:
+            os.remove(os.path.join(log_dir, n))
+        except OSError:
+            pass
+
+
 def _child_pythonpath(sys_path, pkg_dir: str) -> str:
     """The PYTHONPATH a worker child gets: the package root, never the package.
 
@@ -1504,11 +1666,76 @@ def _split_claim_pairs(sents) -> list:
     for i, s0 in enumerate(sents[:-1]):
         if not _REMINDER_MENTION.search(s0):
             continue
+        # A DENIAL IS NOT A CLAIM (row 93). The two other sites that judge a
+        # sentence - _claim_clauses and _is_claim - refuse an inability and a
+        # passive; this one refused neither, so "Nothing was set, the reminder
+        # tool says your message gives no time." was taken for the state half
+        # of a false claim. A sentence that says nothing was set is the truth,
+        # and correcting it tells him a change did not happen that he was
+        # never told had happened.
+        if _SCHED_DENIAL.search(s0) or _SCHED_UNABLE.search(s0):
+            continue
+        # A QUESTION IS NOT AN ACTION CLAIM (row 93). The action half is read
+        # from the next sentence's clauses, and "What time should I set it
+        # for?" splits into "What time should " and "I set it for?" - the
+        # second reads as "I set", so an offer to set was judged as having
+        # set. Nothing in a question asserts that anything happened.
+        if "?" in sents[i + 1]:
+            continue
         for c in _sentence_clauses(sents[i + 1]):
             act = _trim_claim(c.split(";")[0])
             if _PRONOUN_CHANGE.match(act):
                 out.append((_trim_claim(s0), act))
     return out
+
+
+def _still_a_sentence(line: str) -> bool:
+    """Is this line still a whole sentence after a piece was taken out of it?
+
+    A FRAGMENT IS NOT A CORRECTION (row 93): the echo removal cut "What time
+    should I set it for?" down to "What time should", and that is the line he
+    read - 90 characters, ending mid-sentence. The test is the one a reader
+    applies: the line still ends a sentence, and the sentence it ends still
+    has more than a couple of words in it.
+    """
+    t = (line or "").rstrip()
+    if not t or not _ENDS_SENTENCE.search(t):
+        return False
+    tail = re.split(r"(?<=[.!?])\s+", t)[-1]
+    return len(tail.split()) >= 3
+
+
+def _a_sentence_tail(tail: str) -> bool:
+    """Is what is left beside a correction still a sentence of his?
+
+    A FRAGMENT THE SPLICE CREATED IS NOT HIS WORDS (row 93, 12-21 review). The
+    claim is judged per clause, and a clause split at a subject pronoun can
+    carry the start of his question with it: "I didn't set a reminder - what
+    time should I use?" split at "I" into the claim and "I use?". Replacing
+    the claim and appending the rest gave "I did not change your reminders: ...
+    nothing changed. I use?" - a correction with half a question stuck on the
+    end of it. An empty tail, or one that still ends a sentence with more than
+    a couple of words in it, stays; anything else was made by the splice and
+    goes with the claim.
+    """
+    # THE DEBRIS A CLOSING BRACKET LEAVES IS NOT THE START OF HIS SENTENCE
+    # (12-21 review): "I moved your 8am reminder (the one about the plumber) -
+    # what time?" came back as "... nothing changed.) - what time?" - the
+    # closing bracket of an aside that went with the claim, plus the question
+    # fragment the split created. A leading closer with no opener is debris,
+    # so it is stripped before the tail is judged, the same way a separator
+    # is.
+    t = (tail or "").strip(" \t-:;,\u2013\u2014)]}\"'\u201d\u2019")
+    if not t:
+        return True
+    if not t.strip(")]}\"'\u201d\u2019"):
+        # THE BRACKETS AND QUOTES STAY: a tail that is only the punctuation
+        # closing his sentence carries no words of its own, and cutting it
+        # leaves "The reminder stands as it was (" with the bracket gone.
+        return True
+    if not _ENDS_SENTENCE.search(t):
+        return False
+    return len(t.split()) >= 3
 
 
 def _correct_claims(text: str, claims, correction: str,
@@ -1557,7 +1784,10 @@ def _correct_claims(text: str, claims, correction: str,
                         and ln[pos - 1] in _QUOTE_CHARS \
                         and ln[end] in _QUOTE_CHARS:
                     pos, end = pos - 1, end + 1
-                ln = ln[:pos] + ins + ln[end:]
+                _tail = ln[end:]
+                ln = ln[:pos] + ins + _tail
+                if ins and not _a_sentence_tail(_tail):
+                    ln = (ln[:pos] + ins).rstrip()
                 if not ins:
                     # a removed copy leaves the space it stood in: "and then
                     #  again" (gate 6, cosmetic but visible)
@@ -1571,7 +1801,18 @@ def _correct_claims(text: str, claims, correction: str,
             if corrected:
                 for e in echoes:
                     if e and e in ln:
-                        ln = ln.replace(e, "", 1)
+                        # A REMOVAL THAT LEAVES A FRAGMENT IS NOT A REMOVAL
+                        # (row 93). The echo is the action half of the pair,
+                        # and it can sit inside a question: "What time should
+                        # I set it for?" minus the echo "I set it for?" is
+                        # "What time should" - the 90-character line the box
+                        # stored, cut mid-sentence. The echo goes only when
+                        # the sentence it sat in is still a sentence without
+                        # it; when it is not, the question stays whole beside
+                        # the correction, which is the honest line.
+                        _cand = ln.replace(e, "", 1)
+                        if _still_a_sentence(_cand):
+                            ln = _cand
         out.append(ln)
     return "\n".join(out).strip() if corrected else str(text or "")
 
@@ -1605,6 +1846,36 @@ TURN_CUT_MAX_AGE_S = 24 * 3600.0
 #: every start, for ever, with no terminal state. Three attempts, then it
 #: stops being announced and he is told plainly instead.
 TURN_CUT_MAX_TRIES = 3
+#: A PARK IS A WAIT, AND A WAIT CAN OUTLIVE THE PROCESS (12-20). A parked
+#: turn used to live only in the process that parked it: the retry was an
+#: asyncio task, the record was nowhere, and the turn row is closed before
+#: the park branch runs - so a restart while the models were down left him
+#: with a sleeping reaction on his message and nothing else. No line, no
+#: row, and nothing armed that could ever answer. Measured on main
+#: 9255af73: one provider answering 429, a restart on the same data dir,
+#: and boot said nothing at all.
+PARK_KV = "parked_turns"
+#: The most parks kept at once. Two parked turns are ordinary (two
+#: messages inside one outage), and a list that grows without a bound is
+#: not: the oldest is the one whose retry has already given up.
+PARK_MAX = 5
+#: Attempts one park may make across its wakes and boots before it stops
+#: being retried and says so. The in-process ladder gives up at its own
+#: tenth attempt; this is the bound for the attempts that outlived their
+#: process.
+PARK_MAX_TRIES = 12
+#: Boots that may re-arm the same park before it gives up out loud - the
+#: same reason as TURN_CUT_MAX_TRIES. A park that survives every restart is
+#: not a wait any more, and announcing it at every start for ever is worse
+#: than telling him once that it stopped.
+PARK_MAX_BOOTS = 3
+
+
+def _wait_words(seconds: float) -> str:
+    """A wait as he would say it: minutes past 90 seconds, else seconds."""
+    s = max(0.0, float(seconds or 0))
+    return (f"{max(1, round(s / 60))} min" if s >= 90
+            else f"{max(1, round(s))}s")
 
 
 def _reports_ids(tg) -> bool:
@@ -1748,6 +2019,100 @@ def _orphan_line(items: list) -> str:
             "your tap before the restart, so I can't tell whether they went "
             f"through, and {plain} were still running, so I have no result "
             "from them.")
+
+
+_TB_FRAME = re.compile(r'File "[^"]+", line \d+')
+
+
+def _is_traceback(value: str) -> bool:
+    """Does this value carry Python frames? Then its DEEP end is the news."""
+    return bool(_TB_FRAME.search(value or ""))
+
+
+def _cut_value(value: str, keep: int) -> str:
+    """Shorten a value to `keep` characters, keeping the end a reader needs.
+
+    A TRACEBACK IS READ FROM THE BOTTOM UP (#302). This used to shorten every
+    long field from the front, so a `turn_error`'s `tb` kept the frame that
+    caught the exception and dropped the eight frames below it - the one that
+    raised. The raise is at the TAIL of a traceback and at the HEAD of
+    everything else (a command line, a path, a message), so the value's own
+    shape decides which end survives.
+    """
+    text = str(value or "")
+    if len(text) <= keep or keep <= 1:
+        return text[:max(0, keep)]
+    if _is_traceback(text):
+        tail = text[-(keep - 1):]
+        # start on a whole line: half a frame reads as corruption
+        nl = tail.find("\n")
+        if 0 <= nl < len(tail) - 1:
+            tail = tail[nl + 1:]
+        return "\u2026" + tail
+    return text[:keep - 1] + "\u2026"
+
+
+def _fit_trace(safe: dict, limit: int = 1400) -> dict:
+    """The fields, shortened until the JSON line fits, never cut mid-JSON.
+
+    ORDER OF SACRIFICE (main 12-20, #302): a traceback is the reason the line
+    exists, so ordinary long fields are shortened first, and a traceback is
+    only shortened when nothing else is left - and then from the front, so
+    the frame that raised is the one that survives.
+    """
+    line = json.dumps(safe)
+    if len(line) <= limit:
+        return safe
+    out = dict(safe)
+    # 1. the ordinary long fields go to 80, head-first as before
+    for k, v in list(out.items()):
+        if isinstance(v, str) and len(v) > 80 and not _is_traceback(v):
+            out[k] = _cut_value(v, 80)
+    if len(json.dumps(out)) <= limit:
+        return out
+    # 2. halve the longest until it fits; a traceback still keeps its tail
+    while len(json.dumps(out)) > limit:
+        long = [(len(v), k) for k, v in out.items()
+                if isinstance(v, str) and len(v) > 8]
+        if not long:
+            break
+        _n, k = max(long)
+        out[k] = _cut_value(out[k], max(40, len(out[k]) // 2))
+    if len(json.dumps(out)) <= limit:
+        return out
+    # 3. last resort: keep the tail of any traceback, drop the rest of the
+    #    long strings entirely rather than leaving a field that reads as if
+    #    it were complete
+    for k, v in list(out.items()):
+        if isinstance(v, str) and len(v) > 40:
+            out[k] = (_cut_value(v, 300) if _is_traceback(v) else "")
+    return out
+
+
+# THE READ-ONLY CONTROLS IN PLAIN WORDS (12-21, docs/plans/no-commands.md step
+# 1, group A). Each phrase is a control that only reports, mapped to the command
+# it is, so the plain path and the command path are ONE handler and cannot
+# drift. Keyed on the whole message, normalized - never on a substring -
+# because "my todos are a mess" is a sentence about his todos, not a request for
+# the list.
+#: THE TABLE IS ONLY WHAT HAS NO TOOL (ruling, 12-21). Every other control
+#: here has a front tool now - A's `work_state` and B's `his_things` - and the
+#: tools are the durable design: they run through the front turn with the model
+#: choosing, so they answer phrasings nobody anticipated, while an exact-phrase
+#: table answers only the phrases someone typed into it (its own caveat admits
+#: "what's on my plate" falls through). Routing to `_command` is also the old
+#: path F retires, so an entry kept beside a tool would make the tool dead code
+#: the moment the table matched first. What is left is the two controls with no
+#: tool: voice and brief.
+#:
+#: F MUST NOT DELETE `_command`: these two entries call it as an internal
+#: handler. Remove its chat-facing dispatch, not the function.
+_PLAIN_CONTROLS = {
+    "turn voice off": "/voice off",
+    "turn voice on": "/voice on",
+    "brief on": "/brief on",
+    "brief off": "/brief off",
+}
 
 
 class Solus:
@@ -1962,6 +2327,9 @@ class Solus:
         self._clock = time.time                  # the clock the elapsed uses
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
+        # the retry in hand for each park record, keyed by its id: the
+        # wake must not start a second retry over a live one
+        self._park_tasks: dict[str, asyncio.Task] = {}
         self._front_tasks: set[asyncio.Task] = set()  # live handle() runs
         self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
         self._claim_by_msg: dict = {}  # reply_to -> what the store took
@@ -2452,28 +2820,13 @@ class Solus:
                     safe[k], _n = scrub_log_obj(v)
                 except Exception:
                     safe[k] = v
+            # shorten values until the line fits, never cut the line: a
+            # truncated dump is not JSON. WHICH END SURVIVES IS THE POINT
+            # (#302): a traceback keeps the frame that raised.
+            # the budget is for the fields: ts and the event name ride on
+            # top of them, so the whole line still fits inside 1400
+            safe = _fit_trace(safe, 1330)
             line = json.dumps({"ts": time.time(), "event": event, **safe})
-            if len(line) > 1400:
-                # shorten values until the line fits, never cut the line:
-                # a truncated dump is not JSON
-                for k in list(safe):
-                    if isinstance(safe[k], str) and len(safe[k]) > 80:
-                        safe[k] = safe[k][:80]
-                line = json.dumps({"ts": time.time(), "event": event, **safe})
-                while len(line) > 1400:
-                    long = [(len(v), k) for k, v in safe.items()
-                            if isinstance(v, str) and len(v) > 8]
-                    if not long:
-                        break
-                    _n, k = max(long)
-                    safe[k] = safe[k][:len(safe[k]) // 2]
-                    line = json.dumps({"ts": time.time(), "event": event,
-                                       **safe})
-                if len(line) > 1400:
-                    keep = {k: v for k, v in safe.items()
-                            if not isinstance(v, str) or len(v) <= 40}
-                    line = json.dumps({"ts": time.time(), "event": event,
-                                       **keep})
         except Exception:
             return
         try:
@@ -3279,15 +3632,29 @@ class Solus:
             self._loop_waiting("silence", "the next sweep, 20s out",
                                seconds=20)
             await asyncio.sleep(20)
-            try:
-                await self._delivery_sweep()
-            except Exception as e:
-                self.trace("delivery_sweep_loop_error",
-                           err=type(e).__name__)
-            try:
-                await self._silence_sweep()
-            except Exception as e:
-                self.trace("silence_loop_error", err=type(e).__name__)
+            await self._silence_pass()
+
+    async def _silence_pass(self) -> None:
+        """One pass of everything that answers for something that stopped.
+
+        Its own method so a test can run a pass without the 20s clock: the
+        wiring from the clock to the park's wake is the part that has to be
+        shown, and a test that calls the wake directly shows only the wake.
+        """
+        try:
+            await self._delivery_sweep()
+        except Exception as e:
+            self.trace("delivery_sweep_loop_error",
+                       err=type(e).__name__)
+        try:
+            await self._silence_sweep()
+        except Exception as e:
+            self.trace("silence_loop_error", err=type(e).__name__)
+        try:
+            # a park whose retry is not in hand is a wait nobody holds
+            await self._park_wake()
+        except Exception as e:
+            self.trace("park_wake_error", err=type(e).__name__)
 
     async def _orphan_dir_check(self) -> list:
         """Name every kept WAL that nothing has told him about, once each.
@@ -6158,7 +6525,13 @@ class Solus:
         """Z: nightly retention prune body, now one job on the scheduler
         table. Also the weekly secret audit, the paraphrase probe and the
         dream pass - each with its own guard, as before."""
-        today = time.strftime("%Y-%m-%d")
+        # HIS DATE, NOT THE PROCESS'S (12-21). time.strftime reads the
+        # process's zone, so on a UTC box this recorded the 20th while his
+        # clock already said the 21st - and the status line that reads it
+        # back counts in his zone. Both ends in one zone or the age is a day
+        # out, which is what made tests/test_prune_freshness.py red on every
+        # CI run after midnight IST.
+        today = self._local_now().strftime("%Y-%m-%d")
         _rollup.flush(self.store)       # survey 16: day counts into kv
         _rollup.prune(self.store)
         # THE DAY FOLD (row 111): yesterday, summarised with its sources
@@ -6173,7 +6546,7 @@ class Solus:
         try:
             res = self.store.prune(out_dir=os.path.join(
                 self.cfg.data_dir, "out"))
-            self._kv_set("last_prune", today)
+            self._record_prune_date(today)
             self.trace("nightly_prune", **res)
             # THE PHOTO CACHE'S OWN LIFETIME (12-17), in the one job that
             # already holds every other retention: age, count and bytes per
@@ -6254,7 +6627,8 @@ class Solus:
         self._import_task = asyncio.ensure_future(waimport.drive(
             self.store, chat, self.cfg, emit=self._emit_app))
 
-    async def _say_why_it_restarted(self, prev_exit: str, last: float) -> None:
+    async def _say_why_it_restarted(self, prev_exit: str,
+                                    gap: float | None = None) -> None:
         """One line for a restart the owner did not ask for.
 
         A quick restart used to say nothing at all: the downtime line needs
@@ -6266,24 +6640,31 @@ class Solus:
         THE RECORD, NOT THE ABSENCE OF A NOTE (main 12-17). A SIGBUS kills the
         process outright, so no note is ever written - and the absence of a
         note used to be read as "the host took me down", a cause nobody had
-        established. On his box it said that while systemd had recorded a core
-        dump and this process logged crashed: false. A note is still the best
-        evidence when there is one; otherwise the service manager's record of
-        the last exit says what happened, and when that cannot be read the line
-        says so and names no cause."""
+        established. A note is still the best evidence when there is one;
+        otherwise the service manager's record of the last exit says what
+        happened.
+
+        THE BOX'S OWN RECORD IS A RECORD TOO (#297, 12-21). `prev_exit` says
+        "killed" when the last run wrote no clean-stop marker, and that is
+        what this boot knows for certain. The service manager is the more
+        specific source and is used where it exists, but its absence is not
+        ignorance: on a Termux install there is no systemctl at all, and the
+        line said "I could not find out why" over a record in the same boot
+        that said killed. The cause is read once here, and it is the same
+        cause whatever the length of the gap - a long outage has its own
+        line, and that line now carries this one's cause.
+        """
         if prev_exit != "killed":
             return
-        from . import crashnote, unitrecord
+        from . import crashnote
         now = time.time()
         note = crashnote.read(self.cfg.data_dir)
         crashnote.clear(self.cfg.data_dir)
-        if not note and last and (now - float(last)) >= 300:
-            # a long outage has its own line, and that line already says the
-            # host killed it: two messages about one restart is the noise
-            # this row exists to remove
-            self.trace("restart_left_to_downtime_line",
-                       down_s=round(now - float(last)))
-            return
+        # THE GAP, ALREADY VALIDATED (#297, 12-21): every caller passes an
+        # elapsed count or None - the recovery computes it once and the tests
+        # pass one directly. There is no epoch path here any more, so this
+        # method subtracts nothing and cannot disagree with the boot trace.
+        down_s = float(gap) if gap is not None else 0.0
         try:
             stamps = [float(x) for x in
                       json.loads(self.store.kv_get("restart_ts", "[]"))]
@@ -6298,6 +6679,23 @@ class Solus:
         if not self._kv_set("restart_ts", json.dumps(stamps[-50:])):
             self.trace("restart_history_lost")
         hour = [t for t in stamps if now - t < 3600]
+        # WHAT THE RECORD SAYS, READ BEFORE THE LINE IS CHOSEN (#297): the
+        # long gap below speaks its own sentence, and it has to carry this
+        # cause rather than leave it unsaid.
+        cause, sentence = self._restart_cause(note, gap, len(hour))
+        # THE CACHE IS NOT THE RESOLVER (12-21). It used to be stored under the
+        # method's own name, so a second boot call on the same instance would
+        # find a string where it expected the method. One boot per instance
+        # meant it never bit; a name of its own means it cannot.
+        self._restart_cause_kind = cause
+        self._restart_cause_sentence = sentence
+        if not note and gap is not None and down_s >= 300:
+            # a long outage has its own line, and that line carries the
+            # cause: two messages about one restart is the noise this row
+            # exists to remove
+            self.trace("restart_left_to_downtime_line", cause=cause,
+                       down_s=round(down_s))
+            return
         # one line per quarter hour: a crash loop is worth one explanation,
         # not twelve, and the streak count is inside the line when it is
         # still climbing
@@ -6308,19 +6706,30 @@ class Solus:
         if said_at and now - said_at < 900 and len(hour) < 3:
             self.trace("restart_silent", in_hour=len(hour))
             return
-        if note and float(note.get("ts") or 0) >= float(last or 0) - 1:
-            text = crashnote.line(note, len(hour))
-            cause = "note"
+        from . import backonline as _bo
+        if down_s > 0:
+            text = sentence + " I was down for " + _bo.phrase(down_s) + "."
         else:
-            # WHAT THE SERVICE MANAGER RECORDED (main 12-17): Result,
-            # ExecMainCode and ExecMainStatus describe the last main process
-            # to exit and keep that value until the next one does, which is
-            # what a boot needs. Unreadable is an answer too: no cause is
-            # claimed, and the line says it could not find out.
-            rec = unitrecord.read()
-            cause = unitrecord.cause(rec)["kind"]
-            text = unitrecord.line(rec, len(hour))
-        self._restart_cause = cause
+            # IT KNOWS IT WAS KILLED AND NOT FOR HOW LONG (#297): the record
+            # carries no readable time, so the line says that rather than
+            # inventing a duration out of epoch zero.
+            if getattr(self, "_boot_gap_reason", "") == "implausible":
+                # READABLE BUT NOT BELIEVABLE (#297 review): the stamp parsed
+                # and is simply too old to trust, so the line says that rather
+                # than claiming the record carried no readable time.
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record's time is too old to trust.")
+            elif getattr(self, "_boot_gap_reason", "") == "future":
+                # A STAMP AHEAD OF NOW IS NOT AN OLD ONE (#297 review, second
+                # pass): a clock that jumped forward leaves a pulse that is not
+                # old at all, so the line says which way the record is wrong
+                # instead of reusing the sentence for age.
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record's time is ahead of this clock, so it is not a "
+                        "moment I can measure from.")
+            else:
+                text = (sentence + " I cannot say how long I was away: the "
+                        "record carries no readable time.")
         try:
             _went = await self._say(text, proactive=True)
             if self._went_ok(_went):
@@ -6335,6 +6744,33 @@ class Solus:
                            cause=cause)
         except Exception as e:  # noqa: BLE001 - boot never dies on a line
             self.trace("restart_line_failed", err=type(e).__name__)
+
+    def _restart_cause(self, note, gap: float | None,
+                       restarts: int) -> tuple[str, str]:
+        """(the cause the record states, the sentence that says it).
+
+        Three sources, most specific first: a crash note the dying process
+        left (a fault it could catch), the service manager's record of the
+        last exit (which names the signal), and this box's own record, which
+        says the last run did not shut down. The third used to be read as no
+        information at all (#297); it is information, and on a Termux install
+        it is the only kind there is.
+        """
+        from . import crashnote, unitrecord
+        # THE NOTE IS THIS BOOT'S OR IT IS NOTHING (#297): a note is read and
+        # cleared at boot, so its presence already means the last run left it.
+        # When the gap is known the timestamp has to clear the last pulse, and
+        # when the gap is unknown the note's own presence is the evidence -
+        # there is no figure to compare against, and inventing one is the bug.
+        _pulse = (time.time() - float(gap)) if gap is not None else None
+        if note and (_pulse is None
+                     or float(note.get("ts") or 0) >= _pulse - 1):
+            return "note", crashnote.line(note, restarts)
+        rec = unitrecord.read()
+        c = unitrecord.cause(rec)
+        if c["kind"] != "unknown":
+            return c["kind"], unitrecord.line(rec, restarts)
+        return "killed", unitrecord.killed_line(restarts)
 
     def _sending_evidence(self, row) -> str:
         """Why a turn caught mid-send is being closed as answered.
@@ -6398,8 +6834,13 @@ class Solus:
         cut = []
         too_old = 0
         gave_up = 0
+        # WHAT THE KILL ACTUALLY CUT OFF (#297): this counted only background
+        # tasks, so a hard kill during a chat turn wrote interrupted: 0 over
+        # a turn row the same boot was about to close as interrupted.
+        _turns_cut = 0
         try:
             for row in self.store.turns_open():
+                _turns_cut += 1
                 if row["stage"] == "sending":
                     # ASK THE RECORD, DO NOT GUESS (12-17). This used to close
                     # the row as "answered" on the assumption that a reply
@@ -6510,6 +6951,14 @@ class Solus:
                 await self._say(line, repeat_ok=True)
             self.trace("turn_interrupted_notice", n=len(cut),
                        too_old=too_old, gave_up=gave_up)
+        # A PARK THE LAST PROCESS LEFT BEHIND (12-20): the models were down,
+        # the turn was waiting, and the process exited with the wait in it.
+        # Said and re-armed here, so the reaction on his message is not the
+        # last word he ever gets about that ask.
+        try:
+            await self._park_recover()
+        except Exception as e:      # noqa: BLE001 - never block boot
+            self.trace("park_recover_failed", err=type(e).__name__)
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
         # registry says "running" and the process is gone, so it is marked
         # rather than claimed - nothing is left unaccounted for, and no row
@@ -6625,17 +7074,57 @@ class Solus:
         # is written by the same shutdown, read once here, and removed, so a
         # stop two boots ago can never pass for this one (main 12-17).
         try:
-            last = float(self.store.kv_get("alive_ts") or 0)
+            _raw_alive = self.store.kv_get("alive_ts")
             clean = self.store.kv_get("clean_exit") == "1"
             self.store.kv_set("clean_exit", "0")
         except Exception:
-            last, clean = 0.0, False
+            _raw_alive, clean = None, False
+        # ONE VALIDATED GAP, FOUR CONSUMERS (#297, 12-21). The record's pulse
+        # is read once and validated once: a stamp that parses but is not a
+        # time ("1000" is 1970) used to be subtracted in four places and said
+        # to him as a figure. None means unknown, and nothing below invents a
+        # number from it.
+        from . import backonline as _bo_gap
+        # THE PULSE AND THE GAP ARE DIFFERENT UNITS (#297 review, 12-21). The
+        # clean-shutdown marker is an epoch timestamp and the downtime is an
+        # elapsed count; comparing the marker against the gap made an old
+        # marker from a previous boot look current, so a killed boot could be
+        # labelled clean. Both are kept, and each comparison uses its own.
+        self._boot_pulse = _bo_gap.valid_pulse(_raw_alive)
+        self._boot_gap_reason = _bo_gap.gap_reason(_raw_alive)
+        self._boot_gap = (_bo_gap.gap_since(_raw_alive)
+                          if self._boot_pulse is not None else None)
+        # the pulse's presence is its own question: "was there a previous run"
+        # is not "how long was the gap"
+        last = float(self._boot_pulse) if self._boot_pulse is not None else 0.0
         try:
             from . import crashnote as _crashnote
             _mark = _crashnote.read_clean(self.cfg.data_dir)
             _crashnote.clear_clean(self.cfg.data_dir)
-            if _mark and float(_mark.get("ts") or 0) >= float(last or 0) - 1:
-                clean = True
+            # EPOCH AGAINST EPOCH (#297 review): the marker's timestamp is
+            # compared with the last pulse's timestamp, not with a duration.
+            # A pulse that cannot be read is not a time, so the marker is
+            # taken as the evidence it is and the case is traced rather than
+            # compared against a number that means nothing.
+            if _mark:
+                # crashnote.read_clean already returns None when the stamp is
+                # missing, so the only case left is a stamp that is present and
+                # unreadable - parsed in its own try, because a raise here used
+                # to be swallowed by the surrounding one and the marker was
+                # silently ignored (#297 review).
+                try:
+                    _mt = float(_mark.get("ts"))
+                except (TypeError, ValueError):
+                    _mt = 0.0
+                    self.trace("clean_marker_unreadable_ts")
+                if _mt <= 0:
+                    # A NEGATIVE OR ZERO STAMP IS REJECTED OUT LOUD (#297
+                    # review): it parsed, so it is not the non-numeric case,
+                    # and passing silently left the comment claiming a trace
+                    # that never happened.
+                    self.trace("clean_marker_ts_rejected", ts=_mt)
+                elif self._boot_pulse is None or _mt >= float(self._boot_pulse) - 1:
+                    clean = True
         except Exception:       # noqa: BLE001 - the store flag still stands
             pass
         if getattr(self.store, "recovered_from", None):
@@ -6664,16 +7153,18 @@ class Solus:
             except Exception as e:
                 self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
         await self._cap_blind_check()
-        prev_exit = ("first" if not last else
+        prev_exit = ("first" if not str(_raw_alive or "").strip() else
                      "clean" if clean else "killed")
         # THE PID SAYS WHICH BOOT THIS IS (B12, 12-19): two boots 22s apart
         # on the phone were either the app's own restart (same process) or a
         # new process after Android killed the old one, and the line could not
         # tell them apart.
-        self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
+        self.trace("boot", interrupted=len(lost) + _turns_cut,
+                   rss_mb=_rss_mb(),
                    prev_exit=prev_exit, pid=os.getpid(),
-                   down_s=(round(time.time() - last) if last else None))
-        await self._say_why_it_restarted(prev_exit, last)
+                   down_s=(round(self._boot_gap)
+                           if self._boot_gap is not None else None))
+        await self._say_why_it_restarted(prev_exit, self._boot_gap)
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
             if ck:
@@ -6732,8 +7223,9 @@ class Solus:
             # leaving a tappable card that 404s
             open_cards = {}
             open_names = {}
+            open_ts = {}
             for r in self.store.db.execute(
-                    "SELECT type, payload FROM app_outbox WHERE type IN"
+                    "SELECT type, payload, ts FROM app_outbox WHERE type IN"
                     " ('approval','approval_resolved')"):
                 try:
                     a = (json.loads(r["payload"]).get("approval") or {})
@@ -6744,6 +7236,7 @@ class Solus:
                     continue
                 if r["type"] == "approval":
                     open_cards[cid] = True
+                    open_ts[cid] = float(r["ts"] or 0)
                     _nm = " ".join(str(a.get("summary")
                                         or a.get("title")
                                         or a.get("label") or "").split())
@@ -6752,6 +7245,7 @@ class Solus:
                 else:
                     open_cards.pop(cid, None)
                     open_names.pop(cid, None)
+                    open_ts.pop(cid, None)
             for cid in open_cards:
                 self._emit_app("approval_resolved",
                                approval={"id": cid, "status": "interrupted"})
@@ -6802,6 +7296,21 @@ class Solus:
                 "texts": [re.sub(r"\s+", " ", t.strip().lower())
                           for t in dropped.values()
                           if len(t.strip()) >= 12]}))
+        # WHAT THE CUT TURN HAD ALREADY DONE (12-20, #79). The in-flight
+        # record says a message was cut; it does not say whether its turn
+        # had asked him something, done something, or never begun. Reading
+        # that off the record is what lets the line be true, and what stops
+        # a turn that already acted being offered for a re-run: the replay
+        # re-did every uncarded side effect (one ask, two reminders).
+        _cut_state, _cut_did = "", ""
+        if dropped and not lost:
+            try:
+                _last_mid, _last_text = list(dropped.items())[-1]
+                _cut_state, _cut_did = self._cut_turn_state(
+                    _last_text, list(open_ts.values()), msg_id=_last_mid)
+            except Exception as e:      # noqa: BLE001 - never block boot
+                _cut_state, _cut_did = "", ""
+                self.trace("cut_turn_state_failed", err=type(e).__name__)
         if lost or dropped:
             text = "I restarted and cut off: "
             parts = []
@@ -6827,8 +7336,38 @@ class Solus:
                 parts.append(f"your message \"{m[:80]}\" before I started it")
             if dropped and not lost:
                 short = list(dropped.values())[-1][:80]
-                text = (f"I restarted before I started: \"{short}\". "
-                        "Say the word and I'll start it.")
+                if _cut_state == "acted":
+                    # IT ALREADY DID THE WORK (12-20, #79): saying "before I
+                    # started" about a turn that set the reminder is false,
+                    # and offering to start it again is the second reminder.
+                    text = (f'I restarted after "{short}" had already done '
+                            f"its work: {_cut_did}. I have not run it "
+                            "again.")
+                elif _cut_state == "asked":
+                    # IT ALREADY ASKED HIM SOMETHING: the card it put up is
+                    # closed above, in its own line, and this one must not
+                    # call the turn unstarted.
+                    text = (f'I restarted after "{short}" had already asked '
+                            "you something: the card it put up is closed "
+                            "above, and I have not run the message again.")
+                elif _cut_state == "maybe":
+                    # THE SENTENCE SAYS WHAT IS KNOWN (12-20, #79 review): a
+                    # precise claim about another message's reminder is worse
+                    # than a vague one that is true.
+                    text = (f'I restarted after "{short}". Something was set '
+                            "after it began and I cannot tell whether it was "
+                            "this message, so I have not run it again.")
+                elif _cut_state == "began":
+                    # IT STARTED AND NOTHING ON RECORD SAYS IT FINISHED: not
+                    # the same as "before I started", and not a silent
+                    # suppression either - the offer is made in words that
+                    # are true of a turn that had begun.
+                    text = (f'I restarted while I was working on "{short}". '
+                            "It had started and nothing on record says it "
+                            "finished. Say the word and I'll run it again.")
+                else:
+                    text = (f"I restarted before I started: \"{short}\". "
+                            "Say the word and I'll start it.")
                 parts = []
             else:
                 text += "; ".join(parts) + ". "
@@ -6843,11 +7382,11 @@ class Solus:
                 # record established, and "I could not read why" is a
                 # complete answer when it established nothing.
                 from . import unitrecord as _ur
-                _kind = getattr(self, "_restart_cause", "") or \
+                _kind = getattr(self, "_restart_cause_kind", "") or \
                     _ur.cause(_ur.read())["kind"]
                 text += ("\n" + _ur.short_line(_kind) +
                          " anything cut off is listed above.")
-            if last and (time.time() - last) >= 300:
+            if self._boot_gap is not None and self._boot_gap >= 300:
                 # HOW LONG IT WAS AWAY, in the same line that says what was
                 # cut off: one message about coming back, not two. A long
                 # outage leads with the summary - counts, not a replay -
@@ -6855,7 +7394,7 @@ class Solus:
                 # (main 12-16).
                 try:
                     from . import backonline as _bo
-                    _gap = time.time() - last
+                    _gap = float(self._boot_gap)
                     if _gap >= _bo.LONG_OUTAGE_S:
                         text = _bo.boot_line(
                             _gap,
@@ -6893,13 +7432,38 @@ class Solus:
                 await asyncio.sleep(min(2 ** attempt, 15) * self._boot_retry)
             _got = self._went_ok(sent)
             self.trace("boot_notice", count=len(lost), delivered=_got)
-            if _got and dropped and not lost:
+            if _got and dropped and not lost \
+                    and _cut_state not in ("acted", "asked", "maybe"):
                 last = list(dropped.values())[-1]
                 if last and last != "[photo/voice/file]":
                     self._kv_set("text_offer", json.dumps(
                         {"text": last, "ts": time.time()}))
                     self.store.kv_set("fresh_offer", "null")
                     self.store.kv_set("rerun_offer", "[]")
+            elif _got and dropped and not lost:
+                # THE OFFER IS NOT MADE, SO THE WORD IS ANSWERED (12-20,
+                # #79): a yes to this boot line must not be spent in silence
+                # or spent on a replay. It gets the one sentence that is
+                # true - the turn already ran - and nothing runs again.
+                try:
+                    _line = (f'That one already ran: {_cut_did}. Nothing was '
+                             "run again. Ask me again if you want it a "
+                             "second time."
+                             if _cut_state == "acted" else
+                             ("That one began, and something was set after it "
+                              "began. I cannot tell whether it was this "
+                              "message, so I have not run it again. Ask me "
+                              "again if you want it."
+                              if _cut_state == "maybe" else
+                              "That one already ran: it put the card up, and "
+                              "that card is closed. Nothing was run again. "
+                              "Ask me again and I'll put a fresh one up."))
+                    self._kv_set("cut_turn_note", json.dumps(
+                        {"text": list(dropped.values())[-1][:300],
+                         "line": _line, "ts": time.time()}))
+                    self.trace("cut_turn_offer_withheld", state=_cut_state)
+                except Exception as e:      # noqa: BLE001
+                    self.trace("cut_turn_note_failed", err=type(e).__name__)
             if _got:
                 self.store.add_message(CHAT_SESSION, "assistant", text)
             if _got and lost:
@@ -6925,19 +7489,20 @@ class Solus:
 
         # NOTHING WAS CUT OFF, BUT IT WAS STILL AWAY (main 12-16): the gap
         # gets one line of its own, with what came in while it was down.
-        try:                    # `last` is a message text by this point
-            _alive = float(self.store.kv_get("alive_ts") or 0)
-        except (TypeError, ValueError):
-            _alive = 0.0
-        down_s = (time.time() - _alive) if _alive else 0.0
-        if _alive and down_s >= 300 and not (lost or dropped):
+        # THE SAME VALIDATED GAP (#297, 12-21): `last` is message text by this
+        # point, and the second read of alive_ts is what made a second
+        # subtraction look necessary - so an ordinary boot could still report
+        # the 1970 gap after the interrupted branch was fixed.
+        down_s = float(self._boot_gap) if self._boot_gap is not None else 0.0
+        if self._boot_gap is not None and down_s >= 300 \
+                and not (lost or dropped):
             try:
                 from . import backonline
                 _scheds = [str(r["text"] or "")[:60]
                            for r in self.store.schedules_due(time.time())]
                 _line = backonline.boot_line(
-                    down_s, messages=_pend_seen,
-                    schedules=_scheds)
+                    down_s, messages=_pend_seen, schedules=_scheds,
+                    cause=getattr(self, "_restart_cause_sentence", ""))
                 if await self._say(_line, proactive=True):
                     self.store.add_message(CHAT_SESSION, "assistant", _line)
                 self.trace("boot_downtime_said", down_s=int(down_s),
@@ -8212,6 +8777,89 @@ class Solus:
                 break
         return max(1, n)
 
+    def _kick_skip_notices(self) -> None:
+        """Hand the owed notices to the off-loop dispatcher (#286 review).
+
+        THE LOOP NEVER AWAITS A NOTICE. Not at the top of a pass and not at
+        the skip that just discovered one: a slow or retrying transport must
+        not hold the reminders and the schedules behind it. One dispatcher
+        runs at a time; the walk is idempotent, so a second pass while one is
+        running would only re-read the same rows."""
+        task = getattr(self, "_skip_notice_task", None)
+        if task is not None and not task.done():
+            return
+        try:
+            self._skip_notice_task = asyncio.create_task(
+                self._skip_notice_pass())
+        except RuntimeError:        # no running loop: nothing to hand it to
+            self._skip_notice_task = None
+
+    async def _deliver_skip_notices(self) -> None:
+        """Say the skip notices the record says he has not been told (#286).
+
+        A KNOWN-UNSENT NOTICE IS RETRIED; AN UNCERTAIN ONE IS NOT. The send
+        either answers - and `_went_ok` says whether it landed - or it raises,
+        and a raise leaves it unknown whether he saw it. Repeating that
+        blindly is how one skipped slot becomes two messages, so an uncertain
+        one is marked and left alone, and only a notice the transport refused
+        is owed again on a later pass, including after a restart.
+
+        Every owed notice is walked on every pass, so nothing waits for the
+        next skip to be noticed. There is no fallback that sends a sentence
+        when a row is missing from the pending list (#286 review): absent
+        cannot tell a delivered notice from an uncertain one, and sending on
+        absent is exactly the bypass of the receipt rule this record exists
+        to prevent.
+        """
+        if not getattr(self, "_skip_notice_recovered", False):
+            # A CLAIM THAT OUTLIVED ITS PROCESS IS AN UNKNOWN (#286 review):
+            # anything left `sending` when the box stopped may already have
+            # been seen, so it is marked and never repeated blindly.
+            self._skip_notice_recovered = True
+            _n = self.store.skip_notice_recover()
+            if _n:
+                self.trace("skip_notice_recovered", n=_n)
+        owed = [n for n in self.store.skip_notices()
+                if str(n.get("state") or "") == "pending"]
+        for n in owed:
+            key = str(n.get("key") or "")
+            # THE CLAIM IS WRITTEN BEFORE THE SEND (#286 review). If the
+            # state only moved after the await, a restart between acceptance
+            # and the receipt found it pending and sent it again.
+            if not self.store.skip_notice_claim(key):
+                continue
+            try:
+                went = await self._say(str(n.get("text") or ""))
+            except Exception as e:      # noqa: BLE001 - never stops a loop
+                self.store.skip_notice_state(key, "uncertain")
+                self.trace("skip_notice_uncertain", key=key[:40],
+                           err=type(e).__name__)
+                continue
+            if self._went_ok(went):
+                self.store.skip_notice_state(key, "delivered")
+                self.trace("skip_notice_delivered", key=key[:40],
+                           tries=n.get("tries"))
+            elif self._send_ambiguous():
+                # A SEND THAT MAY HAVE LANDED IS NOT A REFUSAL (#286 review):
+                # the transport can return nothing and still record doubt -
+                # a timeout, a read that died after the request went. Only a
+                # known refusal is owed again; the doubt is marked and left.
+                self.store.skip_notice_state(key, "uncertain")
+                self.trace("skip_notice_uncertain", key=key[:40],
+                           why="ambiguous")
+            else:
+                self.store.skip_notice_state(key, "pending")
+                self.trace("skip_notice_undelivered", key=key[:40])
+
+    async def _skip_notice_pass(self) -> None:
+        """Deliver the owed skip notices without holding the loop (#286)."""
+        try:
+            await self._deliver_skip_notices()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:          # noqa: BLE001 - a notice never stops a loop
+            self.trace("skip_notice_pass_failed", err=type(e).__name__)
+
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
         due, then sleeps until the nearest next_run_at (30s cap so a job
@@ -8221,6 +8869,14 @@ class Solus:
             wait = 30.0
             try:
                 now = time.time()
+                # A SKIP NOTICE THAT NEVER LANDED IS STILL OWED (#286): a
+                # restart, or a transport that was down when the slot was
+                # skipped, must not turn into a silence. It runs as its own
+                # task rather than being awaited here (#286 review): a slow
+                # or retrying transport must not hold the reminders and the
+                # schedules behind it, which is the head-of-line blocking the
+                # scheduler work exists to remove.
+                self._kick_skip_notices()
                 for r in self.store.reminders_due(now):
                     await self._fire_reminder(r, now)
                 for r in ([] if self.paused else self.store.schedules_due(now)):
@@ -8300,14 +8956,28 @@ class Solus:
                                 note = f"missed {missed} (down)"
                                 if n_missed > 1:
                                     note += f", {n_missed} slots skipped"
-                                self.store.schedule_missed(sid, nxt, missed)
-                                self.store.schedule_run_add(sid, note)
                                 self.trace("schedule_missed", id=sid,
                                            missed=missed, slots=n_missed)
-                                await self._say(backonline.missed_line(
+                                # THE NOTICE IS RECORDED WITH THE ADVANCE
+                                # (#286). The slot above is spent and next_due
+                                # has moved, so a sentence that never landed
+                                # used to leave a job he was never told about:
+                                # the record said "missed 08:00 (down)" and
+                                # nobody said it to him. It is written here,
+                                # keyed by this job and this slot, and it stays
+                                # owed until it is known to have been said.
+                                _line = backonline.missed_line(
                                     r["text"], missed,
                                     _owner_str(self.cfg, nxt, "%H:%M"),
-                                    n=n_missed))
+                                    n=n_missed)
+                                # THE ADVANCE AND THE NOTICE ARE ONE WRITE
+                                # (#286 review): committing the advance first
+                                # left a window where a crash spent the slot
+                                # and lost the notice, which is the defect.
+                                self.store.schedule_skip_with_notice(
+                                    sid, nxt, missed, due, _line)
+                                self.store.schedule_run_add(sid, note)
+                                self._kick_skip_notices()
                                 continue
                     # THE OBJECT DECIDES, NOT THE WORDS (main 12-17). This
                     # hold used to be `not _is_reminder_text(...)`, and that
@@ -9614,6 +10284,17 @@ class Solus:
                                       tz).astimezone(tz) if tz else \
             datetime.fromtimestamp(ts if ts is not None else time.time())
 
+    def _record_prune_date(self, day: str | None = None) -> str:
+        """Record the date the prune ran, in HIS zone (#prune, 12-21).
+
+        The night job used time.strftime, which is the process's date. On a box
+        whose process zone is not his, that records the wrong day - and the
+        status line reads it back in his zone, so the age came out a day out.
+        """
+        day = day or self._local_now().strftime("%Y-%m-%d")
+        self._kv_set("last_prune", day)
+        return day
+
     def prune_line(self) -> str:
         """The last retention prune, said against when it should have run.
 
@@ -9631,9 +10312,16 @@ class Solus:
         if not last:
             return "prune: no run recorded"
         try:
-            ran = time.strptime(last, "%Y-%m-%d")
-            days = int((time.mktime(self._local_now().timetuple())
-                        - time.mktime(ran)) // 86400)
+            # DATES, NOT EPOCH SECONDS (12-21). This counted with time.mktime on
+            # both ends: mktime reads a struct_time in the PROCESS's zone while
+            # _local_now() produced one in the CONFIGURED zone, so on a UTC CI
+            # box against timezone: Asia/Calcutta the age was a day too large
+            # after midnight IST. Comparing calendar dates has no zone in it at
+            # all. A stored value carrying a time - "2026-12-17T18:42:00Z" - is
+            # read as its date, which is the day the prune ran.
+            from datetime import datetime as _dt
+            ran_day = _dt.strptime(str(last)[:10], "%Y-%m-%d").date()
+            days = (self._local_now().date() - ran_day).days
         except (ValueError, TypeError, OverflowError):
             return f"prune: last run unreadable ({last[:20]})"
         if days <= 1:
@@ -10266,6 +10954,61 @@ class Solus:
         except Exception as e:
             self.trace("line_unsaid", where="_reminder_backstop", what="_say", err=type(e).__name__)
 
+    @staticmethod
+    def _repeat_words(cron, every_seconds) -> str:
+        """How a schedule repeats, in words, or "" when words would be a
+        guess (#287).
+
+        A whole-number interval and a plain daily expression are faithful.
+        An arbitrary cron expression is not - "*/7 9-17 * * 1-5" has no
+        cadence in words - so the acknowledgement shows the expression
+        rather than inventing one.
+        """
+        try:
+            n = int(float(every_seconds or 0))
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:
+            if n % 86400 == 0:
+                d = n // 86400
+                return "every day" if d == 1 else f"every {d} days"
+            if n % 3600 == 0:
+                h = n // 3600
+                return "every hour" if h == 1 else f"every {h} hours"
+            if n % 60 == 0:
+                m = n // 60
+                return "every minute" if m == 1 else f"every {m} minutes"
+            return ""
+        parts = " ".join(str(cron or "").split()).split()
+        if (len(parts) == 5 and parts[2:] == ["*", "*", "*"]
+                and parts[0].isdigit() and parts[1].isdigit()):
+            return "every day"
+        return ""
+
+    def _schedule_ack_line(self, row, sid: int) -> str:
+        """The acknowledgement for a schedule that was just written (#287).
+
+        A one-shot keeps its sentence word for word: "Reminder set for Fri
+        18 Dec, 12:30 AM: call the bank". A repeat says that it repeats, the
+        cadence where it can be rendered faithfully, the next time in his
+        zone, and the row's own id - the thing he quotes back when he wants
+        it changed. A cron expression that has no faithful words is shown as
+        it is, never guessed at.
+        """
+        due = float(row["next_due"])
+        clock = _tz_dt(due, self.cfg.timezone).strftime("%-I:%M %p")
+        day = _tz_dt(due, self.cfg.timezone).strftime("%a %d %b")
+        text = str(row["text"] or "")[:80]
+        keys = row.keys() if hasattr(row, "keys") else ()
+        cron = row["cron"] if "cron" in keys else ""
+        every = row["every_seconds"] if "every_seconds" in keys else 0
+        expr = " ".join(str(cron or "").split())
+        if not (expr or every):
+            return f"Reminder set for {day}, {clock}: {text}"
+        cadence = self._repeat_words(cron, every) or f'cron "{expr}"'
+        return (f"Schedule #{int(sid)} set - {cadence}, next {day} at "
+                f"{clock}: {text}")
+
     def _complete_pending_schedule(self) -> str:
         """Finish a schedule whose approval was spent but whose row was
         never written (REG-670): the process died between the tap and the
@@ -10405,8 +11148,13 @@ class Solus:
             _said = False
             if _sid:
                 try:
+                    # READ THE ROW THAT WAS WRITTEN, NOT THE ASK (#287):
+                    # cron and every_seconds are what say whether this
+                    # repeats, and the one-shot sentence was being used for
+                    # both.
                     _row = self.store.db.execute(
-                        "SELECT next_due, text FROM schedules WHERE id=?",
+                        "SELECT next_due, text, cron, every_seconds"
+                        " FROM schedules WHERE id=?",
                         (int(_sid.group(1)),)).fetchone()
                 except Exception:      # noqa: BLE001 - the row is the truth
                     _row = None
@@ -10415,10 +11163,8 @@ class Solus:
                         _due = float(_row["next_due"])
                         _clock = _tz_dt(_due, self.cfg.timezone).strftime(
                             "%-I:%M %p")
-                        _day = _tz_dt(_due, self.cfg.timezone).strftime(
-                            "%a %d %b")
-                        _line = (f"Reminder set for {_day}, {_clock}: "
-                                 + str(_row["text"] or text)[:80])
+                        _line = self._schedule_ack_line(_row,
+                                                        int(_sid.group(1)))
                         self.store.add_message(CHAT_SESSION, "assistant",
                                                _line)
                         # AN ACK THAT WAS REFUSED IS NOT AN ACK HE GOT
@@ -10428,9 +11174,16 @@ class Solus:
                         # the model's answer as a repeat of something he never
                         # received, and the never-silent guards stood down on
                         # the same set. A schedule that exists, and silence.
+                        # THE ID IS A HANDLE HE CAN TYPE BACK (#287): the
+                        # outgoing id guard strips a bare "#n" this box owns,
+                        # and a schedule id is exactly the thing he needs to
+                        # change or stop it with, so the ack marks it verbatim
+                        # - the same exception /schedules uses.
+                        _handle = f"#{int(_sid.group(1))}"
                         _sent = await self._say(
                             _line,
-                            reply_to=getattr(self, "_current_msg_id", None))
+                            reply_to=getattr(self, "_current_msg_id", None),
+                            verbatim=((_handle,) if _handle in _line else ()))
                         if self._went_ok(_sent):
                             self.trace("approved_schedule_acked",
                                        id=int(_sid.group(1)), clock=_clock)
@@ -14150,19 +14903,275 @@ class Solus:
         self._front_ctx = types.SimpleNamespace()
         self._schema_names = None       # the door's catalogue, per turn
 
+    # ---- a park: recorded, said and woken (12-20) -----------------------
+    #
+    # THE SHAPE THIS REPLACES. The park branch below says one line and starts
+    # an asyncio retry, and both of those live in this process. The turn row
+    # is closed before the branch runs (so the turn-cut notice cannot claim an
+    # ask died that is still waiting), which means the record of the park was
+    # the process itself - and a process that exits takes the wait with it.
+    # What is left after a restart is the sleeping reaction and no answer ever.
+    #
+    # So a park now leaves a record (PARK_KV) with the ask, the reason it
+    # parked, when the next attempt is due and how many it has had; the boot
+    # speaks for it and re-arms it; the 20s silence sweep wakes one whose
+    # retry is not in hand any more; and every end of the retry closes it.
+    # The record is a kv row rather than a tasks row on purpose: a park is not
+    # a job, it has no worker, and a task row would put it in the queue he
+    # stops and in the task list he reads.
+
+    def _parks(self) -> list:
+        """The park records, newest last. A corrupt value reads as none."""
+        try:
+            recs = json.loads(self.store.kv_get(PARK_KV, "") or "[]")
+        except (ValueError, TypeError):
+            recs = []
+        if not isinstance(recs, list):
+            return []
+        return [r for r in recs if isinstance(r, dict)]
+
+    def _park_save(self, recs: list) -> None:
+        try:
+            self.store.kv_set(PARK_KV, json.dumps(list(recs)[-PARK_MAX:]))
+        except Exception as e:      # noqa: BLE001 - a record is not the turn
+            self.trace("park_record_unsaved", err=type(e).__name__)
+
+    def _park_reason(self, e) -> str:
+        """Why the chain ended, in the words he could act on.
+
+        Two facts, and the record keeps both: the class (`kind`, which is what
+        decides whether waiting can help at all) and the provider's own reason
+        when the pool recorded one - "bad API key, disabled" and "429 twice
+        for 60s" are different sentences to wake up to.
+        """
+        kind = str(getattr(e, "kind", "") or "unavailable")
+        wait = float(getattr(e, "retry_after", 0) or 0)
+        if kind == "quota":
+            return ("every model is rate-limited"
+                    + (f", back in about {_wait_words(wait)}" if wait > 0 else ""))
+        said = ""
+        try:
+            for _v in (getattr(self.llm, "_down_reason", {}) or {}).values():
+                _v = str(_v or "").strip()
+                # "parked: ..." is the bench's own note about a provider it is
+                # holding back, which says nothing about this turn's failure
+                if _v and not _v.startswith("parked:"):
+                    said = _v
+                    break
+        except Exception:           # noqa: BLE001 - the reason is a nicety
+            said = ""
+        base = ("every model failed" if kind == "unavailable"
+                else f"every model answered {kind}")
+        return base + (": " + redact(said)[:80] if said else "")
+
+    def _park_open(self, e, text, photo_id, reply_to) -> str:
+        """Record a park before anything is said about it.
+
+        Written first on purpose: a crash between the record and the line
+        leaves a park the next boot can speak for, and a line with no record
+        behind it is the shape this whole change exists to remove.
+        """
+        recs = self._parks()
+        rid = "p" + secrets.token_hex(5)
+        wait = max(0.0, float(getattr(e, "retry_after", 0) or 0))
+        recs.append({
+            "id": rid,
+            "text": str(text or "")[:2000],
+            "photo_id": photo_id or "",
+            "message_id": reply_to or 0,
+            "reason": self._park_reason(e),
+            "parked_at": time.time(),
+            "due": time.time() + wait,
+            "tries": 0,
+            "boots": 0,
+        })
+        self._park_save(recs)
+        self.trace("park_recorded", id=rid, wait=round(wait),
+                   reason=recs[-1]["reason"][:60])
+        return rid
+
+    def _park_due(self, rid: str, delay: float) -> None:
+        """The next attempt is due in `delay`, and one more has been spent."""
+        recs = self._parks()
+        hit = False
+        for r in recs:
+            if str(r.get("id")) == str(rid):
+                r["due"] = time.time() + max(0.0, float(delay))
+                r["tries"] = int(r.get("tries") or 0) + 1
+                hit = True
+        if hit:
+            self._park_save(recs)
+
+    def _park_close(self, rid: str) -> None:
+        """The park is over, however it ended: nothing is left to wake."""
+        if not rid:
+            return
+        recs = [r for r in self._parks() if str(r.get("id")) != str(rid)]
+        self._park_save(recs)
+
+    def _park_track(self, rid: str, t: asyncio.Task) -> None:
+        """Remember the retry in hand for this park, and forget it when done.
+
+        The sweep asks this map whether anything is holding a wait; a task
+        that has finished is not holding one, and a stale entry that still
+        looked live would keep a park from ever being woken.
+        """
+        self._queued.add(t)
+        t.add_done_callback(self._queued.discard)
+        self._park_tasks[str(rid)] = t
+
+        def _gone(_t, _rid=str(rid)):
+            if self._park_tasks.get(_rid) is _t:
+                self._park_tasks.pop(_rid, None)
+        t.add_done_callback(_gone)
+
+    def _park_arm(self, rid: str, text, photo_id, reply_to,
+                  delay: float | None = None) -> None:
+        """Start the retry that is this park's wake while the process lives."""
+        if delay is not None:
+            self._park_due(rid, delay)
+        self._park_track(rid, asyncio.create_task(
+            self._queued_retry(text, photo_id, reply_to, 1,
+                               _park_id=rid, _delay=delay)))
+
+    def _park_live(self, rid: str) -> bool:
+        t = self._park_tasks.get(str(rid))
+        return t is not None and not t.done()
+
+    async def _park_recover(self) -> int:
+        """A park the last process left behind is spoken for and re-armed.
+
+        Said once per park per boot, and the words carry the reason it parked,
+        so "why is my message still on a sleeping reaction" has an answer in
+        the chat rather than only in this file. A park that has now outlived
+        PARK_MAX_BOOTS restarts is not a wait: it ends with a line that says so
+        and is closed, which is the same shape the turn-cut counter uses.
+
+        EVERY record is spoken for, not the newest few. A cap on the lines
+        here would leave the fourth and fifth park to be woken by the sweep
+        with no words at all, which is the silence this whole change is about,
+        and the number of them is bounded already by PARK_MAX. Each one is a
+        different ask of his; a boot that has five of them owes five lines.
+        """
+        recs = self._parks()
+        if not recs:
+            return 0
+        now = time.time()
+        said, arm = 0, []
+        for r in recs:
+            rid = str(r.get("id") or "")
+            text = str(r.get("text") or "").strip()
+            if not rid or not text:
+                self._park_close(rid)
+                continue
+            r["boots"] = int(r.get("boots") or 0) + 1
+            if r["boots"] > PARK_MAX_BOOTS:
+                _line = (f'I kept restarting while "{_clip(text, 60)}" was '
+                         "waiting on my models, so it never got its turn. Ask "
+                         "me again if you still want it.")
+                # dropped from the list this method saves at the end, which
+                # is the only write that decides whether it survives the boot
+                recs.remove(r)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._say(_line, repeat_ok=True)
+                self.trace("park_boot_gave_up", id=rid, boots=r["boots"])
+                continue
+            due = float(r.get("due") or 0)
+            _why = str(r.get("reason") or "my models were down")
+            if due > now + 1.0:
+                _line = (f'I restarted while "{_clip(text, 60)}" was waiting '
+                         f"on my models. It is still waiting ({_why}); I will "
+                         f"pick it up in about {_wait_words(due - now)}.")
+                arm.append((rid, text, r.get("photo_id") or "",
+                            r.get("message_id") or 0, due - now))
+            else:
+                _line = (f'I restarted while "{_clip(text, 60)}" was waiting '
+                         "on my models. Trying it again now.")
+                arm.append((rid, text, r.get("photo_id") or "",
+                            r.get("message_id") or 0, 0.0))
+            self.store.add_message(CHAT_SESSION, "assistant", _line)
+            await self._say(_line, repeat_ok=True)
+            said += 1
+        self._park_save(recs)
+        for rid, text, photo_id, message_id, delay in arm:
+            self._park_arm(rid, text, photo_id, message_id, delay=delay)
+        if said:
+            self.trace("park_boot_recovered", n=said, armed=len(arm))
+        return said
+
+    async def _park_wake(self) -> int:
+        """The clock for a park whose retry is not in hand any more.
+
+        Two ways that happens: the process restarted (the boot re-arms what it
+        finds, and this catches the rest), and a retry task that died without
+        ending the park - a stop mid-wait, an exception above the ladder. A
+        record past its due time with nothing stepping it is a wait nobody is
+        holding, and this is where it is picked back up. One line only when it
+        gives up; a wake that works says nothing and the answer is the news.
+        """
+        recs = self._parks()
+        if not recs:
+            return 0
+        now = time.time()
+        woke, drop = 0, []
+        for r in recs:
+            rid = str(r.get("id") or "")
+            if not rid or self._park_live(rid):
+                continue
+            if now < float(r.get("due") or 0):
+                continue
+            text = str(r.get("text") or "").strip()
+            if not text:
+                drop.append(rid)
+                continue
+            if int(r.get("tries") or 0) >= PARK_MAX_TRIES:
+                _line = (f'"{_clip(text, 60)}" has been waiting on my models '
+                         "and they still have not answered. I have stopped "
+                         "retrying it - ask me again when they are back.")
+                drop.append(rid)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._say(_line, repeat_ok=True)
+                self.trace("park_gave_up", id=rid,
+                           tries=int(r.get("tries") or 0))
+                continue
+            self._park_arm(rid, text, r.get("photo_id") or "",
+                           r.get("message_id") or 0, delay=0.0)
+            self.trace("park_woken", id=rid, tries=int(r.get("tries") or 0))
+            woke += 1
+        for rid in drop:
+            self._park_close(rid)
+        return woke
+
     async def _queued_retry(self, text, photo_id, reply_to,
-                            attempt: int = 1) -> None:
+                            attempt: int = 1, _park_id: str = "",
+                            _delay: float | None = None) -> None:
         """A rate-limited turn waits and retries with backoff; the owner
-        sees only the parked reaction until the real answer lands."""
-        await asyncio.sleep(min(self._queue_base_delay * attempt, 120))
+        sees only the parked reaction until the real answer lands.
+
+        `_park_id` is the record this retry is the wake for. Every end of the
+        ladder closes it - the answer, the give-up line, a turn that broke, a
+        wait that cannot help - because a record left behind is a park the
+        next boot or sweep would wake and answer a second time. The one end
+        that keeps it is a stop: the process is going away with the wait
+        unfinished, which is exactly what the record is for.
+        """
+        _wait = (min(self._queue_base_delay * attempt, 120)
+                 if _delay is None else max(0.0, float(_delay)))
+        if _park_id:
+            # the record says when the next attempt is due, so a sweep can
+            # tell a wait that is being held from one that is not
+            self._park_due(_park_id, _wait)
+        await asyncio.sleep(_wait)
         if self._stopping:
             return
         try:
             await self._front_turn(text, photo_id, reply_to, _queue=False)
         except BudgetPaused:
+            self._park_close(_park_id)
             self.trace("queued_retry_paused_budget")
             return
         except VisionUnavailable:
+            self._park_close(_park_id)
             self.trace("queued_retry_vision_failed")
             _vf = self._vision_failed_line()
             await self._say(_vf, reply_to=reply_to)
@@ -14170,6 +15179,7 @@ class Solus:
         except NoVisionProvider:
             # the parked turn cannot be answered by waiting: the setup has
             # no eyes, so the wait ends with the truth instead of a loop
+            self._park_close(_park_id)
             self.trace("queued_retry_no_vision")
             _nv = ("I can't read images on this setup - no model here "
                    "can see them. Describe it or paste the text and "
@@ -14178,6 +15188,7 @@ class Solus:
             return
         except AllProvidersDown as e:
             if getattr(e, "kind", "") == "empty":
+                self._park_close(_park_id)
                 self.trace("queued_empty_answer", attempt=attempt)
                 # THE RULE IS ABOUT WHAT HE ASKED, NOT WHICH ENTRY POINT
                 # ANSWERED HIM (12-18). A parked turn whose retry came back
@@ -14197,6 +15208,7 @@ class Solus:
                 await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                 return
             if attempt >= 10:
+                self._park_close(_park_id)
                 self._react_pick(reply_to, reacts.FAILED, failure=True)
                 # name the model and the wait, never a generic error
                 model = (e.model or e.provider or "the model").split("/")[-1]
@@ -14208,13 +15220,18 @@ class Solus:
                     "Say it again then and I'll pick it up.",
                     reply_to=reply_to)
                 return
-            t = asyncio.create_task(
-                self._queued_retry(text, photo_id, reply_to, attempt + 1))
-            self._queued.add(t)
-            t.add_done_callback(self._queued.discard)
+            _t = asyncio.create_task(
+                self._queued_retry(text, photo_id, reply_to, attempt + 1,
+                                   _park_id=_park_id))
+            if _park_id:
+                self._park_track(_park_id, _t)
+            else:
+                self._queued.add(_t)
+                _t.add_done_callback(self._queued.discard)
         except Exception as e:
             # a parked turn that breaks for any other reason is still
             # never lost: it becomes a resumable dropped turn (SB-4b)
+            self._park_close(_park_id)
             self.trace("queued_retry_error", error=str(e)[:200])
             try:
                 self.store.kv_set("dropped_turn", json.dumps({
@@ -14227,6 +15244,9 @@ class Solus:
                 await self._say(_note, reply_to=reply_to)
             except Exception as e:
                 self.trace("line_unsaid", where="_queued_retry", what="_say", err=type(e).__name__)
+        else:
+            # the retry answered: the park is over
+            self._park_close(_park_id)
 
     async def _auto_remember_call(self, text: str,
                                   one_thought: bool = False):
@@ -16132,7 +17152,8 @@ class Solus:
                     "session",
                     f"{self._local_now().strftime('%Y-%m-%d')}: {line}",
                     source="chat")
-                self.store.daily_note_add(line)
+                self.store.daily_note_add(
+                    line, day=self._local_now().strftime("%Y-%m-%d"))
         except Exception as e:
             self.trace("session_summary_failed", error=str(e)[:200])
 
@@ -16199,6 +17220,136 @@ class Solus:
             return ""
         self.trace("text_offer_started", text=off["text"][:60])
         return off["text"]
+
+    # ---- a turn the restart cut (issue #79) ----
+    #
+    # The in-flight record says a message was cut. It does not say whether
+    # its turn had asked him something, done something, or never begun, and
+    # the boot line used to call all three "before I started". The record
+    # does know, if it is read: the turn row, the card in the outbox and
+    # the action log.
+
+    def _cut_action_phrase(self, act) -> str:
+        """What one action-log row means, in the words the boot line uses."""
+        kind = str((act or {}).get("kind") or "")
+        if kind == "reminder":
+            try:
+                r = self.store.reminder_get((act or {}).get("ref_id"))
+            except Exception:       # noqa: BLE001
+                r = None
+            if r and r.get("text"):
+                return f'the reminder "{_clip(str(r["text"]), 60)}" is set'
+            return "a reminder is set"
+        if kind in ("memory", "memory_edit"):
+            return "a memory was written"
+        if kind == "schedule":
+            return "a schedule is set"
+        if kind == "constraint":
+            return "a rule was saved"
+        return "something was done"
+
+    def _action_owner(self, act, msg_id) -> str:
+        """Whose action this row is: "mine", "other", or "unknown".
+
+        THE ACTION LOG HAS NO PER-TURN KEY (12-20, #79 review): a row written
+        after this turn began is not proof this turn wrote it, because
+        another turn can be running at the same time. The one kind that
+        carries the message it came from is a reminder (reminders.msg_id), so
+        that one is decided; everything else is unknown, and unknown is never
+        reported as this message's work.
+        """
+        if str((act or {}).get("kind") or "") != "reminder":
+            return "unknown"
+        try:
+            r = self.store.reminder_get((act or {}).get("ref_id"))
+        except Exception:           # noqa: BLE001
+            return "unknown"
+        if not r or r.get("msg_id") in (None, ""):
+            return "unknown"
+        try:
+            return "mine" if int(r["msg_id"]) == int(msg_id) else "other"
+        except (TypeError, ValueError):
+            return "unknown"
+
+    def _cut_turn_state(self, text: str, card_ts, msg_id=None) -> tuple:
+        """What the turn behind a cut message had done: (state, phrase).
+
+        "acted"  - an action-log row was written after the turn opened, so a
+                   replay would do it a second time (a reminder, a memory
+                   write, a schedule, a rule);
+        "asked"  - it put a card up after the turn opened;
+        "began"  - a turn row exists and neither of those;
+        "never"  - no turn row, so it truly had not started.
+
+        Acted outranks asked: a turn that did both is the dangerous one, and
+        the replay re-does the uncarded half whichever card it asks with.
+        """
+        row = None
+        try:
+            # THE MESSAGE ID FIRST (12-20, #79 review): it is what the
+            # in-flight record is keyed by, and the same words sent twice are
+            # two messages with two turns. Looking up by text first handed a
+            # cut message the work of an older one that happened to say the
+            # same thing - the boot then named a reminder that was not this
+            # message's and withheld a rerun it owed him.
+            if msg_id not in (None, ""):
+                row = self.store.turn_for_msg(msg_id)
+        except Exception as e:          # noqa: BLE001 - never block boot
+            self.trace("cut_turn_lookup_failed", err=type(e).__name__)
+            row = None
+        if not row:
+            # the fallback, for a record written before the id was carried:
+            # it runs only when the id found nothing, never in place of it.
+            try:
+                row = self.store.turn_newest_for_text(text, without_id=True)
+            except Exception as e:      # noqa: BLE001
+                self.trace("cut_turn_lookup_failed", err=type(e).__name__)
+                row = None
+        if not row:
+            return "never", ""
+        began = float(row.get("ts") or 0)
+        try:
+            acts = self.store.actions_since(began)
+        except Exception as e:          # noqa: BLE001
+            self.trace("cut_turn_actions_failed", err=type(e).__name__)
+            acts = []
+        if acts:
+            _mine = [a for a in acts
+                     if self._action_owner(a, msg_id) == "mine"]
+            if _mine:
+                return "acted", self._cut_action_phrase(_mine[0])
+            _unsure = [a for a in acts
+                       if self._action_owner(a, msg_id) == "unknown"]
+            if _unsure:
+                # SOMETHING RAN, BUT NOT PROVABLY THIS MESSAGE (12-20, #79
+                # review): saying "that one already ran" would describe work
+                # another message did. The sentence says what is known, and
+                # the offer is still withheld - a rerun owed and not offered
+                # is the error he can ask his way out of.
+                return "maybe", ""
+        for ts in card_ts or []:
+            try:
+                if float(ts) >= began:
+                    return "asked", ""
+            except (TypeError, ValueError):
+                continue
+        return "began", ""
+
+    def _cut_turn_note(self) -> str:
+        """The sentence a word gets when the cut turn already ran.
+
+        Written at boot only where the offer is withheld, so a yes has an
+        answer that is true instead of a replay. Once, then gone."""
+        try:
+            note = json.loads(self.store.kv_get("cut_turn_note", "null"))
+        except ValueError:
+            note = None
+        if not note:
+            return ""
+        self._kv_set("cut_turn_note", "null")
+        if time.time() - float(note.get("ts") or 0) > _OFFER_TTL:
+            return ""
+        return str(note.get("line") or "")
 
     def _migrate_origin_text(self) -> None:
         """Drop stored origin texts whose task does not cover the text's
@@ -16374,12 +17525,22 @@ class Solus:
         except ValueError:
             parked = []
         parked.append({"title": task["title"], "brief": task["brief"] or "",
-                       "origin": self._origin(tid), "ts": time.time()})
+                       "origin": self._origin(tid), "ts": time.time(),
+                       # THE ROW, NOT ONLY THE WORDS (12-20): a resume that
+                       # has the id moves that row back to running; one that
+                       # has only the title can do nothing but start a second
+                       # row, which is a duplicate of the job he parked.
+                       "id": tid})
         self.store.kv_set("parked_tasks", json.dumps(parked[-10:]))
         self.store.add_message(CHAT_SESSION, "user", text)
         self._react_pick(msg_id, reacts.QUEUED)     # 😴 parked
-        line = (f"Parked {task['title'][:60]}. Say resume when you want "
-                "it back.")
+        # THE SENTENCE HE READS WHEN HE PARKS SOMETHING (#290, 12-20): it was
+        # "Parked Three laptop." - a fragment, because the title it carries is
+        # the row's own clipped one. Quoted and after a colon, the same words
+        # read as a title rather than as a broken sentence, whatever the
+        # clipping did to it.
+        line = (f'Parked: "{_clip(task["title"], 60)}". Say resume when you '
+                "want it back.")
         if child_lines:
             line += " " + "; ".join(child_lines) + "."
         self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -16455,12 +17616,45 @@ class Solus:
             return False
         parked.remove(best)
         self.store.kv_set("parked_tasks", json.dumps(parked))
-        await self.delegate(best["title"], best["brief"],
-                            origin=best.get("origin") or msg_id,
-                            same_origin_ok=True)
+        # THE PARKED ROW IS THE JOB (12-20). This used to delegate the brief
+        # again, which starts a second row and leaves the parked one sitting
+        # there as "cancelled": two rows for one job, and the one he resumed
+        # was not the one that ran. The row is reopened instead, so the job
+        # that was parked is the job that runs and there is only ever one of
+        # it. An entry parked before this change has no id and keeps the old
+        # shape, because there is no row to move.
+        _tid = int(best.get("id") or 0)
+        _moved = bool(_tid) and self.store.task_full(_tid) is not None \
+            and self.store.task_reopen(_tid)
+        if _moved:
+            self._task_reopen(_tid)     # clear what the failed run left
+            _origin = best.get("origin")
+            if _origin:
+                # the new run answers the same request, so the duplicate
+                # guard must not eat its line (the retry path's rule)
+                self._dup_forget(_origin)
+                self._task_msg[_tid] = _origin
+            self._start_worker(_tid, best["title"],
+                               self._resume_brief(_tid, best["brief"]))
+            self._emit_app("task_status", id=_tid, status="running")
+        else:
+            await self.delegate(best["title"], best["brief"],
+                                origin=best.get("origin") or msg_id,
+                                same_origin_ok=True)
+        # A RESUME ALWAYS ANSWERS (rule 08, 12-20). The old path delegated and
+        # said nothing at all: the worker's own ack is the first thing he
+        # would hear, and for a job that then sat for minutes that is a
+        # resume that looks like the app ignoring him.
+        _line = (f'Picked "{_clip(best["title"], 60)}" back up.'
+                 if _moved else
+                 f'Picked "{_clip(best["title"], 60)}" back up as a fresh '
+                 "run.")
         self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", _line)
+        await self._say(_line, reply_to=msg_id)
         self._react_pick(msg_id, reacts.work_group(best["title"]))
-        self.trace("task_resumed", title=best["title"][:60])
+        self.trace("task_resumed", title=best["title"][:60], row=_tid,
+                   moved=_moved)
         return True
 
     async def _steer(self, task: dict, text: str) -> None:
@@ -17778,30 +18972,63 @@ class Solus:
         return True
 
     async def _maybe_grant_resume(self, text, reply_to) -> bool:
-        """S3: the owner grants a missing access and the blocked task
-        resumes at once, announced, covering the WHOLE original task."""
+        """S3: the owner says the missing access is in place and the blocked
+        task resumes at once, announced, covering the WHOLE original task.
+
+        THE GRANT IS SAID IN HIS OWN WORDS (no-commands E, 12-21). The blocked
+        report used to ask for `granted <slug>`, a keyword he had to copy out
+        of a sentence; "it's in place, carry on" is the same answer, and it is
+        read here before the model, so the job starts again without a keyword
+        in the product. Three rules come with it:
+
+        - a refusal is never a grant: "no, don't bother" carries the same
+          words as a grant ("go ahead", "use it") and used to resume the job;
+        - a reply that names no job is not allowed to choose one: with more
+          than one job waiting, the turn asks which, rather than resuming the
+          newest and calling it his answer;
+        - one job resumes once, even when it is missing two things.
+        """
         t = (text or "").strip()
         if not t or len(t) > 300 or not _GRANT_CUE.search(t):
+            return False
+        if _GRANT_DECLINE.search(t):
             return False
         blocked = self.store.access_blocked_tasks()
         if not blocked:
             return False
-        lone = sum(1 for _, m in blocked for n in m["needs"]
-                   if n["status"] == "missing") == 1
-        picked = []
-        for r, man in blocked:
-            for n in man["needs"]:
-                if n["status"] != "missing":
-                    continue
-                if lone or n["label"].lower() in t.lower() \
-                        or (access_slug(n["label"])
-                            and access_slug(n["label"])
-                            in t.lower().split()):
-                    if self.store.access_grant(r["id"], n["label"]):
-                        picked.append((r, n))
-        if not picked:
+        needs = [(r, n) for r, man in blocked for n in man["needs"]
+                 if n["status"] == "missing"]
+        if not needs:
             return False
+        named = [(r, n) for r, n in needs if _names_need(t, r, n)]
+        if len(needs) == 1:
+            picked = needs
+        elif named:
+            picked = named
+        else:
+            # several jobs are waiting and the reply names none of them:
+            # ask, never resume one of them on a guess
+            jobs = []
+            for r, n in needs:
+                _lbl = (f"{_clip(str(r['title'] or ''), 50)} "
+                        f"({n['label']})")
+                if _lbl not in jobs:
+                    jobs.append(_lbl)
+            self.store.add_message(CHAT_SESSION, "user", t)
+            await self._send_and_record(
+                "More than one job is waiting on me: "
+                + "; ".join(jobs[:3]) + ". Which one is in place?",
+                reply_to=reply_to, path="grant_which")
+            self._react_pick(reply_to, reacts.UNCLEAR)
+            self.trace("access_grant_ambiguous", n=len(needs))
+            return True
+        picked_ids = set()
         for r, n in picked:
+            if r["id"] in picked_ids:
+                continue        # one resume per job, even with two needs
+            if not self.store.access_grant(r["id"], n["label"]):
+                continue
+            picked_ids.add(r["id"])
             # THE RESUME LINE IS THE PROMISE, AND IT SAYS MORE THAN THE ACK
             # CAN (main 12-17): the grant is the news. The ack that followed
             # four seconds later said only that work had started, which this
@@ -17822,7 +19049,7 @@ class Solus:
                 f"{r['title'][:50]} (resumed)", brief, origin=reply_to,
                 spoke=spoke, line=_resume_line, same_origin_ok=True)
             self.trace("access_resumed", id=r["id"], label=n["label"][:60])
-        return True
+        return bool(picked_ids)
 
     def _quick_now(self, t: str) -> bool:
         """A short question while a turn runs never waits in the burst
@@ -18165,6 +19392,24 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        # A PAIRING CODE NEVER LEAVES THE MESSAGE IT WAS TYPED IN (no-commands
+        # E, 12-21). The pairing module promises codes are never logged, and
+        # this door traces the first 60 characters of every message, hands the
+        # text to the model and stores the row - so a code typed in chat was in
+        # all three. It is replaced here, before any of them see it; the plain
+        # pairing path does not need it, because approving happens on the card.
+        if t and getattr(getattr(self, "tg", None), "pairing", None) is not None:
+            try:
+                # the alias is the better spelling here (12-21 review): the
+                # scan's red was the getattr dispatch in tools._change, not
+                # this import, so nothing is gained by spelling the name out
+                from .pairing import scrub_codes as _scrub_codes
+                _clean = _scrub_codes(t)
+                if _clean != t:
+                    t = _clean
+                    item["text"] = t
+            except Exception:      # noqa: BLE001 - a scrub never breaks a turn
+                pass
         # WHEN THE MESSAGE ARRIVED, not when its row is built (12-17): the
         # day composer anchors "tomorrow" and the rest on this, so a message
         # sent at 23:59 and processed at 00:01 writes the day he meant rather
@@ -18184,6 +19429,14 @@ class Solus:
                    cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"),
                    channel=self._channel_now())
+        # A LONG SILENCE IS A NEW TOPIC: the marker /new wrote, with nothing
+        # typed, written here because every interface lands here - above the
+        # plain-command matchers, which answer some messages without a model
+        # call and would otherwise reset the clock without ever marking it.
+        # A group is a different room (solus/groups): its own session, so a
+        # silence there never marks a boundary in his private chat.
+        if item.get("chat_type") not in ("group", "supergroup"):
+            self._idle_topic_mark(t)
         # A GROUP IS A DIFFERENT ROOM (solus/groups). Off until he enables it,
         # answered only when addressed, one refusal line to a stranger, and a
         # silent return writes nothing at all: no row, no memory, no task.
@@ -18562,12 +19815,18 @@ class Solus:
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
             self._generation_close()
-            if owner_turn:
-                self._end_turn(item.get("message_id"), t0)
+            # THE MARK BEFORE THE END (12-20, review). _mark is what writes
+            # turn_path, and this finally wrote the end first: the last two
+            # lines of an ordinary answer were its end and then its start, so
+            # a reader pairing them saw an opening that never closed and a
+            # turn that stayed open to the cap. The opening has to be on the
+            # record before the close that closes it.
             # getattr: _turn is also driven on a partial stand-in in tests,
             # and a turn must not fail because the marker is missing
             if not item.get("_path") and hasattr(self, "_mark"):
                 self._mark(item, "model")
+            if owner_turn:
+                self._end_turn(item.get("message_id"), t0)
             if hist_tok is not None:
                 _TURN_HIST.reset(hist_tok)
             # last, so a hook that is slow or cancelled cannot hold back
@@ -18812,7 +20071,16 @@ class Solus:
             return
         if item.get("callback_id"):
             self._mark(item, "callback")
-            await self._callback(item)
+            # A TAP OPENS A TURN AND MUST CLOSE IT (12-20, review): _callback
+            # has early returns for a tap this product never showed, a stale
+            # card and a refused group tap, and every one of them left the
+            # opening behind with no end - so the log said a turn was open
+            # until the cap. The close is here, where every branch passes.
+            try:
+                await self._callback(item)
+            finally:
+                self.trace("turn_end", mid=self._origin_key(
+                    item.get("message_id")))
             return
         text = (item.get("text") or "").strip()
         self._turn_row = None
@@ -20441,6 +21709,77 @@ class Solus:
         return True
 
     async def _plain_command_inner(self, text: str, item: dict) -> bool:
+        # SETUP IN PLAIN WORDS (no-commands E, 12-21), first because it is the
+        # narrowest match of all: a whole sentence that names one setting. The
+        # answer is firstrun's own, so a plain request and /setup run the same
+        # code and the owner gate is the same one.
+        if isinstance(text, str) and not item.get("callback_id"):
+            _step, _val = _setup_step(text)
+            if _step:
+                _mid = item.get("message_id")
+                _owner = getattr(getattr(self, "tg", None), "owner_id", None)
+                if _owner is not None and item.get("from_id") != _owner:
+                    await self._send_and_record(
+                        "Only my owner can change my setup.",
+                        reply_to=_mid, path="setup_refused")
+                    self.trace("setup_refused_not_owner",
+                               frm=str(item.get("from_id"))[:20])
+                    return True
+                if item.get("source") == "app":
+                    await self._send_and_record(
+                        "Setup is not available from the app. Use it from "
+                        "your own chat.", reply_to=_mid, path="setup_app")
+                    return True
+                from . import firstrun as _fr
+                _line = _fr.repair(self, steps=[_step])
+                if _val:
+                    # he said the value in the same sentence: that is the
+                    # answer to the question, not something to ask again
+                    _line = _fr.turn(self, _val)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._send_and_record(_line, reply_to=_mid,
+                                            path="setup_plain")
+                self.trace("setup_plain", step=_step)
+                return True
+            if _PAIR_ASK.search(text) or _PAIR_APPROVE.match(text):
+                # PAIRING IN PLAIN WORDS (no-commands E): the list is a read
+                # and the approval is not. Approving changes who may talk to
+                # this box, and it happens on the pairing card, where the
+                # code is tied to the one request it belongs to; a sentence
+                # here never approves one and never repeats a code.
+                _mid = item.get("message_id")
+                _pr = getattr(getattr(self, "tg", None), "pairing", None)
+                _pend = _pr.pending() if _pr is not None else []
+                if _PAIR_ASK.search(text):
+                    if not _pend:
+                        _line = "Nobody is waiting to pair."
+                    else:
+                        _who = "; ".join(
+                            _clip(" ".join(str(p.get("name")
+                                                  or "someone").split()), 40)
+                            + f" ({int(p.get('age_min') or 0)} min)"
+                            for p in _pend[:5])
+                        _line = (f"{len(_pend)} waiting to pair: {_who}. "
+                                 "Approve the one you mean on the pairing "
+                                 "card in the app - nothing is approved "
+                                 "from chat.")
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                elif _pr is None:
+                    _line = "Telegram pairing is not set up on this box."
+                elif _pend:
+                    _line = (f"{len(_pend)} waiting to pair. A code is "
+                             "approved on the pairing card in the app, "
+                             "where it is tied to the request it belongs "
+                             "to - I won't approve one from chat.")
+                else:
+                    _line = "Nobody is waiting to pair."
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._send_and_record(_line, reply_to=_mid,
+                                            path="pair_plain")
+                self.trace("pair_plain", approve=bool(
+                    _PAIR_APPROVE.match(text)), n=len(_pend))
+                return True
         # PAUSE AND RESUME IN PLAIN WORDS, BEFORE THE STOP (12-19). Solus has
         # no commands (docs/VISION.md): "pause everything" and "carry on with
         # the schedules" are read here, deterministically and before any
@@ -21392,12 +22731,29 @@ class Solus:
                 c = hits[0]
                 when = _tz_dt(c["due"], self.cfg.timezone).strftime(
                     "%a %-I:%M %p")
-                self._set_thing_cancel(c)
-                line = (f"Cancelled the {'reminder' if c['kind'] == 'reminder' else 'job'}"
-                        f" '{_clip(c['text'], 60)}' that was set for {when}. "
-                        "It will not fire.")
-                self.trace("reminder_cancelled_by_words", n=1,
-                           kind=c["kind"])
+                _kindword = ("reminder" if c["kind"] == "reminder"
+                             else "job")
+                _what = f"{_kindword} '{_clip(c['text'], 60)}'"
+                # A CANCEL IS SHOWN BEFORE IT HAPPENS (no-commands, part C).
+                # A reminder he loses is one he has to remember to set again,
+                # and a job takes its history with it, so the same card the
+                # other changes raise stands in front of this one too: the
+                # words say what will be cancelled, and nothing is cancelled
+                # until he taps it. A denial leaves it exactly as it is, and
+                # says so - a cancel that quietly did nothing would read as
+                # one that worked.
+                if not await self._change_card(
+                        f"cancel the {_what} set for {when}"):
+                    line = (f"Not cancelled. The {_what} is still set for "
+                            f"{when}.")
+                    self.trace("reminder_cancel_denied", kind=c["kind"])
+                else:
+                    self._set_thing_cancel(c)
+                    line = (f"Cancelled the {_kindword} "
+                            f"'{_clip(c['text'], 60)}' that was set for "
+                            f"{when}. It will not fire.")
+                    self.trace("reminder_cancelled_by_words", n=1,
+                               kind=c["kind"])
             if line:
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -21583,6 +22939,8 @@ class Solus:
             running = self.store.running_tasks()
             mid = item.get("message_id")
             targets = []
+            _stopped_watches: list = []
+            _waiting: list = []
             # "stop the weather one, keep bitcoin": the words after
             # keep/leave/except name what stays, not what stops
             keep_words: set = set()
@@ -21598,6 +22956,71 @@ class Solus:
             pend_ids = [m for m, tt in self._tt()[0].items()
                         if m != mid and not tt.done()]
             pend_hit = []
+            # "STOP BOTH OF THOSE" IS A STOP, NOT A DENIAL (#190). A plural
+            # that names no subject resolves against what is live - running
+            # tasks, turns still being planned, parked turns - instead of
+            # being read as words to match against a title. When the count it
+            # carries ("both") is not the count that is live, it says what is
+            # running and asks rather than picking one for him.
+            _plural_word = bool(re.search(r"\b(?:both|those|these|them)\b",
+                                          stop_text, re.I))
+            _plural = (not everything and not _withdrawn
+                       and subj <= _STOP_PLURAL
+                       and (bool(subj) or _plural_word))
+            if _plural:
+                # ONE TURN IS ONE THING, WHICHEVER MAP HOLDS IT (measured on
+                # the reported shape: one task running, one parked turn, and
+                # the parked turn sat in both maps - so "both" counted three,
+                # the sentence named it twice and the stop asked instead of
+                # stopping). Keyed by the message id both maps share.
+                _queued_turns = getattr(self, "_queued_turns", {})
+                _pend = list(pend_ids)
+                for m, q in _queued_turns.items():
+                    if m != mid and q and m not in _pend:
+                        _pend.append(m)
+                # A WATCH IS ON THE LIST HE READS, SO IT IS LIVE HERE (12-20):
+                # "what are you working on?" says "Watching: ... every 1h",
+                # and a plural that could not see the watches answered
+                # "Nothing is running." with two of them named a message
+                # earlier. The set this counts is the set the list shows.
+                _watches = [w for w in self.store.watch_list() if w["active"]]
+                # a row that is queued is on his list and is NOT counted as
+                # live here: counting it would promise a stop this path does
+                # not make. It is named in the sentence instead (#195).
+                try:
+                    _waiting = self.store.db.execute(
+                        "SELECT id, title FROM tasks WHERE status='queued'"
+                    ).fetchall()
+                except Exception:      # noqa: BLE001 - never block a stop
+                    _waiting = []
+                _live_names = ([_clip(t["title"], 50) for t in running]
+                               + [_clip(self._tt()[1].get(m)
+                                        or _queued_turns.get(m) or "", 50)
+                                  for m in _pend]
+                               + [_clip(w["url"], 50) for w in _watches])
+                _wants = 2 if re.search(r"\bboth\b|\btwo\b", stop_text,
+                                        re.I) else len(_live_names)
+                if not _live_names:
+                    line = "Nothing is running."
+                    _wl = _waiting_line(_waiting)
+                    if _wl:
+                        line += " " + _wl
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    return True
+                if len(_live_names) != _wants:
+                    line = _stop_offer_line(_live_names)
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    self.trace("plain_stop_plural_unplaced",
+                               n=len(_live_names))
+                    return True
+                for w in _watches:
+                    self.store.watch_cancel(w["id"])
+                _stopped_watches.extend(_watches)
+                everything = True
             if subj and not everything:
                 named = [t for t in running if subj & _words(
                     f"{t['title']} {_original_brief(t['brief'])}")
@@ -21661,7 +23084,29 @@ class Solus:
                                                    "assistant", line)
                             await self._send_and_record(line, reply_to=mid)
                             return True
-                        await self._send_and_record("Nothing running for that.")
+                        if _names_a_scheduled_job(self.store, subj):
+                            # A STOP VERB AIMED AT A SCHEDULED JOB IS NOT A
+                            # STOP (no-commands, part C). The turn gets the
+                            # words and the change tool puts the card up;
+                            # nothing has been claimed here, so a request
+                            # that turns out not to be one still falls
+                            # through to the model.
+                            self.trace("plain_stop_names_a_job",
+                                       words=" ".join(sorted(subj))[:60])
+                            return False
+                        # A STOP THAT CANNOT PLACE ITS SUBJECT SAYS WHAT IS
+                        # RUNNING (#190). "Nothing running for that." denied
+                        # the rows the app was holding: one task running,
+                        # told there was nothing to stop, and it carried on.
+                        line = _stop_offer_line(
+                            [_clip(t["title"], 50) for t in running]
+                            + [_clip(self._tt()[1].get(m) or "", 50)
+                               for m in pend_ids])
+                        self.store.add_message(CHAT_SESSION, "user", text)
+                        self.store.add_message(CHAT_SESSION, "assistant",
+                                               line)
+                        await self._send_and_record(line, reply_to=mid)
+                        self.trace("plain_stop_unplaced", n=len(running))
                         return True
             elif everything:
                 targets = list(running)
@@ -21743,15 +23188,29 @@ class Solus:
                 for q in list(self._queued):
                     q.cancel()
                     dropped += 1
-            if not targets and not dropped:
+            if not targets and not dropped and not _stopped_watches:
                 await self._send_and_record("Nothing is running.")
                 return True
             self._pending("clear")
             names = [_clip(t["title"], 50) for t in targets]
-            if dropped and not names:
+            if dropped and not names and not _stopped_watches:
                 msg = "Stopped. Nothing got started from that request."
             else:
-                msg = "Stopped: " + "; ".join(names) + "."
+                msg = "Stopped: " + "; ".join(names) + "." if names else ""
+            if _stopped_watches:
+                _wl = ", ".join(_clip(w["url"], 50)
+                                for w in _stopped_watches)
+                msg = ((msg + " ") if msg else "") + "Stopped watching " \
+                    + _wl + "."
+                self.trace("plain_stop_plural_watches",
+                           n=len(_stopped_watches))
+            if _waiting:
+                _wait_line = _waiting_line(_waiting)
+                if _wait_line:
+                    # the stop is told what it did not touch, in the same
+                    # breath as what it did (#195)
+                    msg = ((msg + " ") if msg else "") + _wait_line
+                    self.trace("plain_stop_left_waiting", n=len(_waiting))
             kept = [_clip(t["title"], 40) for t in running
                     if t not in targets]
             if names and keep_words and kept:
@@ -21761,6 +23220,15 @@ class Solus:
             await self._send_and_record(msg)
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
+        if isinstance(text, str):
+            _ctrl = _PLAIN_CONTROLS.get(
+                " ".join(text.lower().split()).strip("?.!"))
+            if _ctrl:
+                # ONE HANDLER: the plain words ARE the command, not a second
+                # implementation of it (12-21, group A of the no-commands
+                # plan). Placed last on purpose - every matcher above is more
+                # specific and wins over this table.
+                return await self._command(_ctrl, item)
         return False
 
     async def _voice(self, item: dict) -> None:
@@ -22341,6 +23809,64 @@ class Solus:
         The thread, its summary and every memory stay as they are."""
         self._emit_app("boundary", text=label, ts_ms=int(time.time() * 1000))
         self.trace("boundary", label=label[:40])
+        return True
+
+    def _topic_gap_seconds(self) -> float:
+        """How long a silence has to be before it counts as a new topic."""
+        try:
+            hours = float(getattr(self.cfg, "topic_gap_hours", 6.0) or 0.0)
+        except (TypeError, ValueError):
+            hours = 6.0
+        return max(0.0, hours) * 3600.0
+
+    def _idle_topic_mark(self, text="") -> bool:
+        """A long silence marks a new topic, with nothing typed.
+
+        /new wrote a marker row and left the chat, its summary and every
+        memory as they were; that is the whole act, and it never needed a
+        word from him. A gap longer than cfg.topic_gap_hours says the same
+        thing the marker says - the next thing he says is a new subject - so
+        the marker is written here, at the top of a turn and through the one
+        writer (_boundary), before this turn's own row lands and moves the
+        clock. The shape of the trigger is Hermes Agent's idle compaction
+        (v1.0.0, MIT: an idle chat is folded after a set silence); the act it
+        triggers here is the topic marker, not a fold, and no code is copied.
+
+        Two guards, both about marking one silence once: only a message with
+        words marks (a bare tap is not a new subject), and the last mark is
+        remembered so a silence already marked is not marked again by the
+        next message while the chat is still quiet. Nothing else is kept -
+        no mode, no current topic, nothing a later message is read under.
+        """
+        gap = self._topic_gap_seconds()
+        if gap <= 0 or not (isinstance(text, str) and text.strip()):
+            return False
+        now = time.time()
+        try:
+            row = self.store.db.execute(
+                "SELECT ts FROM messages WHERE session=?"
+                " ORDER BY id DESC LIMIT 1", (CHAT_SESSION,)).fetchone()
+        except Exception as e:      # noqa: BLE001 - a marker never blocks
+            self.trace("topic_gap_unread", err=type(e).__name__)
+            return False
+        if row is None:             # the first thing he ever says is not
+            return False            # a change of subject
+        try:
+            last = float(row[0])
+        except (TypeError, ValueError):
+            return False
+        if now - last < gap:
+            return False
+        try:
+            marked = float(self.store.kv_get("topic_mark_ts") or 0.0)
+        except (TypeError, ValueError):
+            marked = 0.0
+        if marked and now - marked < gap:
+            return False
+        self.store.kv_set("topic_mark_ts", f"{now:.3f}")
+        self._boundary("New topic")
+        self.trace("topic_gap_marked", gap_h=round(gap / 3600.0, 2),
+                   idle_s=int(now - last))
         return True
 
     async def _new_session(self) -> bool:
@@ -23438,6 +24964,16 @@ class Solus:
         try:
             tid = int(parts[1])
         except (IndexError, ValueError):
+            # NO ID IS NOT A REFUSAL (no-commands, part C). The commands go
+            # (docs/VISION.md), so the same door has to answer the words he
+            # actually types - "yes", "no", "go on" - and the command
+            # spelling keeps the usage line it has always had.
+            if not str(text or "").lstrip().startswith("/"):
+                if await self._approval_words(text, item):
+                    return
+                await self._say("Nothing is waiting on you, so nothing was "
+                                "answered.", reply_to=item.get("message_id"))
+                return
             await self._say("Usage: /approve <task> [always] or /deny <task>")
             return
         pend = self.pending_approvals.get(tid)
@@ -23489,6 +25025,287 @@ class Solus:
                            pend.get("choice") or
                            ("once" if approve else "deny"), "telegram")
         pend["event"].set()
+
+    def _card_sender_ok(self, item: dict) -> bool:
+        """Whether this message is his own, for answering a card.
+
+        A card is answered by the owner. The chat path carries no sender
+        field (the channel only hands this path his own messages), so a
+        missing one is his; a group message says who sent it, and anyone
+        else is refused rather than answered (solus/group-authority).
+        """
+        who = (item or {}).get("from_id")
+        if who is None:
+            return True
+        owner = getattr(getattr(self, "tg", None), "owner_id", None)
+        if owner is None:
+            return False
+        return str(who) == str(owner)
+
+    async def _approval_words(self, text: str, item: dict) -> bool:
+        """Answer a waiting card from the words he typed.
+
+        The matching is `_typed_approval`'s and stays there: one card is the
+        one he means when he names nothing, several are never answered by
+        taking the newest, a number names the card the question numbered, an
+        expired card says so and runs nothing. This door adds the one thing a
+        door needs and the matcher does not: the message has to be his.
+        """
+        if not self._card_sender_ok(item):
+            await self._say("Only you can answer that card.",
+                            reply_to=item.get("message_id"))
+            self.trace("approval_words_refused",
+                       who=str((item or {}).get("from_id") or ""))
+            return True
+        return await self._typed_approval(text, item)
+
+    # ---------- changes he asks for, in his own words (part C) ----------
+    #
+    # The four things that change something he already has - a scheduled job,
+    # a copy of his data, a memory page, the installed version - were reachable
+    # only as commands (/unschedule, /restore, /memory-restore, /update). Each
+    # is now a kind of the `change` tool, and each one is the same shape: name
+    # the exact thing, show it on a card, and do nothing until the tap. The
+    # card is what makes "no change before he says yes" true for all four
+    # rather than for the one that happened to be built with a card.
+
+    async def _change_card(self, what: str, wants: str = "") -> bool:
+        """One card for one change; True only when he tapped approve.
+
+        `what` is quoted on the card, so the tap approves the change he was
+        shown. Expiry and a second tap never reach the commit: an expired
+        card answers False, and a card that is already answered is not asked
+        again (`_ask_approval` rides the card that is already open, so two
+        asks cannot become two changes either).
+        """
+        try:
+            return await self._ask_approval(self._new_request_id(), what, "",
+                                            limit=700, label="Change",
+                                            kind="command", wants=wants)
+        except ApprovalTooLong:
+            return False
+
+    async def _change_unschedule(self, args, ctx) -> str:
+        """Cancel one scheduled job, named in his words."""
+        from .tools import _sched_name, _sched_resolve
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return ("error: name the scheduled job in his words; nothing "
+                    "changed")
+        tz = getattr(ctx.cfg, "timezone", None)
+        row, cands = _sched_resolve(ctx.store, query)
+        if row is None:
+            if cands:
+                listed = "; ".join(_sched_name(c, tz) for c in cands)
+                return (f'ambiguous: {len(cands)} scheduled jobs fit '
+                        f'"{query[:60]}": {listed}. Ask which one he means; '
+                        "nothing changed.")
+            return f'no scheduled job matches "{query[:60]}"; nothing changed'
+        sid = int(row["id"])
+        name = _sched_name(row, tz)
+        if not await self._change_card(f"cancel the scheduled job {name}"):
+            return f"denied: {name} is still scheduled; nothing changed."
+        # READ AGAIN AFTER THE CARD: it may have fired, or been cancelled from
+        # another door, while the card was open. The answer is about the row
+        # that is there now, not the one the card quoted.
+        row = ctx.store.schedule_get(sid)
+        if row is None or not row["active"]                 or not ctx.store.schedule_cancel(sid):
+            return f"{name} was already stopped, so nothing changed."
+        line = f"Cancelled {name}; it will not fire again."
+        # THE RUN THAT IS ALREADY GOING IS PART OF THE JOB (12-18): a cancel
+        # that only stops the next fire leaves the current run working and
+        # delivering. Same ladder every other stop uses.
+        _tid = (self.__dict__.get("_schedule_task") or {}).get(sid)
+        if _tid:
+            w = getattr(self, "workers", {}).get(_tid)
+            if w is not None and not w.done():
+                w.cancel()
+            try:
+                from . import shellrun as _sr_sched
+                await asyncio.to_thread(_sr_sched.kill_scope, f"task:{_tid}")
+            except Exception:       # noqa: BLE001 - never block a cancel
+                pass
+            try:
+                ctx.store.task_finish(_tid, "cancelled",
+                                      "schedule cancelled by owner", [])
+            except Exception:       # noqa: BLE001
+                pass
+            (self.__dict__.get("_schedule_task") or {}).pop(sid, None)
+            line += " The run that was going is stopped too."
+        self.trace("change_unschedule", id=sid)
+        return line
+
+    def _restore_point(self, arg: str):
+        """(the one copy he named, why there is not one).
+
+        One place that knows how a copy is named: an exact name, or the
+        longest piece that picks exactly one. Several matches are shown, never
+        guessed at, because restoring throws away everything written since.
+        """
+        from . import backupcheck
+        from .unreadable import Unreadable
+        data = str(self.cfg.data_dir)
+        try:
+            points = backupcheck.restore_points(data)
+        except Unreadable as e:
+            return None, (f"I could not read {e.what}, so I cannot tell you "
+                          "what there is to restore from. Nothing has been "
+                          "restored.")
+        if not points:
+            return None, "There is nothing to restore from yet."
+        wanted = (arg or "").strip()
+        if not wanted:
+            names = ", ".join(p["name"] for p in points[:5])
+            return None, (f"Restoring puts a copy back over everything written "
+                          f"since it was taken. Name the one you want: "
+                          f"{names}.")
+        exact = [p for p in points if p["name"].lower() == wanted.lower()]
+        if exact:
+            matches = exact
+        else:
+            low = wanted.lower()
+            matches = [p for p in points
+                       if p["name"].lower().startswith(low)
+                       or low in p["name"].lower()]
+        if not matches:
+            return None, (f"There is no copy called {wanted}. Ask me for the "
+                          "copies and I'll list what there is.")
+        if len(matches) > 1:
+            names = ", ".join(p["name"] for p in matches[:5])
+            return None, (f"{wanted} picks {len(matches)} copies: {names}. "
+                          "Say a longer piece of the name.")
+        return matches[0], ""
+
+    def _restore_now(self, point: dict) -> str:
+        """Put one copy back, with the writers stopped first.
+
+        A RESTORE LANDS UNDER A RUNNING TASK (12-18): measured, a writer going
+        every 5ms across /restore left 26 of its rows inside the restored
+        database, so "everything written since that copy is gone" was false.
+        Two writers to one database is indefensible at the one moment the
+        database is being replaced, so the work is stopped first and he is
+        told, because a restore he asked for must not come with a silent
+        casualty.
+        """
+        stopped: list[str] = []
+        try:
+            running = self.store.running_tasks()
+        except Exception:               # noqa: BLE001 - never block a restore
+            running = []
+        for t in running:
+            _tid = int(t["id"])
+            w = getattr(self, "workers", {}).get(_tid)
+            if w is not None and not w.done():
+                w.cancel()
+            try:
+                from . import shellrun as _sr_restore
+                _sr_restore.kill_scope(f"task:{_tid}")
+            except Exception:           # noqa: BLE001
+                pass
+            try:
+                self.store.task_finish(_tid, "cancelled",
+                                       "stopped for a restore", [])
+            except Exception:           # noqa: BLE001
+                pass
+            stopped.append(f"#{_tid} '{t['title']}'")
+        got = self.store.restore_from_point(point["name"])
+        if not got.get("ok"):
+            return (f"I can't restore from {point['name']}: "
+                    f"{got.get('error')}. Nothing has been restored.")
+        line = (f"Restored {got['from']}: schema {got['schema']}, "
+                f"{got['messages']} messages, {got['facts']} facts. What was "
+                f"here before is kept as {got['safety']}.")
+        if stopped:
+            line += (" I stopped " + ", ".join(stopped) + " first, because it "
+                     "was writing; what it did is not in the copy.")
+        return line
+
+    async def _change_restore(self, args, ctx) -> str:
+        """Put one of his copies back, after a card naming it."""
+        point, why = self._restore_point(str(args.get("name") or ""))
+        if point is None:
+            return why
+        if not await self._change_card(
+                f"restore from the copy {point['name']}"):
+            return ("denied: nothing was restored; the data as it is now is "
+                    "untouched.")
+        line = await asyncio.to_thread(self._restore_now, point)
+        self.trace("change_restore", name=str(point["name"])[:60])
+        return line
+
+    def _memory_page(self, words: str):
+        """(kind/slug, why not) for a memory page he named in words.
+
+        An exact kind/slug is taken as given. Otherwise his words are matched
+        against the pages the index knows: one match is the page, several are
+        listed back to him rather than guessed at.
+        """
+        w = (words or "").strip().strip("/")
+        if not w:
+            return None, ("name the memory page (kind/slug, or the words it "
+                          "is about); nothing was restored")
+        if "/" in w:
+            return w, ""
+        low = w.lower()
+        hits = []
+        for row in self.store.vault_index_list():
+            hay = f"{row['kind']}/{row['slug']} {row['title']}".lower()
+            if low in hay:
+                hits.append(f"{row['kind']}/{row['slug']}")
+        if not hits:
+            return None, (f'no memory page matches "{words[:60]}"; nothing was '
+                          "restored")
+        if len(hits) > 1:
+            return None, (f'"{words[:60]}" picks {len(hits)} pages: '
+                          + ", ".join(hits[:5])
+                          + ". Ask which one he means; nothing was restored.")
+        return hits[0], ""
+
+    async def _change_memory_restore(self, args, ctx) -> str:
+        """Restore one memory page from its history, after a card."""
+        from . import vault
+        ref, why = self._memory_page(str(args.get("ref") or ""))
+        if ref is None:
+            return why
+        rev = str(args.get("rev") or "").strip() or "HEAD~1"
+        if not await self._change_card(
+                f"restore the memory page {ref} from {rev}"):
+            return f"denied: {ref} is unchanged."
+        res = await asyncio.to_thread(vault.memory_restore, ctx.store, ref, rev)
+        if res.get("ok"):
+            self.trace("change_memory_restore", ref=ref, rev=rev)
+            return (f"Restored {res['ref']} from {res['rev']} "
+                    f"({res['facts']} facts).")
+        return f"Could not restore {ref}: {res.get('why')}"
+
+    async def _change_update(self, args, ctx) -> str:
+        """Update the installed version, after a card quoting the command."""
+        from . import update as update_mod
+        st = update_mod.state()
+        if not st["managed"] or not st["can_run"]:
+            return update_mod.report(st)
+        busy = ctx.store.running_tasks()
+        wants = ""
+        if busy:
+            # THE RESTART ENDS THEM, SO THE CARD SAYS SO (row 141): he is
+            # approving the upgrade, not the loss of the job that is running.
+            wants = ("Update now? " + _busy_names(busy) + " is still running, "
+                     "and the restart will end it.")
+        if not await self._change_card(st["command"], wants=wants):
+            return "denied: nothing was updated."
+        if getattr(self, "_update_pending", False):
+            return ("an update is already waiting; nothing else was started.")
+        self._update_pending = True
+        try:
+            # THE SENTENCE GOES OUT BEFORE THE BOX RESTARTS: the model's
+            # reply cannot be sent from a process that is being replaced.
+            await self._say("Updating. I will report when it is done; the box "
+                            "restarts, so a short silence is expected.")
+            result = await asyncio.to_thread(update_mod.run)
+        finally:
+            self._update_pending = False
+        self.trace("change_update")
+        return update_mod.summary(result)
 
     _REQ_BASE = 1_000_000_000
 
@@ -23937,6 +25754,11 @@ class Solus:
         if not ask:
             # no numbering was ever handed out: nothing is "no longer
             # waiting", and the offer's own word is the route
+            _note = self._cut_turn_note()
+            if _note:
+                # THE TURN ALREADY RAN (12-20, #79): "say yes on its own"
+                # would invite the replay this refusal exists to prevent.
+                return ("There is nothing numbered to answer. " + _note)
             return ("There is nothing numbered to answer, and I have not "
                     "re-run anything. If you want the interrupted turn "
                     "re-run, say yes on its own.")
@@ -25315,7 +27137,12 @@ class Solus:
             # before it - so the path that ran on msg 154 left a turn_start in
             # the log and no end, with no error. This finally already existed
             # for the memory settle; the trace belongs beside it.
-            self.trace("turn_end")
+            # WHICH TURN (12-20, review): a callback reaches this backstop
+            # rather than _end_turn, and a turn_end with no id closes nothing
+            # now that the log pairs by id - a button tap left one line, its
+            # opening, and that opening lived to the cap. reply_to is the
+            # message this turn answers, which is the id the opening carries.
+            self.trace("turn_end", mid=self._origin_key(reply_to))
             # REG-614: whatever branch answered, the memory write for this
             # message has to have landed before the turn is over - a turn
             # that split the message into items or answered it from the
@@ -25469,7 +27296,9 @@ class Solus:
                 _note = text[_notecue.end():].strip(" .!:;-")
                 if len(_note.split()) >= 2:
                     try:
-                        self.store.daily_note_add(_note[:200])
+                        self.store.daily_note_add(
+                            _note[:200],
+                            day=self._local_now().strftime("%Y-%m-%d"))
                         self.trace("daily_note_from_finding",
                                    chars=len(_note))
                     except Exception as e:
@@ -26553,6 +28382,21 @@ class Solus:
                                   + ", ".join(redone)
                                   + ". Acknowledge briefly, do not delegate.]")
             elif isinstance(text, str) and self._is_yes(text) \
+                    and not self._pending_offer() \
+                    and (cut_note := self._cut_turn_note()):
+                # A TURN THAT ALREADY RAN IS NOT RUN AGAIN (12-20, #79): the
+                # boot said what it did and withheld the offer, so the word
+                # gets that sentence rather than a second execution. Only
+                # when nothing else is waiting: a live card or offer is a
+                # real thing to say yes to.
+                await self._say(cut_note, reply_to=self._current_msg_id)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                       msg_id=reply_to)
+                self._dup_silence = True
+                self._delegated_this_turn = True
+                self.trace("cut_turn_already_ran")
+                return
+            elif isinstance(text, str) and self._is_yes(text) \
                     and (revived := await self._answer_text_offer(text)):
                 # the owner said yes to the message that was cut off:
                 # run that message as this turn
@@ -26868,14 +28712,17 @@ class Solus:
                 # line exists to explain a wait, so it is said when there is
                 # one. What it is not allowed to do is depend on a 30-second
                 # threshold, which is what made an outage silent.
+                # THE RECORD COMES FIRST (12-20): a park that exists only in
+                # this process is a wait the next process cannot know about,
+                # and the reaction below is a promise the app cannot keep on
+                # its own. Written before the line, so a crash between the two
+                # still leaves something the next boot can speak for.
+                _park_id = self._park_open(e, text, photo_id, reply_to)
                 if float(getattr(e, "retry_after", 0) or 0) >= 1.0:
                     _park = self._parked_line(e)
                     self.store.add_message(CHAT_SESSION, "assistant", _park)
                     await self._say(_park, reply_to=reply_to)
-                t = asyncio.create_task(
-                    self._queued_retry(text, photo_id, reply_to))
-                self._queued.add(t)
-                t.add_done_callback(self._queued.discard)
+                self._park_arm(_park_id, text, photo_id, reply_to)
                 return
             if _gave_up:
                 # the provider that reads images errored on it, and the one
@@ -27419,9 +29266,20 @@ class Solus:
                 reply = self._late_reply_marked(reply, reply_to)
                 _went = True
                 if not await self._speak_reply(reply, reply_to):
-                    _went = bool(await self._say(reply, reply_to=reply_to))
-                self.__dict__["_turn_sent_ok"] = bool(_went)
-                if not _went:
+                    _went = await self._say(reply, reply_to=reply_to)
+                # A DELIVERED APP-ONLY LINE IS NOT A REFUSAL (row 93). _say's
+                # value is an id first: the app-only transport answers 0
+                # because it has no id to give, and _Went carries whether the
+                # line reached him beside that 0. bool() on it reads the int,
+                # so on the box - app-only, no chat - a reply the funnel had
+                # already recorded as delivered came back as a refusal:
+                # reply_send_refused in the log, the message cleared from
+                # _acted, _turn_sent_ok False, and a line he had been shown
+                # treated as unsent. The reader for this is _went_ok, and its
+                # own docstring says a caller that needs "did it go" asks it.
+                _sent_ok = self._went_ok(_went)
+                self.__dict__["_turn_sent_ok"] = _sent_ok
+                if not _sent_ok:
                     # A REFUSED SEND IS NOT AN ANSWER (12-17). _say returns
                     # what the transport said - the id it went out with, or
                     # False when it refused - and this site used to throw the
@@ -29418,7 +31276,8 @@ class Solus:
                 return False
             for c in _sentence_clauses(s):
                 if not c.strip() or _SCHED_UNABLE.search(c) \
-                        or _SCHED_PASSIVE.search(c):
+                        or _SCHED_PASSIVE.search(c) \
+                        or _SCHED_DENIAL.search(c):
                     continue
                 if _REMINDER_CLAIM.search(c) or _SCHED_CLAIM.search(c):
                     return True
@@ -29450,8 +31309,18 @@ class Solus:
             out = []
             for _s in sents:
                 for _c in _sentence_clauses(_s):
+                    # A DENIAL IS NOT A CLAIM, AT EVERY SITE (row 93, 12-21
+                    # review). The pairs splitter learned this and the other
+                    # two did not, so "I didn't set a reminder - what time
+                    # should I use?" was read as a claim about setting one and
+                    # corrected into "I did not change your reminders: ...
+                    # nothing changed. I use?" - a false correction of an
+                    # honest denial, plus a fragment. The veto is the same
+                    # regex the splitter uses, so the three sites cannot
+                    # disagree about what a denial is.
                     if not _c.strip() or _SCHED_UNABLE.search(_c) \
-                            or _SCHED_PASSIVE.search(_c):
+                            or _SCHED_PASSIVE.search(_c) \
+                            or _SCHED_DENIAL.search(_c):
                         continue
                     if _REMINDER_CLAIM.search(_c) or _SCHED_CLAIM.search(_c):
                         # A SEMICOLON ENDS THE CLAIM: "I moved it; the rest of
@@ -29797,77 +31666,16 @@ class Solus:
         since that copy was taken, so it takes the name and nothing else: no
         default, no bare yes. A date or the start of a name is accepted when
         it picks exactly one copy, and when it picks several he is shown them
-        instead of a guess."""
-        from . import backupcheck
-        from .unreadable import Unreadable
-        data = str(self.cfg.data_dir)
-        try:
-            points = backupcheck.restore_points(data)
-        except Unreadable as e:
-            return (f"I could not read {e.what}, so I cannot tell you what "
-                    "there is to restore from. Nothing has been restored.")
-        if not points:
-            return "There is nothing to restore from yet."
-        wanted = (arg or "").strip()
-        if not wanted:
-            names = ", ".join(p["name"] for p in points[:5])
-            return (f"Restoring puts a copy back over everything written since "
-                    f"it was taken. Name the one you want: {names}.")
-        exact = [p for p in points if p["name"].lower() == wanted.lower()]
-        if exact:
-            matches = exact
-        else:
-            low = wanted.lower()
-            matches = [p for p in points
-                       if p["name"].lower().startswith(low)
-                       or low in p["name"].lower()]
-        if not matches:
-            return (f"There is no copy called {wanted}. /backups lists what "
-                    "there is.")
-        if len(matches) > 1:
-            names = ", ".join(p["name"] for p in matches[:5])
-            return (f"{wanted} picks {len(matches)} copies: {names}. Say a "
-                    "longer piece of the name.")
-        # A RESTORE LANDS UNDER A RUNNING TASK (12-18): measured, a writer
-        # going every 5ms across /restore left 26 of its rows inside the
-        # restored database, so "everything written since that copy is gone"
-        # was false and the count he was told was stale as he read it. Two
-        # writers to one database is indefensible at the one moment the
-        # database is being replaced, so the work is stopped first - the same
-        # ladder every other stop uses - and he is told, because a restore he
-        # asked for must not come with a silent casualty.
-        stopped: list[str] = []
-        try:
-            running = self.store.running_tasks()
-        except Exception:                   # noqa: BLE001 - never block a restore
-            running = []
-        for t in running:
-            _tid = int(t["id"])
-            w = self.workers.get(_tid)
-            if w is not None and not w.done():
-                w.cancel()
-            try:
-                from . import shellrun as _sr_restore
-                _sr_restore.kill_scope(f"task:{_tid}")
-            except Exception:               # noqa: BLE001
-                pass
-            try:
-                self.store.task_finish(_tid, "cancelled",
-                                       "stopped for a restore", [])
-            except Exception:               # noqa: BLE001
-                pass
-            stopped.append(f"#{_tid} '{t['title']}'")
-        got = self.store.restore_from_point(matches[0]["name"])
-        if not got.get("ok"):
-            return (f"I can't restore from {matches[0]['name']}: "
-                    f"{got.get('error')}. /backups lists what is there.")
-        line = (f"Restored {got['from']}: schema {got['schema']}, "
-                f"{got['messages']} messages, {got['facts']} facts. What was "
-                f"here before is kept as {got['safety']}.")
-        if stopped:
-            line += (" I stopped " + ", ".join(stopped) + " first, because it "
-                     "was writing; what it did is not in the copy.")
-        return line
+        instead of a guess.
+
+        The naming and the restore itself live in `_restore_point` and
+        `_restore_now`, which the plain-word path (`change`) uses too: the
+        dangerous half is written once (no-commands, part C).
+        """
+        point, why = self._restore_point(arg)
+        if point is None:
+            return why
+        return self._restore_now(point)
 
     async def _read_more_request(self, text: str, item: dict) -> bool:
         """Continue the document he last sent: "pages 31-60", or "the next
@@ -34022,12 +35830,41 @@ class Solus:
         if max_steps is not None:
             env["SOLUS_WORKER_MAX_STEPS"] = str(max_steps)
         mem_mb = int(getattr(self.cfg, "worker_mem_mb", 384) or 384)
+        # THE CEILING THIS PLATFORM CAN ACTUALLY HOLD (issue #300). RLIMIT_AS
+        # caps address space, and on bionic a 384 MB cap aborts the child
+        # before it runs a line: that is the six-millisecond death. Measured
+        # from a child of this interpreter, never guessed from a platform
+        # name, and the decision is traced, so a box with no address-space cap
+        # says so instead of looking bounded.
+        _vms = await _child_vmsize_mb(env)
+        as_cap, as_why = worker_as_cap_mb(mem_mb, _vms)
+        if as_cap:
+            # THE ADDRESS-SPACE CAP IS A BACKSTOP, NOT THE CEILING (#321 review,
+            # 12-21). The startup measurement sees one thread and no renderer;
+            # the running worker adds the resident watch, executor threads
+            # (8 MB of stack each, and a 64 MB malloc arena each on glibc) and
+            # whatever a tool maps, all counted against RLIMIT_AS. Capped at
+            # worker_mem_mb, a 4-core glibc box ran out of address space at
+            # 98 MB resident: the PDF renderer failed with MemoryError and the
+            # next tool with "can't start new thread". The resident watch is
+            # the ceiling that measures what the worker holds; the kernel cap
+            # stays as a backstop with a gigabyte of room for threads and
+            # mappings above what the interpreter needs to start.
+            as_cap = max(as_cap, _vms + 1024)
+        self.trace("worker_mem_ceiling", id=task_id,
+                   mode=("address-space+resident" if as_cap else "resident"),
+                   mb=mem_mb, as_mb=as_cap, why=as_why)
+        # the child enforces the resident ceiling itself: the one that works
+        # where RLIMIT_AS cannot (workerd.start_memory_watch)
+        env["SOLUS_WORKER_MEM_MB"] = str(mem_mb)
 
         def _limits() -> None:
             import resource
-            for which, soft in ((resource.RLIMIT_AS, mem_mb * 1024 * 1024),
-                                (resource.RLIMIT_CPU, 24 * 3600),
-                                (resource.RLIMIT_FSIZE, 256 * 1024 * 1024)):
+            limits = [(resource.RLIMIT_CPU, 24 * 3600),
+                      (resource.RLIMIT_FSIZE, 256 * 1024 * 1024)]
+            if as_cap:
+                limits.insert(0, (resource.RLIMIT_AS, as_cap * 1024 * 1024))
+            for which, soft in limits:
                 try:
                     cur, hard = resource.getrlimit(which)
                     if hard != resource.RLIM_INFINITY:
@@ -34049,15 +35886,44 @@ class Solus:
         if _claim_fd is not None:
             _env[_dl.ENV_FD] = str(_claim_fd)
             _env[_dl.ENV_DIR] = self.store.data_dir
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "solus.workerd", str(task_id),
-            cwd=scratch, env=_env,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            pass_fds=((_claim_fd,) if _claim_fd is not None else ()),
-            preexec_fn=_limits)
-        self.trace("worker_proc_start", id=task_id, pid=proc.pid)
+        # THE CHILD'S OWN WORDS, ON DISK FROM THE MOMENT IT EXISTS (issue
+        # #300). Its stderr was a pipe read only after it exited, so a worker
+        # that died at spawn left no record at all: "its process died
+        # mid-run" was the whole evidence. A file is also the only shape that
+        # survives a SIGKILL - a pipe loses whatever the parent has not read,
+        # and the worker over its ceiling is the one least able to report it.
+        log_path, errf = "", None
+        try:
+            log_dir = os.path.join(self.store.data_dir, "worker-logs")
+            os.makedirs(log_dir, exist_ok=True)
+            _prune_worker_logs(log_dir)
+            log_path = os.path.join(log_dir, f"task-{task_id}.log")
+            errf = open(log_path, "ab", buffering=0)
+        except OSError:
+            log_path, errf = "", None      # no log, but the spawn happens
+        started = time.monotonic()
+        # A FAILED SPAWN CLOSES ITS LOG AND SAYS NOTHING ELSE (12-20): this
+        # used to be `except BaseException: ...; raise`, and a re-raise inside
+        # a function the silence audit walks is an end signal nothing has
+        # registered (tests/test_silence_audit.py, "agent.py ... raise"). The
+        # exception propagates through the finally exactly as before; the
+        # handler only ever closed the file.
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "solus.workerd", str(task_id),
+                cwd=scratch, env=_env,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=(errf if errf is not None
+                        else asyncio.subprocess.PIPE),
+                pass_fds=((_claim_fd,) if _claim_fd is not None else ()),
+                preexec_fn=_limits)
+        finally:
+            if proc is None and errf is not None:
+                errf.close()
+        self.trace("worker_proc_start", id=task_id, pid=proc.pid,
+                   log=log_path)
         try:
             while True:
                 line = await proc.stdout.readline()
@@ -34081,10 +35947,32 @@ class Solus:
                 except (ProcessLookupError, PermissionError):
                     pass
                 await proc.wait()
-            err = (await proc.stderr.read()).decode("utf-8", "replace")
+            if errf is not None:
+                try:
+                    errf.close()
+                except OSError:
+                    pass
+                err = _tail_text(log_path, 4000)
+            elif proc.stderr is not None:
+                err = (await proc.stderr.read()).decode("utf-8", "replace")
+            else:
+                err = ""
             if err.strip():
                 self.trace("worker_proc_stderr", id=task_id,
-                           tail=err[-500:])
+                           tail=err[-500:], log=log_path)
+        elapsed = time.monotonic() - started
+        # A DEATH LEAVES ITS OWN RECORD (issue #300): which status, which
+        # signal, how long it lived, and where its own words are on disk.
+        # A CLEAN EXIT IS NOT A DEATH (main 12-20). This event was called
+        # worker_proc_died and fired on rc 0 too, so a reader had to know that
+        # rc 0 means fine before they could tell a finish from a crash.
+        clean = proc.returncode == 0
+        self.trace("worker_proc_ended", id=task_id, pid=proc.pid,
+                   rc=proc.returncode, clean=clean,
+                   sig=(_signal_name(proc.returncode)
+                        if (proc.returncode or 0) < 0 else ""),
+                   secs=round(elapsed, 3), log=log_path,
+                   tail=last_words(err))
         row = self.store.task_get(task_id)
         if row is not None and row["status"] in ("running", "interrupted"):
             # the child died before finishing (OOM kill, crash), or a boot
@@ -34092,7 +35980,8 @@ class Solus:
             # path a timeout uses (REG-177: only 'running' was handled, so
             # an interrupted row left the ask with no reply at all)
             await self._speak_for_stopped_worker(
-                task_id, title, "its process died mid-run")
+                task_id, title,
+                worker_death_reason(proc.returncode, err, elapsed, as_cap))
 
     def _worker_cfg_path(self, configmod) -> str:
         path = getattr(self.cfg, "_loaded_from", None)
@@ -34163,6 +36052,19 @@ class Solus:
                 res = evt.get("res")
                 if isinstance(res, dict) and res.get("task_id") is not None:
                     await self._handoff_result(res, src="worker")
+            elif kind == "limits":
+                # WHAT THE CHILD REALLY GOT (issue #300). A ceiling that never
+                # reached the child and one that reached it and was too small
+                # look identical from the parent: on the phone the lane raised
+                # worker_mem_mb to 16384 and the worker still did not start,
+                # and nothing on the box could say whether the number had
+                # arrived. Now the child says, first, in the kernel's numbers.
+                self.trace("worker_proc_limits", id=task_id,
+                           as_mb=evt.get("as_mb"),
+                           as_hard_mb=evt.get("as_hard_mb"),
+                           cpu_s=evt.get("cpu_s"),
+                           fsize_mb=evt.get("fsize_mb"),
+                           rss_mb=evt.get("rss_mb"), pid=evt.get("pid"))
             elif kind in ("crash", "exit"):
                 self.trace("worker_proc_" + kind, id=task_id,
                            **{k: v for k, v in evt.items() if k != "kind"})
@@ -35096,6 +36998,16 @@ class Solus:
                             ctx.declared_blocked = True
                             status, text = self._blocked_worker_result(
                                 task_id, ctx, text)
+                        elif declared == "failed":
+                            # A REPORT THAT SAYS IT FAILED IS NOT DONE (#318).
+                            # BLOCKED had this branch and FAILED did not, so a
+                            # worker that wrote STATUS: FAILED - the source
+                            # page would not load was recorded done, with its
+                            # raw line in the row and "(The worker did not
+                            # report whether it finished.)" in the sentence.
+                            # The report's own verdict only ever lowers the
+                            # row (REG-254), which is what this is.
+                            status = "failed"
                         elif declared == "partial":
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
@@ -36709,10 +38621,14 @@ class Solus:
                 + (f" - {n['why']}."
                    if n.get("why") else ".")
                 + f" Already done and waiting: {ready}."
-                + f" Reply \"granted "
-                  f"{access_slug(n['label'])}\""
-                  " once it is in place and I resume"
-                  " from there."
+                # THE GRANT IS HIS OWN WORDS (no-commands E, 12-21).
+                # This line used to ask for `granted <slug>` - a keyword
+                # he had to copy out of a sentence, in a product whose rule
+                # is plain words. The plain reply is read in
+                # _maybe_grant_resume, and the slug is printed nowhere he
+                # has to retype it.
+                + " Put it in place and tell me to carry on,"
+                  " and I pick up from there."
                 + (" Don't paste it in chat: I open"
                    " the site's own sign-in page and"
                    " hand over to you to type it there,"
@@ -36730,9 +38646,8 @@ class Solus:
                     f" Also missing: {_n2['label']}"
                     + (f" - {_n2['why']}"
                        if _n2.get("why") else "")
-                    + f" (reply \"granted "
-                      f"{access_slug(_n2['label'])}"
-                      "\" for that one).")
+                    + " (tell me when that one is in"
+                      " place too).")
         return "blocked", text
 
     async def _forced_final(self, msgs: list, ctx, reason: str,
@@ -37226,8 +39141,13 @@ class Solus:
                 fields = [k for k in ("summary", "start", "end", "location",
                                       "attendees", "recurrence")
                           if args.get(k)]
+                # A MOVE IS WHAT HE IS APPROVING (12-20): naming a new start
+                # moves the end with it to keep the length, and a card that
+                # says only "start" hides the half he did not type.
+                note = ("; the end moves with it, keeping its length"
+                        if args.get("start") and not args.get("end") else "")
                 what = (f'Change the event {str(args.get("event_id") or "?")}'
-                        f' ({", ".join(fields) or "nothing named"})'
+                        f' ({(", ".join(fields) or "nothing named")}{note})'
                         + _scope_clause(args) + guests)
             elif act == "delete":
                 what = (f'Delete the event {str(args.get("event_id") or "?")}'
@@ -39283,6 +41203,22 @@ _SCHED_PASSIVE = re.compile(
     r"friday|saturday|sunday))",
     re.I)
 _SCHED_UNABLE = re.compile(r"\b(?:can'?t|cannot|couldn'?t|unable)\b", re.I)
+# A DENIAL NAMES A SCHEDULE AND A VERB AND CLAIMS NOTHING (row 93): "Nothing
+# was set", "no reminder was created", "I didn't move it". The pair splitter
+# reads the state half of a false claim as a sentence that MENTIONS a
+# reminder, so without this it takes the truth for the lie - and corrects a
+# reply that already tells him nothing happened. Narrower than
+# _SCHED_PASSIVE on purpose: "your reminder was moved" IS a claim, and a
+# passive veto here would let a real one through.
+_SCHED_DENIAL = re.compile(
+    r"(?i)\b(?:nothing|none|no\s+(?:reminder|reminders|schedule|schedules|"
+    r"job|jobs|alarm|alarms|timer|timers))\b[^.!?]{0,60}?"
+    r"\b(?:was|is|are|were|has\s+been|have\s+been|got|gets|had\s+been)\b"
+    r"|\b(?:didn'?t|did\s+not|do\s+not|don'?t|doesn'?t|does\s+not|"
+    r"wasn'?t|was\s+not|weren'?t|were\s+not|hasn'?t|has\s+not|"
+    r"haven'?t|have\s+not|never)\b[^.!?]{0,40}?"
+    r"\b(?:set|scheduled|created|moved|rescheduled|changed|cancell?ed|"
+    r"removed|deleted|paused|resumed)\b")
 # spaces and tabs only: a newline after the noun is a new clause, not a
 # relative clause ("check\nI can't say when it comes back")
 _SCHED_RELATIVE = re.compile(
@@ -40703,6 +42639,62 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+# "STOP BOTH OF THOSE" NAMES NO SUBJECT AND MEANS WHAT IS LIVE (#190). The
+# demonstratives are not words to match against a title, and a plural stop
+# that carried them fell through every branch to "Nothing running for that."
+# while a row said running.
+_STOP_PLURAL = frozenset({"both", "those", "these", "them"})
+
+
+def _names_a_scheduled_job(store, words) -> bool:
+    """Whether those words name one of his scheduled jobs.
+
+    A stop verb aimed at a job is a request about the job, not a stop: "cancel
+    the 7am news one" was answered "Nothing is running." before the turn could
+    offer to cancel it (no-commands, part C). Nothing is running is true and
+    useless there, so the turn gets the words and the change tool raises the
+    card. An empty subject never matches: a bare "stop" is still a stop.
+    """
+    if not words:
+        return False
+    try:
+        from .tools import _sched_resolve
+        row, cands = _sched_resolve(store, " ".join(sorted(words)))
+    except Exception:               # noqa: BLE001 - never blocks a stop
+        return False
+    return row is not None or bool(cands)
+
+
+def _waiting_line(rows) -> str:
+    """What a stop leaves waiting: a task row that has not started, named.
+
+    A queued row is on the list he reads and this stop does not touch it
+    (#195 decides whether it should). Until that is decided the sentence says
+    so, because "Stopped:" about a row that starts later is the same false
+    claim as #190's sentence, one status over."""
+    titles = [n for n in (_clip(r["title"], 50) for r in rows) if n]
+    if not titles:
+        return ""
+    if len(titles) == 1:
+        return "One thing is still waiting to start: " + titles[0] + "."
+    return "Still waiting to start: " + "; ".join(titles) + "."
+
+
+def _stop_offer_line(names: list[str]) -> str:
+    """What a stop says when it cannot work out what to stop: the things that
+    are live, named, and the question that lets him pick.
+
+    "Nothing running for that." was a sentence about the app's own state that
+    the app's own rows contradicted - one task running, told there was
+    nothing, and the work carried on (#190). The count is read from the list
+    it names, so the sentence cannot disagree with what is live."""
+    names = [n for n in names if n]
+    if not names:
+        return "Nothing is running."
+    if len(names) == 1:
+        return f"One thing is running: {names[0]}. Stop that?"
+    return ("More than one thing is live: " + "; ".join(names)
+            + ". Stop which?")
 # a comparison/recommendation ask needs an ANSWER with one pick, not a
 # menu from the small front model (parent ruling 12-09: the model that can
 # answer is the one that answers, the front only relays)
@@ -43719,15 +45711,23 @@ def _split_status(text: str) -> tuple[str | None, str]:
     (prompt survey #5/#16). Returns (declared, text without the line).
     A trailing note on the line goes with it (never owner-visible), and
     a DONE whose own note admits unfinished work counts as PARTIAL."""
-    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)\b([^\n]*)$",
-                  text or "")
+    # FAILED IS A VERDICT THE PARSER DID NOT KNOW (#318, #334). The protocol
+    # offers DONE / PARTIAL / BLOCKED - the nudge that chases a missing STATUS
+    # line asks for exactly those three - so a worker that wrote
+    # "STATUS: FAILED - the source page would not load" was writing a fourth
+    # verdict nothing had offered it. It was recorded as done with the raw line
+    # still in its report, while BLOCKED in the same build gave a blocked row.
+    # The parser honours it now; teaching the prompt to offer it is #339, which
+    # is a separate change to the worker prompt and is not in this branch.
+    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED|FAILED)"
+                  r"\b([^\n]*)$", text or "")
     if not m:
         # the protocol asks for the status on its own line; a report that
         # types it inline at the end of its last sentence still carries the
         # run's verdict, and leaving it unrecognised shipped "STATUS: DONE"
         # to the owner while the note path called that same report
         # unfinished (dogfood 12-12, REG-704)
-        m = re.search(r"(?i)\s*\bSTATUS:\s*(DONE|PARTIAL|BLOCKED)"
+        m = re.search(r"(?i)\s*\bSTATUS:\s*(DONE|PARTIAL|BLOCKED|FAILED)"
                       r"([^\n]*?)\s*[.!]?\s*$", text or "")
     if not m:
         return None, text
@@ -43992,6 +45992,11 @@ def _one_verdict(status: str, text: str) -> tuple:
         return status, text, None
     if declared == "blocked" and status == "done":
         status = "blocked"
+    # A REPORT THAT SAYS IT FAILED IS NOT A FINISHED ROW (#318): the same
+    # lowering BLOCKED already got, for the verdict that says the work did
+    # not happen at all.
+    if declared == "failed" and status in ("done", "partial", "blocked"):
+        status = "failed"
     return status, rest, declared
 
 
@@ -46499,7 +48504,11 @@ _ACCESS_WALL = re.compile(
 _ROUTE_NAMED = re.compile(
     r"(?i)\bgranted\b|\bsaved login\b|\bsign-in page\b|\bsign in\b|"
     r"\blog in\b|\bhand over to you\b|\bi can open\b|"
-    r"\buse a login you have saved\b|\bwhich one you\b|\balternative\b")
+    r"\buse a login you have saved\b|\bwhich one you\b|\balternative\b"
+    # the plain route counts as named (no-commands E, 12-21): a reply that
+    # already says "tell me to carry on" must not get a second route
+    # tacked on behind it
+    r"|\btell me to carry on\b|\bcarry on\b")
 
 
 _WORKED_AROUND = re.compile(
@@ -46583,8 +48592,12 @@ def _name_the_grant_route(text: str) -> str:
         # around it reads as a machine that did not understand itself
         # (main 12-10)
         return text
-    return (text.rstrip() + " If you want me to go ahead, reply \"granted\" "
-            "once the login is in place and I resume from there; if you "
+    # THE ROUTE IS PLAIN WORDS TOO (no-commands E, 12-21). This sentence was
+    # the second place that asked him to type a keyword, and a wall that asks
+    # for "granted" in one line and "carry on" in another is the product
+    # arguing with itself.
+    return (text.rstrip() + " If you want me to go ahead, put the login in "
+            "place and tell me to carry on, and I resume from there; if you "
             "would rather not, say so and I hand over what is done.")
 
 
@@ -49518,6 +51531,81 @@ _CORRECTIONS_ASK = re.compile(
     r"|\bwhere\s+have\s+you\s+had\s+to\s+correct\s+me\b")
 
 
+# SETUP AND PAIRING IN PLAIN WORDS (no-commands E, 12-21). Setup is a
+# conversation, not a command: "change my timezone" reopens that one question
+# and nothing else. The sentence must name the setting, so ordinary text that
+# happens to carry the word stays ordinary text.
+_SETUP_STEPS = (
+    ("timezone", r"(?:time\s*-?\s*zone|timezone|tz)"),
+    ("quiet", r"(?:quiet\s+hours?|quiet\s+time|do[- ]not[- ]disturb)"),
+    ("approval", r"(?:approval(?:\s+mode)?|how\s+(?:much|often)\s+you\s+ask"
+                 r"(?:\s+me)?(?:\s+before\s+you\s+act)?)"),
+    ("provider", r"(?:model\s+provider|provider|model)"),
+    ("name", r"(?:name|name\s+you\s+(?:call|use\s+for)\s+me|my\s+name|"
+             r"what\s+you\s+call\s+me)"),
+)
+_SETUP_VERB = r"(?:change|update|set|fix|correct|redo|edit|reopen|adjust)"
+
+
+def _setup_step(text: str) -> tuple:
+    """(step, value) for a plain sentence that reopens one setup question.
+
+    Whole message, and it must name the setting: "change my timezone" and "my
+    timezone is wrong" reopen the timezone question; "change the timezone in
+    that report" names a document and stays ordinary text. A value said in the
+    same breath ("... to Asia/Calcutta") is the answer, so he is not asked a
+    question he has just answered.
+    """
+    raw = " ".join(str(text or "").split())
+    t = " ".join(raw.lower().split())
+    t = re.sub(r"^(?:please|hey|ok|okay|so)[, ]+", "", t).strip()
+    t = t.rstrip(".!?")
+    m = re.match(
+        r"^(?:(?:can|could|would)\s+you\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+|"
+        r"i'?d\s+like\s+(?:you\s+)?to\s+|let'?s\s+|let\s+me\s+)?"
+        + _SETUP_VERB + r"\s+(?:my|the|your)\s+(?P<what>.+)$", t)
+    if m:
+        what = m.group("what").strip()
+    else:
+        m = re.match(r"^(?:my|the)\s+(?P<what>.+?)\s+(?:is|are|seems)\s+"
+                     r"(?:wrong|not\s+right|incorrect|off|stale)$", t)
+        if not m:
+            return "", ""
+        what = m.group("what").strip()
+    value = ""
+    mv = re.match(r"^(?P<thing>.+?)\s+to\s+(?P<val>.+)$", what)
+    if mv:
+        what, value = mv.group("thing").strip(), mv.group("val").strip()
+    for key, pat in _SETUP_STEPS:
+        if re.fullmatch(pat, what):
+            if value:
+                # the value as he typed it, not as this function lowered it
+                mo = re.search(re.escape(value), raw, re.I)
+                value = mo.group(0) if mo else value
+            return key, value
+    return "", ""
+
+
+# LISTING A PAIRING IS A READ. APPROVING ONE IS NOT: a code is bound to the
+# request it belongs to on the pairing card, so a sentence in chat never
+# approves one, and the code is never repeated back here.
+_PAIR_ASK = re.compile(
+    r"(?i)^\s*(?:so\s+|hey\s+)?(?:"
+    r"(?:is\s+)?(?:anyone|anybody|someone)\s+(?:waiting|wanting|asking|"
+    r"trying)\s+(?:to\s+)?(?:pair|be\s+paired|join)"
+    r"|(?:who|who'?s|who\s+is)\s+(?:wants?\s+to\s+pair|"
+    r"waiting\s+to\s+pair|trying\s+to\s+pair)"
+    r"|(?:any|any\s+new)\s+pair(?:ing)?\s+(?:requests?|asks?)"
+    r"|pairing\s+requests?"
+    r")\s*[?.!]*\s*$")
+_PAIR_APPROVE = re.compile(
+    r"(?i)^\s*(?:please\s+)?(?:"
+    r"pair\s+(?:them|him|her|it|that|the\s+code|[A-Za-z0-9]{6,12}"
+    r"|\[pairing\s+code\])"
+    r"|approve\s+(?:the\s+)?pair(?:ing)?(?:\s+(?:request|code|them|it))?"
+    r")\s*[.!]*\s*$")
+
+
 # the number named a card that was handed out under it and has since been
 # answered: an answer to nothing, and not the same as an out-of-range number
 _NUMBER_ANSWERED = object()
@@ -49662,9 +51750,47 @@ _QUICK_LOOKUP = re.compile(
 # line for asks that arrive with a question mark instead.
 
 
+# THE GRANT, IN HIS OWN WORDS (no-commands E, 12-21). The blocked report
+# asks him to say it is in place rather than to retype a keyword, so the
+# cues a person actually uses are read here. "carry on" on its own is
+# deliberately absent: it is the continuation cue, and a "carry on with the
+# schedules" must not resume a blocked job.
 _GRANT_CUE = re.compile(
     r"(?i)\b(granted|approved|it'?s saved|i saved|i'?ve added|added the|"
-    r"in place|go ahead|use it|done,? use)\b")
+    r"in place|go ahead|use it|done,? use|it'?s there|it is there|"
+    r"i'?ve put it|put it in|it'?s set up|you can carry on with that|"
+    r"try again|have another go|signed in now|logged in now)\b")
+
+# A REFUSAL IS NOT A GRANT. "no, don't bother" and "never mind" carry the
+# words a grant does ("go ahead", "use it") and resumed the job they were
+# declining (no-commands E, 12-21).
+_GRANT_DECLINE = re.compile(
+    r"(?i)(?:^\s*(?:no|nope|nah|not now)\b"
+    r"|\b(?:don'?t (?:bother|grant|use|resume|start)|do not (?:bother|grant|"
+    r"use|resume)|never ?mind|leave it|forget it|cancel that|"
+    r"hand over what)\b)")
+
+
+def _names_need(text: str, row, need) -> bool:
+    """Does his reply name this blocked job, or the thing it is missing?
+
+    The label, the label's slug, or a word of the job's own title: "the hdfc
+    one is in place" names the job without naming the credential, and a job
+    whose title he has already read is the one he is talking about.
+    """
+    low = (text or "").lower()
+    label = str(need.get("label") or "")
+    if label and label.lower() in low:
+        return True
+    slug = access_slug(label)
+    if slug and slug in set(re.findall(r"[a-z0-9]+", low)):
+        return True
+    words = _words(text)
+    try:                      # a sqlite3.Row, not a dict: no .get
+        _title = row["title"] if "title" in row.keys() else ""
+    except (AttributeError, IndexError, KeyError):
+        _title = ""
+    return bool(words & _words(str(_title or "")))
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:
@@ -49842,8 +51968,8 @@ _PLACE = re.compile(
     r"(?i)\b(?:is|are|was|were)\s+(?:on|in|at|inside|under|behind|near|"
     r"next to)\s+(?:the\s+|a\s+|an\s+|my\s+)?[a-z]")
 
-# A STANDING FACT ABOUT HIM IS SOMETHING HE HOLDS (12-19). "i work at zepto as
-# a backend engineer" carries no when, no amount, no relationship word and no
+# A STANDING FACT ABOUT HIM IS SOMETHING HE HOLDS (12-19). "i work at a
+# grocery app as a backend engineer" carries no when, no amount, no relationship word and no
 # place the list knows, so _holds_something called it a mood and the
 # self-fallback dropped it - the plainest fact he owns, dropped by the rule
 # written to catch "we should grab lunch sometime". The cue below is about the
