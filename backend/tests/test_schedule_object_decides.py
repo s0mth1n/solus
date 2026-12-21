@@ -60,13 +60,13 @@ def _app(tmp_path, now=NIGHT):
     return app, srv
 
 
-def test_a_job_inside_quiet_hours_is_held_whatever_its_words_are(tmp_path):
-    """The case that fired at 00:30: 'water the plants' has no verb from the
-    old list, so it was taken for a reminder, skipped the hold, and fired.
+def test_a_job_at_an_hour_we_picked_is_still_held(tmp_path):
+    """A job whose hour WE picked is held in quiet hours, on the record.
 
-    Driven through the loop rather than by calling the deferral, because the
-    hold is the branch under test - a test that defers by hand would pass
-    with the phrase list still deciding.
+    The rule the words-are-not-the-object work established, and #286 keeps:
+    a job at an hour we chose holds in quiet hours, writes a run row and a
+    last_status, and is owed a sentence after the window. Driven through the
+    loop, because the hold is the branch under test.
     """
     for text in ("water the plants", "take vitamins", "boiler pressure",
                  "check the boiler"):
@@ -74,7 +74,8 @@ def test_a_job_inside_quiet_hours_is_held_whatever_its_words_are(tmp_path):
         try:
             assert app._in_quiet_hours() is True
             # due a minute ago by the real clock, which is what the loop's
-            # due scan reads; his clock says 00:30
+            # due scan reads; his clock says 00:30. time_from="model" is the
+            # default, and it is what a row of unknown provenance gets.
             sid = app.store.schedule_add(86400, time.time() - 60, text)
 
             async def drive():
@@ -90,10 +91,53 @@ def test_a_job_inside_quiet_hours_is_held_whatever_its_words_are(tmp_path):
             row = app.store.schedule_get(sid)
             held = datetime.fromtimestamp(row["next_due"], IST)
             assert (held.hour, held.minute) == (7, 0), (text, held)
+            assert "held for quiet hours" in str(row["last_status"] or ""), (
+                text, row["last_status"])
+            runs = app.store.schedule_runs(sid)
+            assert runs and "held for quiet hours" in runs[0]["status"], (
+                text, runs)
             assert app.delegated == [], (text, app.delegated)
-            assert app.said == [], (text, app.said)
         finally:
             srv.stop()
+
+
+def test_a_job_at_a_time_he_named_runs_inside_quiet_hours(tmp_path):
+    """A fire at a time HE named runs at that time, quiet hours or not.
+
+    Owner decision 12-21: quiet hours exist to stop us interrupting him, not
+    to overrule a time he chose. time_from="owner" is what the parser writes
+    for an explicit clock time or an explicit interval in his words.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        assert app._in_quiet_hours() is True
+        sid = app.store.schedule_add(86400, time.time() - 60, "water the plants",
+                                     time_from="owner")
+
+        async def drive():
+            t = asyncio.create_task(app._schedule_loop())
+            for _ in range(40):
+                await asyncio.sleep(0.05)
+                if app.delegated:
+                    break
+            app._stopping = True
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+        asyncio.run(drive())
+        assert app.delegated, "a job at a time he named was held anyway"
+        row = app.store.schedule_get(sid)
+        nxt = datetime.fromtimestamp(row["next_due"], IST)
+        assert (nxt.hour, nxt.minute) != (7, 0), (
+            "his time was moved to the quiet end", nxt)
+        # the fire's own run row is expected; a HELD row is not
+        assert not [r for r in app.store.schedule_runs(sid)
+                    if "held for quiet hours" in str(r["status"] or "")], (
+            "a fire that ran was recorded as held")
+    finally:
+        srv.stop()
 
 
 def test_a_job_delegates_instead_of_sending_a_reminder_line(tmp_path):
