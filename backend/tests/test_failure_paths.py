@@ -4,9 +4,12 @@ import asyncio
 import json
 import os
 import time
+from datetime import datetime, timezone
 
 import httpx
 import pytest
+
+from clockpin import pin_clock
 
 import solus.llm as L
 from solus.config import Config, Provider
@@ -309,11 +312,17 @@ def test_openrouter_removed_model_benches_a_day(tmp_path):
     assert calls["n"] == 1                  # dead entry never retried
 
 
-def test_daily_cap_429_benches_until_midnight(tmp_path):
+def test_daily_cap_429_benches_until_midnight(tmp_path, monkeypatch):
     """OpenRouter's free pool caps at 50 requests/day account-wide: the
     free-models-per-day 429 is a day cap, not a per-minute blip, so the
     entry sits out until the UTC-midnight reset instead of retrying
-    every turn."""
+    every turn.
+
+    PINNED (#392, 12-21): this read the real clock, so it was red for one
+    hour of every UTC day and green the rest of it. The pin is 23:30Z, the
+    hour it used to fail in, so the assertions below bite every run.
+    """
+    pin_clock(monkeypatch, datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc))
     calls = {"n": 0}
 
     def hcap(req):
@@ -338,6 +347,59 @@ def test_daily_cap_429_benches_until_midnight(tmp_path):
     out = run(llm.chat(MSG))
     assert out["content"] == "second"
     assert calls["n"] == 1                  # not retried on the next turn
+
+
+def test_a_day_cap_is_named_as_one_at_2330Z(tmp_path, monkeypatch):
+    """#392: the class comes from the provider's words, not from the number.
+
+    In the last hour before UTC midnight _daily_cap_wait answers less than an
+    hour, and the sentence was classified from that duration (`ra >= 3600`),
+    so a provider that said "free-models-per-day" came out as "429 for 1800s"
+    for one hour a day. 23:30Z is the case the three older tests cannot
+    express: outside the window they pass on the broken code.
+    """
+    pin_clock(monkeypatch, datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc))
+    calls = {"n": 0}
+
+    def hcap(req):
+        calls["n"] += 1
+        return httpx.Response(429, json={"error": {
+            "message": "Rate limit exceeded: free-models-per-day"}})
+    llm = make(tmp_path, [hcap, ok("second")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    _why = llm._down_reason.get("p0", "")
+    assert _why.startswith("daily cap, back at UTC midnight"), _why
+    assert "429 for" not in _why, _why
+    # THE WAIT IS THE RESET THE DAY HAS LEFT, NOT A DAY (#392): at 23:30Z the
+    # provider is back at UTC midnight, half an hour later. Asserting a wait
+    # above an hour here would bench a provider that had already recovered,
+    # which is the defect this test keeps out.
+    _left = llm._down_until.get("p0", 0) - time.time()
+    assert 0 < _left <= 3600, _left
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert calls["n"] == 1                  # not retried on the next turn
+
+
+def test_a_transient_429_is_still_a_429(tmp_path, monkeypatch):
+    """The control for #392: nothing was reclassified wholesale.
+
+    Same pinned clock as the day-cap test above, so the only difference
+    between the two is what the provider said.
+    """
+    pin_clock(monkeypatch, datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc))
+
+    def h429(req):
+        return httpx.Response(
+            429, json={"error": {"message": "Rate limit reached for requests"}},
+            headers={"retry-after": "43"})
+    llm = make(tmp_path, [h429, ok("second")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    _why = llm._down_reason.get("p0", "")
+    assert _why.startswith("429 for "), _why
+    assert "daily cap" not in _why, _why
 
 
 def test_permanent_409_no_cooldown(tmp_path):
