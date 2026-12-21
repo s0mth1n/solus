@@ -168,6 +168,13 @@ REGISTRY = {
         "_boot_recovery and _recover_rows call it, and both speak: the ask is "
         "named to him with a retry offer, or the task row is delivered with "
         "the line it holds"),
+    "agent.py:_poll_loop:raise:3": _c(
+        "the raise is the poll task's own death being handed up to the "
+        "supervisor after solus/bgtasks retrieved it: the guard traces "
+        "bg_task_failed with the coroutine and the error, and the supervisor "
+        "counts the death, says the line once, retries with its ladder and "
+        "gives up out loud - so a poller that dies is neither silent nor "
+        "charged to whatever runs next"),
     "agent.py:_poll_loop:raise:2": _c(
         "PollStalled is raised on purpose for the supervisor: _check_poll_stall "
         "is what noticed the missing round-trip, and the supervisor says the "

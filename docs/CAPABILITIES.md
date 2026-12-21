@@ -202,7 +202,7 @@ it on in the config; the key is named.
 | migrations | a schema version, numbered migrations, one way back | `<!-- check: solus.migrations:apply -->` |
 | config-safety | a bad config edit rolls back to the last good one; changes from chat land in the file | `<!-- check: solus.configguard -->` `<!-- check: solus.generations -->` `<!-- check: solus.settings -->` |
 | crash-notes | why the last process died, said at the next boot | `<!-- check: solus.crashnote -->` `<!-- check: solus.unitrecord -->` |
-| loops | every background loop supervised, and a run that ends silently is caught | `<!-- check: solus.loops -->` `<!-- check: solus.silence -->` |
+| loops | every background loop supervised, and a run that ends silently is caught, including a background task nobody awaited, whose failure is named to the thing that started it | `<!-- check: solus.loops -->` `<!-- check: solus.silence -->` `<!-- check: solus.bgtasks -->` |
 | score | the project's parity score from the board, on request | `<!-- check: solus.scoreboard -->` `<!-- check: solus.scoreline -->` |
 | soak | drives the app on fakes for a long run and measures what grows, so a leak shows up here and not on his box after weeks | `<!-- check: solus.soak -->` |
 
