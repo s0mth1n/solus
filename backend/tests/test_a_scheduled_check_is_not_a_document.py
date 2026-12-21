@@ -238,3 +238,21 @@ def test_a_job_that_did_work_still_says_the_worker_did_not_report(tmp_path):
     assert "did not report whether it finished" in note, fired["runs"][0]
     assert fired["texts"] and "did not report" in fired["texts"][0], \
         fired["texts"]
+
+
+def test_a_cut_answer_is_told_the_worker_did_not_report(tmp_path):
+    """#423: a job that did no work is not the same as a job that finished.
+
+    A scheduled answer cut by the token cap is undeclared, has no tool counts
+    and no origin either, so the no-caveat branch took it and he read a line
+    that stopped mid-thought with nothing saying so - the defect the sentence
+    exists to prevent, through the door #421 opened. The answer has to end
+    like a sentence before it can stand alone; this one does not."""
+    cut = ("The morning looks clear across the city, with the sun breaking "
+           "through by eight and staying until well past noon, when the "
+           "clouds come back and the wind picks up from the south-west and")
+    assert not cut.rstrip().endswith((".", "!", "?"))
+    fired = _fired(tmp_path, ASK, [{"content": cut}, {"content": cut}])
+    note = fired["runs"][0]["note"] or ""
+    assert "did not report whether it finished" in note, fired["runs"][0]
+    assert any("did not report" in t for t in fired["texts"]), fired["texts"]

@@ -37025,7 +37025,22 @@ class Solus:
                             # owner's own task keeps it either way - he asked
                             # for something and is owed the declaration, which
                             # is the case the 12-17 rule was written for.
+                            #
+                            # A CUT ANSWER IS NOT A FINISHED ONE (#423,
+                            # 12-21). "No tools, no origin" cannot say on
+                            # its own that the run finished: a scheduled
+                            # job whose answer was cut by the token cap is
+                            # undeclared, has no tool counts and no origin
+                            # too, so the branch above sent him a line that
+                            # stops mid-thought with nothing saying so -
+                            # the defect the sentence exists to prevent,
+                            # arriving through the door this fix opened.
+                            # The answer has to end like a sentence before
+                            # it can stand alone; a cut one rarely does.
+                            _ends_a_sentence = (text or "").rstrip()[-1:] \
+                                in (".", "!", "?")
                             _job_no_work = (undeclared and not tool_counts
+                                            and _ends_a_sentence
                                             and not self.store.task_origin(
                                                 task_id))
                             if not _job_no_work and not re.search(
