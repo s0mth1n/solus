@@ -1740,7 +1740,8 @@ def outside_line(real: str, written: str = "", *, action: str = "touch that",
     where = shown if shown is not None else real
     line = (f"I can't {action} from here: {where} is outside the places I'm "
             "allowed to reach. I can read the system's own read-only "
-            "folders, and I can only write inside my workspace.")
+            "folders, and I can only write inside your folder and my own "
+            "scratch.")
     if written and written != where:
         line += f" You wrote {written}."
     return line

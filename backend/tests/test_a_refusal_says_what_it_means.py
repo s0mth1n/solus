@@ -35,7 +35,10 @@ def test_the_sentence_says_the_rule_and_not_what_the_box_can_see():
     line = shellrun.outside_line("/root/secret")
     assert "outside the places I'm allowed to reach" in line, line
     assert "read the system's own read-only folders" in line, line
-    assert "write inside my workspace" in line, line
+    # the rule names both places a write may land: his folder and the
+    # worker's own scratch. "inside my workspace" was the rule with half
+    # of itself missing, which is the defect this sentence exists to fix.
+    assert "write inside your folder and my own scratch" in line, line
     assert OLD not in line
 
 
