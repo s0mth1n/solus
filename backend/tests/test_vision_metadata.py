@@ -106,16 +106,16 @@ def test_the_model_never_receives_a_pngs_text_or_xmp(tmp_path):
         path = tmp_path / "shot.png"
         im = Image.new("RGB", (120, 90), (10, 120, 200))
         info = PngImagePlugin.PngInfo()
-        info.add_text("Author", "cormac")
+        info.add_text("Author", "tester")
         info.add_text("XML:com.adobe.xmp", "<x:xmpmeta>at home</x:xmpmeta>")
         im.save(path, "PNG", pnginfo=info)
         original = path.read_bytes()
-        assert b"cormac" in original, "the fixture has no text chunk to remove"
+        assert b"tester" in original, "the fixture has no text chunk to remove"
         _photo_turn(app, path)
         sent = _sent_images(srv)
         assert len(sent) == 1, f"{len(sent)} image payloads reached the provider"
         payload = sent[0]
-        for needle in (b"tEXt", b"cormac", b"xmpmeta"):
+        for needle in (b"tEXt", b"tester", b"xmpmeta"):
             assert needle not in payload, f"{needle!r} left with the picture"
         assert (Image.open(io.BytesIO(payload)).tobytes()
                 == Image.open(io.BytesIO(original)).tobytes())
