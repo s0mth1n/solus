@@ -39,7 +39,7 @@ def _ask(app, text, mid=1, frm=OWNER):
 
 def _set_up(app, key=KEY):
     for i, (text, _m) in enumerate((("424242", 1), ("openrouter", 2),
-                                    (key, 3), ("app", 4), ("Cormac", 5),
+                                    (key, 3), ("app", 4), ("Tester", 5),
                                     ("Asia/Kolkata", 6), ("22-6", 7),
                                     ("smart", 8)), start=1):
         _ask(app, text, i)

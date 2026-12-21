@@ -1,4 +1,24 @@
 {
+  "change": {
+    "enums": {
+      "kind": [
+        "unschedule",
+        "restore",
+        "memory_restore",
+        "update"
+      ]
+    },
+    "required": [
+      "kind"
+    ],
+    "types": {
+      "kind": "string",
+      "name": "string",
+      "query": "string",
+      "ref": "string",
+      "rev": "string"
+    }
+  },
   "convert": {
     "enums": {},
     "required": [
@@ -122,6 +142,30 @@
       "value": "string"
     }
   },
+  "his_things": {
+    "enums": {
+      "kind": [
+        "docs",
+        "backups",
+        "archives",
+        "skills",
+        "memory",
+        "memory-log",
+        "rules",
+        "todo",
+        "project",
+        "goal",
+        "help"
+      ]
+    },
+    "required": [
+      "kind"
+    ],
+    "types": {
+      "kind": "string",
+      "words": "string"
+    }
+  },
   "history_search": {
     "enums": {},
     "required": [],
@@ -169,6 +213,13 @@
       "op": "string",
       "place": "string",
       "to": "string"
+    }
+  },
+  "mark_new_topic": {
+    "enums": {},
+    "required": [],
+    "types": {
+      "subject": "string"
     }
   },
   "memory_pin": {
@@ -430,6 +481,16 @@
     "types": {
       "engine": "string",
       "query": "string"
+    }
+  },
+  "work_state": {
+    "enums": {},
+    "required": [
+      "kind"
+    ],
+    "types": {
+      "id": "string",
+      "kind": "string"
     }
   }
 }

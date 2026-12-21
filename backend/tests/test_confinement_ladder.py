@@ -79,6 +79,56 @@ def test_rung_one_is_bubblewrap_when_the_probe_proves_it():
     assert got["refusal"] == ""
 
 
+def test_the_ladder_is_walked_in_order_and_the_first_rung_that_holds_wins(
+        monkeypatch, tmp_path):
+    """ALL THREE HOLD AND BUBBLEWRAP IS STILL WHAT CONFINES THE COMMAND
+    (12-20). The order is part of the claim, not an implementation detail: a
+    box where every rung proves must run inside bubblewrap, not whichever
+    rung is cheapest to start, because the rungs are not equally strong -
+    bwrap unmounts what a command may reach, a landlock wall only allows, and
+    firejail's flags are its own reading of the same job.
+
+    Every rung here is really proved, not stubbed: bubblewrap and landlock on
+    this box, firejail by a launcher that confines through bubblewrap. So this
+    test is about the order alone - the escape attempts are the tests above.
+    """
+    if shellrun.sandbox_state().get("state") != "passed":
+        pytest.skip("this box has no provable bubblewrap")
+    if not landlock.probe()["available"]:
+        pytest.skip("no landlock on this box")
+    bwrap = shutil.which("bwrap", path=os.defpath)
+    if not bwrap:
+        pytest.skip("this box has no bwrap to build a confining fake with")
+    launcher = _fake_launcher(tmp_path, _confining_body(bwrap))
+    monkeypatch.setattr(sandbox, "resolve_launcher", lambda *a, **k: launcher)
+    # the fake is a real jail: ask it, rather than assuming the body works
+    assert sandbox.probe_firejail(str(tmp_path), launcher,
+                                  use_cache=False)[0] is True
+    got = confinement.choose(str(tmp_path / "ws"), str(tmp_path / "data"),
+                             use_cache=False)
+    assert got["rung"] == "bwrap", got
+    assert [t["rung"] for t in got["tried"]] == ["bwrap"], got["tried"]
+
+
+def test_landlock_wins_over_firejail_when_bubblewrap_does_not_hold(
+        monkeypatch, tmp_path):
+    """THE SECOND RUNG IS ASKED BEFORE THE THIRD (12-20). bwrap out, and both
+    of the others holding: the wall confines the command, not the jail."""
+    _no_bwrap(monkeypatch)
+    if not landlock.probe()["available"]:
+        pytest.skip("no landlock on this box")
+    bwrap = shutil.which("bwrap", path=os.defpath)
+    if not bwrap:
+        pytest.skip("this box has no bwrap to build a confining fake with")
+    launcher = _fake_launcher(tmp_path, _confining_body(bwrap))
+    monkeypatch.setattr(sandbox, "resolve_launcher", lambda *a, **k: launcher)
+    got = confinement.choose(str(tmp_path / "ws"), str(tmp_path / "data"),
+                             use_cache=False)
+    assert got["rung"] == "landlock", got
+    assert [t["rung"] for t in got["tried"]] == ["bwrap", "landlock"], \
+        got["tried"]
+
+
 # ---- rung 2: landlock, and it has to stop a real escape -------------------
 
 def test_rung_two_is_landlock_and_the_wall_really_bites(monkeypatch, tmp_path):

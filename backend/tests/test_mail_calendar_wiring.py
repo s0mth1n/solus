@@ -190,6 +190,22 @@ def test_each_calendar_write_is_named_on_the_card():
     assert "Dentist" in g.asked[0] and "ana@x.com" in g.asked[0]
 
 
+def test_a_move_says_the_end_moves_with_it():
+    """A card that says only "start" hides the half he did not type: naming a
+    new start moves the end too, to keep the length (12-20)."""
+    out, g = gate("calendar_manage",
+                  {"action": "update", "event_id": "e1",
+                   "start": "2026-12-18T10:00"})
+    assert out == ""
+    assert "keeping its length" in g.asked[0], g.asked[0]
+
+    out, g = gate("calendar_manage",
+                  {"action": "update", "event_id": "e1",
+                   "start": "2026-12-18T10:00",
+                   "end": "2026-12-18T11:00"})
+    assert "keeping its length" not in g.asked[0], g.asked[0]
+
+
 def test_nothing_is_asked_when_approvals_are_off():
     out, g = gate("mail_send", {"to": "a@b.com", "subject": "x", "body": "y"},
                   mode="off")

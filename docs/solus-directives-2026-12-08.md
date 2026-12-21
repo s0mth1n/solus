@@ -1,4 +1,4 @@
-# Solus directives from Cormac, 2026-12-08
+# Solus directives from the owner, 2026-12-08
 - status: current
 - last verified: 2026-12-08
 - date: 2026-12-08
@@ -33,10 +33,10 @@ Everything should be configurable. Do not impose arbitrary default caps on worke
 
 WhatsApp, 2026-12-08, IST, owner handle REDACTED:
 
-- 09:36–09:40: `wamid.HBgMREDACTEDFQIAEhgWM0VCMDI2M0EzOEMyMDgxNEMxNUJCMwA=` (“save this in notes”); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDU2M0FBODgwMEI0QzlFQjc4QgA=` (save how Solus will be); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDY2NzlDMDQ5NTcxRkY1ODdEMQA=` (fully from research); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDQ4RDY4QzFGRUJDMzM1QjBFRQA=` (save from the start, whole backend); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEVGREYwOEZBNUFDMjE3MjJCOQA=` (how it behaves); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEM4QjQyMjZCNTI2QkNGMDMwOAA=` (what it has); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEQ4QzYzNDIzNTgyMTMwRkRBQQA=` (how it works); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDM5MkNDNEEzQjdDNTFEMEY2NAA=` (organize it properly); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDMzN0ZCMjFBNUUwRERGMDQwRAA=` (keep researching and improving); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDFEM0YwQUJCRTlBNzQ1OUU0MgA=` (edge-test everything); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDFBRTE4REM0NEM1Rjg4NkQzNwA=` (continue until it cannot be better); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEY2QkZCQjk0MUM5Rjc2QjJCOQA=` (then implement).
-- 09:47–09:48: `wamid.HBgMREDACTEDFQIAEhgWM0VCMEY2QzZBNEFGM0NCRkU5MDMxQQA=` (don't cap by default); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEQ4QTBCMjkyNkQxNTkxNjUzMAA=` (make everything configurable); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEI3RkRGRTQyRTMyREE4NTJBNQA=` (don't assume provider RPM).
-- 10:13–10:16: `wamid.HBgMREDACTEDFQIAEhgWM0VCMEZGOEIzQUVFRTYyOTEzRDFBRQA=` (run the backend in the sandbox); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEYwMjczNjM0MDZFRjVBNzAwMQA=` (build and test, not only research); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEE2M0JGNzgwN0ZBMzRDMjU0QgA=` (sandbox only); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEQzMzk0NTcxMUVFMkM4NDU4QgA=` (test each thing); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEI4REUxQUQwNUEyRDkwOTIyRQA=` (test long-chat memory and whatever is in the design); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDhGQjNCQkRBQTcwRDREQjg5OQA=` (in the design); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEE5RURDNjQ2NEY4RDQ4QzZDMQA=` (keep working in a loop); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEJBMkQ4OTEyQUZDODk0NzhBQgA=` (edge test and make it the best possible).
-- 10:17–10:18: `wamid.HBgMREDACTEDFQIAEhgWM0VCMEI1RTA2RkNCN0YyODU0MkNGNQA=` (use work conversations as reference); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDI5N0U5QjY5ODU2NzAzM0U5NAA=` (he sends short messages); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEQ3NDlEQTg0QTFBMkYyRDdEMwA=` (combine/address them); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEFBODM2QzMwRjIzMUVBOTc3MwA=` (redirect agents); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEEzMjEyQTQ3RDMxMEY3MTRDMgA=` (to latest); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDJEMEQ3ODlCRDJERUY0OTIzRQA=` (what he is doing right now); `wamid.HBgMREDACTEDFQIAEhgWM0VCMDhFOUQwMDdEQUIyNEZFODQyQgA=` (whole conversation from the start); `wamid.HBgMREDACTEDFQIAEhgWM0VCMEZDRDA2NjY3ODgyRkM4NzlGRQA=` (for reference).
+- 09:36–09:40: (“save this in notes”); (save how Solus will be); (fully from research); (save from the start, whole backend); (how it behaves); (what it has); (how it works); (organize it properly); (keep researching and improving); (edge-test everything); (continue until it cannot be better); (then implement).
+- 09:47–09:48: (don't cap by default); (make everything configurable); (don't assume provider RPM).
+- 10:13–10:16: (run the backend in the sandbox); (build and test, not only research); (sandbox only); (test each thing); (test long-chat memory and whatever is in the design); (in the design); (keep working in a loop); (edge test and make it the best possible).
+- 10:17–10:18: (use work conversations as reference); (he sends short messages); (combine/address them); (redirect agents); (to latest); (what he is doing right now); (whole conversation from the start); (for reference).
 
 ## Context from today's work
 

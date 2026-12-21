@@ -133,7 +133,7 @@ def test_his_word_leaves_it_and_afterwards_it_stays_silent(tmp_path):
 def test_a_group_he_is_in_but_has_not_enabled_says_why(tmp_path):
     app, srv = _app(tmp_path, [{"content": "should never be asked"}])
     # he speaks there: that makes it his, and still off
-    _poll(app, [_msg("hello all", uid=OWNER, name="Cormac", mid=1)])
+    _poll(app, [_msg("hello all", uid=OWNER, name="Tester", mid=1)])
     row = app.store.group_get(CHAT)
     assert row["owner_present"] == 1 and not row["enabled"]
     ctx = tools.ToolContext(app.cfg, app.store)
