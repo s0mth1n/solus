@@ -698,6 +698,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   text TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
   creator TEXT NOT NULL DEFAULT 'owner',  -- 'owner' or 'task:<id>'
+  time_from TEXT NOT NULL DEFAULT 'model', -- whose clock phrase: owner or model
   full_tools INTEGER NOT NULL DEFAULT 0,  -- 1: scheduled worker keeps shell/phone
   fires_today INTEGER NOT NULL DEFAULT 0, -- per-day fire cap bookkeeping
   fires_day TEXT NOT NULL DEFAULT '',
@@ -9372,14 +9373,15 @@ class Store:
                      cron: str | None = None,
                      delete_after_run: bool = False,
                      creator: str = "owner",
-                     full_tools: bool = False) -> int:
+                     full_tools: bool = False,
+                     time_from: str = "model") -> int:
         cur = self.db.execute(
             "INSERT INTO schedules(every_seconds, next_due, text, cron,"
-            " delete_after_run, creator, full_tools)"
-            " VALUES (?,?,?,?,?,?,?)",
+            " delete_after_run, creator, full_tools, time_from)"
+            " VALUES (?,?,?,?,?,?,?,?)",
             (every_seconds, next_due, text, cron,
              1 if delete_after_run else 0, creator,
-             1 if full_tools else 0))
+             1 if full_tools else 0, str(time_from or "model")))
         self.db.commit()
         sid = int(cur.lastrowid)
         self.action_log("schedule", sid)
@@ -9387,7 +9389,8 @@ class Store:
 
     def schedule_replace(self, every_seconds, next_due: float, text: str,
                          cron: str | None = None, creator: str = "owner",
-                         full_tools: bool = False):
+                         full_tools: bool = False,
+                         time_from: str = "model"):
         """Insert a schedule that CORRECTS an existing one: any live
         one-shot whose subject words contain (or are contained in) the
         new text's is the same reminder moved - cancel it in the same
@@ -9408,10 +9411,10 @@ class Store:
                     cancelled.append(dict(r))
         cur = self.db.execute(
             "INSERT INTO schedules(every_seconds, next_due, text, cron,"
-            " delete_after_run, creator, full_tools)"
-            " VALUES (?,?,?,?,0,?,?)",
+            " delete_after_run, creator, full_tools, time_from)"
+            " VALUES (?,?,?,?,0,?,?,?)",
             (every_seconds, next_due, text, cron, creator,
-             1 if full_tools else 0))
+             1 if full_tools else 0, str(time_from or "model")))
         sid = int(cur.lastrowid)
         for r in cancelled:
             self.db.execute("UPDATE schedules SET active=0 WHERE id=?",
@@ -9427,7 +9430,8 @@ class Store:
         return self.db.execute(
             "SELECT id, every_seconds, next_due, last_run_at, last_status,"
             " cron, delete_after_run, text, active, creator, full_tools,"
-            " fired_pending, precheck, deliver FROM schedules WHERE id=?", (sid,)).fetchone()
+            " fired_pending, precheck, deliver, time_from FROM schedules"
+            " WHERE id=?", (sid,)).fetchone()
 
     def schedule_count_active(self) -> int:
         return self.db.execute(
@@ -9505,6 +9509,18 @@ class Store:
                         (when, sid))
         self.db.commit()
 
+    def schedule_mark_time_from(self, sid: int, who: str) -> bool:
+        """Say whose clock phrase a job now carries (owner decision 12-21).
+
+        Written when the time changes by HIS instruction - a move in chat -
+        because the column is about the phrase on the row, not about who
+        first created it."""
+        cur = self.db.execute(
+            "UPDATE schedules SET time_from=? WHERE id=?",
+            ("owner" if str(who) == "owner" else "model", int(sid)))
+        self.db.commit()
+        return cur.rowcount > 0
+
     def schedule_mark_full_tools(self, sid: int, full: bool) -> bool:
         cur = self.db.execute(
             "UPDATE schedules SET full_tools=? WHERE id=?",
@@ -9517,8 +9533,9 @@ class Store:
     def schedules_due(self, now: float) -> list:
         return self.db.execute(
             "SELECT id, every_seconds, cron, delete_after_run, text,"
-            " full_tools, next_due, precheck, deliver FROM schedules "
-            "WHERE active=1 AND fired_pending=0 AND next_due<=?",
+            " full_tools, next_due, precheck, deliver, time_from"
+            " FROM schedules"
+            " WHERE active=1 AND fired_pending=0 AND next_due<=?",
             (now,)).fetchall()
 
     def schedule_fired(self, sid: int, every_seconds,
@@ -9684,7 +9701,8 @@ class Store:
 
     def schedule_skip_with_notice(self, schedule_id: int, next_due: float,
                                   missed_hhmm: str, slot: float,
-                                  text: str) -> str:
+                                  text: str, status: str | None = None,
+                                  say_after: float = 0.0) -> str:
         """Spend the slot AND record its notice in one transaction (#286).
 
         THE TWO WRITES ARE ONE ACT, and the plan says so because the failure
@@ -9693,19 +9711,30 @@ class Store:
         owed - a job skipped with nobody told, which is the defect this
         record exists to fix. Both writes go through this connection and one
         commit, so either both are on disk or neither is; a failure rolls the
-        advance back and the next pass sees the slot still due."""
+        advance back and the next pass sees the slot still due.
+
+        A QUIET HOURS HOLD IS THE SAME SHAPE (owner decision 12-21): the row
+        moves to the quiet end and the sentence is owed, so it comes through
+        here too rather than through a second writer. `status` is the words
+        the row carries (the skip's own when omitted), and `say_after` is the
+        moment the sentence may be said - the quiet end for a hold, so it is
+        not said inside the window it is about."""
         key = f"{int(schedule_id)}:{int(float(slot))}"
+        words = status or f"missed {missed_hhmm} (down)"
         rows = self.skip_notices()
         have = any(str(r.get("key")) == key for r in rows)
         try:
             self.db.execute(
                 "UPDATE schedules SET next_due=?, last_status=? WHERE id=?",
-                (next_due, f"missed {missed_hhmm} (down)", int(schedule_id)))
+                (next_due, words, int(schedule_id)))
             if not have:
-                rows.append({"key": key, "schedule_id": int(schedule_id),
-                             "slot": float(slot), "next_due": float(next_due),
-                             "text": str(text), "state": "pending",
-                             "tries": 0, "ts": time.time()})
+                row = {"key": key, "schedule_id": int(schedule_id),
+                       "slot": float(slot), "next_due": float(next_due),
+                       "text": str(text), "state": "pending",
+                       "tries": 0, "ts": time.time()}
+                if say_after:
+                    row["say_after"] = float(say_after)
+                rows.append(row)
                 self.db.execute(
                     "INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
                     (self.SKIP_NOTICE_KV, json.dumps(self._skip_trim(rows))))
