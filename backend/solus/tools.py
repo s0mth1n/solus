@@ -11234,6 +11234,28 @@ _PART_OF_DAY = re.compile(
     r"lunch|dinner|dinnertime|supper|breakfast|bedtime)\b")
 
 
+def _turn_for_ask_time(app) -> str:
+    """His message as this lane reads it for a TIME (main 12-21).
+
+    The clause he asked in, when that clause carries a time of its own - see
+    agent._ask_time_text. A lane that read the whole message gave "I'll be
+    there in 3 minutes, remind me to call Sam tomorrow" the OTHER clause's
+    three minutes, so the reminder was set for now-plus-three instead of the
+    day he named. Everything this lane asks about a time comes through here;
+    the cue gates above still read his whole message, because a reminder is
+    asked for in the message and not only in its clause.
+    """
+    from . import agent as _ag
+    own = _ag._TURN_TEXT.get() or ""
+    if app is None:
+        return own
+    try:
+        return _ag._ask_time_text(own, app.cfg.timezone,
+                                       app._local_now().timestamp())
+    except Exception:      # noqa: BLE001 - his words, unread, are not lost
+        return own
+
+
 _REMIND_CUE = re.compile(
     r"(?i)\b(?:remind|reminder|reminders|nudge|alert me|ping me|"
     r"wake me|check back|check in with me|follow up with me|"
@@ -12199,13 +12221,34 @@ async def _set_reminder(args, ctx, app):
     if app is not None and _gate_id(ctx) is None:
         from . import agent as _ag
         from datetime import timedelta as _td_rel
-        _turn = _ag._TURN_TEXT.get() or ""
+        _turn = _turn_for_ask_time(app)
         # HIS OWN OFFSET WINS (main 12-17). "in an hour and a half" passed the
         # guard and could still be written as sixty minutes, because the
         # minutes came from the model: he asks for ninety, gets sixty, and the
         # confirmation names the time. A relative offset in his words is
         # arithmetic, so it is read here rather than trusted.
+        _why_day = _ag._past_day_reason(
+            _turn, app.cfg.timezone, app._local_now().timestamp())
+        if _why_day:
+            # A DAY THAT HAS GONE IS NOT A DAY TO SET (main 12-21): the word
+            # was dropped and the clock rolled forward to today. Nothing is
+            # set, and the note is forced because the model may not repeat it.
+            app._approved_tool_failure = _why_day
+            return ("error: his message names a day that has already passed ("
+                    + _why_day + "). Do not set anything, and ask him what "
+                    "he meant in one short line.")
         _rel = _ag._relative_minutes(_turn)
+        if _rel is not None and _rel < 0:
+            # A BACKWARDS OFFSET IS NOT A TIME IN THE FUTURE (main 12-21).
+            # The minus was read away, so "remind me in -3 minutes" set a row
+            # three minutes AHEAD and told him so. Nothing is set: he is asked
+            # what he meant, in the shape a passed clock is already answered
+            # with, and the note is forced because the model may not repeat it.
+            _why = _ag._past_offset_reason(_rel)
+            app._approved_tool_failure = _why
+            return ("error: his message gives a time that has already "
+                    "passed (" + _why + "). Do not set anything, and ask "
+                    "him what he meant in one short line.")
         # HE SAID THE TIME AND THE MODEL DID NOT PASS IT (main 12-17). The
         # tool required the model to carry his phrase, so a time he said
         # reached the row only if the model repeated it - the model standing
@@ -12296,7 +12339,7 @@ async def _set_reminder(args, ctx, app):
         # is a time he gave: use the sensible hour for it and let the
         # reply name it. Anything else asks, in one short line.
         from . import agent as _ag
-        _t = _ag._TURN_TEXT.get() or ""
+        _t = _turn_for_ask_time(app)
         _day = _DAY_WORDS.search(_t)
         _part = _PART_OF_DAY.search(_t)
         # A 24-HOUR CLOCK IS A CLOCK HE GAVE (main 12-17). This read
@@ -12329,7 +12372,7 @@ async def _set_reminder(args, ctx, app):
         # model.
         import re as _re
         from . import agent as _ag
-        _t = _ag._TURN_TEXT.get() or ""
+        _t = _turn_for_ask_time(app)
         # A CADENCE IN HIS WORDS COMES FIRST (12-17): "every day at 12:30
         # am" is the schedule lane's phrase, and rewriting it into a bare
         # "at 12:30am" threw the "every day" away, so a daily reminder
@@ -12359,7 +12402,7 @@ async def _set_reminder(args, ctx, app):
     # model said nothing.
     if app is not None and _gate_id(ctx) is None:
         from . import agent as _ag
-        _his_rec = _ag._recurrence_from_turn(_ag._TURN_TEXT.get() or "")
+        _his_rec = _ag._recurrence_from_turn(_turn_for_ask_time(app))
         if _his_rec and _his_rec != when:
             when = _his_rec
     # A REMINDER ASK IS A REMINDER, WHATEVER THE TIME LOOKS LIKE (main 12-17).
@@ -12374,7 +12417,7 @@ async def _set_reminder(args, ctx, app):
     # and it must not take this path.
     _named_clock = False
     if when and app is not None and _gate_id(ctx) is None:
-        _his = _ag._TURN_TEXT.get() or ""
+        _his = _turn_for_ask_time(app)
         # AN EXPLICIT TIME HE NAMED, not an hour we picked: "friday morning"
         # is the owner's sensible-hour ruling (12-11) and its lane names the
         # hour in the reply, so a part of day stays where it is. Only a clock
