@@ -3,7 +3,7 @@
 Three ways a rehearsal failed on a box that was not broken, each reported as
 something it was not:
 
-- the upgrade and rollback rehearsals install OLD_REV first. A shallow clone
+- the upgrade and rollback rehearsals install the old revision first. A shallow clone
   does not have it; `git branch rehearsal-old` failed silently and the install
   then died at `git clone --branch rehearsal-old` with "Remote branch
   rehearsal-old not found", an install defect that was not one;
@@ -44,10 +44,12 @@ def test_a_missing_old_revision_is_named_where_the_origin_is_made(tmp_path):
     head, env = _tiny_repo(src)
     work = tmp_path / "t"
     work.mkdir()
+    # a revision that is in no repository: the message has to name the ref the
+    # pin is cut at, because that is the thing a person can fetch (#490)
     with pytest.raises(RuntimeError) as exc:
-        rehearsal._fixture_origin(str(work), str(src), rehearsal.OLD_REV,
-                                  head, dict(os.environ))
-    assert rehearsal.OLD_REV in str(exc.value), exc.value
+        rehearsal._fixture_origin(str(work), str(src), "0" * 40, head,
+                                  dict(os.environ))
+    assert rehearsal.OLD_REV_REF in str(exc.value), exc.value
     assert "--unshallow" in str(exc.value), exc.value
 
 
@@ -55,7 +57,7 @@ def test_the_needs_name_a_revision_the_checkout_does_not_have(tmp_path):
     src = tmp_path / "src"
     _tiny_repo(src)
     needs = rehearsal.old_rev_needs(str(src))
-    assert any(rehearsal.OLD_REV in n and "is not in" in n for n in needs), needs
+    assert any(rehearsal.OLD_REV_REF in n and "is not in" in n for n in needs), needs
 
 
 def test_a_shallow_clone_holding_the_object_past_its_cut_still_lacks_it(
@@ -78,9 +80,12 @@ def test_a_shallow_clone_holding_the_object_past_its_cut_still_lacks_it(
                     "origin", first], check=True, env=env)
     assert subprocess.run(["git", "-C", str(shallow), "cat-file", "-e",
                            first + "^{commit}"]).returncode == 0
-    monkeypatch.setattr(rehearsal, "OLD_REV", first)
+    # the tag resolves here (the object is in the store) and still does not
+    # travel: a clone of this repo copies only what HEAD's cut reaches
+    subprocess.run(["git", "-C", str(shallow), "tag", rehearsal.OLD_REV_REF,
+                    first], check=True, env=env)
     needs = rehearsal.old_rev_needs(str(shallow))
-    assert any(first in n and "--unshallow" in n for n in needs), needs
+    assert any(first[:7] in n and "--unshallow" in n for n in needs), needs
 
 
 def test_a_command_that_cannot_start_is_a_result_not_a_crash(tmp_path):

@@ -42,7 +42,10 @@ statements. Seven AST detectors plus two targeted passes, 4.5 seconds.
   skipped" while the table three lines below says it was not run.
 - `tests/test_browser_ax.py` and `tests/test_browser_forms.py` carry a
   module-level `skipif` on Chrome, so 26 tests never run on a box without it
-  and a green run says nothing about them.
+  and a green run says nothing about them. (12-21: `tests/ci_must_run.txt`
+  names them as tracked and not yet listed, and they join it in the same
+  commit that installs a browser on the runner - listing them first would red
+  every run until then. #493 owns that work.)
 - `tests/test_shell_identity.py` and `tests/test_skill_import.py` skip from
   inside an `except` around an environment probe. Honest, since the probe is a
   real precondition, but each is a check that reports neither pass nor fail.
@@ -420,6 +423,16 @@ Four checks got that outcome on 12-20, and each had the same shape:
 - `tests_for_changes.py` read git's empty stdout - a sha that does not resolve,
   a parent missing from a shallow clone - as "no package modules changed",
   which is the same sentence as "run no tests".
+
+**The must-run list is the same rule one layer up (12-21).**
+`tests/ci_must_run.txt` names the tests whose absence a green run would hide:
+the two deploy rehearsals (#490) and the 26 browser tests (#493).
+`ci_compare.py` gives each listed test the four states #355 asks a
+reconciliation for - passed, skipped, absent, failed - and exits 1 unless it
+passed, printing the skip reason, because "1 passed, 1 skipped" reads as a
+rehearsal that ran. The list itself being unreadable is 2: a gate that cannot
+find what must run has measured nothing. The skip in the test stays honest and
+the test is untouched; it is the certification that refuses to count it.
 
 What this does not do: it does not make a check able to tell a *wrong* answer
 from a right one, and it does not touch the checks whose verdicts are richer

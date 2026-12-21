@@ -42,9 +42,46 @@ OWNER_ID = smoke.OWNER_ID
 FAKE_TOKEN = smoke.FAKE_TOKEN
 REHEARSAL_KEY = "rehearsal-not-a-key"
 
-#: the older revision the upgrade and rollback rehearsals install first. It is
-#: frozen history, so what it needs from the box is fixed too: see old_rev_needs.
-OLD_REV = "64f80c7"
+#: the ref the upgrade and rollback rehearsals install first, resolved with
+#: `git rev-parse --verify rehearsal-old^{commit}`. A REF AND NOT A SHA (main
+#: 12-21): the sha this used to carry, 64f80c7, was orphaned by a history
+#: rewrite and is not an object in this repository at all, so both rehearsals
+#: skipped for two days while their file read "1 passed, 1 skipped" (#490). A
+#: tag is cut at a commit and travels with it; a bare sha is a hex string that
+#: can stop naming anything, and when it does nobody can act on it.
+OLD_REV_REF = "rehearsal-old"
+#: The commit that ref is cut at: 6e58356b, 12-19 22:59, the last revision
+#: before the schema-7 migration landed - a build the rollback can return to.
+#:
+#: WHY NOT AN OLDER ONE (measured 12-21, not guessed). The pin has to be a
+#: revision whose store the rollback can put back, and a rollback restores the
+#: backup taken just before the LAST migration. Rolling back across four
+#: migrations therefore leaves a schema-6 store in front of a build that reads
+#: 3, and that build refuses it: "this database is at schema version 6, and
+#: this build knows 3". Measured with the 1.0.0 release (80095307, 12-16): 10
+#: of 14 checks pass, and the ones that fail are the rollback and both answers
+#: after it. The commit that first added deploy/install.sh (ae55dda2, 12-16
+#: 09:57) is older still and carries no VERSION at all, so `python -m solus
+#: --version` there cannot say 1.0.0 and the version checks fail on it.
+#:
+#: So the pin is the version the last upgrade replaced, which is what a
+#: rollback is for. It is also a pin that goes stale: when a second migration
+#: lands on top of schema 7 the pin is two steps behind and these rehearsals go
+#: red. That is the product's rollback limit showing up here, not a defect in
+#: the pin, and the fix belongs to the rollback (restore the backup at the
+#: schema the old build reads, not the newest one) - #495.
+#:
+#: THE PIN MOVES WHEN A MIGRATION LANDS, AND THE REHEARSAL GOING RED IS WHAT
+#: TELLS YOU ONE DID. So the next person meets a red that names its own cause:
+#: "this database is at schema version N, and this build knows M" out of the
+#: rollback, two steps behind, with this comment at the pin.
+#:
+#: Kept only as a fallback for a checkout that has the commit but not the tag -
+#: an old clone, or a fetch that brought no tags - so a box that can still
+#: install the old revision does not skip over a missing tag. When neither
+#: resolves, old_rev_needs() names the REF: "rehearsal-old is not here, fetch
+#: it" is something a person can act on, and a hex string is not.
+OLD_REV_FALLBACK = "6e58356b83d5b4e7cd0bd1f230fb92842085065e"
 
 
 class _Report:
@@ -461,47 +498,80 @@ def _fast_python(tmp: str, env: dict) -> str:
     return sys.executable
 
 
+def old_rev(src: str | None = None) -> str | None:
+    """The commit the rehearsals install first, or None when this box cannot
+    name one.
+
+    THE REF FIRST, THE SHA ONLY AS A FALLBACK (main 12-21). A tag is cut at a
+    commit and a clone carries it, so a rewrite that orphans a sha cannot
+    orphan the ref with it. The sha is here for the box that has the commit and
+    no tag - an old clone, or a fetch that brought no tags - because skipping a
+    rehearsal that could have run is the other half of the same defect.
+    """
+    src = src or _source()[0]
+    for want in (OLD_REV_REF, OLD_REV_FALLBACK):
+        r = subprocess.run(["git", "-C", src, "rev-parse", "--verify",
+                            "--quiet", want + "^{commit}"],
+                           capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    return None
+
+
 def old_rev_needs(src: str | None = None) -> list:
-    """What this box lacks to install OLD_REV, in words; empty when nothing.
+    """What this box lacks to install the old revision, in words; empty when
+    nothing.
 
     THE OLD REVISION'S NEEDS, SAID BEFORE IT IS INSTALLED (main 12-19). One
     thing stopped the upgrade and rollback rehearsals on a box that was not
-    broken, and it read as an install defect: a shallow clone does not have
-    OLD_REV, and `git branch` failing on it was ignored, so the install died
-    later at `git clone --branch rehearsal-old` with "Remote branch
+    broken, and it read as an install defect: a shallow clone does not have the
+    old revision, and `git branch` failing on it was ignored, so the install
+    died later at `git clone --branch rehearsal-old` with "Remote branch
     rehearsal-old not found". That is still checked here.
 
-    BUBBLEWRAP IS NOT ONE OF ITS NEEDS (12-19, measured). OLD_REV does refuse
-    to start when SOLUS_REQUIRE_SANDBOX is in its environment and bubblewrap is
-    absent - its __main__ raises SystemExit for exactly that - but in a
-    rehearsal the variable never reaches it: install.sh writes the flag into
-    /etc/solus/solus.env and only sources that file on the start path guarded
-    by SOLUS_NO_SYSTEMD != 1, which a rehearsal never takes, and the agent is
-    started by _start() with the rehearsal's own env, which carries no flag.
-    Measured with bubblewrap hidden from PATH: run_upgrade_rehearsal is ok with
-    22 of 22 checks. So a box without bubblewrap can run both rehearsals, and
-    skipping them there hid a passing run.
+    WHAT IT SAYS WHEN THE PIN IS MISSING IS THE REF (main 12-21). This used to
+    print the sha, and the sha was 64f80c7, which had been orphaned by a
+    rewrite: the sentence named a number nobody could fetch, on two tests that
+    then skipped and were counted as passing (#490). `rehearsal-old` is a name
+    a person can act on.
+
+    BUBBLEWRAP IS NOT ONE OF ITS NEEDS (12-19, measured). The old revision does
+    refuse to start when SOLUS_REQUIRE_SANDBOX is in its environment and
+    bubblewrap is absent - its __main__ raises SystemExit for exactly that -
+    but in a rehearsal the variable never reaches it: install.sh writes the
+    flag into /etc/solus/solus.env and only sources that file on the start path
+    guarded by SOLUS_NO_SYSTEMD != 1, which a rehearsal never takes, and the
+    agent is started by _start() with the rehearsal's own env, which carries no
+    flag. Measured with bubblewrap hidden from PATH: run_upgrade_rehearsal is
+    ok with 22 of 22 checks. So a box without bubblewrap can run both
+    rehearsals, and skipping them there hid a passing run.
     """
     src = src or _source()[0]
     out = []
-    r = subprocess.run(["git", "-C", src, "cat-file", "-e",
-                        OLD_REV + "^{commit}"], capture_output=True)
     shallow = subprocess.run(["git", "-C", src, "rev-parse",
                               "--is-shallow-repository"],
                              capture_output=True, text=True).stdout.strip()
+    rev = old_rev(src)
+    if rev is None:
+        out.append(f"the ref {OLD_REV_REF} is not in {src}"
+                   + (" (a shallow clone: `git fetch --unshallow`, or"
+                      f" `git fetch origin tag {OLD_REV_REF}`)"
+                      if shallow == "true" else
+                      f" (`git fetch origin tag {OLD_REV_REF}` brings it)"))
+        return out
     # IN A SHALLOW CLONE THE OBJECT CAN BE HERE AND STILL NOT TRAVEL (12-19).
-    # A deepen or a fetch by sha leaves OLD_REV in the object store behind the
-    # shallow boundary; cat-file finds it, but `git clone --bare` of this repo
-    # copies only what HEAD's cut history reaches, so _fixture_origin then
+    # A deepen or a fetch by sha leaves the commit in the object store behind
+    # the shallow boundary; cat-file finds it, but `git clone --bare` of this
+    # repo copies only what HEAD's cut history reaches, so _fixture_origin then
     # failed at "not a valid branch point". Bubblewrap's skip used to hide
     # this. In a shallow clone the revision counts only when HEAD reaches it.
-    if r.returncode == 0 and shallow == "true":
+    if shallow == "true":
         r = subprocess.run(["git", "-C", src, "merge-base", "--is-ancestor",
-                            OLD_REV, "HEAD"], capture_output=True)
-    if r.returncode != 0:
-        out.append(f"the revision {OLD_REV} is not in {src}"
-                   + (" (a shallow clone: `git fetch --unshallow` brings it)"
-                      if shallow == "true" else ""))
+                            rev, "HEAD"], capture_output=True)
+        if r.returncode != 0:
+            out.append(f"the ref {OLD_REV_REF} ({rev[:7]}) is in {src} but a"
+                       " shallow clone will not carry it (`git fetch"
+                       " --unshallow`)")
     return out
 
 
@@ -899,9 +969,10 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
     # defect. Say which revision is missing, here.
     rc, out = _git(bare, "branch", "rehearsal-old", old_rev)
     if rc != 0:
-        raise RuntimeError(f"the revision {old_rev} is not in {src}, so there "
-                           "is no old side to install (a shallow clone? "
-                           "`git fetch --unshallow`): " + out.strip()[-300:])
+        raise RuntimeError(f"the revision {old_rev} (the ref {OLD_REV_REF}) is"
+                           f" not in {src}, so there is no old side to install"
+                           " (a shallow clone? `git fetch --unshallow`): "
+                           + out.strip()[-300:])
     work = os.path.join(tmp, "work")
     _run(["git", "clone", "--quiet", bare, work], env)
     _git(work, "checkout", "--quiet", "--detach", new_rev)
@@ -1293,7 +1364,11 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
     that his data, his config and his pairing are all still there."""
     rep = _Report()
     src, branch, head, dirty = _source()
-    old_rev = OLD_REV
+    old = old_rev(src)
+    # a box that cannot name the ref still gets a transcript that says so,
+    # instead of a TypeError from slicing None (the needs check below is what
+    # turns it into a named FAIL)
+    old_s = old[:7] if old else "unresolved"
     tg = smoke.TelegramStub(initial=False)
     model = smoke.ModelStub()
     tmp = tempfile.mkdtemp(prefix="solus-upgrade-")
@@ -1309,7 +1384,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
     procs: list = []
     try:
         rep.say(f"source: {src}")
-        rep.say(f"        upgrading from {old_rev} to {head[:7]} ({branch})"
+        rep.say(f"        upgrading from {OLD_REV_REF} {old_s} to {head[:7]} ({branch})"
                 + (", working tree dirty" if dirty else ""))
         env = dict(os.environ)
         env.update({
@@ -1334,16 +1409,16 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.step(1, 6, "an origin with the old revision and the new one")
         needs = old_rev_needs(src)
         if needs:
-            rep.check(f"this box can install {old_rev}", False,
+            rep.check(f"this box can install {OLD_REV_REF}", False,
                       "; ".join(needs))
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         try:
-            bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+            bare, old_b, new_b = _fixture_origin(tmp, src, old, head, env)
         except RuntimeError as exc:
             rep.check("two real revisions on one origin", False, str(exc))
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         rep.check("two real revisions on one origin", True,
-                  f"{old_b} {old_rev} -> {new_b} {head[:7]} + a release commit")
+                  f"{old_b} {old_s} -> {new_b} {head[:7]} + a release commit")
 
         rep.say(f"        soak: {soak}s per install (a deploy waits "
                 f"SOLUS_SOAK_SECONDS=120; the install itself is real)")
@@ -1492,7 +1567,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         #
         # IT STANDS ON THE CHECK'S SHAPE, NOT ON A NAMED LINE (12-20). The
         # backup line cannot be the one here: backupcheck.boot_line says it
-        # once a day per store and the old revision (OLD_REV) already carries
+        # once a day per store and the old revision (OLD_REV_REF) already carries
         # it and calls it at boot, so the earlier boot in the same data dir
         # consumes it and the boot being timed says nothing. What could arrive
         # there is any other boot line - disk_boot, a crash note, a recovery
@@ -1532,7 +1607,11 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
     """
     rep = _Report()
     src, branch, head, dirty = _source()
-    old_rev = OLD_REV
+    old = old_rev(src)
+    # a box that cannot name the ref still gets a transcript that says so,
+    # instead of a TypeError from slicing None (the needs check below is what
+    # turns it into a named FAIL)
+    old_s = old[:7] if old else "unresolved"
     tg = smoke.TelegramStub(initial=False)
     model = smoke.ModelStub()
     tmp = tempfile.mkdtemp(prefix="solus-rollback-")
@@ -1548,7 +1627,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
     procs: list = []
     try:
         rep.say(f"source: {src}")
-        rep.say(f"        {old_rev} -> {head[:7]} -> back to {old_rev}")
+        rep.say(f"        {OLD_REV_REF} {old_s} -> {head[:7]} -> back to {old_s}")
         env = dict(os.environ)
         env.update({
             "SOLUS_ROOT": root, "SOLUS_NO_SYSTEMD": "1",
@@ -1574,11 +1653,11 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.step(1, 5, "an install with data, upgraded once")
         needs = old_rev_needs(src)
         if needs:
-            rep.check(f"this box can install {old_rev}", False,
+            rep.check(f"this box can install {OLD_REV_REF}", False,
                       "; ".join(needs))
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         try:
-            bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+            bare, old_b, new_b = _fixture_origin(tmp, src, old, head, env)
         except RuntimeError as exc:
             rep.check("two real revisions on one origin", False, str(exc))
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
