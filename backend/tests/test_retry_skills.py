@@ -35,7 +35,7 @@ def test_retry_resends_the_last_ask_as_a_turn(tmp_path):
     async def go():
         await app.handle({"text": ask, "message_id": 1})
         before = sum(1 for b in srv.requests if ask in json.dumps(b))
-        await app.handle({"text": "/retry", "message_id": 2})
+        await app._command("/retry", {"message_id": 2})
         after = sum(1 for b in srv.requests if ask in json.dumps(b))
         return before, after
     before, after = run(asyncio.wait_for(go(), timeout=60))
@@ -50,7 +50,7 @@ def test_retry_refuses_a_media_turn_and_touches_nothing(tmp_path):
     app.store.add_message(ag.CHAT_SESSION, "assistant", "a picture")
 
     async def go():
-        await app.handle({"text": "/retry", "message_id": 2})
+        await app._command("/retry", {"message_id": 2})
     run(asyncio.wait_for(go(), timeout=60))
     said = _texts(app)
     assert "can't re-send" in said and "image" in said, said
@@ -63,7 +63,7 @@ def test_retry_with_no_previous_message_says_so(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
 
     async def go():
-        await app.handle({"text": "/retry", "message_id": 1})
+        await app._command("/retry", {"message_id": 1})
     run(asyncio.wait_for(go(), timeout=60))
     assert "nothing before it" in _texts(app), _texts(app)
     srv.stop()
@@ -80,7 +80,7 @@ def test_retry_reruns_an_outstanding_offer_instead_of_resending(tmp_path):
     app.store.kv_set("rerun_offer_ts", str(_t.time()))
 
     async def go():
-        await app.handle({"text": "/retry", "message_id": 1})
+        await app._command("/retry", {"message_id": 1})
         for _ in range(300):
             if app.store.kv_get("rerun_offer", "[]") == "[]":
                 break
@@ -106,7 +106,10 @@ def test_skills_lists_what_i_know_how_to_do(tmp_path):
                 "description: book a table and confirm it\n---\nsteps\n")
 
     async def go():
-        await app.handle({"text": "/skills", "message_id": 1})
+        # the handler directly: the plain words for skills go through
+        # his_things(kind="skills") and the model, which is
+        # test_his_things_from_plain_words.py's job, not this file's
+        await app._command("/skills", {"message_id": 1})
     run(asyncio.wait_for(go(), timeout=60))
     said = _texts(app)
     srv.stop()
@@ -115,7 +118,3 @@ def test_skills_lists_what_i_know_how_to_do(tmp_path):
     assert len(said) < 2000, said
 
 
-def test_retry_and_skills_are_in_the_help_catalog():
-    names = [n for n, *_ in ag.Solus.COMMANDS]
-    assert "/retry" in names, names
-    assert "/skills" in names, names

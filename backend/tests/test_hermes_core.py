@@ -174,20 +174,17 @@ def test_reasoning_event_type_is_registered():
     assert "reasoning" in EVENT_TYPES and "reasoning" not in HISTORY_TYPES
 
 
-def test_command_catalog_covers_every_handled_command(tmp_path):
-    src = inspect.getsource(Solus)
-    handled = set(re.findall(r'cmd == "(/[a-z]+)"', src))
-    for grp in re.findall(r'cmd in \(([^)]*)\)', src):
-        handled |= set(re.findall(r'"(/[a-z]+)"', grp))
+def test_the_catalog_holds_only_telegrams_start(tmp_path):
+    """The catalog used to have to cover every command the dispatcher
+    handled, because the app palette and /help were built from it. F of the
+    no-commands plan (12-21) turned the dispatch off from chat and left one
+    name: /start, which Telegram's Start button sends. The rule that no reply
+    names a slash word is tests/test_no_commands.py's."""
     a = mk_agent(tmp_path, PROVS)
     cat = a._commands()["commands"]
-    names = {c["name"] for c in cat}
-    assert handled <= names, handled - names
+    assert [c["name"] for c in cat] == ["/start"], cat
     assert all({"name", "usage", "summary", "mobile_safe"} <= set(c)
                for c in cat)
-    safe = {c["name"] for c in cat if c["mobile_safe"]}
-    assert "/stop" in safe and not ({"/pair", "/approve", "/deny",
-                                     "/audit"} & safe)
 
 
 def test_usage_totals_accumulate_per_provider():
@@ -343,23 +340,15 @@ def test_provider_post_updates_chat_settings(tmp_path):
     assert a._app_models("list")["default"] is None
 
 
-def test_app_commands_enforce_mobile_safe(tmp_path):
-    """HC-5: unsafe commands are refused for the app; /new and /resume
-    moved to unsafe."""
+def test_the_app_palette_is_the_one_name_and_it_is_safe(tmp_path):
+    """HC-5's app gate refused the catalog's not-mobile-safe names. With one
+    name left there is nothing for it to refuse, so what is pinned is what
+    the app actually reads: the catalog, and that its one entry is safe to
+    run from the app."""
     a = mk_agent(tmp_path, PROVS)
-    cat = {c["name"]: c["mobile_safe"] for c in a._commands()["commands"]}
-    assert cat["/new"] is False and cat["/resume"] is False
-    sent = []
-
-    async def send(t, *x, **k):
-        sent.append(t)
-    a.tg = SimpleNamespace(send=send)
-    for cmd in ("/new", "/resume", "/pair 123", "/approve 1", "/audit"):
-        assert run(a._command(cmd, {"source": "app"})) is True
-        assert "not available from the app" in sent[-1]
-    assert len(sent) == 5
-    # safe commands are not refused by the gate (stop is cheap and safe)
-    assert "/stop" in {n for n, s in cat.items() if s}
+    cat = a._commands()["commands"]
+    assert [c["name"] for c in cat] == ["/start"], cat
+    assert cat[0]["mobile_safe"] is True
 
 
 def test_fast_mode_light_and_no_reasoning_level(tmp_path):

@@ -18,9 +18,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from solus.agent import Solus  # noqa: E402
 
-#: the only name pairs where one command's name is another's prefix
-EXPECTED_PREFIX_PAIRS = {("/memory", "/memory-log"),
-                         ("/memory", "/memory-restore")}
+#: the only name pairs where one command's name is another's prefix. Empty
+#: since F of the no-commands plan (12-21) left one name; a pair appearing
+#: here again means a command came back as a subcommand of another.
+EXPECTED_PREFIX_PAIRS = set()
 
 
 def _names():

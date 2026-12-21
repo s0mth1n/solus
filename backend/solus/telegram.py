@@ -577,9 +577,13 @@ class Telegram:
                     f"{type(me).__name__} {str(me)[:80]!r}, not a bot object "
                     "(check the token and SOLUS_TG_API)")
             self.bot_username = me.get("username", "")
-            from .agent import Solus     # lazy: agent imports this module
-            await self._post("setMyCommands",
-                             json={"commands": bot_commands(Solus.COMMANDS)})
+            # NO COMMAND MENU (F of the no-commands plan, 12-21). VISION.md
+            # says Solus has no commands, and the "/" menu was the last
+            # surface telling him otherwise: 45 of the catalog's names were
+            # offered there. An empty list also clears what an earlier boot
+            # registered. setMyCommands is the call this method already made
+            # and the answer it already handles, so nothing new can fail here.
+            await self._post("setMyCommands", json={"commands": []})
         except (httpx.HTTPError, RuntimeError) as e:
             print(f"[setup] {e}", flush=True)
         try:

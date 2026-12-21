@@ -2097,30 +2097,44 @@ def _fit_trace(safe: dict, limit: int = 1400) -> dict:
     return out
 
 
-# THE READ-ONLY CONTROLS IN PLAIN WORDS (12-21, docs/plans/no-commands.md step
-# 1, group A). Each phrase is a control that only reports, mapped to the command
-# it is, so the plain path and the command path are ONE handler and cannot
-# drift. Keyed on the whole message, normalized - never on a substring -
-# because "my todos are a mess" is a sentence about his todos, not a request for
-# the list.
-#: THE TABLE IS ONLY WHAT HAS NO TOOL (ruling, 12-21). Every other control
-#: here has a front tool now - A's `work_state` and B's `his_things` - and the
-#: tools are the durable design: they run through the front turn with the model
-#: choosing, so they answer phrasings nobody anticipated, while an exact-phrase
-#: table answers only the phrases someone typed into it (its own caveat admits
-#: "what's on my plate" falls through). Routing to `_command` is also the old
-#: path F retires, so an entry kept beside a tool would make the tool dead code
-#: the moment the table matched first. What is left is the two controls with no
-#: tool: voice and brief.
-#:
-#: F MUST NOT DELETE `_command`: these two entries call it as an internal
-#: handler. Remove its chat-facing dispatch, not the function.
-_PLAIN_CONTROLS = {
-    "turn voice off": "/voice off",
-    "turn voice on": "/voice on",
-    "brief on": "/brief on",
-    "brief off": "/brief off",
+# THE TWO SETTINGS THAT ARE NOT IN THE FRONT SCHEMA (F, 12-21). A to E's
+# ruling left voice and brief in a phrase table that hopped into _command;
+# chat may not reach the dispatcher any more, and set_setting is behind the
+# admin reveal, so an ordinary turn is not offered it (measured: the call
+# comes back "not one of the tools this turn was given"). The phrases stay
+# here and write through settings.apply, which is the same function
+# set_setting calls - one handler, no second implementation, and no schema
+# bytes. Keyed on the whole message, normalized, never on a substring.
+_SETTING_WORDS = {
+    "turn voice off": ("voice", "off"),
+    "turn the voice off": ("voice", "off"),
+    "turn voice on": ("voice", "on"),
+    "reply in text from now on": ("voice", "off"),
+    "answer in text from now on": ("voice", "off"),
+    "brief on": ("brief", "on"),
+    "turn the brief on": ("brief", "on"),
+    "brief off": ("brief", "off"),
+    "turn the brief off": ("brief", "off"),
+    "switch the morning brief off": ("brief", "off"),
 }
+
+
+def _plain_from_slash(text):
+    """A message that starts with "/" read as plain words, except /start.
+
+    F of the no-commands plan (12-21). Telegram sends "/start" when he taps
+    Start, and "/start@thebot" in a group, so that one keeps its slash and is
+    the only name COMMANDS carries. Everything else loses the slash and goes
+    on as the sentence it is: "/tasks" is "tasks", which the front turn
+    answers with the same readout as "what's running?".
+    """
+    if not isinstance(text, str) or not text.startswith("/"):
+        return text
+    head = text.split()[0].split("@")[0].lower()
+    if head == "/start":
+        return text
+    rest = text[1:].strip()
+    return rest or text
 
 
 class Solus:
@@ -4710,83 +4724,18 @@ class Solus:
 
     # ---- model, reasoning level, command catalog, context, usage ----
 
-    # name, usage, summary, mobile_safe. mobile_safe is the builder's
-    # call: harmless to run from the app (no pairing, approvals, secrets,
-    # audit or rule edits, which belong on the owner's own chat).
+    # ONE NAME, AND IT IS TELEGRAM'S (F of the no-commands plan, 12-21).
+    # This table held 48 commands. VISION.md says Solus has no commands, and
+    # each of them now has a plain-words path - the front tools A to E added,
+    # or a matcher in _plain_command_inner for the controls that must never be
+    # missed - so the table is not what makes them reachable any more. /start
+    # stays because Telegram's Start button sends it: it is not a word he
+    # types, and the plan keeps it as the one exception.
+    #
+    # name, usage, summary, mobile_safe. The app reads this through
+    # _commands(); with one entry the app's palette shows that one.
     COMMANDS = (
-        ("/new", "/new", "Mark a new topic in this chat", False),
-        # not mobile-safe: it reopens pairing, the key and the channel, which
-        # belong on his own chat, not the app palette
-        ("/setup", "/setup",
-         "Reopen setup: shows what is set, asks only what you change", False),
-        ("/stop", "/stop", "Stop everything that is running", True),
-        ("/ps", "/ps", "Background processes: what is running and how the "
-                       "rest ended", True),
-        ("/pause", "/pause", "Pause new automatic work", True),
-        ("/resume", "/resume [id]",
-         "Resume automatic work, or one paused job by id", False),
-        ("/status", "/status", "Agent status", True),
-        ("/ack", "/ack", "Clear the not-delivered list", True),
-        ("/archives", "/archives [page|restore <id>|search <words>]",
-         "View, search or restore archived conversations", True),
-        ("/tasks", "/tasks [all]", "Running tasks, or recent ones", True),
-        ("/board", "/board", "Task board: running, queued, done, stopped", True),
-        ("/todo", "/todo [text|done <id>|do <id>]",
-         "List, add, check off or start a todo", True),
-        ("/project", "/project [new <name>|<name>|<name> add <text>]",
-         "Projects, and the todos filed under them", True),
-        ("/why", "/why", "Why the last message went out, from the record", True),
-        ("/score", "/score", "The audited and published figure, from the board", True),
-        ("/docs", "/docs [words]", "Files he sent, and what they say", False),
-        ("/backups", "/backups", "The copies you can go back to", False),
-        ("/restore", "/restore <name>", "Put one of those copies back", False),
-        ("/history", "/history", "Recent tasks", True),
-        ("/wyd", "/wyd", "What the agent is doing", True),
-        ("/model", "/model", "Provider and model status", True),
-        ("/schedules", "/schedules", "Scheduled jobs", True),
-        ("/incidents", "/incidents [ack <id>]",
-         "Scheduled jobs that failed and are still open", True),
-        ("/watches", "/watches", "Page and topic watches", True),
-        ("/help", "/help", "List commands", True),
-        ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
-        ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
-        ("/rules", "/rules", "Standing approvals", False),
-        ("/retry", "/retry",
-         "Run the last ask again, or the work I offered to rerun", True),
-        ("/skills", "/skills", "What I know how to do", True),
-        ("/update", "/update [now|apply]",
-         "What is installed, and update it", False),
-        ("/usage", "/usage", "Today's calls and tokens against the cap", False),
-        ("/memory", "/memory [words]",
-         "What I remember about you, with ids and what is kept for good",
-         False),
-        ("/compress", "/compress", "Compress this chat's history now", True),
-        ("/context", "/context [all]",
-         "What the next turn carries, measured here", False),
-        # /ctx is the same handler (agent._command: cmd in ("/context",
-        # "/ctx")) and it was the one handled name the catalog did not carry,
-        # so /help could not tell anyone it exists
-        # (test_hermes_core.py::test_command_catalog_covers_every_handled_command).
-        ("/ctx", "/ctx", "Same as /context", False),
-        ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
-         True),
-        ("/memory-log", "/memory-log", "Memory change history", False),
-        ("/memory-restore", "/memory-restore <kind/slug> [rev]",
-         "Restore a memory page from history", False),
-        ("/audit", "/audit", "Audit log", False),
-        ("/prune-report", "/prune-report",
-         "What the last retention pass kept, and why", False),
-        ("/deliveries", "/deliveries", "What was sent, pending or failed",
-         True),
-        ("/style", "/style", "Reload the voice file", False),
-        ("/voice", "/voice on|off|always", "Voice note replies", False),
-        # the daily brief (solus/brief.py): a command the front door handles,
-        # so the catalog has to list it or the app cannot show it (12-16)
-        ("/brief", "/brief on|off|<HH:MM>", "The daily brief", True),
-        ("/pair", "/pair [code]", "Pair a Telegram account", False),
-        ("/approve", "/approve <id> [always]", "Approve a pending gate",
-         False),
-        ("/deny", "/deny <id>", "Deny a pending gate", False),
+        ("/start", "/start", "Start here", True),
     )
 
     def _commands(self) -> dict:
@@ -14896,7 +14845,8 @@ class Solus:
             tail = ("" if not more
                     else f"\nAnd {total - 10} more.")   # said, not silently cut
             return ("Files I can search:\n" + "\n".join(lines) + tail
-                    + "\n/docs <words> finds a passage in them.")
+                    + "\nSay what you are looking for and I will search "
+                      "them.")
         from . import index as _index
         if query.strip().lower() in ("vectors", "vector", "semantic",
                                      "vector half", "embeddings"):
@@ -14904,7 +14854,7 @@ class Solus:
         hits = _index.retrieve(self.store, self.cfg, query, k=4)
         if not hits:
             return (f"Nothing in the files I have mentions {query!r}. "
-                    "/docs lists what I can search.")
+                    "Ask me what files I can search and I will list them.")
         out = "\n".join(docindex.cite(h) for h in hits[:3])
         if len(hits) > 3:
             out += "\n(more match; say more of the words to narrow it)"
@@ -20585,14 +20535,18 @@ class Solus:
         # with no turn of improvisation in between.
         if await self._recipe_turn(text, item):
             return
-        if text.startswith("/"):
-            if await self._command(text, item):
-                return
-            if getattr(self, "_retry_text", None):
-                # /retry: the turn it asked for is this one, with his own
-                # words as the ask (a re-send, not a new message from him)
-                text = self._retry_text
-                self._retry_text = None
+        # A SLASH WORD IS PLAIN TEXT NOW (F of the no-commands plan, 12-21;
+        # VISION.md "Solus has no commands"). Dispatch is off, so "/tasks" is
+        # read as the words after the slash and reaches the same readout
+        # "what's running?" does through A's work_state. Telegram's /start is
+        # the one exception: the Start button sends it, so it keeps its slash
+        # and its name in COMMANDS.
+        text = _plain_from_slash(text)
+        if getattr(self, "_retry_text", None):
+            # the plain "retry" matcher parked this turn's words for the turn
+            # it asked for (a re-send, not a new message from him)
+            text = self._retry_text
+            self._retry_text = None
 
         if item.get("photo_file_id"):
             _toobig = int(item.get("photo_too_big") or 0)
@@ -23481,14 +23435,16 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
         if isinstance(text, str):
-            _ctrl = _PLAIN_CONTROLS.get(
+            _want = _SETTING_WORDS.get(
                 " ".join(text.lower().split()).strip("?.!"))
-            if _ctrl:
-                # ONE HANDLER: the plain words ARE the command, not a second
-                # implementation of it (12-21, group A of the no-commands
-                # plan). Placed last on purpose - every matcher above is more
-                # specific and wins over this table.
-                return await self._command(_ctrl, item)
+            if _want:
+                # ONE HANDLER: settings.apply is what set_setting calls, so
+                # the plain words, the tool and the command cannot disagree.
+                from . import settings as _settings
+                _res = _settings.apply(self.cfg, self.store, *_want)
+                await self._say(_res.get("line")
+                                or ("error: " + str(_res.get("error"))))
+                return True
         return False
 
     async def _voice(self, item: dict) -> None:
@@ -31945,10 +31901,11 @@ class Solus:
         if older > 0:
             oldest = _tz_dt(points[-1]["at"] or 0, self.cfg.timezone)
             tail = (f"\nAnd {older} older, back to "
-                    f"{oldest.strftime('%d %b')} - /backups all lists them.")
+                    f"{oldest.strftime('%d %b')} - ask for all the backups "
+                    f"to see them.")
         return ("Restore points, newest first:\n" + "\n".join(rows) + tail
-                + "\n/restore <name> puts one back; a date or the start of "
-                  "the name is enough if it picks only one.")
+                + "\nSay which one to put back - a date or the start of its "
+                  "name is enough if it picks only one.")
 
     def _restore_text(self, arg: str) -> str:
         """Put a named copy back. Restoring throws away everything written
