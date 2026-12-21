@@ -3800,6 +3800,23 @@ class Solus:
                         "My database connection lost the files it was writing "
                         "to and could not reconnect. Nothing I save is "
                         "reaching the disk until this is fixed.")
+            # A CRASH LEAVES ITS OWN SIGNATURE (#406): a 0-byte -wal beside a
+            # populated -shm is what all four SIGBUS core dumps left, and a
+            # clean stop at the same commit leaves neither file at all. The
+            # store reads it from the directory before it opens the database,
+            # so it is about the process before this one. Said once, and it
+            # claims only what it can: that the last run died mid-write, not
+            # what it was writing or what is missing.
+            _sig = getattr(self.store, "crash_signature", None)
+            if _sig and not self.__dict__.get("_crash_sig_told"):
+                self.__dict__["_crash_sig_told"] = True
+                self.trace("store_crash_signature_told", **_sig)
+                await self._poll_say(
+                    "My last run died without closing the database: it left "
+                    "the write-ahead log empty beside a full index, which is "
+                    "what a crash leaves and what a clean stop does not. "
+                    "Nothing is being repaired, and I cannot tell from here "
+                    "what that run was doing when it died.")
             # AN ORPHAN NOBODY ASKED ABOUT IS STILL SILENT (main 12-19): the
             # store's own announcement is a log line and a kv record, and on
             # the box two kept WALs in a row (20:14:07, 20:22:46) had neither,

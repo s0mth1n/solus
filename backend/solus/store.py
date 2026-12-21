@@ -2338,6 +2338,31 @@ WAL_AUTOCHECKPOINT_PAGES = 1000
 #: How often the agent truncates the WAL and records what the checkpoint did.
 WAL_CHECKPOINT_PERIOD_S = 300
 
+
+def crash_signature(data_dir: str) -> dict:
+    """The files a crash leaves, read before anything opens the database.
+
+    Measured on the box (12-18): a clean stop leaves solus.db at 512000 with no
+    -wal and no -shm at all, and all four SIGBUS core dumps left a 0-byte -wal
+    beside a populated -shm (32768). That pair is the one thing the four
+    crashes agree on, and it is readable from the directory before SQLite
+    touches anything - opening the database can checkpoint or create the very
+    files this reads, so it has to be read first (#406).
+
+    A STATEMENT ABOUT HOW THE LAST PROCESS ENDED, NOT ABOUT THE DATA. Nothing
+    here says what was lost, because nothing here can know: a 0-byte WAL is one
+    that was reset, and what was in it before that is not in the file any more.
+    {} when the pair is not there.
+    """
+    db = os.path.join(data_dir, "solus.db")
+    try:
+        sizes = {suf: os.path.getsize(db + suf) for suf in ("", "-wal", "-shm")}
+    except OSError:
+        return {}
+    if sizes["-wal"] != 0 or sizes["-shm"] <= 0 or sizes[""] <= 0:
+        return {}
+    return {"db": sizes[""], "wal": 0, "shm": sizes["-shm"]}
+
 #: How long a checkpoint may wait for SQLite's locks before it gives up and
 #: reports busy. It runs on its own connection, so this is the whole of its
 #: effect on the writers - 250 ms, not the app's 3000 ms busy timeout.
@@ -2661,6 +2686,13 @@ class Store:
         #: has no flock. It runs anyway and the fact is in the kv, where the
         #: pulse and the doctor read it (main 12-19)
         self.dir_unlocked = self._dir_lock.get("unlocked") or ""
+        # READ BEFORE ANYTHING OPENS THE DATABASE (#406): the open can
+        # checkpoint or create the files this reads, so it is read from the
+        # directory first. An inspection is not the process that crashed, so it
+        # does not claim the signature.
+        self.crash_signature = {} if read_only else crash_signature(data_dir)
+        if self.crash_signature:
+            self._log_line("store_crash_signature", **self.crash_signature)
         path = os.path.join(data_dir, "solus.db")
         if self.read_only:
             # AN INSPECTION IS NOT A WRITER (12-18, re-cut 12-19). --status,
