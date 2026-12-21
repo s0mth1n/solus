@@ -13111,7 +13111,8 @@ class Solus:
                     # not already say it (live 12-10: a 1,184-character
                     # report naming a refusal id and four refused rows
                     # reached him as 106 characters)
-                    if _substantive and not _pdfdrops:
+                    _from_report = _substantive and not _pdfdrops
+                    if _from_report:
                         _body = _raw
                         if _stop_said and not _STOP_SAID_IN.search(_raw):
                             _body = f"{_body.rstrip()} {_stop_said.strip()}"
@@ -13129,7 +13130,8 @@ class Solus:
                     _note = ""
                     _reads_as_failure = re.search(
                         r"(?i)\b(unavailable|rate limited|timed out|failed|"
-                        r"couldn'?t|could not|error|stopped|denied|refused)\b",
+                        r"couldn'?t|could not|wouldn'?t|would not|error|"
+                        r"stopped|denied|refused)\b",
                         _body)
                     if (_substantive and not _pdfdrops and not _reads_as_failure
                             and not re.search(
@@ -13139,7 +13141,38 @@ class Solus:
                                  "found is above.")
                     if _note and _body and _body[-1] not in ".!?":
                         _body += "."
-                    _went = await self._say(_body + _note, reply_to=origin)
+                    # A FAILED ROW'S WORDS ARE A FAILURE, NOT A REPORT (#384,
+                    # 12-21). The report path above is for a run that ran: a
+                    # row recorded failed took it too, so the owner read the
+                    # cause as the answer with nothing saying the job failed
+                    # and nothing to retry. The words still go as they stand -
+                    # _failed_line composes its own sentence around them, and a
+                    # traced report came out as one clause of ours with its own
+                    # wording gone - and the failure is said after them, with
+                    # the offer to try again.
+                    #
+                    # NOT "and not _substantive" (tried 12-21, wrong): the
+                    # PR's own case, "the source page would not load, so no
+                    # prices", is a substantive report, so that narrowing
+                    # sends it down the report path and the failure is lost
+                    # again. The distinction is not substantive-versus-not.
+                    #
+                    # Two shapes already say the run stopped and take no
+                    # clause: the record's own sentence for a run that
+                    # produced nothing (_body = reason) is a failure line by
+                    # construction, and where the record carries a stop line
+                    # that line is said beside the report in its own words -
+                    # a report with a stop line beside it is never replaced by
+                    # a failure line (live 12-10).
+                    _trow = self.store.task_get(tid) if tid else None
+                    if (_trow is not None and _trow["status"] == "failed"
+                            and _from_report and not _stop_said):
+                        _went = await self._say(_clean_visible(
+                            _report_then_failed(_body + _note), self._search),
+                            reply_to=origin)
+                        self._react_pick(origin, reacts.FAILED, failure=True)
+                    else:
+                        _went = await self._say(_body + _note, reply_to=origin)
                 else:
                     _went = await self._say(_clean_visible(
                         _failed_line(reason), self._search), reply_to=origin)
@@ -46004,7 +46037,21 @@ def _split_status(text: str) -> tuple[str | None, str]:
             r"(?i)unfinished|incomplete|not (?:done|finished)\b|partial",
             m.group(2) or ""):
         declared = "partial"
-    return declared, (text[:m.start()] + text[m.end():]).strip()
+    rest = (text[:m.start()] + text[m.end():]).strip()
+    if declared == "failed":
+        # THE REASON ON A FAILED LINE IS THE RESULT (#384, 12-21). The note
+        # after the verdict is dropped for DONE - it is the worker's aside,
+        # and the owner has no business reading it. On FAILED it is the only
+        # thing he needs: "STATUS: FAILED - the source page would not load, so
+        # no prices" is a report whose whole content is its cause, and
+        # dropping the note left the row empty and the sentence saying the job
+        # stopped partway with nothing to act on. Before FAILED was parsed the
+        # raw line at least stayed in the report; the fix for the verdict
+        # (#318) took the reason with it.
+        _note = (m.group(2) or "").strip().strip(" -:;\u2013\u2014").strip()
+        if _note and _note.lower() not in rest.lower():
+            rest = f"{rest}\n{_note}".strip() if rest else _note
+    return declared, rest
 
 
 # ---- the runner's own verdict for a worker run (row 33, 12-17) ------------
@@ -50445,7 +50492,11 @@ def _stopped_line(title: str, outcome: str = "") -> str:
     """What a failed job says when its own report was a shrug: the work
     that stopped, the real reason when the record has one, and never a
     claim that no reason was given."""
-    t = (title or "").strip()[:60]
+    # THE TITLE IS NAMED AS A TITLE (#384, 12-21): "read the page stopped
+    # partway" splices his ask into the sentence so it reads as though the ask
+    # itself stopped partway. Quoted and called a job, the words are clearly a
+    # name and the sentence after them is ours.
+    t = _say_title((title or "").strip(), 60)
     out = (outcome or "").strip().rstrip(".")
     # a line that already carries the retry sentence must not get a second
     # one: the live failure read "something broke on my side. Say the word
@@ -50453,9 +50504,9 @@ def _stopped_line(title: str, outcome: str = "") -> str:
     out = re.sub(r"[\s.]*say the word and i'?ll try it again\.?\s*$", "",
                  out, flags=re.I).strip(" .")
     if t and out:
-        return f"{t} stopped partway: {out}. Say the word and I'll try it again."
+        return f'The job "{t}" stopped partway: {out}. {_RETRY_OFFER}'
     if t:
-        return f"{t} stopped partway. Say the word and I'll try it again."
+        return f'The job "{t}" stopped partway. {_RETRY_OFFER}'
     if out:
         return f"That stopped partway: {out}. Say the word and I'll try it again."
     return "That stopped partway. Say the word and I'll try it again."
@@ -50476,6 +50527,25 @@ def _failed_line(reason: str) -> str:
     if not line:
         line = "That stopped partway"
     return f"That one failed: {line}. {_RETRY_OFFER}"
+
+
+def _report_then_failed(report: str) -> str:
+    """A failed run's report, then the fact that it failed (#384, 12-21).
+
+    _failed_line puts the failure first and wraps the reason in its own
+    sentence, which is right for a reason and wrong for a report: a run that
+    traced a flight and named four refusals came out as "That one failed:"
+    plus a rewrite, with none of the words it found left in it. The report is
+    said as it stands, and the failure - and the offer to try again - come
+    after it, so the owner is told both things that are true: the turn found
+    something, and the row failed."""
+    line = re.sub(r"[\s.]*say the word and i'?ll try it again\.?\s*$", "",
+                  (report or "").strip(), flags=re.I).strip()
+    if not line:
+        return _failed_line("")
+    if line[-1] not in ".!?":
+        line += "."
+    return f"{line} That one failed. {_RETRY_OFFER}"
 
 
 _MERGED_TAG = re.compile(r"^\s*\[\d+\s+messages?,[^\]]*\]\s*")
