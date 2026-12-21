@@ -89,10 +89,33 @@ These are the rules worth applying by hand, in the order they paid off today.
 3. **A warn may not fire on a config value that means off.** `modes.py` says it
    best: a warning that is always present is one he learns to ignore. If the
    owner set it off, the doctor says ok, or says nothing.
-4. **No `pytest.skip` inside an `except` in a test.** This is the one rule that
-   is exact, has a live instance, and cannot be a false positive. A skip that
-   is conditional on a real precondition belongs before the work, not around
-   it. A skip around the work turns a failure into a non-event.
+4. **No `pytest.skip` inside an `except` that wraps the work.** This is the
+   one rule that is exact, and cannot be a false positive. A skip that is
+   conditional on a real precondition belongs before the work, not around it:
+   an `except` may wrap the probe itself and skip there, but it may not wrap
+   the work or an assertion the test exists to make, because that turns a
+   failure into a non-event. Four are live on this tree as of 12-21 (a fifth
+   was fixed when this document landed), and the distinction between them is
+   the whole rule:
+   - `tests/test_shell_identity.py:76` and `tests/test_skill_import.py:432`
+     skip from inside an `except` around the probe only (a `pwd` lookup, a DNS
+     and HTTPS reach), before any of the work. Honest, and each reports
+     neither pass nor fail.
+   - `tests/test_worker_cap.py` wrapped `load(config.example.yaml)` in
+     `except Exception: pytest.skip(...)`, so if the example stopped loading
+     the test that checks its defaults skipped instead of failing. Fixed in
+     the commit that added this document.
+   - `tests/test_classifying_a_command_does_not_open_the_store.py` caught
+     `Exception` around `from solus.shellgate import tiers`, so a shellgate
+     that was present and broken skipped the test instead of failing it. That
+     is the `test_worker_cap.py` shape one file over. Narrowed to
+     `ImportError` on 12-21.
+   - `tests/test_a_job_is_the_first_thing_to_touch_its_scratch.py` skipped
+     from inside a `try` that had already run two assertions, so on a host
+     with no `solus-shell` group the test reported skipped having half-run and
+     the mode assertion's pass was invisible. Split on 12-21 into the mode
+     check, which never skips, and the group-owner check, which decides before
+     it starts a job.
 5. **A count must be able to move.** Ask what would have to change for the
    number to change. If the answer is "nothing", the number is decoration.
 6. **Every mechanism a fix introduces gets one test that calls it directly.**
@@ -208,7 +231,11 @@ The verdicts:
   whole machine): the test's own docstring must carry the command that breaks
   it, so a person can run it.
 
-The registry starts with three entries on this tree. Two are tonight's cases,
+The registry holds **156 entries** on this tree (12-21). The run prints the
+count it used in its last line, and
+`tests/test_the_documented_registry_count_is_the_registry.py` fails when this
+line and `canfail_registry.json` disagree, so the number cannot drift here
+without the suite saying so. It started with three. Two are tonight's cases,
 and both were tests that read as pins and were not:
 
 - **the five-copy `/new` mutation.** Making `/new` say its line five times
@@ -223,8 +250,36 @@ and both were tests that read as pins and were not:
 
 The third is the retry-after guard, which five of its own file's seven tests
 cannot see (rule 7). The two `_fact_key` and `strip_imperative` entries belong
-to `tests/test_mechanisms_direct.py`, which lands with its own branch; they
-join this registry when it does.
+to `tests/test_mechanisms_direct.py`. That file landed and the entries did not
+follow it, so for four days the four tests this document calls "the only tests
+in it that fail when the mechanism dies" were enforced by nothing - the exact
+defect the registry exists to catch, in the registry's own paperwork. Both are
+in it now (12-21), each with the mutation measured above.
+
+**Nothing ran the registry until 12-21.** `ci.yml` had no step that invoked
+`canfail.py`, so a `stale` or `cannot_fail` entry was invisible until somebody
+ran the sweep by hand - and a registry nobody runs is a document with a JSON
+file attached. The `canfail` job in `.github/workflows/ci.yml` now runs it on
+every push and pull request, with the same apt packages and requirements the
+suite step uses, so an entry that stops applying reds the build instead of
+sitting in the file.
+
+**Two entries came out on 12-21, and this is the part to read before trusting
+the count.** A full sweep of the registry - every entry's mutation applied and
+its test run - found two that were already `cannot_fail`, and a gate that
+starts red is a gate that gets switched off:
+
+- "a private key block leaves the device" (`redact._PEM_BEGIN` made
+  unmatchable) - the test stayed green, so the private-key shape is caught by
+  a second door and this entry was evidence about the other one.
+- "the rehearsal cleanup stops nothing" (`rehearsal._cleanup` returning `[]`)
+  - the test asserts no instance survives, and it still did not fail.
+
+Both are rule 7 in the registry itself: a test that passes through a second
+door is not a pin. They are removed rather than left in, because an entry that
+cannot fail is not a known-red - it is a line that makes the count look better
+than it is. Rewriting either as a direct test of the mechanism is the fix, and
+neither has one yet.
 
 Run red first: with the `/new` test as it was, the script reports `cannot_fail`
 - "the test passed with the mechanism broken". That is what a new entry should

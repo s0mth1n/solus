@@ -195,3 +195,35 @@ jobs:
         with:
           name: junit
           path: backend/junit.xml
+
+  canfail:
+    # A REGISTRY NOTHING RUNS IS A DOCUMENT (#492). Rules 6 and 7 of
+    # docs/CHECKS-THAT-CANNOT-FAIL.md are enforced by
+    # backend/scripts/canfail.py, and no step in this workflow invoked it: a
+    # `stale` entry (the code moved and the pin no longer covers what it
+    # claims) or a `cannot_fail` entry (a test that reads as a pin and is not)
+    # was invisible until somebody ran the sweep by hand.
+    #
+    # ITS OWN JOB, NOT A STEP IN `tests`. It writes a mutation into a product
+    # file, runs one test, and restores the file, 158 times over; doing that
+    # beside four xdist workers reading the same tree would be measuring a
+    # tree another process is editing. Measured on a dev box: ~2s an entry,
+    # so about 20 minutes here, and the timeout is the guard on that.
+    #
+    # IT NEEDS WHAT THE SUITE NEEDS. A registered test that cannot pass on a
+    # clean tree comes back `red_without_the_mutation`, which is a red about
+    # this job's environment wearing the registry's clothes - the exact defect
+    # canfail.py refuses to report. So the apt line and the requirements files
+    # are the same ones the suite step uses.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap poppler-utils
+      - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: every registered pin goes red when its mechanism breaks
+        working-directory: backend
+        run: python3 scripts/canfail.py

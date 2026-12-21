@@ -500,6 +500,50 @@ def run_entry(entry: dict, root: str = "") -> dict:
             "why": "red with the mutation, green without it"}
 
 
+def _reexec_under_override() -> None:
+    """Run this script under CANFAIL_PYTHON when it is set.
+
+    THE MESSAGE NAMED A VARIABLE THIS SCRIPT NEVER READ (12-21). When this
+    interpreter had no pytest, the refusal below told the reader to "point
+    CANFAIL_PYTHON at an interpreter that has pytest" - and only the shell
+    wrapper read it. Running the script directly, which is what the docstring
+    at the top says to do and what CI does, sent the reader to a variable
+    that changed nothing here: measured, `CANFAIL_PYTHON=./venv/bin/python
+    python3 scripts/canfail.py` still refused with the variable set.
+
+    A refusal that names an override the reader can set and this code ignores
+    is the same defect as a check that reports a result it never established.
+    So the script reads it, with the wrapper's rule: when it is set it is the
+    only interpreter tried, and one that cannot import pytest stops the run
+    rather than falling back to another.
+    """
+    want = (os.environ.get("CANFAIL_PYTHON") or "").strip()
+    if not want:
+        return
+    # THE PATH, NOT THE FILE IT RESOLVES TO (12-21). A venv's `python` is a
+    # symlink to the system one, so comparing realpaths made the override
+    # look like the interpreter already running and the re-exec never
+    # happened - measured: `CANFAIL_PYTHON=./venv/bin/python python3
+    # scripts/canfail.py` still refused. execv sets sys.executable to the
+    # path it was given, so the plain path is what tells the two apart, and
+    # it is also what stops the re-exec from looping.
+    if os.path.abspath(want) == os.path.abspath(sys.executable):
+        return
+    exe = shutil.which(want) or (want if os.path.exists(want) else "")
+    if not exe:
+        print("canfail: refusing to run - CANFAIL_PYTHON is set to %r and "
+              "that is not an interpreter on this box" % want, file=sys.stderr)
+        raise SystemExit(2)
+    if subprocess.run([exe, "-c", "import pytest"],
+                      capture_output=True).returncode != 0:
+        print("canfail: refusing to run - CANFAIL_PYTHON (%s) cannot import "
+              "pytest. Falling back to another interpreter would make the "
+              "override a suggestion, so this stops here." % exe,
+              file=sys.stderr)
+        raise SystemExit(2)
+    os.execv(exe, [exe, os.path.abspath(__file__)] + sys.argv[1:])
+
+
 def _require_pytest() -> None:
     """Refuse to report a verdict when this interpreter has no pytest.
 
@@ -595,4 +639,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    _reexec_under_override()
     raise SystemExit(main())
