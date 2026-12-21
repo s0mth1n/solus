@@ -113,10 +113,57 @@ _TRUTH = {
               "store."),
     "verify": ("I did not check that: this run has no record of a step that "
                "read anything."),
+    # THE BACKGROUND CLASS (#314). The phone's row said a lost job had
+    # completed and named an output that was only the command string from the
+    # brief, with "I verified" on top.
+    "job": ("No background command of this run finished with a status I can "
+            "read, so there is no output to report from one."),
 }
 
 _UNCHECKED = ("That claim could not be checked against this run's record, "
               "so I am not repeating it as fact.")
+
+# THE BACKGROUND CLASS (#314): a sentence that speaks for a background
+# command's result, and a sentence that names an output at all. The evidence
+# for both is the job's own record and its log - never the command string in
+# the brief, which is where the phone's invented output came from.
+_JOB_REF = re.compile(r"(?i)(?:background\s+(?:task|command|job)|job\s*#\d)")
+_JOB_DONE = re.compile(r"(?i)\b(?:ran|completed|finished|done|printed|"
+                       r"output|returned|exited)\b")
+_OUTPUT_SAID = re.compile(
+    r"(?i)(?:its\s+output\s+is|the\s+output\s+is|output:|printed|"
+    r"returned)\s*[`\"']([^`\"'\n]{1,200})[`\"']")
+
+
+def _job_claim_bad(sentence: str, jobs) -> bool:
+    """Does this sentence claim a background result the record does not hold?
+
+    Three rules, and the distinctions matter (#314, main 12-20):
+    - an output the sentence names must appear in a finished job's log;
+    - a sentence that speaks for a job needs a job that finished with a
+      status - a lost one has no outcome to report;
+    - a command that genuinely printed nothing can still say it ran and
+      exited 0: naming no output is not a claim about one.
+    A run with no background jobs is not judged here at all: a foreground
+    command's output is the tool result's business, not this record's.
+    """
+    rows = list(jobs or ())
+    if not rows:
+        return False
+    done = [r for r in rows if r.get("status") == "finished"
+            and r.get("exit_code") is not None]
+    said = _OUTPUT_SAID.search(sentence or "")
+    if said:
+        text = said.group(1).strip()
+        if text and not any(text in str(r.get("log_text") or "")
+                            for r in done):
+            return True
+    # A JOB THAT WAS STARTED AND SAID TO BE RUNNING IS NOT A RESULT CLAIM:
+    # only a sentence that says how it ENDED needs an ending to point at.
+    if (_JOB_REF.search(sentence or "")
+            and _JOB_DONE.search(sentence or "") and not done):
+        return True
+    return False
 
 
 def _sentences(body: str) -> list:
@@ -250,7 +297,11 @@ def _backed(kind: str, sentence: str, acts: set, files,
     if kind == "store":
         return bool(set(acts) & STORE_ACTS)
     if kind == "verify":
-        return bool(set(acts) & READ_ACTS)
+        # THE VERIFY TOOL IS THE STEP THAT VERIFIES (#314): a sentence that
+        # names it is backed by its own call, not only by some read. The
+        # phone's row claimed a verify that was never made, and the claim sat
+        # on a run whose record held no such call.
+        return bool(set(acts) & (READ_ACTS | {"verify"}))
     return True
 
 
@@ -293,7 +344,7 @@ def _drop_sentences(body: str, drop: set) -> str:
 
 
 def worker_result(text: str, *, acts, files=(), data_dir: str = "",
-                  recorded: bool = True, only=None) -> tuple:
+                  recorded: bool = True, only=None, jobs=None) -> tuple:
     """(text, dropped_kinds, emptied) for a worker's result line.
 
     `acts` are the tool names the run's audit rows record as having
@@ -317,6 +368,12 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
             bad = [k for k in kinds
                    if (only is None or k in only)
                    and not _backed(k, sentence, acts, files, data_dir)]
+            # the background class is a run-level question, not a sentence
+            # keyword: it needs the job rows (#314)
+            if ((only is None or "job" in only)
+                    and "job" not in bad
+                    and _job_claim_bad(sentence, jobs)):
+                bad.append("job")
             if not bad:
                 keep.append(sentence)
                 continue
