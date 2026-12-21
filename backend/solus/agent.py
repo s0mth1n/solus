@@ -37009,9 +37009,29 @@ class Solus:
                             # row (REG-254), which is what this is.
                             status = "failed"
                         elif declared == "partial":
-                            if not re.search(r"(?i)partial|unfinished|"
-                                             r"could not verify|couldn't",
-                                             text or ""):
+                            # A JOB THAT DID NO WORK HAS NOTHING TO HAVE
+                            # FINISHED (#421, 12-21). The sentence stops a
+                            # bare done reaching him for work whose finish the
+                            # worker never declared; on a job he scheduled
+                            # that answered in one line and called no tool it
+                            # is a caveat about nothing - "say good morning"
+                            # delivered "Good morning." plus "(The worker did
+                            # not report whether it finished.)". A job has no
+                            # owner message, and a run that called no tool
+                            # produced nothing that could be part-finished, so
+                            # its answer is the whole of it. A job that DID
+                            # call a tool keeps the sentence: that run has
+                            # work in it and its finish is worth naming. An
+                            # owner's own task keeps it either way - he asked
+                            # for something and is owed the declaration, which
+                            # is the case the 12-17 rule was written for.
+                            _job_no_work = (undeclared and not tool_counts
+                                            and not self.store.task_origin(
+                                                task_id))
+                            if not _job_no_work and not re.search(
+                                    r"(?i)partial|unfinished|"
+                                    r"could not verify|couldn't",
+                                    text or ""):
                                 text = (text.rstrip() + (
                                     "\n(The worker did not report whether "
                                     "it finished.)" if undeclared else
