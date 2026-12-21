@@ -50,6 +50,39 @@ def test_clearing_the_not_delivered_clears_the_count(tmp_path):
     assert srv.requests == [], "clearing the gap cost a model call"
 
 
+def test_a_paraphrase_of_the_readout_also_clears_it(tmp_path):
+    """THE DOOR HAS TO CARRY THE READOUT'S OWN WORDS IN BOTH SPELLINGS. The
+    ack exists because it must never be missed with the model down, and
+    "never delivered" is one word from the vocabulary the status line prints:
+    a door that answered "not delivered" and not "never delivered" would miss
+    the sentence the readout itself taught him."""
+    app, srv = make_app(tmp_path, {"front": MODEL, "worker": MODEL})
+    _stale(app, 1)
+    try:
+        run(app.handle({"text": "clear the ones that were never delivered",
+                        "message_id": 1}))
+        said = " ".join(_texts(app))
+    finally:
+        srv.stop()
+    assert _gap_lines(app.store) == [], _gap_lines(app.store)
+    assert "Cleared 1 answer(s) that never arrived." in said, said
+    assert srv.requests == [], "clearing the gap cost a model call"
+
+
+def test_a_clearing_word_with_no_subject_is_not_the_ack(tmp_path):
+    """The anchor is the vocabulary, not the verb: "clear it" could mean the
+    screen, a task, or anything else, so it is left to the model and the
+    count stays."""
+    app, srv = make_app(tmp_path, {"front": MODEL, "worker": MODEL})
+    _stale(app, 1)
+    try:
+        run(app.handle({"text": "clear it", "message_id": 1}))
+    finally:
+        srv.stop()
+    assert _gap_lines(app.store), "an unanchored 'clear it' cleared the gap"
+    assert srv.requests, "the sentence never reached the model"
+
+
 def test_the_acknowledgement_keeps_the_record(tmp_path):
     """The row is not deleted: what never arrived is still in the delivery
     log, and only the reminder to say it stops."""
