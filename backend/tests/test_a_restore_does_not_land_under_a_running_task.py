@@ -54,7 +54,10 @@ def test_a_restore_stops_the_work_that_would_write_under_it(tmp_path):
             t = asyncio.create_task(worker())
             app.workers[tid] = t
             await asyncio.sleep(0.05)
-            await app.handle({"text": f"/restore {name}", "message_id": 1})
+            # THE KEPT HANDLER, NOT THE PLAIN DOOR (F, 12-21): the plain
+            # door for a restore is a card, and the name carries a 14-digit
+            # stamp that the memory floor can refuse as a card number (#478).
+            await app._command(f"/restore {name}", {"message_id": 1})
             at_restore = app.store.db.execute(
                 "SELECT count(*) FROM memory WHERE text LIKE "
                 "'worker wrote this%'").fetchone()[0]

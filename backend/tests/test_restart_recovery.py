@@ -24,6 +24,10 @@ def test_slash_commands_and_bad_input_are_not_pending(tmp_path):
     async def go():
         api, _ = make(tmp_path, on_message=lambda item: None)
         await api.start()
+        # a slash word is read as the words after it (F, 12-21): "status"
+        # reaches the same local readout, so nothing is left pending. The
+        # slash form is kept because this test's subject is the transport's
+        # pending map, not the word.
         assert (await req(api, "POST", "/v1/message", {"text": "/status"}))[0] == 202
         assert (await req(api, "POST", "/v1/message", {"text": ""}))[0] == 400
         assert (await req(api, "POST", "/v1/message", {"text": "x" * 100001}))[0] == 400

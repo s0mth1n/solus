@@ -25,6 +25,8 @@ def _say(text, window=None):
             if window is not None:
                 for p in d.app.cfg.providers:
                     p.context = window
+            # plain words, answered locally (F, 12-21): agent._CONTEXT_PLAIN
+            # measures the next turn here, so asking costs no model call
             await d.say(text)
             out["said"] = d.last()
             out["model_calls"] = len(d.srv.requests)
@@ -34,7 +36,7 @@ def _say(text, window=None):
 
 
 def test_context_is_counted_here_with_no_model_call():
-    got = _say("/context", window=8000)
+    got = _say("context", window=8000)
     said = got["said"]
     for word in ("Context:", "system", "tools", "rules", "memory",
                  "conversation", "free"):
@@ -46,13 +48,13 @@ def test_context_is_counted_here_with_no_model_call():
 
 
 def test_the_alias_is_the_same_command():
-    got = _say("/ctx", window=8000)
+    got = _say("ctx", window=8000)
     assert "Context:" in got["said"], got["said"]
     assert got["model_calls"] == 0
 
 
 def test_an_unknown_window_is_said_plainly():
-    got = _say("/context")
+    got = _say("context")
     said = got["said"]
     assert "can't size the window" in said, said
     assert "tokens" in said, said
@@ -62,7 +64,7 @@ def test_an_unknown_window_is_said_plainly():
 def test_the_categories_add_up_to_the_total():
     """The table is a measurement, not decoration: the parts sum to the line
     above them, so a reader can trust the split."""
-    got = _say("/context", window=8000)
+    got = _say("context", window=8000)
     said = got["said"]
     total = int(said.split("about ")[1].split(" of ")[0])
     parts = 0

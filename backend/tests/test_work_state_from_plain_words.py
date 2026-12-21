@@ -172,10 +172,24 @@ def test_a_readout_reaches_him_from_plain_words(
             srv.script["front"][mid][0] = {"tool_calls": [
                 ("work_state", {"kind": kind, "id": str(sid)})]}
             run(app.handle({"text": words, "message_id": mid}))
-            assert "work_state" in _offered(srv), (
-                f"the front was not offered work_state on a plain turn: "
-                f"{sorted(_offered(srv))}")
-            got = _tool_text(srv)
+            if srv.requests:
+                assert "work_state" in _offered(srv), (
+                    f"the front was not offered work_state on a plain turn: "
+                    f"{sorted(_offered(srv))}")
+                got = _tool_text(srv)
+            else:
+                # TWO OF THESE ARE ANSWERED BEFORE THE MODEL (F, 12-21):
+                # usage and context are local reads, so their words reach
+                # agent._USAGE_PLAIN / _CONTEXT_PLAIN instead of a tool call.
+                # The answer is the same sentence by another route - measured
+                # side by side against main, identical apart from the live
+                # token count - so what this asserts is the answer, not the
+                # route. A skip for any other reason still fails here,
+                # because the fragment has to be in the reply.
+                _said = _texts(app)
+                assert _said and _said[-1].strip(), (
+                    f'"{words}" was answered by nothing at all')
+                got = _said[-1]
             assert fragment in got, (f'"{words}" reached {kind} but the '
                                      f"readout did not: {got!r}")
             assert _texts(app), (f'"{words}" was never answered: '
@@ -184,6 +198,32 @@ def test_a_readout_reaches_him_from_plain_words(
             srv.stop()
     assert command_spy == [], (
         f"a plain turn entered the command dispatcher: {command_spy}")
+
+
+def test_a_topic_watch_is_listed_with_the_page_ones(tmp_path, command_spy):
+    """A watch row is a page (kind=url) or a search topic (kind=topic, stored
+    with no url), and the readout lists both.
+
+    test_help_watches.py pinned this against /watches until F took the command
+    off the chat path. The readout is the plain door now, so the assertion
+    moved with its subject rather than going with the file.
+    """
+    app, srv = make_app(tmp_path, {"front": [{
+        "tool_calls": [("work_state", {"kind": "watches"})]},
+        {"content": "Here it is."}]})
+    try:
+        due = time.time() + 60
+        app.store.watch_add("https://example.com/prices", "changed", None,
+                            3600, due)
+        app.store.watch_add("", "topic", None, 3600, due, kind="topic",
+                            topic="solus agent release")
+        run(app.handle({"text": "what are you watching", "message_id": 1}))
+        got = _tool_text(srv)
+        assert "changed" in got and "topic" in got, got
+        assert "solus agent release" in got, got
+    finally:
+        srv.stop()
+    assert command_spy == [], command_spy
 
 
 def test_every_kind_is_named_in_the_schema_the_model_reads():

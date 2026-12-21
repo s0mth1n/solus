@@ -262,7 +262,11 @@ def test_three_denials_cancel_task(tmp_path):
 
 
 @pytest.mark.usefixtures("proven_sandbox")
-def test_text_approve_command_answers_pending_ask(tmp_path):
+def test_a_plain_yes_answers_the_pending_ask(tmp_path):
+    """F (12-21) took /approve off the chat path. Its plain door is C's: a
+    plain yes settles the NEWEST pending gate, which is the one this test
+    has up. Approving a gate by id has no plain form and none is invented
+    here."""
     app, srv = make_app(tmp_path, _approval_script())
     ordered_workers(app)
 
@@ -270,8 +274,7 @@ def test_text_approve_command_answers_pending_ask(tmp_path):
         await app.handle({"text": "ship it", "message_id": 1})
         assert await _until(
             lambda: any("Okay to run this" in t for t in _texts(app)))
-        tid = app.store.tasks()[0]["id"]
-        await app.handle({"text": f"/approve {tid}", "message_id": 2})
+        await app.handle({"text": "yes", "message_id": 2})
         assert await _until(
             lambda: app.store.tasks()[0]["status"] != "running")
     run(asyncio.wait_for(go(), 60))

@@ -174,20 +174,19 @@ def test_reasoning_event_type_is_registered():
     assert "reasoning" in EVENT_TYPES and "reasoning" not in HISTORY_TYPES
 
 
-def test_command_catalog_covers_every_handled_command(tmp_path):
-    src = inspect.getsource(Solus)
-    handled = set(re.findall(r'cmd == "(/[a-z]+)"', src))
-    for grp in re.findall(r'cmd in \(([^)]*)\)', src):
-        handled |= set(re.findall(r'"(/[a-z]+)"', grp))
+def test_the_catalog_is_telegrams_two_and_the_app_shows_none(tmp_path):
+    """Two names, Telegram only (F, 12-21, the owner's rule of 13:35).
+
+    This used to assert `_commands()` held the catalog, because the app
+    palette and /help were built from it. The spec now says the app palette
+    is EMPTY and the Telegram menu carries /start and /help, so the two are
+    measured as the two different things they are: COMMANDS is the Telegram
+    menu, and _commands() is what the app reads.
+    """
     a = mk_agent(tmp_path, PROVS)
-    cat = a._commands()["commands"]
-    names = {c["name"] for c in cat}
-    assert handled <= names, handled - names
-    assert all({"name", "usage", "summary", "mobile_safe"} <= set(c)
-               for c in cat)
-    safe = {c["name"] for c in cat if c["mobile_safe"]}
-    assert "/stop" in safe and not ({"/pair", "/approve", "/deny",
-                                     "/audit"} & safe)
+    assert [c[0] for c in Solus.COMMANDS] == ["/start", "/help"], (
+        Solus.COMMANDS)
+    assert a._commands() == {"commands": []}, a._commands()
 
 
 def test_usage_totals_accumulate_per_provider():
@@ -256,7 +255,9 @@ def test_http_models_and_commands(tmp_path):
     assert o["set"][1]["reasoning_level"] == "low"
     assert o["bad"][0] == 400 and o["unk"][0] == 404
     assert o["empty"][0] == 400 and o["type"][0] == 400
-    assert o["cmds"][0] == 200 and o["cmds"][1]["commands"][0]["name"]
+    # the app's command list is empty by design (F, 12-21): two commands,
+    # Telegram only, so GET /v1/commands answers 200 with nothing in it
+    assert o["cmds"][0] == 200 and o["cmds"][1]["commands"] == [], o["cmds"]
     assert o["cmdpost"][0] == 405
 
 
@@ -343,23 +344,19 @@ def test_provider_post_updates_chat_settings(tmp_path):
     assert a._app_models("list")["default"] is None
 
 
-def test_app_commands_enforce_mobile_safe(tmp_path):
-    """HC-5: unsafe commands are refused for the app; /new and /resume
-    moved to unsafe."""
-    a = mk_agent(tmp_path, PROVS)
-    cat = {c["name"]: c["mobile_safe"] for c in a._commands()["commands"]}
-    assert cat["/new"] is False and cat["/resume"] is False
-    sent = []
+def test_the_app_palette_is_empty_and_telegrams_menu_is_safe(tmp_path):
+    """HC-5's app gate refused the catalog's not-mobile-safe names.
 
-    async def send(t, *x, **k):
-        sent.append(t)
-    a.tg = SimpleNamespace(send=send)
-    for cmd in ("/new", "/resume", "/pair 123", "/approve 1", "/audit"):
-        assert run(a._command(cmd, {"source": "app"})) is True
-        assert "not available from the app" in sent[-1]
-    assert len(sent) == 5
-    # safe commands are not refused by the gate (stop is cheap and safe)
-    assert "/stop" in {n for n, s in cat.items() if s}
+    With the app palette empty (F, 12-21) there is nothing for it to refuse,
+    so what is pinned is the two surfaces as they are: the app reads nothing,
+    and the Telegram menu holds /start and /help in the form the Bot API
+    takes.
+    """
+    from solus import telegram as _tg
+    a = mk_agent(tmp_path, PROVS)
+    assert a._commands() == {"commands": []}, a._commands()
+    menu = _tg.bot_commands(Solus.COMMANDS)
+    assert [c["command"] for c in menu] == ["start", "help"], menu
 
 
 def test_fast_mode_light_and_no_reasoning_level(tmp_path):
