@@ -84,8 +84,9 @@ def test_the_words_go_to_that_number_and_the_context_is_restored(tmp_path):
     from solus.whatsapp import WA_TO
     before = WA_TO.get(None)
 
-    mid = _run(outbound.deliver(app, "whatsapp", "919000000001", "running late"))
-    assert mid == 4242
+    sent = _run(outbound.deliver(app, "whatsapp", "919000000001", "running late"))
+    assert sent.message_id == "4242"
+    assert sent.state == "sent"
     assert app.wa.sent == [("919000000001", "running late")], app.wa.sent
     # the owner's own chat is exactly where it was
     assert WA_TO.get(None) == before
