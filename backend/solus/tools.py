@@ -12417,6 +12417,16 @@ async def _set_reminder(args, ctx, app):
         _now_app = time.time()
     rid = ctx.store.reminder_add(_now_app + minutes * 60, args["text"][:300],
                                  msg_id=getattr(app, "_current_msg_id", None))
+    # THE ALARM IS ARMED HERE, NOT WHEN SOMETHING ELSE WAKES THE PHONE (#507):
+    # the app has the exact alarm and nothing called it, so the reminder's own
+    # due time is what has to wake the process. The call traces its own
+    # failures and a later scheduler pass retries them; it never costs the ack.
+    _arm = getattr(app, "_arm_next_wake", None) if app is not None else None
+    if _arm is not None:
+        try:
+            await _arm("reminder_set")
+        except Exception:       # noqa: BLE001 - an ack is never lost to this
+            pass
     from . import agent as _ag3
     _ag3._TURN_REMINDER.set(True)
     if app is not None and not getattr(ctx, "is_worker", False):

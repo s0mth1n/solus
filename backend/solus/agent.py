@@ -2279,6 +2279,13 @@ class Solus:
         self.tool_stall = 300       # seconds an UNBOUNDED tool may take
         self._denials: dict[int, int] = {}
         self._schedule_runs: set[int] = set()
+        #: the wake alarm (#507): the epoch ms the app is armed for, when we
+        #: last tried, and how long to wait before trying again. The app owns
+        #: the alarm and cannot see the reminder table, so these three fields
+        #: are the whole of what this side has to remember.
+        self._wake_armed_ms = None
+        self._wake_try_at = 0.0
+        self._wake_retry_s = 0.0
         #: schedule id -> the task its current run started, so /unschedule can
         #: stop the run that is already going instead of only the next one
         self._schedule_task: dict = {}
@@ -8585,6 +8592,10 @@ class Solus:
                        error=str(e)[:120])
             return
         self.store.reminder_fire(r["id"])
+        # THE NEXT REMINDER NEEDS ITS OWN WAKE (#507). The app armed this
+        # fire's time and cleared it; the alarm that wakes the process for
+        # the next one is this call.
+        await self._arm_next_wake("fired")
         self._react_pick(r["msg_id"] if "msg_id" in r.keys() else None,
                          reacts.DONE)
 
@@ -8597,6 +8608,111 @@ class Solus:
             except Exception as e:
                 print(f"[reminder] {e}", flush=True)
             await asyncio.sleep(self.cfg.reminder_poll)
+
+    # --------------------------------------------------- the wake alarm (#507)
+    # The app's half is complete and tested: Alarms.kt arms
+    # setExactAndAllowWhileIdle with a setAndAllowWhileIdle fallback,
+    # AlarmReceiver records the fire then re-arms, BootReceiver re-arms from
+    # the time in Prefs. Nothing in the backend called it, so "arm" existed
+    # only in the AppSocket allowlist and a reminder waited for whatever else
+    # happened to wake the process - on a dozing phone that is minutes, or
+    # hours (issue #507). The app cannot see the reminder table, so the two
+    # times it needs come from here: the next time work is due, and the next
+    # time after a fire.
+    WAKE_ARM_TIMEOUT_S = 5.0     # arming never holds the scheduler
+    WAKE_RETRY_S = 60.0          # after a call that did not land
+    WAKE_RECHECK_S = 900.0       # after a time the app would drop
+
+    def _next_wake_at(self, now: float) -> tuple[float | None, str]:
+        """The next reminder worth waking the phone for, and why not.
+
+        Two times are deliberately not armed, because the app's own
+        AlarmPlan drops them and an alarm that fires at once is worse than
+        none: a time already past (the scheduler fires that reminder in this
+        same pass), and a time more than a day out (the app treats that as a
+        stale time rather than a schedule). The far one is not forgotten: a
+        later pass arms it once it is inside the day.
+        """
+        try:
+            rows = self.store.reminders_upcoming(limit=1) or []
+        except Exception as e:      # noqa: BLE001 - never blocks a pass
+            return None, f"store: {type(e).__name__}"
+        if not rows:
+            return None, "no reminder pending"
+        try:
+            due = float(rows[0]["due"] or 0.0)
+        except (TypeError, ValueError, KeyError, IndexError):
+            return None, "unreadable due time"
+        if due <= now:
+            return None, "due now"
+        if due - now > phone_mod.ALARM_MAX_AHEAD_S:
+            return None, "beyond a day"
+        return due, ""
+
+    async def _arm_next_wake(self, why: str = "") -> float | None:
+        """Arm the app's alarm for the next reminder; the time, or None.
+
+        The attempt is made whether or not the app answers. A reminder is
+        armed when it is set, and an app that is not running at that moment
+        must not cost the reminder its wake: a failed call is recorded and
+        retried on a later pass rather than given up on. Nothing here may
+        cost the reminder itself, so every failure is a trace line.
+        """
+        now = time.time()
+        due, skip = self._next_wake_at(now)
+        if due is None:
+            self._wake_armed_ms = None
+            self._wake_retry_s = self.WAKE_RECHECK_S
+            if skip != "no reminder pending":
+                self.trace("wake_not_armed", why=why, reason=skip)
+            return None
+        ms = int(round(due * 1000.0))
+        try:
+            res = await asyncio.wait_for(phone_mod.arm_wake(self, due),
+                                         self.WAKE_ARM_TIMEOUT_S)
+        except Exception as e:      # noqa: BLE001 - PhoneError, timeout, ...
+            self._wake_armed_ms = None
+            self._wake_try_at = now
+            self._wake_retry_s = self.WAKE_RETRY_S
+            self.trace("wake_arm_failed", why=why, at=ms,
+                       err=type(e).__name__)
+            return None
+        got = res.get("at") if isinstance(res, dict) else None
+        self._wake_try_at = now
+        if not (isinstance(res, dict) and res.get("armed")):
+            # the app's own rule refused it (past, or more than a day out).
+            # Not a failure to retry now, and not a reason to claim a wake:
+            # the reminder gets one if it comes inside the day while this
+            # process is running, and the trace says it has none.
+            self._wake_armed_ms = None
+            self._wake_retry_s = self.WAKE_RECHECK_S
+            self.trace("wake_refused", why=why, at=ms)
+            return None
+        self._wake_armed_ms = int(got) if isinstance(got, int) else ms
+        self._wake_retry_s = self.WAKE_RECHECK_S
+        self.trace("wake_armed", why=why, at=self._wake_armed_ms)
+        return due
+
+    async def _wake_check(self) -> None:
+        """The scheduler's re-arm: cheap on a pass where nothing moved.
+
+        A socket call happens only when the next due time is not the one the
+        app was last armed for and the retry window has passed, so the
+        30-second pass asks the phone nothing in the ordinary case. This is
+        what recovers an arming that could not be sent - the app was not
+        running when the reminder was set, the call failed, or the reminder
+        was more than a day out and only came inside the day later.
+        """
+        now = time.time()
+        due, _skip = self._next_wake_at(now)
+        if due is None:
+            self._wake_armed_ms = None
+            return
+        if int(round(due * 1000.0)) == self._wake_armed_ms:
+            return
+        if now - self._wake_try_at < self._wake_retry_s:
+            return
+        await self._arm_next_wake("schedule")
 
     def _schedule_config_dead(self) -> bool:
         """A scheduled fire must not burn tokens against a config that
@@ -8998,6 +9114,10 @@ class Solus:
                 self._kick_skip_notices()
                 for r in self.store.reminders_due(now):
                     await self._fire_reminder(r, now)
+                # the alarm that wakes the phone for the next reminder: a
+                # pass re-arms when the target moved or an earlier attempt
+                # did not land (#507)
+                await self._wake_check()
                 for r in ([] if self.paused else self.store.schedules_due(now)):
                     sid = r["id"]
                     if sid in self._schedule_runs:
@@ -11135,6 +11255,7 @@ class Solus:
         _rid = self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
         self.trace("reminder_backstop", when=when[:30], text=obj[:60],
                    id=_rid)
+        await self._arm_next_wake("reminder_set")
         # A DENIAL COMPOSED BEFORE THIS WRITE IS STALE BY CONSTRUCTION (#284).
         # The claim guard runs before the backstop, so the model's "Scheduled."
         # was judged against a store that did not yet hold the reminder and
@@ -30116,6 +30237,7 @@ class Solus:
                 _TURN_REMINDER.set(True)
                 self.trace("reminder_part_of_day", id=rid,
                            phrase=part.group(0)[:20])
+                await self._arm_next_wake("reminder_set")
                 same_day = (_tz_dt(due, self.cfg.timezone).date()
                             == self._local_now().date())
                 day = "today" if same_day else "tomorrow"
@@ -32134,6 +32256,12 @@ class Solus:
         if due is not None:
             self.store.reminder_add(
                 due, _clip("check back: " + text, 120))
+            # this one is a sync method, so the arming is a background task:
+            # a check-back is a reminder like any other and needs its wake
+            try:
+                self._spawn(self._arm_next_wake("reminder_set"))
+            except RuntimeError:      # no running loop: nothing to arm with
+                pass
             self.trace("check_back_scheduled",
                        when=_tz_dt(due, self.cfg.timezone).strftime(
                            "%a %H:%M"))

@@ -650,6 +650,46 @@ class AppSocket:
         return data.get("result")
 
 
+# ------------------------------------------------------- the wake alarm
+
+# AlarmPlan.MAX_AHEAD_MS in android/core: the app drops a time further out
+# than a day rather than arming it, because a stored time that far out is a
+# bug upstream and waking the phone for it is worse than not waking it. The
+# number is mirrored here so the backend decides the same thing before it
+# sends, instead of asking for a wake the app will refuse.
+ALARM_MAX_AHEAD_S = 24 * 60 * 60
+
+
+def app_socket(app=None) -> AppSocket:
+    """A socket to the app on the phone, for calls the agent makes itself.
+
+    Same endpoint as register(), because it is the same app. It is built
+    separately because arming the wake alarm is not phone control: a reminder
+    is due whether or not the phone is being driven, so the alarm has to be
+    armed even when phone control is off and there is no PhoneTools to borrow.
+    """
+    data_dir = getattr(getattr(app, "cfg", None), "data_dir", "") or "."
+    return AppSocket(
+        port=int(os.environ.get("SOLUS_APP_PORT", SOCK_PORT)),
+        token_file=os.environ.get("SOLUS_ARC_TOKEN_FILE",
+                                  os.path.join(data_dir, "arc_token")))
+
+
+async def arm_wake(app, at: float) -> dict:
+    """Ask the app to wake the process at [at] (epoch seconds).
+
+    Returns the app's own answer: {"armed": true, "at": <epoch ms>} when it
+    took the time, armed=false when its AlarmPlan dropped it (a past time, or
+    one more than a day out). A refusal is the app's rule, not a failure of
+    this call. PhoneError is raised only when the app could not be reached at
+    all, so the caller can retry instead of believing an alarm is set.
+    """
+    sock = (getattr(getattr(app, "phone", None), "sock", None)
+            or app_socket(app))
+    res = await sock.call("arm", {"at": int(round(float(at) * 1000.0))})
+    return res if isinstance(res, dict) else {}
+
+
 # -------------------------------------------------------------- tool family
 
 def _fn(name, desc, props, required=()):
