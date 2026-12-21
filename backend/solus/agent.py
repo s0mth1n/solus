@@ -5657,8 +5657,14 @@ class Solus:
             bad = self._schedule_options_error(pre, deliver)
             if bad:
                 return {"ok": False, "error": bad}
+            # THE APP DOOR IS THE OWNER (owner decision 12-21): he typed
+            # this one himself, so the time is his and the job fires then -
+            # a job he created at 04:57 being held to 07:00 is the defect
+            # this column exists to close, in the place he is most explicit.
+            # `creator` and `full_tools` keep exactly their old meaning.
             sid = self.store.schedule_add(every, due, text, cron=cron,
-                                          creator="owner", full_tools=True)
+                                          creator="owner", full_tools=True,
+                                          time_from="owner")
             if pre or deliver != "chat":
                 self.store.schedule_set_options(sid, pre, deliver)
             return {"ok": True,
@@ -8831,6 +8837,17 @@ class Solus:
                 if str(n.get("state") or "") == "pending"]
         for n in owed:
             key = str(n.get("key") or "")
+            # A SENTENCE ABOUT A HOLD IS NOT SAID INSIDE THE WINDOW (#286):
+            # quiet hours are the reason it is owed, so saying it at 03:00
+            # is the interruption the hold exists to prevent. The row carries
+            # the moment it may be said; until then it waits, still owed, and
+            # a restart does not lose it.
+            try:
+                _may_say = float(n.get("say_after") or 0.0)
+            except (TypeError, ValueError):
+                _may_say = 0.0
+            if _may_say > time.time():
+                continue
             # THE CLAIM IS WRITTEN BEFORE THE SEND (#286 review). If the
             # state only moved after the await, a restart between acceptance
             # and the receipt found it pending and sent it again.
@@ -8937,19 +8954,22 @@ class Solus:
                                 # decided here, first, and the row says what is
                                 # happening to the run either way.
                                 if self._in_quiet_hours():
-                                    held_to = self._quiet_end(now)
-                                    until = _owner_str(self.cfg, held_to,
-                                                       "%H:%M")
-                                    self.store.schedule_defer(sid, held_to)
-                                    self._mark_deferred(sid, held_to)
-                                    self.store.schedule_late_pending(
-                                        sid, missed, "held to " + until)
-                                    self.trace("schedule_late_held", id=sid,
-                                               missed=missed)
-                                    await self._say(
-                                        backonline.late_held_line(
-                                            r["text"], missed, until))
-                                    continue
+                                    if self._his_time(r):
+                                        # his time: the catch-up runs it
+                                        # late, the same as any other slot
+                                        self.trace(
+                                            "schedule_quiet_owner_time",
+                                            id=sid, slot=missed, down=True)
+                                    else:
+                                        # THE RESTART PATH HOLDS THE SAME
+                                        # WAY (#286): the reproduction came
+                                        # through a boot, so a hold that
+                                        # wrote nothing here would leave the
+                                        # record lying on the path he hit.
+                                        self._hold_for_quiet(
+                                            sid, r["text"], missed, due,
+                                            self._quiet_end(now), down=True)
+                                        continue
                                 self.store.schedule_late_pending(
                                     sid, missed, "running now")
                                 self.trace("schedule_late", id=sid,
@@ -8998,22 +9018,38 @@ class Solus:
                     # that is the reminders loop's business, not this one.
                     if self._in_quiet_hours():
                         # job starts hold for quiet hours; reminders fire.
-                        # THE SLOT IS SPENT, NOT MOVED (owner call 12-17):
-                        # a job deferred out of quiet hours fires once at
-                        # the end of them, and its next slot is the
-                        # following day's. Keeping today's slot as well
-                        # would make a daily 23:30 job run at 07:00 and
-                        # again at 23:30 the same day - two runs for one
-                        # day, which is a worse answer than one late one.
-                        # Do not "fix" this into a same-day re-fire. The
-                        # mark is what makes that true: without it the next
-                        # slot was recomputed from the moment it ran, so
-                        # only the quiet window stopped the second run, and
-                        # narrowing the window fired the day twice.
-                        _held_to = self._quiet_end(now)
-                        self.store.schedule_defer(sid, _held_to)
-                        self._mark_deferred(sid, _held_to)
-                        continue
+                        # WHOSE CLOCK IT WAS DECIDES (owner decision 12-21):
+                        # a fire at a time HE chose runs at that time, quiet
+                        # hours or not - quiet hours exist to stop us
+                        # interrupting him, not to overrule him. A time we
+                        # chose is held, and the hold is on the record and
+                        # owed to him as a sentence.
+                        if self._his_time(r):
+                            self.trace("schedule_quiet_owner_time", id=sid,
+                                       slot=_owner_str(self.cfg,
+                                                       r["next_due"],
+                                                       "%H:%M"))
+                            # fall through: his time, so it fires now
+                        else:
+                            # THE SLOT IS SPENT, NOT MOVED (owner call 12-17):
+                            # a job deferred out of quiet hours fires once at
+                            # the end of them, and its next slot is the
+                            # following day's. Keeping today's slot as well
+                            # would make a daily 23:30 job run at 07:00 and
+                            # again at 23:30 the same day - two runs for one
+                            # day, which is a worse answer than one late one.
+                            # Do not "fix" this into a same-day re-fire. The
+                            # mark is what makes that true: without it the
+                            # next slot was recomputed from the moment it
+                            # ran, so only the quiet window stopped the
+                            # second run, and narrowing the window fired the
+                            # day twice.
+                            self._hold_for_quiet(
+                                sid, r["text"],
+                                _owner_str(self.cfg, r["next_due"], "%H:%M"),
+                                r["next_due"], self._quiet_end(now))
+                            continue
+                    _held_from = self._deferred_target(sid)
                     if not self.store.schedule_fired(
                             sid, r["every_seconds"], cron=r["cron"],
                             tz=self.cfg.timezone,
@@ -9024,6 +9060,17 @@ class Solus:
                         self.store.schedule_run_add(
                             sid, "paused: daily fire cap")
                         continue
+                    if _held_from and abs(_held_from
+                                          - float(r["next_due"])) <= 5:
+                        # THIS RUN IS THE HELD ONE (#286): the record names
+                        # quiet hours and the policy that ran, never
+                        # lateness - the time was ours to move, not his to
+                        # keep. It used to read "late (missed 04:57, ran
+                        # late)", which blames the clock for our decision.
+                        late_note = ("held for quiet hours until "
+                                     + _owner_str(self.cfg, _held_from,
+                                                  "%H:%M")
+                                     + ", ran then")
                     self._schedule_runs.add(sid)
                     try:
                         run_id = self.store.schedule_run_start(sid)
@@ -10046,6 +10093,71 @@ class Solus:
         except Exception:
             return now + 3600
 
+    def _his_time(self, row) -> bool:
+        """True when the row's clock phrase was HIS (owner decision 12-21).
+
+        A fire at a time he chose runs at that time, quiet hours or not; a
+        time we chose is held with a record and an owed sentence. The column
+        is `time_from`, not `creator`: `creator` says who made the row and
+        already drives `full_tools`, so overloading it would leave the next
+        reader of `creator == "owner"` assuming tools come with it."""
+        try:
+            return str(row["time_from"] or "") == "owner"
+        except (KeyError, IndexError, TypeError):
+            return False
+
+    def _quiet_window_words(self) -> str:
+        """The window in force, for the record: "23:00-07:00"."""
+        return (f"{int(self.cfg.quiet_start):02d}:00-"
+                f"{int(self.cfg.quiet_end):02d}:00")
+
+    def _deferred_target(self, sid: int) -> float:
+        """The quiet end a held fire is waiting for, or 0 when none is held.
+
+        A READ, deliberately: `_takes_deferred_fire` owns the clearing of the
+        mark, and the loop needs to know which run this is BEFORE the fire
+        spends it, so the run row can name quiet hours instead of lateness."""
+        try:
+            raw = self.store.kv_get(f"sched_deferred:{sid}", "")
+            return float(raw) if raw else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _hold_for_quiet(self, sid: int, text: str, slot_words: str,
+                        slot: float, held_to: float,
+                        down: bool = False) -> str:
+        """Hold a job out of quiet hours: on the record, and owed to him.
+
+        #286, and the owner's decision of 12-21: a fire at a time he chose
+        runs in quiet hours, so only a time we chose arrives here. The hold
+        used to write `next_due` and nothing else - no run row, no status,
+        no trace - so a held job and a dropped one looked the same in the
+        record and in the chat, and the fire at the quiet end carried
+        "late (missed 04:57, ran late)": a record blaming lateness for a
+        decision we made.
+
+        THE ADVANCE AND THE NOTICE ARE ONE WRITE, for the reason the skip
+        path learned: two commits leave a window where the slot is spent and
+        nothing is owed. The sentence is not said here - quiet hours are for
+        not waking him - so it is written with the moment it may be said
+        (`say_after`, the quiet end) and the walk that says skip notices
+        says it once, including across a restart."""
+        from . import backonline
+        until = _owner_str(self.cfg, held_to, "%H:%M")
+        words = "held for quiet hours until " + until
+        line = (backonline.held_down_line(text, slot_words, until)
+                if down else backonline.held_line(text, slot_words, until))
+        self.store.schedule_skip_with_notice(
+            sid, held_to, slot_words, slot, line,
+            status=words, say_after=held_to)
+        self._mark_deferred(sid, held_to)
+        self.store.schedule_run_add(sid, words)
+        self.trace("schedule_held_quiet", id=sid, slot=slot_words,
+                   held_to=until, window=self._quiet_window_words(),
+                   down=bool(down))
+        self._kick_skip_notices()
+        return words
+
     def _mark_deferred(self, sid: int, target: float) -> None:
         """Remember that the fire now due is one quiet hours held, so the
         day it lands on is spent when it runs (12-17)."""
@@ -10615,7 +10727,8 @@ class Solus:
 
     def schedule_from_text(self, when: str, text: str,
                            creator: str = "owner",
-                           full_tools: bool | None = None) -> str:
+                           full_tools: bool | None = None,
+                           time_from: str = "model") -> str:
         try:
             parsed = _parse_when(when, self.cfg.timezone,
                                  now=self._local_now().timestamp())
@@ -10669,7 +10782,8 @@ class Solus:
                                       _after["cron"])
             _d = _tz_dt(_after["next_due"], self.cfg.timezone)
             when = _d.strftime("%a %d %b, ") + _both_clocks(_d)
-            when += self._quiet_note(_after["next_due"], text)
+            when += self._quiet_note(_after["next_due"], text,
+                                     _after["time_from"])
             line = (f'changed #{_after["id"]} ("{text[:80]}") from '
                     f"{old_words} to {new_words}")
             if not _after["active"]:
@@ -10700,7 +10814,7 @@ class Solus:
             full_tools = creator == "owner"
         sid, replaced = self.store.schedule_replace(
             every, due, text, cron=cron, creator=creator,
-            full_tools=full_tools)
+            full_tools=full_tools, time_from=time_from)
         # BOTH HALVES, BECAUSE THE MODEL IS THE ONE THAT SPEAKS (12-17):
         # this was a bare 24-hour "12:30", and the model, asked to say it in
         # his 12-hour format, wrote "first firing today at noon" about a row
@@ -10723,9 +10837,10 @@ class Solus:
                 _tz_dt(replaced[0]["next_due"], self.cfg.timezone))
             moved = f"; the earlier {old_local} one is cancelled"
         return (f"scheduled #{sid} ({kind}), first fire {local}"
-                f"{self._quiet_note(due, text)}{moved}")
+                f"{self._quiet_note(due, text, time_from)}{moved}")
 
-    def _quiet_note(self, due: float, text: str = "") -> str:
+    def _quiet_note(self, due: float, text: str = "",
+                    time_from: str = "model") -> str:
         """A job that lands inside his quiet hours does not fire then: it
         starts when they end. Say it in the same breath, or the
         confirmation promises a time the job will not keep and a held job
@@ -10734,8 +10849,14 @@ class Solus:
         A SCHEDULE ROW IS A JOB (main 12-17), so this note is about every
         one of them: the fire loop holds all of them in quiet hours, so the
         sentence and the row agree by construction rather than by two paths
-        asking the same phrase list and hoping for the same answer."""
+        asking the same phrase list and hoping for the same answer.
+
+        UNLESS THE TIME IS HIS (owner decision 12-21): that fire runs at the
+        time he named, so a note promising the quiet end would be the
+        confirmation lying about the row in the other direction."""
         try:
+            if str(time_from or "model") == "owner":
+                return ""
             from . import quiet
             win = quiet.window(self.cfg)
             if not quiet.in_window(self._local_now(due).hour, win):
@@ -11099,9 +11220,22 @@ class Solus:
         # never asked).  "send me"/"text me" is still his own inbox and
         # stays ungated.
         _outward = bool(_OUTWARD_ACTION.search(text or ""))
-        owner_asked = (task_id is None and not _outward
-                       and _owner_asked_schedule(
-                           _TURN_TEXT.get() or "", when, text))
+        # WHOSE CLOCK IT WAS, WRITTEN AT CREATION (owner decision 12-21).
+        # The predicate that already means "his words asked for this" - a
+        # schedule cue in his message plus a shared content word - is the
+        # discriminator, and it is asked once: `owner_asked` keeps its own
+        # extra condition (an outward action still needs a card) without
+        # deciding whose time it was.
+        _his_words = (task_id is None and _owner_asked_schedule(
+            _TURN_TEXT.get() or "", when, text))
+        # ASKING FOR A SCHEDULE IS NOT NAMING A TIME (owner correction
+        # 12-21). `_owner_asked_schedule` is true for "every morning, check
+        # my mail", and under the policy that row would fire at 3am on an
+        # hour we picked. The time is his only when his message carries an
+        # explicit clock time or interval; a daypart leaves the hour to us.
+        _his_time = bool(_his_words
+                         and _time_is_his(_TURN_TEXT.get() or ""))
+        owner_asked = (_his_words and not _outward)
         try:
             if owner_asked:
                 # his own message is the approval: "remind me every day
@@ -11153,7 +11287,8 @@ class Solus:
         self.store.kv_set("sched_approved_pending", json.dumps({
             "when": when, "text": text, "ts": time.time()}))
         out = await asyncio.to_thread(self.schedule_from_text, when, text,
-                                      "model", False)
+                                      "model", False,
+                                      "owner" if _his_time else "model")
         self.store.kv_set("sched_approved_pending", "null")
         # the tool's own answer, traced where it is produced: a schedule
         # that exists with no row has to say what schedule_from_text
@@ -39999,6 +40134,44 @@ _INTERVAL_TURN = re.compile(
     r"(?i)\b(?:every\s+(\d{1,3})\s*(hours?|hrs?|minutes?|mins?)\b|"
     r"every\s+hour\b|hourly\b)")
 
+# WHOSE CLOCK IT WAS (owner decision 12-21). An explicit clock time ("at
+# 4:57", "5:40 pm") or an explicit interval ("every 6 hours", "in 30
+# minutes") is HIS. A bare daypart - "every morning", "every night" - is not:
+# we choose the hour inside it, and a job we timed must not fire at 3am
+# because he said "night". `_when_from_turn` cannot answer this question: it
+# returns None for "every day at 04:57", the case where the time is plainly
+# his, so it would trade a false positive for a false negative.
+_EXPLICIT_TIME_TURN = re.compile(
+    r"(?i)(\b" + _TURN_CLOCK + r"\b"
+    r"|\bin\s+\d{1,3}\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|"
+    r"days?)\b)")
+
+
+# "an hour later", "30 minutes earlier": a relative move names when just as
+# "in 30 minutes" does, so it is his time too (owner correction 12-21).
+_RELATIVE_TIME_TURN = re.compile(
+    r"(?i)\b(?:an?|one|\d{1,3})\s+"
+    r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)\s+"
+    r"(?:later|earlier|after|before|from now)\b")
+
+
+def _time_is_his(turn: str) -> bool:
+    """True when his message names a time explicitly: a clock time or an
+    explicit interval. A daypart alone is not a time (owner decision 12-21).
+
+    "every day at 04:57 say good morning" -> True (04:57)
+    "remind me at 5:40 pm to stretch"     -> True (5:40 pm)
+    "every 6 hours, check the boiler"     -> True (6 hours)
+    "every morning, check the listings"   -> False (the hour is ours)
+    """
+    t = turn or ""
+    if not t:
+        return False
+    return bool(_EXPLICIT_TIME_TURN.search(t) or _INTERVAL_TURN.search(t)
+                or _RELATIVE_TIME_TURN.search(t))
+
+
+
 
 # "every weekend" and "every other tuesday" are cadences the parser reads, so
 # the reader the cadence guard asks reads them too (12-19)
@@ -51871,6 +52044,36 @@ def _names_need(text: str, row, need) -> bool:
     except (AttributeError, IndexError, KeyError):
         _title = ""
     return bool(words & _words(str(_title or "")))
+
+
+# A BARE DAYPART VETOES THE DOORS (owner correction 12-21). On the change and
+# move paths there is no `_his_words` gate, so a relative phrase anywhere in
+# the message would otherwise make the row his: "change it to every morning -
+# and the standup is an hour earlier now" has an "an hour earlier" about
+# something else, and reading it as this job's time is how a model-chosen hour
+# becomes his and fires at 3am. "noon" and "midnight" are not in the list:
+# they name an instant, not a part of the day.
+_DAYPART_TURN = re.compile(
+    r"(?i)\b(morning|afternoon|evening|night|tonight|daytime|breakfast|"
+    r"lunch|dinner|bedtime)\b")
+
+
+def _hour_is_his(turn: str) -> bool:
+    """The doors' question: did his message name THIS job's hour?
+
+    An explicit clock time answers yes. A bare daypart answers no and vetoes
+    the rest of the message, because the hour inside "the morning" is ours.
+    With neither, an explicit interval or a relative offset ("an hour
+    later") answers yes.
+    """
+    t = turn or ""
+    if not t:
+        return False
+    if re.search(r"\b" + _TURN_CLOCK + r"\b", t):
+        return True
+    if _DAYPART_TURN.search(t):
+        return False
+    return _time_is_his(t)
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:
