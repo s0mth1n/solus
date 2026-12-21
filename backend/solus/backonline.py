@@ -207,6 +207,24 @@ def late_held_line(what: str, when: str, until: str) -> str:
             f"it is quiet hours, so I will run it at {until}.")
 
 
+def held_line(what: str, when: str, until: str) -> str:
+    """A job held out of quiet hours, said once the window has ended (#286).
+
+    THE SENTENCE IS WHAT SEPARATES A HELD JOB FROM A DROPPED ONE. The owner
+    decided on 12-21 that a fire at a time we chose is held rather than run,
+    and that the hold is said - not at the hold, because quiet hours are for
+    not waking him, but once they end. So it is written as owed, and it says
+    what happened to the run rather than promising one."""
+    return (f"The {when} run of \"{what[:60]}\" fell in your quiet hours, "
+            f"so I held it until {until}.")
+
+
+def held_down_line(what: str, when: str, until: str) -> str:
+    """The same hold, on a slot that came due while the box was down."""
+    return (f"The {when} run of \"{what[:60]}\" was due while I was down "
+            f"and fell in your quiet hours, so I held it until {until}.")
+
+
 def missed_line(what: str, when: str, nxt: str, n: int = 1) -> str:
     """A schedule too old to run: named, so nothing is dropped quietly.
 

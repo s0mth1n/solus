@@ -901,17 +901,24 @@ def test_a_late_catch_up_in_quiet_hours_says_when_it_will_run(tmp_path):
     run(go())
     row = app.store.schedule_get(sid)
     until = app._local_now(app._quiet_end(now)).strftime("%H:%M")
-    assert "late" in (row["last_status"] or ""), row["last_status"]
-    assert "held to " + until in row["last_status"], row["last_status"]
-    # the missed SLOT is named, the missed-slot verdict is not: "(down)" is
-    # the writer for a run that will never happen
-    assert "(down)" not in row["last_status"], row["last_status"]
-    assert app.store.schedule_runs(sid, 5) == []     # nothing ran yet
-    notes = [b for k, b in app.tg.sent
-             if k == "text" and "was due while I was down" in b]
-    assert len(notes) == 1 and "stretch the legs" in notes[0]
-    assert "will run it at " + until in notes[0], notes[0]
-    assert "running it now" not in notes[0], notes[0]
+    # THE ROW NAMES THE HOLD AND THE TIME IT WILL RUN (#286, owner 12-21).
+    # "(down)" is the writer for a run that will never happen, and "late" is
+    # the blame this used to carry for a decision we made.
+    assert row["last_status"] == "held for quiet hours until " + until, \
+        row["last_status"]
+    assert app.store.schedule_runs(sid, 5), (
+        "the hold is not on the run history")
+    # THE SENTENCE IS OWED, NOT SAID INSIDE THE WINDOW (#286): quiet hours
+    # are the reason it is owed, so saying it at 3am is the interruption the
+    # hold exists to prevent. It is said once they end, by the walk that says
+    # skip notices.
+    assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
+    owed = [n for n in app.store.skip_notices()
+            if n.get("state") == "pending"]
+    assert len(owed) == 1, app.store.skip_notices()
+    assert "stretch the legs" in owed[0]["text"], owed[0]["text"]
+    assert "held it until " + until in owed[0]["text"], owed[0]["text"]
+    assert "running it now" not in owed[0]["text"], owed[0]["text"]
     srv.stop()
 
 
