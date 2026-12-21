@@ -19,7 +19,9 @@ from solus import usage  # noqa: E402
 def test_usage_in_chat_answers_with_the_digest_and_no_model_call(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     usage.record(app.store, app.cfg.providers[0], 1200, 300)
-    run(app.handle({"text": "/usage", "message_id": 1}))
+    # PLAIN WORDS, NO MODEL CALL (F, 12-21): /usage is a local read, so the
+    # words for it are answered in agent._USAGE_PLAIN, not through the model.
+    run(app.handle({"text": "how much have I used today", "message_id": 1}))
     srv.stop()
     said = [t for k, t in app.tg.sent if k == "text"]
     assert said, "no reply to /usage"
@@ -32,7 +34,7 @@ def test_usage_in_chat_answers_with_the_digest_and_no_model_call(tmp_path):
 def test_the_digest_names_the_cap_it_is_measured_against(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     usage.set_budget(app.store, usd=2.0)
-    run(app.handle({"text": "/usage", "message_id": 1}))
+    run(app.handle({"text": "am I near the cap?", "message_id": 1}))
     srv.stop()
     reply = [t for k, t in app.tg.sent if k == "text"][-1]
     assert "Cap:" in reply and "2.00" in reply

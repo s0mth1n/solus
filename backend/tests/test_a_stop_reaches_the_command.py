@@ -199,7 +199,10 @@ def test_a_cancelled_schedule_stops_the_run_that_is_going(tmp_path):
                                      cron="0 9 * * *")
         app._schedule_task[sid] = tid
         pids = list(shellrun.running())
-        await app.handle({"text": f"/unschedule {sid}", "message_id": 2})
+        # THE KEPT HANDLER (F, 12-21): the plain door for an unschedule is a
+        # card, and this test's subject is that a cancelled job's run stops,
+        # not the card.
+        await app._command(f"/unschedule {sid}", {"message_id": 2})
         assert await _wait_done(task), "the cancelled job's run is still going"
         return pids
 

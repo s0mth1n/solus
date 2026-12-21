@@ -97,7 +97,10 @@ def test_the_owner_is_told_when_a_command_would_not_stop(tmp_path, monkeypatch):
     monkeypatch.setattr(shellrun, "last_unstopped", lambda: [424242])
 
     async def go():
-        await app.handle({"text": "/stop", "message_id": 1})
+        # the plain word, on the one stop path (F, 12-21): a message that
+        # names nothing runs stop_all(), so the count and the sentence about
+        # a process that would not die are the same as /stop's
+        await app.handle({"text": "stop", "message_id": 1})
 
     run(go())
     said = [b for k, b in app.tg.sent if k == "text"]

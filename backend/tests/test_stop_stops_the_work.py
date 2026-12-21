@@ -63,7 +63,8 @@ def test_the_running_worker_is_actually_cancelled(tmp_path):
         task = await _running_worker(app)
         assert task is not None, \
             "no command was running, so the stop had nothing to stop"
-        await app.handle({"text": "/stop", "message_id": 2})
+        # "cancel that" as well as "stop": both reach the one sweep
+        await app.handle({"text": "cancel that", "message_id": 2})
         for _ in range(200):
             if task.done():
                 break
@@ -101,7 +102,7 @@ def test_the_stopped_work_never_arrives(tmp_path):
         task = await _running_worker(app)
         assert task is not None, \
             "no command was running, so the stop had nothing to stop"
-        await app.handle({"text": "/stop", "message_id": 2})
+        await app.handle({"text": "stop", "message_id": 2})
         for _ in range(200):
             if task.done():
                 break
