@@ -163,6 +163,19 @@ def setup_hint() -> str:
               "www.googleapis.com and docs.googleapis.com. Scopes: " + SCOPES)
 
 
+def setup_refusal() -> str:
+    """The setup hint as a TOOL RESULT (main 12-21).
+
+    "error:" first, because every reader of a tool result decides by that
+    marker: the audit row's ok flag, the claim check, and the model's own
+    instructions. As a plain sentence the row said ok, the claim check had
+    nothing to refuse, and a read that never ran was reported to the owner as
+    an empty answer - "no calendar events" beside "Google is not connected".
+    """
+    hint = setup_hint()
+    return ("error: " + hint) if hint else ""
+
+
 def granted() -> set:
     """The scopes the token in hand was actually issued for."""
     return {x for x in str(last_scope() or "").split() if x}

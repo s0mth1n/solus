@@ -1135,7 +1135,7 @@ async def calendar_freebusy(args, ctx, app=None) -> str:
 async def status() -> str:
     miss = gauth.missing()
     if miss:
-        return gauth.setup_hint()
+        return gauth.setup_refusal()
     try:
         got = await gauth.call("GET", f"{API}/primary")
     except gauth.GoogleError as e:

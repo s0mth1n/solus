@@ -11603,6 +11603,61 @@ class Solus:
                                     + "</app-instruction>"})
         notes.clear()
 
+    def _note_tool_failure(self, name: str, out: str) -> None:
+        """Record a failed READ for THIS message, by subject (main 12-21).
+
+        Only the subjects a sentence can claim emptiness about - calendar,
+        mail, drive - so a failed calendar read can never block a sentence
+        about reminders. Keyed on the message id like the ack and refusal
+        sets, because a flag would outlive the turn.
+        """
+        subj = _read_subject(str(name or ""))
+        if not subj:
+            return
+        try:
+            mid = int(getattr(self, "_current_msg_id", 0) or 0)
+        except (TypeError, ValueError):
+            mid = 0
+        rows = self.__dict__.setdefault("_tool_failures", {})
+        rows.setdefault(mid, []).append((subj, str(out or "")[:300]))
+        while len(rows) > 20:
+            rows.pop(min(rows), None)
+
+    def _back_unchecked_absence(self, reply: str, mid) -> str:
+        """A sentence that says a subject is empty when its read FAILED.
+
+        THE CONDITION IS THE FAILED READ, NOT THE WORDS (main 12-21): "no
+        calendar events" is true when the calendar was read and is empty, and
+        false when the read never ran. The absence words only decide whether
+        to look; the subject decides whether the sentence stands. A fire
+        names which read failed, so a wrong fire is visible to the reader
+        instead of hedging, and every fire is traced.
+        """
+        if not reply or mid is None:
+            return reply
+        try:
+            key = int(mid)
+        except (TypeError, ValueError):
+            return reply
+        fails = (self.__dict__.get("_tool_failures") or {}).get(key) or []
+        if not fails:
+            return reply
+        out = reply
+        done = set()
+        for subj, why in fails:
+            words = _SUBJECT_WORDS.get(subj)
+            if not words or subj in done:
+                continue
+            done.add(subj)
+            if not re.search(words, out, re.I) or not _EMPTY_CLAIM.search(out):
+                continue
+            new = _replace_absence_sentence(out, words, _unchecked_line(subj, why))
+            if new != out:
+                self.trace("unchecked_absence_reworded", subject=subj,
+                           was=out[:100])
+                out = new
+        return out
+
     def _front_acts(self, mid) -> tuple:
         """(the tool names this TURN's record shows as having succeeded,
         whether that record could be read at all).
@@ -29029,6 +29084,7 @@ class Solus:
                 if _near:
                     self.trace("asked_time_note")
                 reply = self._evidence_chain(reply, text, where="front")
+                reply = self._back_unchecked_absence(reply, reply_to)
                 _routed = _name_the_grant_route(reply)
                 if _routed != reply:
                     self.trace("grant_route_named", where="front")
@@ -34085,6 +34141,12 @@ class Solus:
             "front", fn.get("name", "?"),
             "msg=%s " % getattr(self, "_current_msg_id", None)
             + redact(str(fn.get("arguments", "")))[:120], ok)
+        if not ok:
+            # THE SUBJECT THAT FAILED, FOR THIS MESSAGE (main 12-21): a reply
+            # that says a subject is EMPTY needs to know whether its read
+            # actually ran. The audit row carries ok=0 for the record; this
+            # carries the subject and the reason the sentence has to name.
+            self._note_tool_failure(fn.get("name", "?"), out)
         self._trace_tool(fn, out, ok, "front",
                          int((time.monotonic() - t_tool) * 1000), cid)
         return redact(out)
@@ -42212,6 +42274,76 @@ def _with_screen_look_note(text: str, ctx) -> str:
     if not line or not text:
         return text
     return text.rstrip() + "\n(" + line + ")"
+
+
+# A SENTENCE THAT SAYS A SUBJECT IS EMPTY, AND THE SUBJECTS A FAILED READ
+# CAN BE ABOUT (main 12-21). Narrow on purpose: each subject is one read the
+# product makes, and a sentence about reminders is not a sentence about the
+# calendar. Over-firing is the danger, so the list is short and every fire is
+# traced with the subject that caused it.
+#
+# NOT _ABSENCE_CUE, DELIBERATELY: that cue is about what a PAGE contains
+# ("does not list", "but not") and belongs to _back_page_absence_claims. This
+# one is about a subject being EMPTY - "no events", "nothing in my inbox" -
+# which is a different sentence shape and a different question.
+_EMPTY_CLAIM = re.compile(r"(?i)\b(?:no|none|nothing|not\s+any|zero)\b")
+_SUBJECT_WORDS = {
+    "calendar": r"(?i)\b(?:calendar|calendars|event|events|meeting|meetings|"
+                r"appointment|appointments|busy|free)\b",
+    "mail": r"(?i)\b(?:email|emails|mail|message|messages|inbox)\b",
+    "drive": r"(?i)\b(?:drive|file|files|document|documents|folder|folders|"
+             r"spreadsheet|spreadsheets)\b",
+}
+_READ_TOOL_PREFIXES = (
+    ("calendar", ("calendar_", "gcal")),
+    ("mail", ("mail_", "mailbox_", "gmail")),
+    ("drive", ("drive_", "docs_", "sheet_", "gdrive")),
+)
+
+
+def _read_subject(name: str) -> str:
+    """The subject a tool reads, or "" when it is not one of the three."""
+    n = (name or "").lower()
+    for subj, prefixes in _READ_TOOL_PREFIXES:
+        if n.startswith(prefixes):
+            return subj
+    return ""
+
+
+def _unchecked_line(subject: str, why: str) -> str:
+    """What he is told instead, naming the read that failed."""
+    what = {"calendar": "your calendar", "mail": "your mail",
+            "drive": "your drive"}.get(subject, subject)
+    reason = _owner_safe_failure(why)
+    reason = re.split(r"(?<=[a-z])[.;:] ", reason, maxsplit=1)[0].strip(" .;:")
+    reason = re.sub(r"(?i)^error:\s*", "", reason)
+    if reason.lower().startswith("google is not connected"):
+        reason = "Google is not connected"
+    return (f"I couldn't check {what}"
+            + (f"; {reason}" if reason else "") + ".")
+
+
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def _replace_absence_sentence(text: str, words: str, line: str) -> str:
+    """Every sentence about this subject that claims emptiness, replaced."""
+    out, hit = [], False
+    for part in _SENTENCE_SPLIT.split(text or ""):
+        if re.search(words, part, re.I) and _EMPTY_CLAIM.search(part):
+            out.append(line)
+            hit = True
+        else:
+            out.append(part)
+    if not hit:
+        return text
+    seen, keep = set(), []
+    for part in out:
+        if part == line and part in seen:
+            continue
+        seen.add(part)
+        keep.append(part)
+    return " ".join(keep).strip()
 
 
 def _tool_failed(out: str) -> bool:

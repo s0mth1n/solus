@@ -517,7 +517,7 @@ async def status() -> str:
     """One line for the doctor and for a tool that finds no credential."""
     miss = gauth.missing()
     if miss:
-        return gauth.setup_hint()
+        return gauth.setup_refusal()
     try:
         prof = await gauth.call("GET", f"{API}/profile")
     except gauth.GoogleError as e:
