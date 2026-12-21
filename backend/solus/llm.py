@@ -1679,10 +1679,23 @@ class LLM:
                     # per-day slug, but _RateLimited carries only the
                     # provider's name, so it could never fire. What the
                     # provider said is classified where the body still
-                    # exists - both 429 raise sites parse it into
+                    # exists - every 429 raise site parses it into
                     # retry_after - and this only has to read the number.
+                    # THE CLASS IS CARRIED, NOT INFERRED FROM THE NUMBER
+                    # (#392, 12-21): `ra >= 3600` read the class out of a
+                    # duration, and _daily_cap_wait answers "seconds to the
+                    # next UTC midnight", so the inference flipped for the
+                    # last hour of every UTC day - a provider that said
+                    # "free-models-per-day" in its own words came out as
+                    # "429 for 1800s", benched half an hour, instead of being
+                    # named the day cap it is. The flag is set where the body
+                    # is parsed and read here, so 23:30Z and 00:01Z classify
+                    # the same. The design follows openclaw/openclaw
+                    # docs/concepts/retry.md at d1f06a1f (MIT): an exhausted
+                    # usage window is classified from the provider's own
+                    # words, and the wait is a consequence carried beside it.
                     _win, _kind = self._window_of(p, ra)
-                    _daily = _kind == "daily" or ra >= 3600
+                    _daily = getattr(rl, "daily", False) or _kind == "daily"
                     self._down_reason[p.name] = (
                         "daily cap, back at UTC midnight" if _daily
                         else f"429 for {round(wait)}s")
@@ -2901,10 +2914,11 @@ class LLM:
             # no header was reported as a short wait instead of the cap that
             # is the reason. Same call as the other path, so the two cannot
             # disagree.
+            _dw = _daily_cap_wait(r.text)
             raise _RateLimited(
                 p.name,
-                retry_after=max(_retry_after_secs(r), _daily_cap_wait(r.text)),
-                message=_err_words(p, r.text))
+                retry_after=max(_retry_after_secs(r), _dw),
+                message=_err_words(p, r.text), daily=_dw > 0)
         # THE SAME SPLIT THE COMPATIBLE PATH MAKES (12-18). This arm sent
         # every non-200 except 429 to _BadResponse, which the chain counts as
         # a 5xx: a rejected key was retried in place, benched on the 5xx
@@ -3083,10 +3097,11 @@ class LLM:
                      "Content-Type": "application/json"},
             json=body, timeout=p.timeout)
         if r.status_code == 429:
+            _dw = _daily_cap_wait(r.text)
             raise _RateLimited(
                 p.name,
-                retry_after=max(_retry_after_secs(r), _daily_cap_wait(r.text)),
-                message=_err_words(p, r.text))
+                retry_after=max(_retry_after_secs(r), _dw),
+                message=_err_words(p, r.text), daily=_dw > 0)
         if r.status_code == 402:
             raise _BillingError(f"{p.name} 402 payment/credits")
         if r.status_code in (401, 403):
@@ -3180,9 +3195,10 @@ class LLM:
                 and not first_byte.is_set():
             first_byte.set()              # TTFB: the hedge race reads this
         if r.status_code == 429:
+            _dw = _daily_cap_wait(r.text)
             raise _RateLimited(p.name, retry_after=max(
-                _retry_after_secs(r), _daily_cap_wait(r.text)),
-                message=_err_words(p, r.text))
+                _retry_after_secs(r), _dw),
+                message=_err_words(p, r.text), daily=_dw > 0)
         if r.status_code == 402:
             raise _BillingError(f"{p.name} 402 payment/credits")
         if r.status_code in (401, 403):
@@ -3419,9 +3435,10 @@ class LLM:
                     # `text` right here, and this one raised without it, so a
                     # 429 on a streaming request still read "429 for 60s" while
                     # the same 429 on the JSON path carried the sentence.
+                    _dw = _daily_cap_wait(text)
                     raise _RateLimited(p.name, retry_after=max(
-                        _retry_after_secs(r), _daily_cap_wait(text)),
-                        message=_err_words(p, text))
+                        _retry_after_secs(r), _dw),
+                        message=_err_words(p, text), daily=_dw > 0)
                 if r.status_code == 402:
                     raise _BillingError(f"{p.name} 402 payment/credits")
                 if r.status_code in (401, 403):
@@ -3804,7 +3821,13 @@ def _daily_cap_wait(body: str) -> float:
     when the 429 is per-minute/transient. OpenRouter's free pool signals
     its account-wide day cap with the slug free-models-per-day; a day-capped
     provider retried every turn just burns the chain, so it sits out until
-    the reset."""
+    the reset.
+
+    A NON-ZERO ANSWER IS THE CLASS TOO (#392, 12-21): only the day slug gets
+    one, so each raise site passes `daily=_dw > 0` and the sentence never has
+    to infer a day cap from how big the number happens to be. The number is
+    the reset, and it is small in the last hour before UTC midnight - which is
+    exactly why it could not be the class."""
     if "free-models-per-day" not in body:
         return 0.0
     midnight = (int(time.time() // 86400) + 1) * 86400
@@ -3831,9 +3854,17 @@ class _RateLimited(Exception):
     it to the reason.
     """
 
-    def __init__(self, name, retry_after: float = 0, message: str = ""):
+    def __init__(self, name, retry_after: float = 0, message: str = "",
+                 daily: bool = False):
         self.retry_after = retry_after
         self.message = str(message or "")[:200]
+        # THE CLASS THE PROVIDER NAMED (#392, 12-21): a 429 whose body carries
+        # the day slug is a spent usage window, and that fact travels from the
+        # raise site where the body still exists instead of being inferred
+        # later from the length of the wait. It cannot be inferred: the number
+        # _daily_cap_wait returns shrinks towards UTC midnight, so for one
+        # hour a day a day cap looked like a short 429.
+        self.daily = bool(daily)
         super().__init__(name)
 
 
@@ -4019,8 +4050,17 @@ def _provider_error_200(p: Provider, data: dict):
     low = msg.lower()
     if code == 429 or "rate limit" in low or "rate-limit" in low \
             or "too many requests" in low:
+        # THE FIFTH ROUTE CARRIES THE CLASS TOO (#392, 12-21): a 200 whose
+        # body is the provider's own error can say "free-models-per-day" as
+        # well, and this site classified it from the message and then threw
+        # the class away - the same defect the four raise sites had, on a
+        # route a 429-shaped search does not find. The wait is the day's
+        # reset when the body names a day cap, so the sentence and the bench
+        # agree; a body that names only a transient 429 keeps its own wait.
         _wait = _retry_after_secs_text(msg)
-        return _RateLimited(p.name, retry_after=_wait or 0, message=msg)
+        _dw = _daily_cap_wait(msg)
+        return _RateLimited(p.name, retry_after=max(_wait or 0, _dw),
+                            message=msg, daily=_dw > 0)
     if code in (401, 403) or "api key" in low or "unauthor" in low \
             or "forbidden" in low:
         if "quota" in low or "billing" in low or "insufficient" in low:

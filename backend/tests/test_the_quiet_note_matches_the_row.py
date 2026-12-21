@@ -63,30 +63,50 @@ def test_a_job_whose_words_sound_like_a_reminder_is_still_a_job(tmp_path):
     assert (due.hour, due.minute) == (23, 30)
 
 
-def test_a_moved_job_gets_the_same_note_whatever_its_words(tmp_path):
-    """The move path reads the same rule: a schedule row is a job, so the
-    note applies. It used to be suppressed for reminder-shaped text, which is
-    how the sentence and the row drifted apart."""
+def test_a_moved_job_gets_no_deferral_note_whatever_its_words(tmp_path):
+    """A move is HIM choosing the time (owner decision 12-21, #286).
+
+    This read "starts at 07:00" until the policy was decided: the row now
+    carries his clock phrase and fires at 23:30, so a note promising the
+    quiet end is the reply lying about the row. The words still decide
+    nothing - the object does - so both cases read the same.
+    """
     app, srv = _app(tmp_path)
     try:
         app.schedule_from_text("every day at 08:30", "call the bank")
         ctx = tools.ToolContext(app.cfg, app.store)
-        out = tools._schedule_move({"when": "23:30"}, ctx, "call the bank",
-                                   app.store.schedules()[0], app=app)
+        row = app.store.schedule_get(app.store.schedules()[0]["id"])
+        from solus.agent import _TURN_TEXT
+        token = _TURN_TEXT.set("move it to 23:30")
+        try:
+            out = tools._schedule_move({"when": "23:30"}, ctx,
+                                       "call the bank", row, app=app)
+        finally:
+            _TURN_TEXT.reset(token)
+        after = app.store.schedule_get(row["id"])
     finally:
         srv.stop()
     assert "moved" in out, out
-    assert "starts at 07:00" in out, out
+    assert "quiet" not in out.lower(), out
+    assert after["time_from"] == "owner", after["time_from"]
 
 
-def test_a_moved_job_keeps_the_deferral_note(tmp_path):
+def test_a_moved_job_is_his_time_and_keeps_no_deferral_note(tmp_path):
     app, srv = _app(tmp_path)
     try:
         app.schedule_from_text("every day at 08:30", "check the tank")
         ctx = tools.ToolContext(app.cfg, app.store)
-        out = tools._schedule_move({"when": "23:30"}, ctx, "check the tank",
-                                   app.store.schedules()[0], app=app)
+        row = app.store.schedule_get(app.store.schedules()[0]["id"])
+        from solus.agent import _TURN_TEXT
+        token = _TURN_TEXT.set("move it to 23:30")
+        try:
+            out = tools._schedule_move({"when": "23:30"}, ctx,
+                                       "check the tank", row, app=app)
+        finally:
+            _TURN_TEXT.reset(token)
+        after = app.store.schedule_get(row["id"])
     finally:
         srv.stop()
     assert "moved" in out, out
-    assert "starts at 07:00" in out, out
+    assert "starts at 07:00" not in out, out
+    assert after["time_from"] == "owner", after["time_from"]

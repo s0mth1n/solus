@@ -18,6 +18,9 @@ the chain's reason for it).
 """
 import asyncio
 import os
+from datetime import datetime, timezone
+
+from clockpin import pin_clock
 
 from solus.config import Config, Provider
 from solus.llm import (AllProvidersDown, LLM, _AuthError, _BadResponse,
@@ -133,9 +136,17 @@ def test_a_native_key_rejection_disables_the_provider_as_a_bad_key(tmp_path):
     assert "native" not in llm._no_native, llm._no_native
 
 
-def test_a_native_rate_limit_keeps_the_wait_the_provider_asked_for(tmp_path):
+def test_a_native_rate_limit_keeps_the_wait_the_provider_asked_for(
+        tmp_path, monkeypatch):
     """The 429 body work was unreachable: the call site swallowed the class
-    and retried the compatible way, so the wait never reached the chain."""
+    and retried the compatible way, so the wait never reached the chain.
+
+    PINNED (#392, 12-21): it read the real clock, so "daily cap" in the
+    reason was red for the last hour of every UTC day - the classification
+    came from the size of the wait, which shrinks towards midnight. The pin
+    is 23:30Z, the hour it used to fail in.
+    """
+    pin_clock(monkeypatch, datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc))
     llm, p = _llm(tmp_path, _Resp(
         429, '{"error": {"message": "free-models-per-day"}}'))
     try:
