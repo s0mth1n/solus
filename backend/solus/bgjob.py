@@ -63,6 +63,7 @@ def _log_line(data_dir: str, event: str, **fields) -> None:
     the thing it traces.
     """
     from .redact import scrub_log_obj
+    from .store import fit_log_line
     path = os.path.join(str(data_dir), "log.jsonl")
     try:
         try:
@@ -73,7 +74,7 @@ def _log_line(data_dir: str, event: str, **fields) -> None:
         body, _n = scrub_log_obj({"ts": time.time(), "event": event,
                                   **fields})
         with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(body)[:1400] + "\n")
+            f.write(json.dumps(fit_log_line(body)) + "\n")
     except OSError:
         pass
 

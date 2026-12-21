@@ -23,6 +23,106 @@ import contextlib
 from collections import Counter
 from . import dates as _ds
 
+# ------------------------------------------------------------ one log line
+# A LINE CUT MID-JSON IS NOT A SHORTER RECORD (#532). The store and bgjob both
+# wrote `json.dumps(body)[:1400]`, so a line carrying a long traceback was not
+# shortened, it was broken: json.loads fails on it, and the traceback was lost
+# at the moment it mattered. The agent had already solved this for its own
+# lines (main 12-20, #302), so the order of sacrifice lives here now, where
+# the two writers that needed it can reach it without importing the agent -
+# the agent is built on this module, not the other way round.
+_TB_FRAME = re.compile(r'File "[^"]+", line \d+')
+
+
+def is_traceback(value: str) -> bool:
+    """Does this value carry Python frames? Then its DEEP end is the news."""
+    return bool(_TB_FRAME.search(value or ""))
+
+
+def cut_value(value: str, keep: int) -> str:
+    """Shorten a value to `keep` characters, keeping the end a reader needs.
+
+    A TRACEBACK IS READ FROM THE BOTTOM UP (#302). This used to shorten every
+    long field from the front, so a `turn_error`'s `tb` kept the frame that
+    caught the exception and dropped the eight frames below it - the one that
+    raised. The raise is at the TAIL of a traceback and at the HEAD of
+    everything else (a command line, a path, a message), so the value's own
+    shape decides which end survives.
+    """
+    text = str(value or "")
+    if len(text) <= keep or keep <= 1:
+        return text[:max(0, keep)]
+    if is_traceback(text):
+        tail = text[-(keep - 1):]
+        # start on a whole line: half a frame reads as corruption
+        nl = tail.find("\n")
+        if 0 <= nl < len(tail) - 1:
+            tail = tail[nl + 1:]
+        return "\u2026" + tail
+    return text[:keep - 1] + "\u2026"
+
+
+def fit_log_line(body: dict, limit: int = 1400) -> dict:
+    """The fields, shortened until the JSON line fits, never cut mid-JSON.
+
+    ALWAYS PARSEABLE IS THE GUARANTEE; FITTING IS THE GOAL. A body with many
+    long fields cannot fit inside `limit` at any shortening that leaves them
+    readable, and this returns anyway - with a line that parses. The old code
+    cut it and produced invalid JSON, which is the defect (#532). So the line
+    always loads, and the limit holds for the lines that are really written.
+
+    ORDER OF SACRIFICE (main 12-20, #302): a traceback is the reason the line
+    exists, so ordinary long fields are shortened first, and a traceback is
+    only shortened when nothing else is left - and then from the front, so the
+    frame that raised is the one that survives.
+
+    A SHORTENED FIELD SAYS IT WAS SHORTENED (main 12-21): every step goes
+    through cut_value, which keeps a head - or a traceback's tail - and
+    appends an ellipsis. The last step used to empty a long field outright,
+    and an empty `err` reads as no error rather than as one that was cut.
+    """
+    line = json.dumps(body)
+    if len(line) <= limit:
+        return body
+    out = dict(body)
+    # 1. the ordinary long fields go to 80, head-first
+    for k, v in list(out.items()):
+        if isinstance(v, str) and len(v) > 80 and not is_traceback(v):
+            out[k] = cut_value(v, 80)
+    if len(json.dumps(out)) <= limit:
+        return out
+    # 2. halve the longest until it fits; a traceback still keeps its tail
+    #
+    # IT HAS TO STOP EVEN WHEN IT CANNOT FIT (main 12-21): cut_value never goes
+    # below 40, so a body with many long fields could not be shortened into the
+    # limit and this loop spun forever - a hung log write is worse than a long
+    # line. When the longest field cannot shrink any further, the loop ends and
+    # step 3 takes over.
+    while len(json.dumps(out)) > limit:
+        # ordinary fields give way before a traceback does (#302): halving the
+        # longest thing in the body would otherwise eat the traceback first,
+        # and the frame that raised is the reason the line exists
+        # a traceback is never halved here: halving it is what drops the frame
+        # that raised, and a traceback cut below its last frame no longer reads
+        # as one. It is shortened once, from the front, by the last step.
+        plain = [(len(v), k) for k, v in out.items()
+                 if isinstance(v, str) and len(v) > 40 and not is_traceback(v)]
+        if not plain:
+            break
+        _n, k = max(plain)
+        shorter = cut_value(out[k], max(40, len(out[k]) // 2))
+        if shorter == out[k]:
+            break
+        out[k] = shorter
+    if len(json.dumps(out)) <= limit:
+        return out
+    # 3. last resort: a traceback keeps the tail that raised, everything else
+    #    keeps its head - shortened, never emptied
+    for k, v in list(out.items()):
+        if isinstance(v, str) and len(v) > 40:
+            out[k] = cut_value(v, 300 if is_traceback(v) else 40)
+    return out
+
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
 
 
@@ -2966,7 +3066,7 @@ class Store:
             body, _n = scrub_log_obj({"ts": time.time(), "event": event,
                                       **fields})
             with open(path, "a", encoding="utf-8") as f:
-                f.write(_json.dumps(body)[:1400] + "\n")
+                f.write(_json.dumps(fit_log_line(body)) + "\n")
         except OSError:
             pass
 
