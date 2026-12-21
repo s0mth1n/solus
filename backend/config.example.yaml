@@ -333,7 +333,7 @@ limits:
   code_exec_network: false                   # true: execute_code may open sockets without the task being given the web toolset; false keeps every code run's network unshared
   code_exec_nproc: 64                        # processes one code run may have: a fork bomb hits this limit and stops
   worker_process_mode: auto                  # on: every job is its own process (cwd its scratch, scrubbed env, pgroup kill on timeout); auto: on from ~1.5 GB RAM, off on the Nano
-  worker_mem_mb: 384                         # per-job process RAM ceiling in subprocess mode
+  worker_mem_mb: 384                         # per-job resident-memory ceiling in subprocess mode: the worker watches its own RSS and stops the job over it. An address-space cap (RLIMIT_AS) is added only where this interpreter can start under it; on Termux/bionic it cannot, and a cap there stopped every worker existing (issue #300). `solus doctor` prints which ceilings this box has.
   reminder_poll: 20
 
 # Optional: periodic self-review. Solus wakes, looks at tasks/reminders, and
