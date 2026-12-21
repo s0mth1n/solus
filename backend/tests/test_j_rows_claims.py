@@ -84,3 +84,46 @@ def test_a_report_that_names_no_file_is_untouched(tmp_path):
     run(app._worker_run(tid, "Sum", "what is 2+2"))
     srv.stop()
     assert app.store.task_get(tid)["status"] == "done"
+
+
+def test_an_emptied_claim_on_a_file_that_is_there_is_done(tmp_path):
+    """#449: the disk decides, and it decides yes.
+
+    The whole report is a claim, so `emptied` is true - and at base that
+    skipped the disk check and ended the row failed even though the file is
+    on disk. The claim is backed, so the run is done."""
+    (tmp_path / "out").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "out" / "report.md").write_text("the numbers")
+    app, srv = make_app(tmp_path, {"worker": [
+        {"content": "I wrote out/report.md with the numbers in it."
+                    "\nSTATUS: DONE"}], "front": []})
+    tid = app.store.task_create("Write report", "write out/report.md")
+    run(app._worker_run(tid, "Write report", "write out/report.md"))
+    srv.stop()
+    row = app.store.db.execute(
+        "SELECT status, result FROM tasks WHERE id=?", (tid,)).fetchone()
+    assert row["status"] == "done", (row["status"], row["result"])
+    assert "report.md" in (row["result"] or "")
+
+
+def test_an_emptied_claim_on_an_unreadable_path_does_not_stand(tmp_path):
+    """#449: a path the claim parser cannot read is not a path the disk
+    backed.
+
+    `_missing` is empty both when the file is there and when _CLAIMED_PATH
+    could not read the name - an absolute path is the second case - so
+    "nothing missing" must not be read as "backed". The claim is corrected on
+    the record and the row does not end done."""
+    claim = "/tmp/nowhere-xyz/report.md"
+    app, srv = make_app(tmp_path, {"worker": [
+        {"content": f"I wrote {claim} with the numbers in it.\nSTATUS: DONE"}],
+        "front": []})
+    tid = app.store.task_create("Write report", f"write {claim}")
+    run(app._worker_run(tid, "Write report", f"write {claim}"))
+    srv.stop()
+    row = app.store.db.execute(
+        "SELECT status, result FROM tasks WHERE id=?", (tid,)).fetchone()
+    assert row["status"] != "done", row["status"]
+    # the claim does not stand on the record: the corrected sentence does
+    assert claim not in (row["result"] or ""), row["result"]
+    assert "report.md" in (row["result"] or ""), row["result"]
