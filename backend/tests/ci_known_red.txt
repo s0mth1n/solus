@@ -41,6 +41,14 @@
 # a single line would excuse one test forever while the same leak still failed
 # the compare step the next time it landed in a different test.
 #
+# THE LEAK MOVES, AND THE RECORD IS IN #397. Three different tests in
+# test_a_stop_reaches_the_command.py red with it inside eighty minutes on
+# 12-21: test_the_natural_stop_kills_the_command (12:06Z, head c79c9526),
+# test_never_mind_stops_the_work_and_says_what_it_stopped (13:16Z, 46c003fc)
+# and test_a_cancelled_schedule_stops_the_run_that_is_going (13:27Z, main
+# cfd12fb8). So a PR can red on a different test of that file on any run, and
+# a reader who does not know it will read that as the PR's fault.
+#
 # THREE OF THE FOUR CAME OUT 12-21, on measurement rather than on #397 landing.
 # Runs 50787404866 (11:44Z) and 50791968897 (12:06Z) each printed them as
 # "now passing, can leave the known-red list" on the CI box. The fourth was
