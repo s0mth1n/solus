@@ -159,3 +159,37 @@ def test_a_plain_stop_takes_the_watches_and_the_jobs(tmp_path):
         assert "Stopped watching" in said, said
     finally:
         srv.stop()
+
+def test_a_job_that_ended_on_its_own_is_not_in_the_count(tmp_path):
+    """THE NUMBER AN EMERGENCY STOP MAY NOT OVERSTATE (#7 review, 12-20).
+
+    The row built here is the shape the review named and that nothing in the
+    tree builds: a job that finished on its own before the stop landed - its
+    tracked pid dead, its sessions empty and complete, no process carrying its
+    token. _verify_gone answers "gone" for it, and that answer is true, which
+    is exactly why the count must not take it: this stop did not stop it.
+
+    So the test asks the count, not the verification. The guard in stop_many
+    that skips a job which was not alive, was not signalled and is not still
+    carried is the only thing between this row and an inflated number; its
+    canfail entry removes that guard and this test is what goes red.
+    """
+    proc = subprocess.Popen(["true"])
+    got = bgjob._stat_fields(proc.pid)     # read while the process is still up
+    proc.wait()
+    assert got is not None, "the pid was gone before its start time was read"
+    assert not os.path.exists(f"/proc/{proc.pid}"), \
+        "the job's pid was still in /proc, so this is not a finished job"
+    jid = "j-finished-on-its-own"
+    row = {"id": jid, "command": "true", "pid": proc.pid,
+           "token": f"finished{os.getpid()}", "status": "running",
+           "leader_starttime": got[4], "leader_sid": 0, "leader_pgid": 0,
+           "sessions": [], "sessions_complete": True,
+           "mechanism": "session", "mechanism_reason": "",
+           "created": time.time(), "cwd": str(tmp_path), "log": "",
+           "exit_code": None}
+    bgjob._write_registry(str(tmp_path), {jid: row})
+    # the verification is not what is being tested, and it says the sandbox is
+    # gone: without that, the row would be excluded for the other reason
+    assert bgjob._verify_gone(row) == "gone"
+    assert bgjob.stop_many([jid], data_dir=str(tmp_path)) == 0
