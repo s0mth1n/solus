@@ -577,9 +577,15 @@ class Telegram:
                     f"{type(me).__name__} {str(me)[:80]!r}, not a bot object "
                     "(check the token and SOLUS_TG_API)")
             self.bot_username = me.get("username", "")
-            from .agent import Solus     # lazy: agent imports this module
+            # TWO COMMANDS, TELEGRAM ONLY (F of the no-commands plan, 12-21).
+            # The owner's rule: /start and /help, the way Instinct's own bot
+            # has them, and nothing on any other surface. The menu is built
+            # from Solus.COMMANDS, which holds exactly those two, so this call
+            # and the catalog cannot disagree - and it clears whatever an
+            # earlier boot registered.
+            from .agent import Solus as _Solus
             await self._post("setMyCommands",
-                             json={"commands": bot_commands(Solus.COMMANDS)})
+                             json={"commands": bot_commands(_Solus.COMMANDS)})
         except (httpx.HTTPError, RuntimeError) as e:
             print(f"[setup] {e}", flush=True)
         try:
@@ -724,6 +730,17 @@ class Telegram:
             self._store.presence_add(now)
         except Exception:        # noqa: BLE001
             pass
+
+    def can_poll(self) -> bool:
+        """Whether this client has a token to poll with at all (12-21).
+
+        NOT "is the token good" - that is the Bot API's answer, and the
+        supervisor's ladder is what says "check the token in solus.env". This
+        is the fact that needs no network: a client built with no token cannot
+        get an update, so starting its poller only puts a 401 in flight. It is
+        what keeps a runner that cannot have a token from starting one (#465).
+        """
+        return bool(str(getattr(self, "token", "") or "").strip())
 
     @property
     def poll_failures(self) -> int:

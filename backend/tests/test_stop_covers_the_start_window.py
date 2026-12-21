@@ -86,7 +86,7 @@ def test_the_worker_above_it_ends_instead_of_running_on(tmp_path):
             await asyncio.sleep(0.01)
         task = next(iter(app.workers.values()))
         t0 = asyncio.get_running_loop().time()
-        await app.handle({"text": "/stop", "message_id": 2})
+        await app.handle({"text": "stop", "message_id": 2})
         for _ in range(100):
             if task.done():
                 break
