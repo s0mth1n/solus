@@ -11696,17 +11696,32 @@ class Solus:
         # it with files_done 0. The verdict is partial when there is other
         # work to hand over and the claim was not the whole report, and the
         # reason says which file is missing so the notice can name it.
+        # THE WORKER'S OWN CWD, NOT A RECONSTRUCTION OF IT (12-21): the
+        # spawn runs the child in _task_scratch(task_id) - the same call,
+        # so the same folder - and an in-process worker runs in this
+        # process, whose cwd is os.getcwd(). Those are the folders a
+        # relative claim means, so those are what is checked; the data dir
+        # stays for a box with no usable workspace.
         _missing = []
-        if "file" in dropped and not emptied:
+        if "file" in dropped:
             try:
                 _roots = [str(getattr(self.cfg, "data_dir", "") or ""),
-                          os.getcwd()]
-                from . import shellrun as _sr1
-                _roots.append(os.path.join(_sr1.scratch_root(), str(tid)))
+                          self._task_scratch(tid), os.getcwd()]
             except Exception:      # noqa: BLE001 - a check, not a crash
                 _roots = [str(getattr(self.cfg, "data_dir", "") or "")]
             _missing = _missing_claimed(text, files, _roots)
-        _failed = bool(emptied and res.get("ok"))
+        # A CLAIM THE DISK BACKS IS NOT AN UNBACKED ONE (12-21). The
+        # emptied branch used to answer two questions with one condition:
+        # "the whole report was the claim" skipped the disk check, so a
+        # report naming a file that IS there still ended failed, and one
+        # naming a file that is not there ended failed with no reason on
+        # the record. The disk is asked whether or not the claim was the
+        # whole report; `emptied` decides only the verdict - failed when
+        # the claim was all there was, partial when there was other work
+        # to hand over.
+        _unbacked = [k for k in dropped
+                     if not (k == "file" and not _missing)]
+        _failed = bool(emptied and res.get("ok") and _unbacked)
         try:
             # the row is the record: a redelivery repeats the honest line,
             # never the claim the run could not back
@@ -11729,10 +11744,14 @@ class Solus:
                     keep_checkpoint=True)
                 if _missing:
                     try:
+                        # THE OUTCOME DESCRIBES THE ROW (12-21): a claim
+                        # that was the whole report ends the row failed,
+                        # and an outcome saying "partial" beside it
+                        # described a different run than the row does.
                         self.store.kv_set(f"task_outcome:{tid}", json.dumps({
-                            "state": "partial",
+                            "state": "failed" if _failed else "partial",
                             "stop_reason": _CLAIMED_FILE_MISSING,
-                            "partial": True, "failed_tools": [],
+                            "partial": not _failed, "failed_tools": [],
                             "missing": _missing}))
                     except Exception:      # noqa: BLE001
                         pass
