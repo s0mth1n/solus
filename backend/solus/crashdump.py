@@ -30,6 +30,8 @@ import json
 import os
 import time
 
+from . import privatefs
+
 ENV = "SOLUS_FAULTHANDLER"
 NAME = "crash.log"
 
@@ -56,8 +58,12 @@ def arm(data_dir: str, who: str) -> str:
         return ""
     path = os.path.join(str(data_dir), NAME)
     try:
-        os.makedirs(str(data_dir), exist_ok=True)
-        f = open(path, "a", encoding="utf-8")
+        # HIS ALONE (12-16): a crash dump is stack traces with file paths in
+        # them, so it is created private rather than inheriting the umask. On
+        # a box that already has the folder this is a no-op; the first start
+        # on a fresh one is when it is not.
+        privatefs.private_dir(str(data_dir))
+        f = privatefs.private_open(path, "a", encoding="utf-8")
     except OSError:
         return ""
     try:
