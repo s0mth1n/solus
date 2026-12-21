@@ -418,6 +418,11 @@ private val keyNames = listOf(
 @Composable
 fun SettingsScreen() {
     val ctx = LocalContext.current
+    var showNotices by remember { mutableStateOf(false) }
+    if (showNotices) {
+        NoticesScreen { showNotices = false }
+        return
+    }
     var url by remember { mutableStateOf(Prefs.agentUrl(ctx)) }
     var token by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(if (Prefs.agentToken(ctx).isEmpty()) "No agent token saved." else "Agent token saved.") }
@@ -458,6 +463,15 @@ fun SettingsScreen() {
                             Modifier.fillMaxWidth(), size = ButtonSize.Medium,
                         )
                     }
+                }
+                GroupLabel("About")
+                GroupCard {
+                    ListRow(
+                        SolusIcons.Doc, "Third-party notices",
+                        subtitle = "FreeType 2.9.1 and its licence.",
+                        first = true,
+                        onClick = { showNotices = true },
+                    )
                 }
                 Spacer(Modifier.height(SolusSpace.S24))
             }

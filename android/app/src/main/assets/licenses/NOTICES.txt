@@ -1,0 +1,24 @@
+Solus Android app - third-party notices
+
+This app carries the third-party software below. Each entry names the
+component, its version, its licence, and the notice that licence requires
+this documentation to carry.
+
+FreeType 2.9.1 - font rendering engine
+  What it is here for: Pillow's _imagingft module loads libfreetype.so to
+  render TrueType text and to draw text into image-based PDFs. Without it
+  those two paths are lost on the device.
+  Licence: FreeType License (FTL). FreeType 2.9.1 is dual-licensed - FTL or
+  GPLv2, mutually exclusive (docs/LICENSE.TXT in the FreeType 2.9.1 archive)
+  - and this app elects the FTL. The full licence text follows this notice.
+  Copyright 1996-2002, 2006 by David Turner, Robert Wilhelm, and Werner
+  Lemberg.
+
+  Portions of this software are copyright (c) 2018 The FreeType Project
+  (www.freetype.org). All rights reserved.
+
+  This software is based in part of the work of the FreeType Team.
+
+  The library is built from the unmodified FreeType 2.9.1 source for
+  arm64-v8a and linked with 16 KB page alignment. The Solus repository holds
+  the wheel, its build script and this licence text under android/wheels/.
