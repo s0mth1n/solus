@@ -13860,7 +13860,8 @@ def _sched_matches(row, query: str) -> int:
     return score
 
 
-def _quiet_note(cfg, due: float, text: str = "") -> str:
+def _quiet_note(cfg, due: float, text: str = "",
+                time_from: str = "model") -> str:
     """A job moved into his quiet hours starts when they end, and the reply
     says so rather than naming a time the job will not keep (12-17).
 
@@ -13870,6 +13871,12 @@ def _quiet_note(cfg, due: float, text: str = "") -> str:
     # A SCHEDULE ROW IS A JOB (main 12-17): the note applies to all of them,
     # because the fire loop holds all of them. The predicate that used to
     # decide here was a phrase list, and it disagreed with the row.
+    #
+    # UNLESS THE TIME IS HIS (owner decision 12-21): that fire runs at the
+    # time he named, so a note promising the quiet end is the reply lying
+    # about the row in the other direction.
+    if str(time_from or "model") == "owner":
+        return ""
     try:
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -14014,10 +14021,23 @@ def _schedule_change(args, ctx, name: str, row, app=None) -> str:
             return "error: recurring jobs need at least 5 minutes between fires. Nothing changed."
     old = cadence_words(row["every_seconds"], row["cron"])
     ctx.store.schedule_set_cadence(row["id"], every, cron, due)
+    # A CHANGE THAT NAMES A CLOCK IS HIM NAMING THE TIME (owner correction
+    # 12-21): "make it every day at 8am" makes the row his, so it fires at
+    # 08:00 instead of being held. A pure cadence change ("every 6 hours")
+    # names no hour - the next due is counted from now - so the row keeps
+    # whatever `time_from` it already had.
+    # An explicit INTERVAL is his too, and a hold does not just move an
+    # interval's fire, it breaks the spacing he chose: "every 6 hours" from
+    # 22:00 fires 04:00, 10:00, 16:00, 22:00, and holding the 04:00 one to
+    # 07:00 distorts the cadence. So the same question as every other door.
+    from .agent import _TURN_TEXT as _TURN, _hour_is_his
+    if _hour_is_his(_TURN.get() or ""):
+        ctx.store.schedule_mark_time_from(row["id"], "owner")
     after = ctx.store.schedule_get(row["id"])
     new = cadence_words(after["every_seconds"], after["cron"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
-    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"])
+    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"],
+                         after["time_from"])
     if not after["active"]:
         return (f"changed {name} from {old} to {new}. It stays paused, so "
                 f"{clock} is when it fires once you resume it.")
@@ -14070,6 +14090,12 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
             return (f"error: that would put {job_of(row)} in the past. "
                     "Say a later time, or move it to a clock time.")
         ctx.store.schedule_defer(row["id"], target)
+        # THE SAME QUESTION ON THE RELATIVE PATH (owner correction 12-21):
+        # "an hour later" names when, so the row is his and it fires at the
+        # moved time rather than holding to the quiet end.
+        from .agent import _TURN_TEXT as _TURN, _hour_is_his as _his
+        ctx.store.schedule_mark_time_from(
+            row["id"], "owner" if _his(_TURN.get() or "") else "model")
         after = ctx.store.schedule_get(row["id"])
         clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
         return f"moved {job_of(row)} to {clock}; that is its next fire."
@@ -14089,9 +14115,18 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
         # could half-do; the repeat is edited where it lives instead.
         return _schedule_change(args, ctx, job, row, app=app)
     ctx.store.schedule_defer(row["id"], due)
+    # A MOVE IS HIM CHOOSING THE TIME ONLY WHEN HE NAMED ONE (owner
+    # correction 12-21). "move it to 9:30" or "an hour later" is his; "move
+    # it to the morning" is not - the hour in it came from the model, and a
+    # row marked his on those words fires at 3am on an hour we picked. So
+    # the tool asks the turn the same question the create path asks.
+    from .agent import _TURN_TEXT as _TURN, _hour_is_his as _his
+    ctx.store.schedule_mark_time_from(
+        row["id"], "owner" if _his(_TURN.get() or "") else "model")
     after = ctx.store.schedule_get(row["id"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
-    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"])
+    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"],
+                         after["time_from"])
     if not after["active"]:
         return (f"moved {job} to {clock}; it is paused, so that is the "
                 "time it fires when you resume it.")
