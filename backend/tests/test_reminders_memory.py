@@ -897,27 +897,23 @@ def test_the_offset_is_the_sum_he_said(tmp_path):
     """
     from solus import agent as ag
     cases = {
-        "remind me in an hour and a half to stretch": 5400,
-        "remind me in half an hour to stretch": 1800,
-        "remind me in 1 hour 30 minutes to stretch": 5400,
-        "remind me in 2 and a half hours to stretch": 9000,
-        "remind me in a day and a half to stretch": 129600,
-        "remind me in 1.5 hours to stretch": 5400,
-        "remind me in forty five minutes to stretch": 2700,
-        "remind me in twenty five minutes to stretch": 1500,
-        "remind me in a couple of hours to stretch": 7200,
-        "remind me in two days to stretch": 172800,
-        "remind me in 10 min to stretch": 600,
+        "remind me in an hour and a half to stretch": 90,
+        "remind me in half an hour to stretch": 30,
+        "remind me in 1 hour 30 minutes to stretch": 90,
+        "remind me in 2 and a half hours to stretch": 150,
+        "remind me in a day and a half to stretch": 2160,
+        "remind me in 1.5 hours to stretch": 90,
+        "remind me in forty five minutes to stretch": 45,
+        "remind me in twenty five minutes to stretch": 25,
+        "remind me in a couple of hours to stretch": 120,
+        "remind me in two days to stretch": 2880,
+        "remind me in 10 min to stretch": 10,
         "call mom tomorrow": None,
         "remind me in the morning to stretch": None,
     }
     for turn, want in cases.items():
-        # SECONDS, NOT MINUTES (issue #361). The minute reader this used to
-        # assert was deleted with the fix: it was dead code carrying the exact
-        # bug #361 fixed, kept alive only by this test, and the obvious name
-        # would have reintroduced it for the next caller.
-        assert ag._relative_seconds(turn) == want, (turn, want,
-                                                   ag._relative_seconds(turn))
+        assert ag._relative_minutes(turn) == want, (turn, want,
+                                                    ag._relative_minutes(turn))
     app, srv = make_app(tmp_path / "sum", [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me in 1 hour 30 minutes to stretch")
