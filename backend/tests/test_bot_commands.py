@@ -1,13 +1,15 @@
-"""The / menu is the catalog, cut to what Telegram accepts (12-16).
+"""The "/" menu is empty, and the builder still knows Telegram's limits.
 
-The menu Telegram shows when he types "/" was a hand-kept ten: /new, /stop,
-/tasks, /wyd, /watches, /model, /schedules, /rules, /memory and /help. The
-other 22 catalog commands were reachable and absent from the menu.
+The menu Telegram shows when he types "/" was built from COMMANDS, cut to
+what the Bot API takes. F of the no-commands plan (12-21) emptied it:
+VISION.md says Solus has no commands, and the menu was the last surface
+offering him some. setup() now registers an empty list, which is what
+tests/test_no_commands.py::test_the_command_menu_is_empty pins.
 
-It is now built from COMMANDS. Telegram takes 1-32 characters of lowercase
-letters, digits and underscores and fails the whole setMyCommands call on one
-bad entry, so /memory-log, /memory-restore and /prune-report stay out of the
-menu and are still reachable by typing them.
+bot_commands stays as the one place the API's own limits are written down -
+1-32 characters of lowercase letters, digits and underscores, and one bad
+entry fails the whole setMyCommands call - so the day a menu comes back it
+comes back through here rather than as a second implementation.
 """
 import asyncio
 import re
@@ -24,6 +26,11 @@ def _legal(name):
     return bool(re.fullmatch(r"[a-z0-9_]{1,32}", name.lstrip("/")))
 
 
+def _catalog(n):
+    return tuple((f"/cmd{i}", f"/cmd{i}", f"Command number {i}", False)
+                 for i in range(n))
+
+
 def _menu(tg):
     """What setup() would send, captured from the bot itself."""
     sent = {}
@@ -36,32 +43,24 @@ def _menu(tg):
 
     tg._post = _post
     run(tg.setup())
-    return {c["command"]: c["description"] for c in sent["commands"]}
+    return sent
 
 
-def test_setup_sends_every_catalog_command_telegram_accepts():
-    menu = _menu(telegram.Telegram("123:abc", [7]))
-    for name, _usage, summary, _mobile in Solus.COMMANDS:
-        if _legal(name):
-            assert menu.get(name.lstrip("/")) == summary, name
-    assert len(menu) == len([n for n, *_ in Solus.COMMANDS if _legal(n)])
+def test_setup_registers_no_command_at_all():
+    sent = _menu(telegram.Telegram("123:abc", [7]))
+    assert sent == {"commands": []}, sent
 
 
-def test_a_hyphenated_command_stays_out_of_the_menu_and_stays_reachable():
-    menu = _menu(telegram.Telegram("123:abc", [7]))
-    catalog = [n.lstrip("/") for n, *_ in Solus.COMMANDS]
-    assert "memory-log" in catalog and "memory-log" not in menu
-    assert "memory-restore" in catalog and "memory-restore" not in menu
-    assert "prune-report" in catalog and "prune-report" not in menu
+def test_the_builder_still_drops_what_telegram_would_refuse():
+    """The rule the menu needed has not moved: a name Telegram cannot parse
+    is left out rather than failing the whole call."""
+    catalog = (("/memory-log", "/memory-log", "Memory history", False),
+               ("/start", "/start", "Start here", True))
+    menu = [c["command"] for c in telegram.bot_commands(catalog)]
+    assert menu == ["start"], menu
 
 
 def test_every_menu_entry_is_legal_for_telegram():
-    for c in telegram.bot_commands(Solus.COMMANDS):
+    for c in telegram.bot_commands(_catalog(80)):
         assert re.fullmatch(r"[a-z0-9_]{1,32}", c["command"]), c
-        assert 1 <= len(c["description"]) <= 256, c
-
-
-def test_a_new_catalog_command_reaches_the_menu():
-    menu = telegram.bot_commands(Solus.COMMANDS + (
-        ("/frobnicate", "/frobnicate [level]", "Test command", False),))
-    assert {"command": "frobnicate", "description": "Test command"} in menu
+    assert all(_legal(n) for n, *_ in Solus.COMMANDS)
