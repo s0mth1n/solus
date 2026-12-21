@@ -23,8 +23,23 @@ def _script():
 
 
 def _finished(app):
+    """The row says finished AND the worker's own task is done.
+
+    TWO SOURCES OF TRUTH, AND THE TEST READ THE ONE THAT SETTLES FIRST (#481).
+    The worker writes the row before its asyncio task returns, and
+    `subagent_retry` refuses a task whose worker task is still running - so a
+    test that watched only the row pressed retry into the gap between the two
+    and got "task 1 is still running" back as if it were the product's answer.
+    The gap is a scheduling gap: invisible on an idle box, wide enough to lose
+    under a loaded one (run 50761652385, head 964758ce, 0.87s into the test;
+    the same test passes alone in 1.24s). Wait on the state the retry path
+    itself reads.
+    """
     t = app.store.tasks()
-    return bool(t) and t[0]["status"] != "running"
+    if not t or t[0]["status"] == "running":
+        return False
+    w = app.workers.get(t[0]["id"])
+    return w is None or w.done()
 
 
 def test_a_finished_task_can_be_retried_and_reports_again(tmp_path):
