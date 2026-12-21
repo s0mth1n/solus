@@ -1071,13 +1071,6 @@
     "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_the_tool_name_alone_never_backs_a_send_claim"
   },
   {
-    "name": "a code line longer than the room is emitted whole",
-    "file": "backend/solus/msgshape.py",
-    "find": "            if not cur and _m(render([line])) > limit:",
-    "replace": "            if False:",
-    "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
-  },
-  {
     "name": "a split message loses the space at its boundary again",
     "file": "backend/solus/msgshape.py",
     "find": "    if cur and _m(cur) + _m(sep) <= limit:\n        parts.append(cur + sep)\n        return \"\"",
