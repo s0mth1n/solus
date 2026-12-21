@@ -40994,18 +40994,6 @@ def _relative_seconds(turn: str):
     return None
 
 
-def _relative_minutes(turn: str):
-    """The minute-scale view of _relative_seconds, for callers that want it.
-
-    ONE READER (the same rule the rest of this file follows): the minutes are
-    computed from the seconds rather than matched a second time, so a phrase
-    the resolver learns cannot be a phrase this misses. Seconds precision
-    lives in _relative_seconds; a caller that needs it asks there.
-    """
-    secs = _relative_seconds(turn)
-    return None if secs is None else int(round(secs / 60.0))
-
-
 def _offset_phrase(seconds: float) -> str:
     """An offset in the unit that does not round it away (issue #361).
 
