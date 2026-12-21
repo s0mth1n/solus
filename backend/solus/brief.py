@@ -57,6 +57,32 @@ def in_quiet_window(cfg, hour: int) -> bool:
     return _quiet.in_window(hour, _quiet.window(cfg))
 
 
+def _card_is_done(app, pend: dict) -> bool:
+    """True when this card asks about an action that has already happened."""
+    try:
+        named = app._schedule_named_in(
+            str((pend.get("card") or {}).get("text") or
+                pend.get("summary") or ""))
+        if not named:
+            return False
+        return app._job_already_exists(*named) is not None
+    except Exception:              # noqa: BLE001 - unknown is not "done"
+        return False
+
+
+def _open_cards(app) -> list:
+    """The cards that are still a live decision: unanswered, and about
+    something that has not already happened."""
+    out = []
+    for tid, pend in (getattr(app, "pending_approvals", {}) or {}).items():
+        if pend.get("answered") or pend.get("granted"):
+            continue
+        if _card_is_done(app, pend):
+            continue
+        out.append((tid, pend))
+    return out
+
+
 def sections(app, now: float | None = None) -> dict:
     """Every line the brief can carry, grouped, each one a real row."""
     store = getattr(app, "store", None)
@@ -71,7 +97,7 @@ def sections(app, now: float | None = None) -> dict:
     except Exception:
         pass
     try:
-        waiting = len(getattr(app, "pending_approvals", {}) or {})
+        waiting = len(_open_cards(app))
         if waiting:
             out["carrying"].append(
                 f"{waiting} approval{'' if waiting == 1 else 's'} waiting on "
@@ -126,9 +152,7 @@ def sections(app, now: float | None = None) -> dict:
     except Exception:
         pass
     try:
-        for tid, pend in (getattr(app, "pending_approvals", {}) or {}).items():
-            if pend.get("answered") or pend.get("granted"):
-                continue
+        for tid, pend in _open_cards(app):
             key = f"approval_mentioned:{tid}"
             if store.kv_get(key):
                 continue            # mentioned once, never repeated
