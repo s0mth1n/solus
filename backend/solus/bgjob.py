@@ -362,6 +362,91 @@ def _session_alive(session: int, since: int) -> bool:
     return False
 
 
+def _own_pids(row: dict) -> list:
+    """Every live pid in the sessions this job's row recorded at spawn.
+
+    THE SESSION AND ITS START TIME, ASKING THE KERNEL (12-21, #466). The
+    recorded sessions are the job's identity, and a session id is reused like
+    a pid, so a process counts as the job's only when it was created no
+    earlier than the recorded leader's own start time - the same test
+    _session_alive makes, asked once for every pid because the stop needs the
+    list rather than the yes or no.
+    """
+    wanted = {}
+    for one in row.get("sessions") or []:
+        try:
+            sid = int(one.get("sid") or 0)
+            since = int(one.get("leader_starttime") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not sid:
+            continue
+        # A SESSION ID IS REUSED LIKE A PID, AND A FALSE MATCH WOULD SIGNAL A
+        # STRANGER (12-21, review of #466). The start-time test below excludes
+        # processes that predate the job; it does not exclude a session id the
+        # kernel handed out again later, and this function feeds a sweep that
+        # KILLS what it finds. While a session has members its id is held by
+        # the kernel and cannot be handed out again, so a live /proc/<sid>
+        # whose start time is not the recorded one means the id was reused
+        # after this job's session ended: the session is dropped, not swept.
+        # (A leader that has exited leaves no /proc entry and its id is still
+        # held, which is the case this sweep exists for.)
+        leader = _stat_fields(sid)
+        if leader and int(leader[4]) != since:
+            continue
+        wanted[sid] = since
+    if not wanted:
+        return []
+    found = []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return []
+    for name in names:
+        if not name.isdigit():
+            continue
+        got = _stat_fields(int(name))
+        if not got:
+            continue
+        state, _ppid, _pgrp, psid, started = got
+        if state == b"Z":
+            continue
+        since = wanted.get(int(psid))
+        if since is None or int(started) < since:
+            continue
+        found.append(int(name))
+    return found
+
+
+def _own_groups(row: dict) -> list:
+    """The process groups of the job's own processes, for a sweep by group.
+
+    A CHILD THAT CARRIES NO TOKEN IS INVISIBLE TO _carriers (12-21, #466).
+    The token rides in the command line of the shell that started the child,
+    not in the child's own, so no scan for the token can see it - and the
+    registered pid's group does not reach it either once the child has left
+    that group (a daemon that calls setsid) or once the leader is gone. That
+    is the case the old `os.killpg(pid, SIGKILL)` covered, and it is why the
+    sweep is here rather than only the token scan.
+
+    NOTHING OUTSIDE THE JOB CAN BE REACHED BY IT: a process group belongs to
+    exactly one session, so a group that holds a process in a session this
+    row recorded holds nothing outside that session - and a session is the
+    job's only when its leader's start time matches. The groups are read from
+    the live /proc rather than remembered, because a group is made after the
+    row is written.
+    """
+    groups = []
+    for pid in _own_pids(row):
+        got = _stat_fields(pid)
+        if not got:
+            continue
+        pgrp = int(got[2])
+        if pgrp > 0 and pgrp not in groups:
+            groups.append(pgrp)
+    return groups
+
+
 def _verify_gone(row: dict) -> str:
     """Did the job actually stop? "gone", "still there", or "could not verify".
 
@@ -1030,6 +1115,25 @@ def _signal(pid: int, sig) -> bool:
     return False
 
 
+def _signal_group(pgid: int, sig) -> bool:
+    """Signal one of the job's own process groups; True when delivered.
+
+    The group rather than the pid, because the group is what holds a child
+    that carries no token. Same uid drop as _signal: a job runs as the shell
+    user, so a group kill from the app's uid answers EPERM and the sweep
+    would report a signal it never delivered.
+    """
+    try:
+        os.killpg(int(pgid), sig)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return _signal_as_shell(int(pgid), sig, True)
+    except OSError:
+        return False
+
+
 def _signal_as_shell(pid: int, sig, group: bool) -> bool:
     """Send sig to the job's group (or pid) from the shell user's own uid.
 
@@ -1119,15 +1223,29 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
     for sig, wait in ((signal.SIGTERM, 1.0), (signal.SIGKILL, 1.0)):
         carried = _carriers_settled([t for _j, _p, t in targets])
         strays = [(j, t) for j, _p, t in targets if carried.get(t)]
-        if not strays:
+        # THE JOB'S OWN GROUPS, AS WELL AS ITS TOKEN (12-21, #466). The token
+        # sweep cannot see a child of the command that carries no token, and
+        # killing the registered pid's group does not reach it once it has
+        # left that group or the leader is gone - so a stop could say stopped
+        # while a process the job started was still running. The groups come
+        # from the sessions recorded at spawn, which is the job's identity, so
+        # this sweep reaches nothing that is not the job's.
+        groups = [(j, _own_groups(rows.get(j) or {})) for j, _p, _t in targets]
+        if not strays and not any(g for _j, g in groups):
             break
         for j, token in strays:
             for pid in carried.get(token) or []:
                 if _signal(pid, sig):
                     touched.add(j)
+        for j, pgs in groups:
+            for pg in pgs:
+                if _signal_group(pg, sig):
+                    touched.add(j)
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
-            if not any(_carriers(t) for _j, t in strays):
+            if (not any(_carriers(t) for _j, t in strays)
+                    and not any(_own_groups(rows.get(j) or {})
+                                for j, _p, _t in targets)):
                 break
             time.sleep(0.05)
     # TWO ANSWERS, NOT ONE (main 12-20, review). `stopped` may not be said
@@ -1198,6 +1316,16 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
         if alive_now:
             continue
         if carriers:
+            stopping.add(j)
+        elif verdict == "still there":
+            # THE KERNEL SAYS SOMETHING IS STILL THERE, SO THIS IS NOT A STOP
+            # (12-21, #466). A job whose own sessions still hold a live
+            # process after both sweeps used to be counted as stopped here
+            # whenever a signal had been delivered and nothing carried the
+            # token - which is the one lie an emergency stop may not tell, and
+            # exactly the child that carries no token. It stays `stopping`,
+            # which is what the row says about a job that was told to stop and
+            # is not gone.
             stopping.add(j)
         elif j in was_alive or j in touched:
             # a job this stop signalled and whose processes are now gone is

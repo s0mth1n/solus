@@ -20,7 +20,9 @@ real one to appear would be waiting on a race.
 import os
 import signal
 import subprocess
+import sys
 import time
+import uuid
 
 from solus import bgjob
 
@@ -55,12 +57,13 @@ def _kill(pid: int) -> None:
             pass
 
 
-def _start(tmp_path):
+def _start(tmp_path, command="sleep 30", sandbox=True):
     data = tmp_path / "data"
     work = tmp_path / "work"
     data.mkdir(exist_ok=True)
     work.mkdir(exist_ok=True)
-    rec = bgjob.start("sleep 30", data_dir=str(data), cwd=str(work))
+    rec = bgjob.start(command, data_dir=str(data), cwd=str(work),
+                      sandbox=sandbox)
     jid = rec["id"]
     deadline = time.time() + 15
     st = {}
@@ -132,6 +135,144 @@ def test_without_the_token_sweep_it_outlives_the_stop(tmp_path, monkeypatch):
         stray.wait(timeout=10)
         for left in _scan(token):
             _kill(left)
+
+
+def _lives(pid: int) -> bool:
+    """Is that process still running, rather than a zombie waiting to be reaped?
+
+    A KILLED CHILD OF THIS TEST KEEPS ITS /proc ENTRY (12-21). os.path.exists
+    answers "yes" for a process this test started and has not waited on, so an
+    assertion built on it passed while the process it asked about was already
+    dead - the wrong direction for a test about a stop that leaves nothing.
+    """
+    got = bgjob._stat_fields(int(pid))
+    return bool(got) and got[0] != b"Z"
+
+
+def _built_row(data, jid, sessions):
+    """A row as the stop reads it, for the shapes a race will not make.
+
+    The pid is one that cannot be alive, so the stop's first sample says this
+    job was not running and the question under test is the sweep's alone.
+    """
+    return {
+        "id": jid,
+        "command": "sleep 30",
+        "cwd": str(data),
+        "log": os.path.join(str(data), "bg", jid + ".log"),
+        "exit_file": os.path.join(str(data), "bg", jid + ".exit"),
+        "task": None,
+        "started": time.time() - 3,
+        "status": "running",
+        "token": bgjob.MARKER + jid,
+        "sandboxed": True,
+        "confinement": "bwrap",
+        "sandbox_reason": "",
+        "pid": 999999,
+        "leader_starttime": 1,
+        "sessions": sessions,
+        "sessions_complete": True,
+        "mechanism": "session",
+    }
+
+
+def test_a_reused_session_id_is_not_signalled(tmp_path):
+    """A session id the kernel handed out again is not the job's to kill.
+
+    THE START TIME IS WHAT MAKES THE ID THE JOB'S (12-21, review of #466).
+    `started >= leader_starttime` excludes a process that predates the job; it
+    does not exclude a session id that was reused later, and the sweep this
+    PR adds KILLS what it finds. A stop that reaches outside the job is worse
+    than the leak it fixes, so the row's recorded start time is checked
+    against the leader that holds the id now.
+
+    The stand-in is a real session leader whose recorded start time is five
+    ticks earlier than it really is, which is what a reused id looks like from
+    the row: the id is the job's only while the leader still carries the
+    recorded start time.
+    """
+    data = tmp_path / "data"
+    data.mkdir()
+    standin = subprocess.Popen(["/bin/sh", "-c", "sleep 30"],
+                               start_new_session=True)
+    try:
+        got = bgjob._stat_fields(standin.pid)
+        assert got, "the stand-in did not start"
+        sid, since = int(got[3]), int(got[4])
+        assert sid == standin.pid, (sid, standin.pid)
+        jid = "1797900000-k1-" + uuid.uuid4().hex[:8]
+        row = _built_row(data, jid,
+                         [{"sid": sid, "leader_starttime": since - 5}])
+        bgjob._write_registry(str(data), {jid: row})
+        bgjob.stop(jid, data_dir=str(data), grace=1.0)
+        assert _lives(standin.pid), (
+            "the stop signalled a process in a session id the kernel had "
+            "reused: the recorded start time did not match the leader that "
+            "holds the id now, and it was swept anyway")
+    finally:
+        _kill(standin.pid)
+        try:
+            standin.wait(timeout=10)
+        except Exception:
+            pass
+
+
+def test_a_stop_does_not_say_stopped_over_a_tokenless_child_that_lives(
+        tmp_path, monkeypatch):
+    """The verdict, on any rung: something the job started is still running.
+
+    THE KILL HALF OF #466 CANNOT BE SEEN ON A BUBBLEWRAP BOX, because the
+    sandbox's own pid namespace takes the command's children with it when the
+    sandbox dies - so the test above runs without the sandbox and says so.
+    This asks the question that does not depend on a rung: a row whose
+    recorded session holds a live child with no token on it, and a tracked
+    process this stop really does signal. The stop may not answer "stopped"
+    while that child is alive. It used to, because the child carries no token
+    and nothing else was asked; it says "stopping", which is what a job that
+    was told to stop and is not gone reads as.
+
+    The group sweep is neutered here on purpose: this is about the answer, not
+    about the kill, and the sweep would otherwise take the child and make the
+    answer true.
+    """
+    data = tmp_path / "data"
+    data.mkdir()
+    jid = "1797900001-k1-" + uuid.uuid4().hex[:8]
+    child = subprocess.Popen(["/bin/sh", "-c", "sleep 30"],
+                             start_new_session=True)
+    carrier = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)",
+         bgjob.MARKER + jid], start_new_session=True)
+    try:
+        got = bgjob._stat_fields(child.pid)
+        assert got, "the child did not start"
+        row = _built_row(data, jid,
+                         [{"sid": int(got[3]), "leader_starttime": int(got[4])}])
+        row["pid"] = carrier.pid
+        row["leader_starttime"] = int(bgjob._stat_fields(carrier.pid)[4])
+        bgjob._write_registry(str(data), {jid: row})
+        deadline = time.time() + 5
+        while time.time() < deadline and carrier.pid not in bgjob._carriers(
+                row["token"]):
+            time.sleep(0.02)
+        assert carrier.pid in bgjob._carriers(row["token"]), \
+            "the tracked process does not carry the token"
+        monkeypatch.setattr(bgjob, "_own_groups", lambda r: [])
+        bgjob.stop(jid, data_dir=str(data), grace=1.0)
+        st = bgjob.status(jid, data_dir=str(data))
+        assert _lives(child.pid), "the child died; this " \
+            "test needs it alive to ask what the stop says"
+        assert st["status"] != "stopped", (
+            "the stop said stopped while a child of the command, carrying no "
+            "token, was still running: " + repr(st["status"]))
+    finally:
+        monkeypatch.undo()
+        for p in (child, carrier):
+            _kill(p.pid)
+            try:
+                p.wait(timeout=10)
+            except Exception:
+                pass
 
 
 def _wait_marker(pid: int, marker: str, seconds: float = 15.0) -> bool:
@@ -252,5 +393,88 @@ def test_a_token_carrier_outside_the_jobs_sessions_is_not_the_job(
         monkeypatch.undo()
         _kill(standin.pid)
         standin.wait(timeout=10)
+        # THE JOB'S OWN GROUP, NOT ONLY WHAT CARRIES THE TOKEN (20 Dec, #466).
+        # The tracked pid is SIGKILLed above to reach the unverified state, so
+        # _kill's os.getpgid(pid) cannot find the group any more and falls
+        # back to a pid that is already gone. The command the job started
+        # carries no token of its own - the token rides on the shell that
+        # started it - so the scan below never saw it and it outlived the
+        # test. The group id is the pid the job was started under, and a group
+        # outlives its leader while any member is in it.
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
         for left in _scan(token):
             _kill(left)
+
+
+def test_a_stop_kills_a_child_of_the_command_that_carries_no_token(
+        tmp_path):
+    """A child with no token on it, and the sweep that has to find it (#466).
+
+    THE TOKEN IS NOT ON EVERYTHING A JOB STARTS. It rides in the command line
+    of the shell that runs the command, so a process the command starts - a
+    daemon, anything that calls setsid - carries none of it, and a scan for
+    the token cannot see it. Nor does the registered pid's group reach it once
+    it has a session of its own. Measured on the head this test was written
+    against: the stop reported `stopped: True` and `sleep 30.<pid>` was alive
+    afterwards, which is the one lie an emergency stop may not tell.
+
+    WHY THIS RUNS WITHOUT THE SANDBOX. Inside bubblewrap the sandbox's own pid
+    namespace takes the command's children with it when the sandbox dies, so
+    the missing sweep cannot show there. The shape that shows it is the rung
+    with no namespace - landlock, or the unconfined rung a box without
+    bubblewrap falls to - which is what sandbox=False starts here. That is a
+    real deploy shape, not a test-only one.
+
+    The child is a `setsid sleep`, so it leaves the job's group and outlives
+    the shell that started it, and its own command line carries only its
+    duration.
+    """
+    tag = f"30.{os.getpid()}"
+    jid, data, token, _pid = _start(
+        tmp_path, f"sh -c 'setsid sleep {tag} & wait'", sandbox=False)
+    try:
+        deadline = time.time() + 15
+        while time.time() < deadline and not _scan(tag):
+            time.sleep(0.05)
+        assert _scan(tag), "the child never started"
+        bgjob.stop(jid, data_dir=data, grace=1.0)
+        left = _scan(tag)
+        assert left == [], (
+            "the stop left a child of the command behind, and it carries no "
+            "token so the token sweep cannot see it: " + repr(left))
+    finally:
+        for stray in _scan(tag):
+            _kill(stray)
+        for stray in _scan(token):
+            _kill(stray)
+
+
+def test_without_the_group_sweep_that_child_outlives_the_stop(
+        tmp_path, monkeypatch):
+    """The canfail: neuter the group sweep and the same child keeps running.
+
+    The token sweep is left working, so what is measured is the sweep this
+    change adds rather than the stop as a whole.
+    """
+    tag = f"30.{os.getpid()}"
+    jid, data, token, _pid = _start(
+        tmp_path, f"sh -c 'setsid sleep {tag} & wait'", sandbox=False)
+    monkeypatch.setattr(bgjob, "_own_groups", lambda row: [])
+    try:
+        deadline = time.time() + 15
+        while time.time() < deadline and not _scan(tag):
+            time.sleep(0.05)
+        assert _scan(tag), "the child never started"
+        bgjob.stop(jid, data_dir=data, grace=1.0)
+        assert _scan(tag), (
+            "the child died with the group sweep neutered, so the test above "
+            "is not measuring the sweep")
+    finally:
+        monkeypatch.undo()
+        for stray in _scan(tag):
+            _kill(stray)
+        for stray in _scan(token):
+            _kill(stray)
