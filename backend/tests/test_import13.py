@@ -13,7 +13,7 @@ def test_import_on_empty_store_stages_everything_tentative(tmp_path):
     """An empty install rebuilds its memory from the export, every fact
     tentative with source 'import'."""
     src = Store(str(tmp_path / "a"))
-    src.remember("fact", "lives in Pune", source="chat")
+    src.remember("fact", "lives in Exampletown", source="chat")
     src.remember("preference", "terse replies", source="chat")
     md = src.memory_export()
     dst = Store(str(tmp_path / "b"))
@@ -21,14 +21,14 @@ def test_import_on_empty_store_stages_everything_tentative(tmp_path):
     assert counts == {"staged": 2, "skipped": 0, "notes": 0}
     rows = dst.db.execute(
         "SELECT text, status, source FROM memory ORDER BY id").fetchall()
-    assert [r["text"] for r in rows] == ["lives in Pune", "terse replies"]
+    assert [r["text"] for r in rows] == ["lives in Exampletown", "terse replies"]
     assert all(r["status"] == "tentative" for r in rows)
     assert all(r["source"] == "import" for r in rows)
 
 
 def test_import_round_trip_adds_nothing_on_the_same_install(tmp_path):
     st = Store(str(tmp_path))
-    st.remember("fact", "lives in Pune", source="chat")
+    st.remember("fact", "lives in Exampletown", source="chat")
     st.remember("fact", "budget is 500", source="chat")
     counts = st.memory_import(st.memory_export())
     assert counts["staged"] == 0 and counts["skipped"] == 2
@@ -55,7 +55,7 @@ def test_appapi_memory_import_route(tmp_path):
         api, _ = make(tmp_path, on_message=lambda item: None)
         await api.start()
         st = api.store
-        st.remember("fact", "lives in Pune", source="chat")
+        st.remember("fact", "lives in Exampletown", source="chat")
         md = st.memory_export()
         # same install: nothing staged
         s, r = await req(api, "POST", "/v1/memory/import", {"text": md})
@@ -68,7 +68,7 @@ def test_telegram_document_export_routes_to_import(tmp_path):
     """A memory export sent as a document is imported, not chatted about:
     one ack line with the staged counts."""
     app, srv = make_app(tmp_path, [])
-    app.store.remember("fact", "lives in Pune", source="chat")
+    app.store.remember("fact", "lives in Exampletown", source="chat")
     md = app.store.memory_export()
     # empty the store as a fresh install would be, keeping the export
     app.store.db.execute("DELETE FROM memory")
@@ -84,7 +84,7 @@ def test_telegram_document_export_routes_to_import(tmp_path):
         said = [b for k, b in app.tg.sent if k == "text"]
         assert any("Memory import: 1 staged as tentative" in t for t in said)
         rows = app.store.db.execute(
-            "SELECT status FROM memory WHERE text='lives in Pune'").fetchall()
+            "SELECT status FROM memory WHERE text='lives in Exampletown'").fetchall()
         assert rows and rows[0]["status"] == "tentative"
     run(go())
     srv.stop()

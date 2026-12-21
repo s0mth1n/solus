@@ -31,7 +31,21 @@ def _due(app, hour):
 
 def _say(app, text, mid=2):
     async def go():
-        await app.handle({"text": text, "message_id": mid})
+        # A CANCEL IS SHOWN BEFORE IT HAPPENS (no-commands, part C), so the
+        # turn may park on a card; answer it the way he would and finish.
+        task = asyncio.create_task(app.handle({"text": text,
+                                               "message_id": mid}))
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            live = [k for k, p in app.pending_approvals.items()
+                    if not p.get("answered")]
+            if live:
+                tid = max(live)
+                await app._callback({"data": f"ap:{tid}",
+                                     "callback_id": "cb",
+                                     "message_id": 91})
+                break
+        await asyncio.wait_for(task, 60)
         await asyncio.sleep(1.0)
     run(go())
     return [t for k, t in app.tg.sent if k == "text"]

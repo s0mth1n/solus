@@ -175,10 +175,11 @@ def test_the_card_counts_the_messages_the_transport_really_sends(tmp_path):
         run(tg.send_to(PRIYA[1], words))
         assert len(calls) == 2, [len(c) for c in calls]
         assert all(len(c) <= 4000 for c in calls), [len(c) for c in calls]
-        # the splitter cuts on whitespace and drops the whitespace it cut
-        # on; every other character of his message is in the pieces
-        assert ("".join("".join(calls).split())
-                == "".join(words.split())), "characters were lost"
+        # THE PIECES ARE THE MESSAGE (#338 follow-up): this used to compare
+        # with whitespace dropped, which is exactly the weakness that let a
+        # lost space at the boundary through. No character may be lost or
+        # doubled at a cut.
+        assert "".join(calls) == words, "the pieces are not the message"
     finally:
         srv.stop()
 

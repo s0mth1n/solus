@@ -17,13 +17,25 @@ edge-tts>=6.1            # spoken replies (imported lazily in tts.py)
 sherpa-onnx>=2.0       # local TTS engine (solus/tts.py, Apache-2.0); the
                         # voice model itself is fetched by scripts/get_voice.py
                         # into the data dir, never the repo
-indic-transliteration>=2.7   # Devanagari to Latin on the way into the
+# THE FLOOR IS A VERSION THAT RESOLVES OFF x86_64 (#316). Every 2.7.x release
+# of indic-transliteration ships one file and only one: a
+# manylinux_2_34_x86_64 wheel. No aarch64 wheel, no sdist - so ">=2.7" cannot
+# be satisfied on the phone (or on Apple silicon, musl, armv7), and pip does
+# not skip the line: it stops the whole file there, and search, voice and the
+# local TTS below it never install. 2.3.117 is the newest release with a
+# py3-none-any wheel, its sanscript API is the one solus/translit.py calls,
+# all seven translit tests pass on it under 3.14, and pip still takes 2.7.x on
+# x86_64 where that wheel exists. A platform marker was rejected: it moves the
+# guess rather than removing it, and a wheel can be missing for glibc, ABI or
+# musl reasons that no marker names.
+indic-transliteration>=2.3.117   # Devanagari to Latin on the way into the
                          # turn (solus/translit.py, MIT). Imported
                          # lazily, so a box without it still boots - but
                          # every voice note then stays in Devanagari and
-                         # the Latin parsers behind the turn go quiet.
-                         # This is a declared dependency, not an optional
-                         # one: without it the Hinglish path does not work
+                         # the Latin parsers behind the turn go quiet, and
+                         # solus doctor says so. This is a declared
+                         # dependency, not an optional one: without it the
+                         # Hinglish path does not work
 croniter>=2.0            # cron expressions for schedules (solus/cron.py;
                          # the stdlib-only matcher is the fallback)
 trafilatura>=2.0         # main-content extraction for web reading
