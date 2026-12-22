@@ -20909,6 +20909,9 @@ class Solus:
                 # its own turn below (never dropped)
                 await self._maybe_steer_cards(text)
             if not item.get("document_file_id") \
+                    and self._reading_correction(text):
+                return
+            if not item.get("document_file_id") \
                     and await self._maybe_steer(text, item["message_id"]):
                 return
             if _ACK_ONLY.match(text) and not self.pending_approvals \
@@ -21954,6 +21957,81 @@ class Solus:
                         "side": str(c.get("side") or "")}
                        for c in (cands or []) if c.get("path")][:3],
              "ts": time.time()}))
+
+    def _likeliest_reading(self, text: str, phrase: str) -> dict | None:
+        """The one thing a description almost certainly means, or None.
+
+        RULE 43: a vague order with one clear likeliest reading is DONE, and
+        the reply says which reading it took. The gate below used to ask
+        whenever the phrase named a kind of thing and history was empty, even
+        when the cheap look found exactly one - so "send me the old draft
+        again" with one draft on disk got "Which draft?".
+
+        A reading is only a reading when it stands alone: exactly one
+        candidate, after collapsing the same file reached by two doors. Zero
+        candidates is a question, and several is a question with a pick - a
+        guess between two is not a reading, and saying "I took it as this one"
+        when two were equally likely is a worse answer than asking.
+        """
+        try:
+            cands = self._referent_candidates(phrase)
+        except Exception:       # noqa: BLE001 - a cheap look that fails asks
+            return None
+        seen, uniq = set(), []
+        for c in cands:
+            try:
+                rp = os.path.realpath(str(c.get("path") or ""))
+            except OSError:
+                continue
+            if not rp or rp in seen:
+                continue
+            seen.add(rp)
+            uniq.append(c)
+        if len(uniq) != 1:
+            return None
+        one = uniq[0]
+        name = os.path.basename(str(one.get("path") or "")) or str(
+            one.get("title") or "")
+        if not name:
+            return None
+        side = str(one.get("side") or "")
+        why = ("the only one there" if side == "ours"
+               else "the only one you sent" if side == "his"
+               else "the only one here")
+        return {"what": name, "why": why, "path": str(one.get("path") or ""),
+                "task": None}
+
+    def _reading_correction(self, text: str) -> bool:
+        """Fold a correction of a taken reading into the task that reading
+        started, rather than opening a second one.
+
+        THE PART THAT MAKES IT FEEL LIKE IT WAS LISTENING (owner, 12-22): a
+        reading is offered to be corrected ("say which one you meant if
+        not"), so "no, the other one" has to reach the same job. A correction
+        that started parallel work would leave him with two answers and the
+        wrong one still running - the exact cost the reading line is meant to
+        remove.
+        """
+        rd = self.__dict__.get("_reading")
+        t = " ".join((text or "").split())
+        if not rd or not t or not _READING_CORRECTION.search(t):
+            return False
+        try:
+            row = self.store.db.execute(
+                "SELECT id, title FROM tasks WHERE created >= ? "
+                "ORDER BY id DESC LIMIT 1", (float(rd.get("at") or 0) - 1,)
+            ).fetchone()
+        except Exception:       # noqa: BLE001 - a correction that cannot find
+            return False        # its task flows on as its own turn
+        if row is None:
+            return False
+        try:
+            self.store.note_add(row["id"], text)
+        except Exception:       # noqa: BLE001
+            return False
+        self.trace("reading_corrected", id=row["id"], what=rd.get("phrase", ""),
+                   **{"as": rd.get("what", "")}, text=t[:60])
+        return True
 
     def _referent_ask_line(self, text: str, phrase: str = "") -> str:
         """The question for a missing referent, wherever the gate is: the
@@ -28417,7 +28495,23 @@ class Solus:
                     # from the turn before it, never with a question back
                     self.trace("referent_in_history", what=_ref)
                     _ref = ""
-                if _ref:
+                _read = (self._likeliest_reading(text, _ref)
+                         if _ref and not _destructive_order(text) else None)
+                if _read:
+                    # ONE READING IS A READING, NOT A QUESTION (rule_43): the
+                    # order is carried out on the likeliest reading and the
+                    # reply's first line says which one, so a wrong reading
+                    # costs him one sentence to correct instead of a question
+                    # he has to answer before anything happens.
+                    self.trace("referent_read_taken", what=_ref,
+                               **{"as": _read["what"]},
+                               why=_read.get("why", ""))
+                    self.__dict__["_reading_this_turn"] = dict(
+                        _read, phrase=_ref)
+                    self.__dict__["_reading"] = dict(
+                        _read, phrase=_ref, at=time.time())
+                    text = _substitute_reading(text, _ref, _read["what"])
+                elif _ref:
                     # a vague ask asks what the thing is: it never starts a
                     # worker that hunts the filesystem for it (REG-178)
                     self.store.add_message(CHAT_SESSION, "user", text)
@@ -32890,6 +32984,14 @@ class Solus:
         reminder, a watchdog: it goes to every allowed account that has a
         chat instead of to whichever chat happened to be last (main 12-16)."""
 
+        # THE READING COMES FIRST (rule_43): a reply that took one says so in
+        # its first line, before the work it did, so a wrong reading is one
+        # sentence to correct rather than an answer he has to read past. One
+        # shot: the first line this turn says carries it, and every later line
+        # of the turn is the reply proper.
+        _rd = self.__dict__.pop("_reading_this_turn", None)
+        if _rd:
+            text = _reading_line(_rd) + "\n\n" + str(text or "")
         text = self._with_read_note(text, reply_to)
         if not str(text or "").strip() and not kw.get("buttons"):
             # AN EMPTY NOTICE IS NEVER SENT (main 12-16): a text with no
@@ -51275,6 +51377,53 @@ def _pick_candidate(text: str, cands: list):
     if best and scores.count(best) == 1:
         return cands[scores.index(best)]
     return None
+
+
+_READING_DESTRUCTIVE = re.compile(
+    r"(?i)\b(?:delete|remove|trash|erase|order|buy|pay|cancel|book)\b")
+
+#: "send me the old draft" is a reading and "send it to Priya" is a send: the
+#: verb is only destructive when it hands the thing to somebody else, which is
+#: the one shape where a wrong reading costs him a message he cannot take back.
+_READING_SEND_TO = re.compile(
+    r"(?i)\bsend\b.*\b(?:to|for)\s+[A-Za-z@]")
+
+
+_READING_CORRECTION = re.compile(
+    r"(?i)^\s*(?:no|nope|nah|not that|not the|wrong|actually|i meant|"
+    r"i said|the other)\b")
+
+
+def _destructive_order(text: str) -> bool:
+    """Whether acting on this order could destroy or deliver something.
+
+    Rule 43 gives way to the trust rules: a reading may be taken on a
+    question, a lookup or a "send me the draft", and never on a delete, an
+    order, a payment or a send to somebody else."""
+    t = " ".join((text or "").split())
+    return bool(_READING_DESTRUCTIVE.search(t) or _READING_SEND_TO.search(t))
+
+
+def _substitute_reading(text: str, phrase: str, what: str) -> str:
+    """The order with the reading put where the description was, so the rest
+    of the turn runs on a sentence that names its object."""
+    if not phrase:
+        return text
+    try:
+        return re.sub(re.escape(phrase), what, text, count=1, flags=re.I)
+    except re.error:
+        return text
+
+
+def _reading_line(read: dict) -> str:
+    """The first line of a reply that took a reading, composed from what was
+    recorded rather than from a constant."""
+    phrase = str(read.get("phrase") or "it")
+    what = str(read.get("what") or "")
+    why = str(read.get("why") or "")
+    tail = " (%s)" % why if why else ""
+    return ("I took '%s' as %s%s - say which one you meant if not."
+            % (phrase, what, tail))
 
 
 def _referent_question(text: str) -> str:

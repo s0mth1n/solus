@@ -72,7 +72,7 @@ done, this file is the only place they live.
 - **A delegated answer carries no "I checked" marker:** the job's own rows and citations own that claim.
 - **A stored copy whose origin cannot answer the question is not evidence.**
 - **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.
-- **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it.
+- **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it. <!--claim: rule_43_likeliest_reading | code=solus/agent.py::def _likeliest_reading( | test=tests/test_a_vague_order_takes_its_likeliest_reading.py::test_one_candidate_is_acted_on_and_named -->
 - **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.
 - **A tentative fact that reaches a prompt by any route other than the recall tool does not set the trust mark,** and an action resting on it is covered by the ordinary approval gates only.
 
