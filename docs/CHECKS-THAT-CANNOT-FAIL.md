@@ -234,7 +234,7 @@ The verdicts:
   whole machine): the test's own docstring must carry the command that breaks
   it, so a person can run it.
 
-The registry holds **161 entries** on this tree (12-22). The run prints the
+The registry holds **162 entries** on this tree (12-22). The run prints the
 count it used in its last line, and
 `tests/test_the_documented_registry_count_is_the_registry.py` fails when this
 line and `canfail_registry.json` disagree, so the number cannot drift here
