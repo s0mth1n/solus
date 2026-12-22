@@ -128,7 +128,15 @@ def test_he_hears_the_crash_once_and_only_once(tmp_path):
     _one_pass(app)
     texts = _texts(app)
     srv.stop()
-    assert texts and "died without closing the database" in texts[-1], texts
+    # THE WHOLE SENTENCE, NOT A PHRASE FROM THE MIDDLE (gate 7, 12-17): the
+    # causal half - "which is what a crash leaves" - was measurably too strong
+    # and this is what pins the replacement. A substring assertion stayed green
+    # through the change; this one reds on the old wording.
+    assert texts and texts[-1] == (
+        "My last run died without closing the database. It left the "
+        "write-ahead log empty beside a full index, which a clean stop does "
+        "not leave. Nothing is being repaired, and I cannot tell from here "
+        "what that run was doing when it died."), texts
     said = len(texts)
     app._stopping = False
     _one_pass(app)

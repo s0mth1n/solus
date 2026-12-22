@@ -3825,12 +3825,17 @@ class Solus:
             if _sig and not self.__dict__.get("_crash_sig_told"):
                 self.__dict__["_crash_sig_told"] = True
                 self.trace("store_crash_signature_told", **_sig)
+                # THE STATE, NOT THE CAUSE (measured 12-21): a 0-byte -wal
+                # beside a populated -shm is what a TRUNCATE checkpoint leaves
+                # and what any kill after one keeps, so "which is what a crash
+                # leaves" claimed a cause the state cannot support. What the
+                # state does support is that a clean stop does not leave it.
                 await self._poll_say(
-                    "My last run died without closing the database: it left "
-                    "the write-ahead log empty beside a full index, which is "
-                    "what a crash leaves and what a clean stop does not. "
-                    "Nothing is being repaired, and I cannot tell from here "
-                    "what that run was doing when it died.")
+                    "My last run died without closing the database. It left "
+                    "the write-ahead log empty beside a full index, which a "
+                    "clean stop does not leave. Nothing is being repaired, and "
+                    "I cannot tell from here what that run was doing when it "
+                    "died.")
             # AN ORPHAN NOBODY ASKED ABOUT IS STILL SILENT (main 12-19): the
             # store's own announcement is a log line and a kv record, and on
             # the box two kept WALs in a row (20:14:07, 20:22:46) had neither,
