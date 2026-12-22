@@ -63,3 +63,36 @@ def test_a_one_word_question_is_not_bounced(tmp_path):
         "a short question was rewritten on the way to him: %r" % (said[0],))
     assert not app.store.kv_get("empty_bounce:%d" % tid), (
         "the funnel counted a short question as an empty delivery")
+
+
+def test_a_worker_that_ends_on_a_question_reaches_the_funnel_with_it(tmp_path):
+    """THE WIRING, NOT THE FUNNEL (review, 12-22).
+
+    The two tests above drive `_deliver` themselves, so they prove what the
+    funnel does with a question and nothing about whether a job's question ever
+    gets there. This one runs a real worker whose last content is the question
+    and asserts the funnel was handed that text.
+
+    Red when the worker's text stops being carried into the result - broken in
+    the worker, not in `_deliver`, because breaking `_deliver` would only
+    re-test the funnel. The mutation is in the registry.
+    """
+    app, srv = make_app(tmp_path, {"worker": [{"content": QUESTION}],
+                                   "front": []})
+    seen = []
+    orig = app._deliver
+
+    async def spy(res):
+        seen.append(dict(res or {}))
+        return await orig(res)
+    app._deliver = spy
+    tid = app.store.task_create("book the scan", "book me a scan next week")
+    try:
+        run(app._worker_run(tid, "book the scan", "book me a scan next week"))
+    finally:
+        srv.stop()
+    texts = [str(r.get("text") or "") for r in seen]
+    assert seen, "the worker's result never reached the delivery funnel"
+    assert any(QUESTION in t for t in texts), (
+        "the funnel was handed %r, not the question the job ended on"
+        % (texts,))
