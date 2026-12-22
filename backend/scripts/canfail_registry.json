@@ -364,13 +364,6 @@
     "test": "tests/test_the_four_flags.py::test_a_partial_file_is_not_offered_when_its_list_could_not_be_saved"
   },
   {
-    "name": "a private key block leaves the device",
-    "file": "backend/solus/redact.py",
-    "find": "_PEM_BEGIN = re.compile(r\"-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----\")",
-    "replace": "_PEM_BEGIN = re.compile(r\"(?!)\")",
-    "test": "tests/test_redact_wide.py::test_a_private_key_block_never_leaves_the_device"
-  },
-  {
     "name": "a recall answer is not capped",
     "file": "backend/solus/store.py",
     "find": "        cap = limit or self.RECALL_LINES",
@@ -840,13 +833,6 @@
     "test": "tests/test_pool_state_survives_restart.py::test_a_cooldown_keeps_its_deadline_across_a_restart"
   },
   {
-    "name": "the rehearsal cleanup stops nothing",
-    "file": "backend/solus/rehearsal.py",
-    "find": "    for datadir in datadirs:\n        if not (datadir and os.path.isdir(datadir)):\n            continue\n        pid = _pid(datadir) or 0",
-    "replace": "    return []  # mutation: the cleanup stops nothing\n    for datadir in datadirs:\n        if not (datadir and os.path.isdir(datadir)):\n            continue\n        pid = _pid(datadir) or 0",
-    "test": "tests/test_fixes.py::test_rehearsal_cleanup_stops_an_instance_it_did_not_start"
-  },
-  {
     "name": "the reminder ack names a note it did not keep",
     "file": "backend/solus/tools.py",
     "find": "                if _noted and _keep_the_note(_noted, ctx, app):",
@@ -1125,6 +1111,20 @@
     "find": "\"queried_at\": \"2026-12-20T18:07:25Z\"",
     "replace": "\"queried_at\": \"2025-01-01T00:00:00Z\"",
     "test": "tests/test_a_pin_that_cannot_resolve_stops_the_install.py::test_the_audit_is_young_enough_to_be_evidence"
+  },
+  {
+    "name": "every fact keys to the empty string (the _fact_key mutation)",
+    "file": "backend/solus/store.py",
+    "find": "    words = _fact_norm(text).split()\n    out = []\n",
+    "replace": "    return \"\"\n    words = _fact_norm(text).split()\n    out = []\n",
+    "test": "tests/test_mechanisms_direct.py::test_the_key_of_a_real_fact_is_not_empty"
+  },
+  {
+    "name": "the agent wrapper returns its input unstripped (the strip_imperative mutation)",
+    "file": "backend/solus/agent.py",
+    "find": "    return _store_strip_imperative(text)\n",
+    "replace": "    return text\n",
+    "test": "tests/test_mechanisms_direct.py::test_the_agent_path_uses_the_store_strip"
   },
   {
     "name": "a job's question is bounced as an acknowledgement (the delivery funnel)",

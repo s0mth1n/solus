@@ -615,15 +615,12 @@ def _split(store, data_dir, now, dry) -> dict:
                       only=lambda n: ".part" in n)
 
 
-def _log(store, data_dir, now, dry) -> dict:
-    """log.jsonl: rotate at 4 MB, keep three. Same rule as the logrotate
-    file the installer writes, for a host that has no logrotate."""
-    path = os.path.join(data_dir, "log.jsonl")
+def _rotate(data_dir: str, name: str) -> dict:
+    """One file: rotate at LOG_MAX_BYTES, keep LOG_KEEP. Nothing else."""
+    path = os.path.join(data_dir, name)
     size = _size(path)
     if size <= LOG_MAX_BYTES:
         return {}
-    if dry:
-        return {"rotated_bytes": size}
     for i in range(LOG_KEEP - 1, 0, -1):
         src = f"{path}.{i}"
         dst = f"{path}.{i + 1}"
@@ -634,9 +631,37 @@ def _log(store, data_dir, now, dry) -> dict:
     except OSError:
         return {}
     open(path, "w").close()
-    rolled = {"rotated_bytes": size}
-    _rolled(store, "log", rolled)
-    return rolled
+    return {"rotated_bytes": size}
+
+
+def _log(store, data_dir, now, dry) -> dict:
+    """log.jsonl and crash.log: rotate at 4 MB each, keep three each. Same
+    rule as the logrotate file the installer writes, for a host that has no
+    logrotate.
+
+    crash.log IS IN THIS SWEEP (main 12-21, #538): a crash dump is written
+    once per process start and only when something dies, and a file nothing
+    bounds is the first crash after a year of noise being unreadable. It is
+    the same routine as log.jsonl rather than a second rule that drifts.
+    """
+    names = ("log.jsonl", "crash.log")
+    if dry:
+        size = sum(_size(os.path.join(data_dir, n)) for n in names
+                   if _size(os.path.join(data_dir, n)) > LOG_MAX_BYTES)
+        return {"rotated_bytes": size} if size else {}
+    rolled = {}
+    for name in names:
+        got = _rotate(data_dir, name)
+        if got:
+            rolled[name] = got["rotated_bytes"]
+    if not rolled:
+        return {}
+    total = sum(rolled.values())
+    # the roll names which file rolled, under its own key: _rolled() adds
+    # numbers into one record, so the names cannot go in beside the total
+    _rolled(store, "log", {"rotated_bytes": total})
+    _rolled(store, "log_files", dict(rolled))
+    return {"rotated_bytes": total, "files": rolled}
 
 
 def main(cfg_path: str, as_json: bool = False, now: float | None = None) -> int:

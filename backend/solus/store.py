@@ -2995,7 +2995,15 @@ class Store:
                 pass
             # the same boundary the agent's trace uses: this writer had none,
             # so a store-side line held whatever it was handed (main 12-16)
+            # WHICH PROCESS WROTE THIS LINE (12-21): the app and a worker
+            # subprocess share this file, so two processes each reporting once
+            # reads as one process reporting twice, and a fault in the worker
+            # is indistinguishable from the same fault in the app. pid and
+            # thread are unconditional: a line that cannot say who wrote it is
+            # not evidence.
             body, _n = scrub_log_obj({"ts": time.time(), "event": event,
+                                      "pid": os.getpid(),
+                                      "thread": threading.current_thread().name,
                                       **fields})
             with open(path, "a", encoding="utf-8") as f:
                 f.write(_json.dumps(body)[:1400] + "\n")

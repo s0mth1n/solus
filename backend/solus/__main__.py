@@ -323,6 +323,15 @@ async def amain() -> None:
         else:
             configguard.snapshot(cfg_path, cfg.data_dir)
 
+    # A DEATH LEAVES A STACK (main 12-21, #538): armed here, on the real
+    # start path and before the store is opened - the crash this is for is
+    # inside the SQLite commit that records the poll offset (#282), so arming
+    # after the store exists would miss the one thing it is for. Not at
+    # import: a module the tests import must not install a handler in the
+    # test process.
+    from . import crashdump as _crashdump
+    _crashdump.arm(cfg.data_dir, "app")
+
     if cfg.telegram_on and not cfg.telegram_token:
         raise SystemExit(f"missing env {cfg.telegram_token_env} (Telegram bot token)")
     if not cfg.telegram_on and (cfg.allowed_users or cfg.telegram_token):
