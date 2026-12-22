@@ -500,6 +500,71 @@ def run_entry(entry: dict, root: str = "") -> dict:
             "why": "red with the mutation, green without it"}
 
 
+def _reexec_under_override() -> None:
+    """Run this script under CANFAIL_PYTHON when it is set.
+
+    THE MESSAGE NAMED A VARIABLE THIS SCRIPT NEVER READ (12-21). When this
+    interpreter had no pytest, the refusal below told the reader to "point
+    CANFAIL_PYTHON at an interpreter that has pytest" - and only the shell
+    wrapper read it. Running the script directly, which is what the docstring
+    at the top says to do and what CI does, sent the reader to a variable
+    that changed nothing here: measured, `CANFAIL_PYTHON=./venv/bin/python
+    python3 scripts/canfail.py` still refused with the variable set.
+
+    A refusal that names an override the reader can set and this code ignores
+    is the same defect as a check that reports a result it never established.
+    So the script reads it, with the wrapper's rule: when it is set it is the
+    only interpreter tried, and one that cannot import pytest stops the run
+    rather than falling back to another.
+    """
+    want = (os.environ.get("CANFAIL_PYTHON") or "").strip()
+    if not want:
+        return
+    # ONE RE-EXEC, WHATEVER THE OVERRIDE POINTS AT (12-22). Comparing the
+    # resolved name with the running interpreter covers the two cases the
+    # paragraph below measured. It does not cover a third: an override that
+    # is a wrapper which execs the real interpreter, because then the second
+    # process's `sys.executable` is the interpreter and the wrapper is still
+    # a different file - so it re-execs the wrapper again, for ever. That is
+    # the same loop by another route, and the same guard closes it: the
+    # environment carries the fact that this script has already re-execed
+    # itself once, and a second process does not do it again.
+    if os.environ.get("CANFAIL_REEXECED"):
+        return
+    # THE PATH, NOT THE FILE IT RESOLVES TO (12-21). A venv's `python` is a
+    # symlink to the system one, so comparing realpaths made the override
+    # look like the interpreter already running and the re-exec never
+    # happened - measured: `CANFAIL_PYTHON=./venv/bin/python python3
+    # scripts/canfail.py` still refused.
+    #
+    # THE RESOLVED PATH, BECAUSE A BARE NAME NEVER MATCHES ON ITS OWN (12-21,
+    # #499). Comparing `abspath(want)` to `sys.executable` held only for a
+    # path: with `CANFAIL_PYTHON=python` the first process resolved `python`
+    # and exec'd it, the second one's `want` was still the bare word, and
+    # `abspath("python")` is cwd-relative - so it never equalled the
+    # interpreter it was already running and it exec'd itself again, for
+    # ever. Measured: exit 124 with no output at all, the loop eating the
+    # whole timeout. Resolving through `which` first makes the comparison
+    # true on the second pass, and the venv/symlink distinction above still
+    # holds because both sides are resolved the same way.
+    exe = shutil.which(want) or (want if os.path.exists(want) else "")
+    if exe and os.path.abspath(exe) == os.path.abspath(sys.executable):
+        return
+    if not exe:
+        print("canfail: refusing to run - CANFAIL_PYTHON is set to %r and "
+              "that is not an interpreter on this box" % want, file=sys.stderr)
+        raise SystemExit(2)
+    if subprocess.run([exe, "-c", "import pytest"],
+                      capture_output=True).returncode != 0:
+        print("canfail: refusing to run - CANFAIL_PYTHON (%s) cannot import "
+              "pytest. Falling back to another interpreter would make the "
+              "override a suggestion, so this stops here." % exe,
+              file=sys.stderr)
+        raise SystemExit(2)
+    env = dict(os.environ, CANFAIL_REEXECED="1")
+    os.execve(exe, [exe, os.path.abspath(__file__)] + sys.argv[1:], env)
+
+
 def _require_pytest() -> None:
     """Refuse to report a verdict when this interpreter has no pytest.
 
@@ -595,4 +660,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    _reexec_under_override()
     raise SystemExit(main())
