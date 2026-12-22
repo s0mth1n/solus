@@ -41,7 +41,12 @@ def test_a_finished_job_closes_its_running_task(tmp_path, monkeypatch):
     try:
         tid = app.store.task_create("background job", "sleep 45")
         assert app.store.task_get(tid)["status"] == "running"
-        app._close_job_task({"id": "521996", "task": tid},
+        # THE ROW CARRIES WHAT THE ENDING WAS (#313): the row a job really
+        # hands over comes from bgjob.status() and names its state and its
+        # exit code. A row with neither is not evidence that anything
+        # finished, and the closer no longer reads one as a success.
+        app._close_job_task({"id": "521996", "task": tid,
+                             "status": "finished", "exit_code": 0},
                             "#521996 finished. It ran: sleep 45. Ran for 45s.")
         row = app.store.task_get(tid)
         assert row["status"] == "done", row

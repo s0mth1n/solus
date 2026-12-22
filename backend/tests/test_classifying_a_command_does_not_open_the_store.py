@@ -21,9 +21,19 @@ from solus.store import Store
 
 
 def _gate():
+    """The gate's tiers, or a skip when this box has no parser at all.
+
+    THE EXCEPT IS THE IMPORT, NOT THE MODULE (12-21). This caught
+    `Exception`, so a shellgate that was present and broken - an import that
+    raised for any reason at all - skipped the test instead of failing it.
+    That is the shape docs/CHECKS-THAT-CANNOT-FAIL.md says it fixed in
+    `test_worker_cap.py`, one file over: a missing dependency is a real
+    precondition and a broken one is a finding, and only `ImportError` tells
+    them apart.
+    """
     try:
         from solus.shellgate import tiers
-    except Exception as e:            # noqa: BLE001 - a box without the parser
+    except ImportError as e:          # a box without the parser
         pytest.skip(f"the gate's parser is not installed here: {e}")
     return tiers
 
