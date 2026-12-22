@@ -8589,7 +8589,7 @@ class Solus:
                          reacts.DONE)
 
     async def _reminder_loop(self) -> None:
-        """Kept for tests; the live loop is _scheduler_loop."""
+        """Kept for tests; the live loop is _schedule_loop."""
         while not self._stopping:
             try:
                 for r in self.store.reminders_due(time.time()):
