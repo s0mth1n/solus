@@ -13,6 +13,7 @@ its own sleep, because a sleep is not a pass. A loop that sleeps for none
 of it keeps the allowance alone.
 """
 
+import os
 import time
 
 from solus import loops
@@ -48,6 +49,20 @@ def _drive(tmp_path, setup):
     finally:
         srv.stop()
     return app, said
+
+
+def _listening(app):
+    """Configure the app the way a listening one is (#327).
+
+    `make_app` builds an app whose config has Telegram off and no token, and
+    since #327 a poller the config turned off is not started at all - so there
+    is no `poll` loop row, and a test that judges a poll loop's quiet cannot
+    judge a loop that does not exist. The subject of these two tests is a poll
+    loop that declares a long idle wait, so the app here has one.
+    """
+    app.cfg.telegram_on = True
+    os.environ.setdefault(app.cfg.telegram_token_env, "123:test-token")
+    return app
 
 
 def _row(app, name):
@@ -138,6 +153,7 @@ def test_a_loop_that_declares_a_long_idle_wait_is_believed(tmp_path):
     # startup watchdog is kicked before an idle wait; the registry's guess
     # at its cadence is only the fallback
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    _listening(app)
     try:
         _fresh(app, poll=400)
         assert _row(app, "poll")["state"] == "stuck"
@@ -154,6 +170,7 @@ def test_the_declaration_ends_when_the_loop_wakes(tmp_path):
     # a loop that woke up and then wedged must not keep the allowance it
     # was given for the sleep it has already finished
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    _listening(app)
     try:
         _fresh(app, poll=400)
         app._loop_waiting("poll", "the long poll, 600s out", seconds=600)

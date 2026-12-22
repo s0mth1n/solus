@@ -17,6 +17,15 @@ from test_core import make_app, run
 
 def _app(tmp_path, monkeypatch, stall=0.2):
     app, _srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    # THIS TEST IS ABOUT A POLLER, SO THE APP HAS TO HAVE ONE (#295, #327).
+    # `make_app` builds an app whose config has telegram_enabled False, and
+    # since #327 a poller the config turned off is not started at all - so
+    # `_check_poll_stall` answers "no poller exists, there is nothing to
+    # stall" and a wedged poll is never detected, which is correct behaviour
+    # for a box with no channel. The stall watch is about a listening app that
+    # has gone deaf, so the app here is configured the way a listening one is.
+    app.cfg.telegram_on = True
+    monkeypatch.setenv(app.cfg.telegram_token_env, "123:test-token")
     monkeypatch.setattr(type(app), "POLL_STALL_S", stall)
     monkeypatch.setattr(type(app), "POLL_BACKOFF", (0.01,) * 5)
     monkeypatch.setattr(type(app), "POLL_MAX_FAILS", 2)

@@ -24,6 +24,11 @@ from test_core import make_app
 def _app(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 3,
                                    "worker": [{"content": "done"}]})
+    # A POLLER EXISTS ONLY WHEN TELEGRAM DOES (issue #295): the stall watch
+    # does nothing on a box with no poller, so the box these cases describe
+    # has to be one with Telegram on.
+    app.cfg.telegram_on = True
+    os.environ[app.cfg.telegram_token_env] = "1:test-token"
     traces = []
     real = app.trace
     app.trace = lambda event, **kw: (traces.append((event, kw)),

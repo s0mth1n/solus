@@ -209,8 +209,14 @@ def test_run_forever_starts_every_loop_through_the_registry():
     from solus import agent as agent_mod
     src = inspect.getsource(agent_mod.Solus.run_forever)
     assert '_hold_task("loop:" + name' in src, src[:200]
-    assert '_hold_task("loop:poll"' in src
     assert '_hold_task("loop:stall_watch"' in src
+    # THE POLLER IS STARTED THROUGH ITS OWN SWITCH (issue #295): boot asks
+    # _start_poller, which holds the task by name and returns None when the
+    # config has Telegram off. The pin follows the start, not the line it
+    # used to be on.
+    assert "self._start_poller()" in src, src[:200]
+    assert '_hold_task("loop:poll"' in inspect.getsource(
+        agent_mod.Solus._start_poller)
 
 
 def test_a_restart_under_the_same_name_survives_its_predecessors_callback(

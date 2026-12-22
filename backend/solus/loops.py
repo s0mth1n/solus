@@ -89,6 +89,13 @@ LOOPS = {
     "poll": {
         "label": "the poller",
         "does": "reads Telegram for new messages",
+        # A LOOP THE CONFIG TURNED OFF IS NOT A STUCK LOOP (issue #295): with
+        # Telegram off nothing starts a poller, and this registry entry still
+        # listed it - so the stall watcher called it stuck about three minutes
+        # into every boot and told the owner the poller had stopped, on a box
+        # that never had one. gate_cfg names the config switch that decides
+        # whether the loop exists at all.
+        "gate_cfg": "telegram_enabled",
         "stale_s": 180, "period_s": 30, "wrapped": False},  # own supervisor
     # selfmon and budget used to be registered HERE as well, under the same
     # two names, with different labels and shorter stale limits. The second
@@ -216,6 +223,11 @@ def runs(agent, spec) -> bool:
     an hourly page about a feature he had switched off, in a sentence that
     did not parse (main 12-16)."""
     if spec.get("started", True) is False:
+        return False
+    gate = spec.get("gate_cfg")
+    if gate and not getattr(getattr(agent, "cfg", None), gate, False):
+        # the feature this loop serves is switched off, so there is no loop to
+        # be late: the poller exists only when Telegram does (issue #295)
         return False
     if spec.get("period_cfg") and period_s(agent, spec) <= 0:
         return False
