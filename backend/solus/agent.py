@@ -11995,10 +11995,27 @@ class Solus:
         except Exception as e:  # noqa: BLE001
             self.trace("worker_verify_files_failed", id=tid,
                        err=str(e)[:100])
+        # THE JOBS THIS RUN STARTED, FROM THE REGISTRY (#314). A sentence
+        # that speaks for a background command is checked against the job's
+        # own record and log, because the phone's row said a lost job had
+        # completed and named an output that was only the command string in
+        # the brief. The log text is what the job really printed.
+        jobs = []
+        try:
+            from . import bgjob as _bg
+            _dd = str(getattr(self.cfg, "data_dir", "") or "")
+            for _r in _bg.overview(_dd, limit=50):
+                if _r.get("task") != tid:
+                    continue
+                _st = _bg.status(str(_r.get("id") or ""), data_dir=_dd)
+                _st["log_text"] = "\n".join(_st.get("tail") or [])
+                jobs.append(_st)
+        except Exception as e:      # noqa: BLE001 - a check, not a crash
+            self.trace("worker_job_record_failed", id=tid, err=str(e)[:100])
         out, dropped, emptied = _vf.worker_result(
             text, acts=acts, files=files,
             data_dir=str(getattr(self.cfg, "data_dir", "") or ""),
-            recorded=readable)
+            recorded=readable, jobs=jobs)
         self._shape("worker_result", text, out)
         if not dropped:
             return res
@@ -12044,6 +12061,13 @@ class Solus:
         _unbacked = [k for k in dropped
                      if not (k == "file" and _parsed and not _missing)]
         _failed = bool(emptied and res.get("ok") and _unbacked)
+        # A LOST JOB'S TASK DOES NOT CLOSE AS DONE (#314): the claim was about
+        # a command whose record has no outcome, so the row follows the
+        # record, not the sentence. Re-cut onto f594f85b, where _failed grew
+        # the _unbacked filter above; a dropped job claim is not a file claim
+        # and none of that filter applies to it.
+        if "job" in dropped:
+            _failed = True
         try:
             # the row is the record: a redelivery repeats the honest line,
             # never the claim the run could not back
