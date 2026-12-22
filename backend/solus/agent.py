@@ -27716,7 +27716,8 @@ class Solus:
             # A marker with no answer under it is a sentence about our
             # plumbing where his answer belongs (REG-702).
             return reply
-        label = _late_brief_label(task_brief) if task_brief else ""
+        label = _late_brief_label(_his_own_brief(task_brief)) \
+            if task_brief else ""
         if label:
             if _brief_is_a_request(label):
                 # A REQUEST IS NOT A THING (12-17). The article rule below
@@ -51333,6 +51334,33 @@ def _brief_is_a_request(label: str) -> bool:
     """Whether a late answer's brief is his instruction rather than a thing."""
     return bool(_BRIEF_OPENS_WITH_A_VERB.match(label)
                 or _BRIEF_AMBIGUOUS_VERB.match(label))
+
+
+def _his_own_brief(brief: str | None) -> str:
+    """The part of a task brief that is his words, or "" when it is ours.
+
+    A comparison ask's brief is replaced by the app before the task runs:
+    `_REC_BRIEF`, then his question under "His question: ". A late marker
+    that quotes the brief then quoted an instruction to the model in the
+    middle of a sentence about his own ask - "This answers your earlier
+    message about the Answer his question with ONE named pick in the first
+    sentence - here it is." - which is the first thing he read on a result
+    that arrived a few seconds late, the common case.
+
+    What he asked is the part after that heading, cut at its first clause:
+    the rest of the sentence is the shape he asked for ("and give me a
+    table"), which a marker naming the ask does not need. A brief the app
+    wrote with no such part is not his to quote at all, so it gets no label
+    and the caller falls back to the message this result answers.
+    """
+    text = str(brief or "")
+    m = re.search(r"(?i)\bhis question:\s*", text)
+    if m:
+        ask = text[m.end():].strip()
+        return re.split(r"(?i)\s+and\s+", ask, maxsplit=1)[0].strip(" .;,:-	")
+    if text.startswith(_REC_BRIEF[:40]):
+        return ""
+    return text
 
 
 def _late_brief_label(brief: str | None, limit: int = 70) -> str:
