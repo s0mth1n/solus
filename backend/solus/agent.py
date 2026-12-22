@@ -3825,12 +3825,17 @@ class Solus:
             if _sig and not self.__dict__.get("_crash_sig_told"):
                 self.__dict__["_crash_sig_told"] = True
                 self.trace("store_crash_signature_told", **_sig)
+                # THE STATE, NOT THE CAUSE (measured 12-21): a 0-byte -wal
+                # beside a populated -shm is what a TRUNCATE checkpoint leaves
+                # and what any kill after one keeps, so "which is what a crash
+                # leaves" claimed a cause the state cannot support. What the
+                # state does support is that a clean stop does not leave it.
                 await self._poll_say(
-                    "My last run died without closing the database: it left "
-                    "the write-ahead log empty beside a full index, which is "
-                    "what a crash leaves and what a clean stop does not. "
-                    "Nothing is being repaired, and I cannot tell from here "
-                    "what that run was doing when it died.")
+                    "My last run died without closing the database. It left "
+                    "the write-ahead log empty beside a full index, which a "
+                    "clean stop does not leave. Nothing is being repaired, and "
+                    "I cannot tell from here what that run was doing when it "
+                    "died.")
             # AN ORPHAN NOBODY ASKED ABOUT IS STILL SILENT (main 12-19): the
             # store's own announcement is a log line and a kv record, and on
             # the box two kept WALs in a row (20:14:07, 20:22:46) had neither,
@@ -10123,8 +10128,14 @@ class Solus:
             t = self.store.task_get(int(tid))
             if not t or str(t["status"]) != "running":
                 return
-            self.store.task_finish(int(tid), "done", line, [])
-            self.trace("job_closed_task", id=tid)
+            # A JOB THAT LEFT NO STATUS DID NOT FINISH ITS TASK (#313). This
+            # closed every ended job as done, so a command whose output was
+            # lost read as a success: the row's status and its outcome
+            # disagreed. Done needs a status the record actually holds.
+            ended = ("done" if row.get("exit_code") is not None
+                     or row.get("status") == "finished" else "failed")
+            self.store.task_finish(int(tid), ended, line, [])
+            self.trace("job_closed_task", id=tid, status=ended)
         except Exception as e:          # noqa: BLE001 - never stop the loop
             self.trace("job_closed_task_error", id=tid, err=str(e)[:100])
 
@@ -11990,10 +12001,27 @@ class Solus:
         except Exception as e:  # noqa: BLE001
             self.trace("worker_verify_files_failed", id=tid,
                        err=str(e)[:100])
+        # THE JOBS THIS RUN STARTED, FROM THE REGISTRY (#314). A sentence
+        # that speaks for a background command is checked against the job's
+        # own record and log, because the phone's row said a lost job had
+        # completed and named an output that was only the command string in
+        # the brief. The log text is what the job really printed.
+        jobs = []
+        try:
+            from . import bgjob as _bg
+            _dd = str(getattr(self.cfg, "data_dir", "") or "")
+            for _r in _bg.overview(_dd, limit=50):
+                if _r.get("task") != tid:
+                    continue
+                _st = _bg.status(str(_r.get("id") or ""), data_dir=_dd)
+                _st["log_text"] = "\n".join(_st.get("tail") or [])
+                jobs.append(_st)
+        except Exception as e:      # noqa: BLE001 - a check, not a crash
+            self.trace("worker_job_record_failed", id=tid, err=str(e)[:100])
         out, dropped, emptied = _vf.worker_result(
             text, acts=acts, files=files,
             data_dir=str(getattr(self.cfg, "data_dir", "") or ""),
-            recorded=readable)
+            recorded=readable, jobs=jobs)
         self._shape("worker_result", text, out)
         if not dropped:
             return res
@@ -12039,6 +12067,13 @@ class Solus:
         _unbacked = [k for k in dropped
                      if not (k == "file" and _parsed and not _missing)]
         _failed = bool(emptied and res.get("ok") and _unbacked)
+        # A LOST JOB'S TASK DOES NOT CLOSE AS DONE (#314): the claim was about
+        # a command whose record has no outcome, so the row follows the
+        # record, not the sentence. Re-cut onto f594f85b, where _failed grew
+        # the _unbacked filter above; a dropped job claim is not a file claim
+        # and none of that filter applies to it.
+        if "job" in dropped:
+            _failed = True
         try:
             # the row is the record: a redelivery repeats the honest line,
             # never the claim the run could not back
@@ -36741,6 +36776,16 @@ class Solus:
             v = p.api_key()
             if v:
                 env[p.api_key_env] = v   # the model keys the loop needs
+        # THE MODE THE APP IS USING IS THE MODE THE WORKER ASKS FOR (12-21):
+        # wanted_journal_mode() reads SOLUS_JOURNAL_MODE from THIS process's
+        # environment first, and scrub_env()'s allowlist does not carry it, so
+        # an app launched with a mode set and a worker launched without it
+        # asked for two different modes on one store. A mode change is refused
+        # while the app holds the store, so this cannot convert anything under
+        # a live app - it is a mismatch, not a fault, and the fix is one line.
+        from .store import JOURNAL_ENV as _jmode_env
+        if os.environ.get(_jmode_env):
+            env[_jmode_env] = os.environ[_jmode_env]
         env[self.cfg.telegram_token_env] = "worker-no-token"
         env["SOLUS_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
         # THE FOLDER SETTING REACHES THE WORKER TOO (main 12-12, FAIL 1): it

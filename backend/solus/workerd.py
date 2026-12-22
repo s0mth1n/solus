@@ -213,6 +213,12 @@ def main() -> None:
     from .llm import LLM
     from .store import Store
     cfg = cfgmod.load(cfg_path)
+    # THE CHILD ARMS ITS OWN (main 12-21, #538): the environment it is given
+    # is scrub_env()'s and inherits nothing the app set, so passing this down
+    # would be the #535 shape again. Armed before the store opens, because
+    # the crash this is for is inside a SQLite commit (#282).
+    from . import crashdump as _crashdump
+    _crashdump.arm(cfg.data_dir, f"worker:{task_id}")
     store = Store(cfg.data_dir)
     row = store.task_get(task_id)
     if row is None:
