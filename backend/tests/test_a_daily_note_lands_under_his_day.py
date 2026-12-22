@@ -67,8 +67,9 @@ def _pin_process_clock(monkeypatch, when):
     """clockpin.pin_clock, plus the one read it cannot reach.
 
     pin_clock patches `time.time`, and that covers every caller that asks for
-    a timestamp. It does not cover `time.strftime("%Y-%m-%d")` with no
-    argument: that asks the C library for the process's local time, which is
+    a timestamp. It does not cover a bare `time.strftime` call with a date
+    format and no argument: that asks the C library for the process's own
+    local time, which is
     the real clock however `time.time` is patched. The line this file exists
     to keep out of the store (#344) is exactly that call, so a test that pins
     only `time.time` cannot red on it - it reds only when the run's own day
