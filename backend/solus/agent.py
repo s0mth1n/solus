@@ -36746,6 +36746,16 @@ class Solus:
             v = p.api_key()
             if v:
                 env[p.api_key_env] = v   # the model keys the loop needs
+        # THE MODE THE APP IS USING IS THE MODE THE WORKER ASKS FOR (12-21):
+        # wanted_journal_mode() reads SOLUS_JOURNAL_MODE from THIS process's
+        # environment first, and scrub_env()'s allowlist does not carry it, so
+        # an app launched with a mode set and a worker launched without it
+        # asked for two different modes on one store. A mode change is refused
+        # while the app holds the store, so this cannot convert anything under
+        # a live app - it is a mismatch, not a fault, and the fix is one line.
+        from .store import JOURNAL_ENV as _jmode_env
+        if os.environ.get(_jmode_env):
+            env[_jmode_env] = os.environ[_jmode_env]
         env[self.cfg.telegram_token_env] = "worker-no-token"
         env["SOLUS_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
         # THE FOLDER SETTING REACHES THE WORKER TOO (main 12-12, FAIL 1): it
