@@ -29,7 +29,7 @@ done, this file is the only place they live.
 - **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none. The check runs on short replies - a bare done, an emoji, "on it", or up to 30 words of promise with none of the three - and bounces them once; long prose is not bounced, because a pattern cannot tell it from a real explanation. <!--claim: rule_09_short_reply_bounced | code=solus/agent.py::_ack = bool(line) and _is_ack_only(line) | test=tests/test_fixes.py::test_done_with_nothing_bounces_back_once -->
 - **An empty reply, a bare "done", or a promise with no figure and no completed action** is bounced once for the real answer, and then replaced by a line saying what stopped it.
 - **A run that stopped without a result** is spoken for, with its last tool outcome as the reason.
-- **A job's clarifying question is a real answer** and is delivered as written.
+- **A job's clarifying question is a real answer** and is delivered as written. <!--claim: rule_12_job_question_delivered | test=tests/test_a_job_question_is_delivered_as_written.py::test_a_job_that_ends_on_a_question_reaches_him_verbatim -->
 - **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.
 - **A message that points back at a document just delivered** is answered from that document, and never asks him for something the document already holds.
 
