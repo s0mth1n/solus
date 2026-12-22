@@ -107,6 +107,41 @@ def test_a_destructive_order_still_asks(tmp_path):
         "a destructive order started a task without asking"
 
 
+def test_a_buying_order_takes_no_reading(tmp_path):
+    """THE GUARD, PINNED WHERE IT CAN ACTUALLY FAIL (review, 12-22).
+
+    `test_a_destructive_order_still_asks` cannot hold `_destructive_order()`:
+    "delete the old draft" is refused by the delete lane whether the guard
+    exists or not, so deleting the guard left this file green. "order the old
+    draft" is the shape that goes through THIS gate, and with one candidate on
+    disk a missing guard takes the reading and orders the file.
+
+    Red with `_destructive_order` returning False, green with it - measured,
+    and the mutation is in the registry.
+    """
+    app, events, sent, seen = _drive(tmp_path, "order the old draft")
+    assert any(e == "referent_asked" for e, _f in events), (
+        "a buying order took a reading: %r" % ([e for e, _f in events][-12:],))
+    assert not any(e == "referent_read_taken" for e, _f in events), (
+        "the order was acted on at a reading: %r" % (
+            [f for e, f in events if e == "referent_read_taken"],))
+
+
+def test_the_guard_reads_the_verb_not_the_file():
+    """The helper's own contract, including the one branch the front gate
+    cannot reach today: "send it to Priya" never arrives here (a send naming a
+    person is routed before this gate), so the send-to-somebody case is pinned
+    at the helper and the PR says plainly that the path does not reach it."""
+    from solus.agent import _destructive_order
+    for text in ("order the old draft", "buy the old draft",
+                 "delete the old draft", "cancel the old draft",
+                 "send it to Priya", "book the old draft"):
+        assert _destructive_order(text) is True, text
+    for text in ("send me the old draft again", "show me the old draft",
+                 "compare the old draft with the new one"):
+        assert _destructive_order(text) is False, text
+
+
 def test_two_candidates_ask_with_a_pick(tmp_path):
     app, events, sent, seen = _drive(
         tmp_path, "send me the old draft again",

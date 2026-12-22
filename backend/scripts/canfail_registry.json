@@ -1125,5 +1125,12 @@
     "find": "    return _store_strip_imperative(text)\n",
     "replace": "    return text\n",
     "test": "tests/test_mechanisms_direct.py::test_the_agent_path_uses_the_store_strip"
+  },
+  {
+    "name": "a buying order takes a reading (the destructive-order guard)",
+    "file": "backend/solus/agent.py",
+    "find": "    t = \" \".join((text or \"\").split())\n    return bool(_READING_DESTRUCTIVE.search(t) or _READING_SEND_TO.search(t))",
+    "replace": "    return False",
+    "test": "tests/test_a_vague_order_takes_its_likeliest_reading.py::test_a_buying_order_takes_no_reading"
   }
 ]
