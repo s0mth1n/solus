@@ -34,7 +34,14 @@ def test_the_check_notices_a_row_the_index_never_saw(tmp_path):
     assert st.memory_fts_intact(), "a fresh store is intact"
     _drift(st)
     assert not st.memory_fts_intact(), "the drift was not noticed"
-    assert not any("balcony" in ln for ln in st.recall("balcony", now=1e9))
+    # THE DRIFT IS STILL A DRIFT AND IT IS NO LONGER A SILENT ONE (#294).
+    # This line used to assert that recall could NOT find the row - which was
+    # the behaviour before the table fallback, and it was the defect: the fact
+    # was saved and unreadable. Recall now asks the table when the index finds
+    # nothing, so the drifted row IS found, and the check above is what still
+    # says the index is out of step. The repair path below is unchanged.
+    assert any("balcony" in ln for ln in st.recall("balcony", now=1e9)), (
+        "the drift made a saved fact unreadable again")
 
 
 def test_a_store_opened_on_drift_repairs_it(tmp_path):
