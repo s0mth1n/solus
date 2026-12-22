@@ -152,11 +152,17 @@ def _integrity_ok(path: str) -> bool:
 
 
 def _gap_lines(store, limit: int = 10) -> list:
-    """What never arrived, for /status.
+    """What never arrived, for the status readout.
 
     A stale row is the only durable record that he was owed an answer and
-    never got it: it carries the message's own first line, and it stays in
-    /status until he acknowledges it with /ack (12-16)."""
+    never got it: it carries the message's own first line, and it stays
+    listed until he acknowledges it (12-16).
+
+    THE LAST LINE SAYS HOW (#514). The acknowledgement used to be `/ack`, and
+    the dispatcher is gone: a line that named it named a door that no longer
+    exists, so the count under it could only grow. The words printed now are
+    the ones `_ACK_CLEAR_PLAIN` answers, so the readout and the door cannot
+    drift into two vocabularies."""
     try:
         rows = store.delivery_rows("stale", limit=limit)
     except Exception:              # noqa: BLE001 - status never fails
@@ -167,6 +173,7 @@ def _gap_lines(store, limit: int = 10) -> list:
     for r in rows[:5]:
         first = str(r.get("summary") or "(a file)").split("\n")[0]
         out.append(f"  {first[:50]}")
+    out.append(f"(say {_ACK_CLEAR_WORDS} and I stop counting them)")
     return out
 
 
@@ -2279,6 +2286,13 @@ class Solus:
         self.tool_stall = 300       # seconds an UNBOUNDED tool may take
         self._denials: dict[int, int] = {}
         self._schedule_runs: set[int] = set()
+        #: the wake alarm (#507): the epoch ms the app is armed for, when we
+        #: last tried, and how long to wait before trying again. The app owns
+        #: the alarm and cannot see the reminder table, so these three fields
+        #: are the whole of what this side has to remember.
+        self._wake_armed_ms = None
+        self._wake_try_at = 0.0
+        self._wake_retry_s = 0.0
         #: schedule id -> the task its current run started, so /unschedule can
         #: stop the run that is already going instead of only the next one
         self._schedule_task: dict = {}
@@ -3734,6 +3748,13 @@ class Solus:
             # file descriptors, and this is the cheapest place to look.
             try:
                 _orph = self.store.orphaned()
+                # A REBUILT WAL-INDEX IS NOT AN ORPHAN (#406): the -shm was
+                # removed under this connection and SQLite rebuilds it from the
+                # -wal, which still holds every frame. The write path asks the
+                # same function the same question, so this loop cannot call an
+                # orphan what a commit has already adopted.
+                if _orph and self.store.adopt_rebuilt_wal_index(_orph):
+                    _orph = {}
             except Exception as e:      # noqa: BLE001 - the check never stops the pulse
                 self.trace("store_orphan_check_failed", err=type(e).__name__)
                 _orph = {}
@@ -3793,6 +3814,23 @@ class Solus:
                         "My database connection lost the files it was writing "
                         "to and could not reconnect. Nothing I save is "
                         "reaching the disk until this is fixed.")
+            # A CRASH LEAVES ITS OWN SIGNATURE (#406): a 0-byte -wal beside a
+            # populated -shm is what all four SIGBUS core dumps left, and a
+            # clean stop at the same commit leaves neither file at all. The
+            # store reads it from the directory before it opens the database,
+            # so it is about the process before this one. Said once, and it
+            # claims only what it can: that the last run died mid-write, not
+            # what it was writing or what is missing.
+            _sig = getattr(self.store, "crash_signature", None)
+            if _sig and not self.__dict__.get("_crash_sig_told"):
+                self.__dict__["_crash_sig_told"] = True
+                self.trace("store_crash_signature_told", **_sig)
+                await self._poll_say(
+                    "My last run died without closing the database: it left "
+                    "the write-ahead log empty beside a full index, which is "
+                    "what a crash leaves and what a clean stop does not. "
+                    "Nothing is being repaired, and I cannot tell from here "
+                    "what that run was doing when it died.")
             # AN ORPHAN NOBODY ASKED ABOUT IS STILL SILENT (main 12-19): the
             # store's own announcement is a log line and a kv record, and on
             # the box two kept WALs in a row (20:14:07, 20:22:46) had neither,
@@ -4136,8 +4174,8 @@ class Solus:
         transports (telegram.py delivery_dead / delivery_stale /
         delivery_dup_risk, whatsapp.py, and _delivery_close_unconfirmed here)
         and read by the loops that can re-say such a row - the transports'
-        pending, untold and stale handling, /status through _gap_lines, and
-        /ack.
+        pending, untold and stale handling, the status readout through
+        _gap_lines, and the plain ack that clears it.
 
         A DELIVERY ROW IS PROTECTED BY ITS STATE, AND THIS RECORD GUARDS A
         TASK, SO THE TWO NEVER MEET: the delivery table has no task_id column
@@ -8585,6 +8623,10 @@ class Solus:
                        error=str(e)[:120])
             return
         self.store.reminder_fire(r["id"])
+        # THE NEXT REMINDER NEEDS ITS OWN WAKE (#507). The app armed this
+        # fire's time and cleared it; the alarm that wakes the process for
+        # the next one is this call.
+        await self._arm_next_wake("fired")
         self._react_pick(r["msg_id"] if "msg_id" in r.keys() else None,
                          reacts.DONE)
 
@@ -8597,6 +8639,122 @@ class Solus:
             except Exception as e:
                 print(f"[reminder] {e}", flush=True)
             await asyncio.sleep(self.cfg.reminder_poll)
+
+    # --------------------------------------------------- the wake alarm (#507)
+    # The app's half is complete and tested: Alarms.kt arms
+    # setExactAndAllowWhileIdle with a setAndAllowWhileIdle fallback,
+    # AlarmReceiver records the fire then re-arms, BootReceiver re-arms from
+    # the time in Prefs. Nothing in the backend called it, so "arm" existed
+    # only in the AppSocket allowlist and a reminder waited for whatever else
+    # happened to wake the process - on a dozing phone that is minutes, or
+    # hours (issue #507). The app cannot see the reminder table, so the two
+    # times it needs come from here: the next time work is due, and the next
+    # time after a fire.
+    WAKE_ARM_TIMEOUT_S = 5.0     # arming never holds the scheduler
+    WAKE_RETRY_S = 60.0          # after a call that did not land
+    WAKE_RECHECK_S = 900.0       # after a time the app would drop
+
+    def _next_wake_at(self, now: float) -> tuple[float | None, str]:
+        """The next reminder worth waking the phone for, and why not.
+
+        Two times are deliberately not armed, because the app's own
+        AlarmPlan drops them and an alarm that fires at once is worse than
+        none: a time already past (the scheduler fires that reminder in this
+        same pass), and a time more than a day out (the app treats that as a
+        stale time rather than a schedule). The far one is not forgotten: a
+        later pass arms it once it is inside the day.
+        """
+        try:
+            rows = self.store.reminders_upcoming(limit=1) or []
+        except Exception as e:      # noqa: BLE001 - never blocks a pass
+            return None, f"store: {type(e).__name__}"
+        if not rows:
+            return None, "no reminder pending"
+        try:
+            due = float(rows[0]["due"] or 0.0)
+        except (TypeError, ValueError, KeyError, IndexError):
+            return None, "unreadable due time"
+        if due <= now:
+            return None, "due now"
+        if due - now > phone_mod.ALARM_MAX_AHEAD_S:
+            return None, "beyond a day"
+        return due, ""
+
+    async def _arm_next_wake(self, why: str = "") -> float | None:
+        """Arm the app's alarm for the next reminder; the time, or None.
+
+        The attempt is made whether or not the app answers. A reminder is
+        armed when it is set, and an app that is not running at that moment
+        must not cost the reminder its wake: a failed call is recorded and
+        retried on a later pass rather than given up on. Nothing here may
+        cost the reminder itself, so every failure is a trace line.
+        """
+        now = time.time()
+        due, skip = self._next_wake_at(now)
+        if due is None:
+            self._wake_armed_ms = None
+            self._wake_retry_s = self.WAKE_RECHECK_S
+            if skip != "no reminder pending":
+                self.trace("wake_not_armed", why=why, reason=skip)
+            return None
+        ms = int(round(due * 1000.0))
+        try:
+            res = await asyncio.wait_for(phone_mod.arm_wake(self, due),
+                                         self.WAKE_ARM_TIMEOUT_S)
+        except Exception as e:      # noqa: BLE001 - PhoneError, timeout, ...
+            self._wake_armed_ms = None
+            self._wake_try_at = now
+            self._wake_retry_s = self.WAKE_RETRY_S
+            self.trace("wake_arm_failed", why=why, at=ms,
+                       err=type(e).__name__)
+            return None
+        got = res.get("at") if isinstance(res, dict) else None
+        self._wake_try_at = now
+        if not (isinstance(res, dict) and res.get("armed")):
+            # the app's own rule refused it (past, or more than a day out).
+            # Not a failure to retry now, and not a reason to claim a wake:
+            # the reminder gets one if it comes inside the day while this
+            # process is running, and the trace says it has none.
+            self._wake_armed_ms = None
+            self._wake_retry_s = self.WAKE_RECHECK_S
+            self.trace("wake_refused", why=why, at=ms)
+            return None
+        self._wake_armed_ms = int(got) if isinstance(got, int) else ms
+        self._wake_retry_s = self.WAKE_RECHECK_S
+        self.trace("wake_armed", why=why, at=self._wake_armed_ms)
+        return due
+
+    def _wake_check(self) -> None:
+        """The scheduler's re-arm: the store read inline, the socket spawned.
+
+        The read is cheap and the early return needs it; the send is not
+        waited on, because this runs between the reminder fires and the
+        schedule fires in the loop whose whole job is that one thing never
+        waits behind another. A hung app then costs the loop nothing - the
+        spawned task is bounded by WAKE_ARM_TIMEOUT_S - and the retry window
+        is set BEFORE the spawn, so a later pass cannot stack a second
+        attempt on one still in flight.
+
+        A pass where nothing moved asks the phone nothing, so the ordinary
+        30-second pass costs one SELECT. This is what recovers an arming that
+        could not be sent: the app was not running when the reminder was set,
+        the call failed, or the reminder was more than a day out and only
+        came inside the day later.
+        """
+        now = time.time()
+        due, _skip = self._next_wake_at(now)
+        if due is None:
+            self._wake_armed_ms = None
+            return
+        if int(round(due * 1000.0)) == self._wake_armed_ms:
+            return
+        if now - self._wake_try_at < self._wake_retry_s:
+            return
+        # the window that stops the next pass repeating this attempt while it
+        # is still in flight; the task refines it when it lands
+        self._wake_try_at = now
+        self._wake_retry_s = self.WAKE_RETRY_S
+        self._spawn(self._arm_next_wake("schedule"))
 
     def _schedule_config_dead(self) -> bool:
         """A scheduled fire must not burn tokens against a config that
@@ -8998,6 +9156,11 @@ class Solus:
                 self._kick_skip_notices()
                 for r in self.store.reminders_due(now):
                     await self._fire_reminder(r, now)
+                # the alarm that wakes the phone for the next reminder: a
+                # pass re-arms when the target moved or an earlier attempt
+                # did not land (#507). The send is spawned, so a socket that
+                # hangs cannot hold the loop that fires reminders.
+                self._wake_check()
                 for r in ([] if self.paused else self.store.schedules_due(now)):
                     sid = r["id"]
                     if sid in self._schedule_runs:
@@ -11209,6 +11372,7 @@ class Solus:
         _rid = self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
         self.trace("reminder_backstop", when=when[:30], text=obj[:60],
                    id=_rid)
+        await self._arm_next_wake("reminder_set")
         # A DENIAL COMPOSED BEFORE THIS WRITE IS STALE BY CONSTRUCTION (#284).
         # The claim guard runs before the backstop, so the model's "Scheduled."
         # was judged against a store that did not yet hold the reminder and
@@ -23341,6 +23505,24 @@ class Solus:
             await self._send_and_record(out, reply_to=mid, path="help_plain")
             self.trace("help_plain")
             return True
+        if isinstance(text, str) and _ACK_CLEAR_PLAIN.match(text):
+            # THE DOOR THE STATUS LINE PROMISES (#514). /ack read the stale
+            # rows and acked each one; it went with the dispatcher and the
+            # gap line kept printing a number nothing could clear. The same
+            # two store calls, the same two sentences, and no model call: an
+            # ack is a write that must never be missed, and it has to work
+            # when the model is down.
+            mid = item.get("message_id")
+            rows = self.store.delivery_rows("stale", limit=200)
+            for r in rows:
+                self.store.delivery_ack(r["id"])
+            out = (f"Cleared {len(rows)} answer(s) that never arrived."
+                   if rows else "Nothing outstanding: everything got through.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="ack_plain")
+            self.trace("ack_plain", n=len(rows))
+            return True
         if isinstance(text, str) and _PRUNE_PLAIN.match(text):
             mid = item.get("message_id")
             out = self._prune_report_text()
@@ -23371,6 +23553,33 @@ class Solus:
                 await self._send_and_record(out, reply_to=mid,
                                             path="todo_add_plain")
                 self.trace("todo_add_plain", id=_tid, pr=_pr)
+                return True
+        if isinstance(text, str):
+            _pm = _PROJECT_NEW_PLAIN.match(text)
+            if _pm:
+                # THE WRITE HALF OF PROJECTS (#514). Listing them survived
+                # through his_things(kind="project"); creating one did not,
+                # and it cannot be a model-called tool: "create a project
+                # called kitchen" is read as clear work by _clear_work and
+                # delegated to a worker before any model call, so the model
+                # never sees the sentence. The command's own shape, its own
+                # writer, its own sentence.
+                _pname = (_pm.group("a") if _pm.group("a") is not None
+                          else _pm.group("b") or "").strip(" .!")
+                mid = item.get("message_id")
+                if not _pname:
+                    await self._send_and_record(
+                        "What should the project be called?", reply_to=mid,
+                        path="project_new_ask")
+                    return True
+                _pid = self.store.project_add(_pname)
+                _prow = self.store.project_get(_pid)
+                out = f"Project {_pid}: {_prow['name']}."
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="project_new_plain")
+                self.trace("project_new_plain", id=_pid)
                 return True
         if isinstance(text, str) and _USAGE_PLAIN.match(text):
             # a local read, answered here so it costs no model call and works
@@ -27716,7 +27925,8 @@ class Solus:
             # A marker with no answer under it is a sentence about our
             # plumbing where his answer belongs (REG-702).
             return reply
-        label = _late_brief_label(task_brief) if task_brief else ""
+        label = _late_brief_label(_his_own_brief(task_brief)) \
+            if task_brief else ""
         if label:
             if _brief_is_a_request(label):
                 # A REQUEST IS NOT A THING (12-17). The article rule below
@@ -30201,6 +30411,7 @@ class Solus:
                 _TURN_REMINDER.set(True)
                 self.trace("reminder_part_of_day", id=rid,
                            phrase=part.group(0)[:20])
+                await self._arm_next_wake("reminder_set")
                 same_day = (_tz_dt(due, self.cfg.timezone).date()
                             == self._local_now().date())
                 day = "today" if same_day else "tomorrow"
@@ -32219,6 +32430,12 @@ class Solus:
         if due is not None:
             self.store.reminder_add(
                 due, _clip("check back: " + text, 120))
+            # this one is a sync method, so the arming is a background task:
+            # a check-back is a reminder like any other and needs its wake
+            try:
+                self._spawn(self._arm_next_wake("reminder_set"))
+            except RuntimeError:      # no running loop: nothing to arm with
+                pass
             self.trace("check_back_scheduled",
                        when=_tz_dt(due, self.cfg.timezone).strftime(
                            "%a %H:%M"))
@@ -44072,6 +44289,34 @@ _TODO_ADD_PLAIN = re.compile(
     r"^\s*(?:add|put)\s+(?P<what>.+?)\s+(?:to|on)\s+my\s+"
     r"(?:todo|to-do|todos|to-dos|list)\s*"
     r"(?P<tag>![a-z]+|with \w+ priority)?\s*[.!]?\s*$", re.I)
+# THE TWO DOORS #485 TOOK WITH THE DISPATCHER (#514). /ack and /project were
+# in no table, so nothing named them a door, and both behaviours went with the
+# command table. An ack is a WRITE and the number it clears is a nag, so it
+# must never be missed: it is answered here, before any model call, in the
+# same shape _TODO_ADD_PLAIN and _PRUNE_PLAIN got. The vocabulary is the one
+# the status line prints, so the words he is told to say are the words that
+# match.
+_ACK_CLEAR_WORDS = "clear the not delivered"
+_ACK_CLEAR_PLAIN = re.compile(
+    r"^\s*(?:please\s+)?"
+    r"(?:clear|ack|acknowledge|dismiss|forget|stop counting|stop showing)"
+    r"\b[\w\s,'-]{0,30}?"
+    r"(?:not[\s-]?delivered|never[\s-]?delivered|never[\s-]?arrived|"
+    r"undelivered|"
+    r"missing answers?|stale (?:answers?|rows?)|delivery (?:rows?|gaps?))"
+    r"[\w\s,'-]{0,12}[.!]?\s*$", re.I)
+# A PROJECT IS A NAME, AND THE NAME IS WHAT MAKES THIS SAFE TO MATCH. "new
+# project kitchen" is the command's own shape; the other three phrasings
+# require "called" or "named". A tail that opens with a preposition ("new
+# project for the website") is a request for work, so it is left alone and
+# still reaches the worker that was already going to get it.
+_PROJECT_NEW_PLAIN = re.compile(
+    r"^\s*(?:"
+    r"new\s+project(?:\s+(?P<a>(?!(?:for|on|about|to|with|that|which|in|"
+    r"from|of)\b).*?))?"
+    r"|(?:create|start|make|add)\s+(?:a\s+|the\s+)?(?:new\s+)?project\s+"
+    r"(?:called|named)\s+(?P<b>.+?)"
+    r")\s*[.!]?\s*$", re.I)
 # /help IS ONE OF THE TWO TELEGRAM COMMANDS (F, 12-21). It answers here
 # rather than through the dispatcher, so chat still never reaches _command,
 # and the sentence is the same one "what can you do?" gives.
@@ -51334,6 +51579,33 @@ def _brief_is_a_request(label: str) -> bool:
     """Whether a late answer's brief is his instruction rather than a thing."""
     return bool(_BRIEF_OPENS_WITH_A_VERB.match(label)
                 or _BRIEF_AMBIGUOUS_VERB.match(label))
+
+
+def _his_own_brief(brief: str | None) -> str:
+    """The part of a task brief that is his words, or "" when it is ours.
+
+    A comparison ask's brief is replaced by the app before the task runs:
+    `_REC_BRIEF`, then his question under "His question: ". A late marker
+    that quotes the brief then quoted an instruction to the model in the
+    middle of a sentence about his own ask - "This answers your earlier
+    message about the Answer his question with ONE named pick in the first
+    sentence - here it is." - which is the first thing he read on a result
+    that arrived a few seconds late, the common case.
+
+    What he asked is the part after that heading, cut at its first clause:
+    the rest of the sentence is the shape he asked for ("and give me a
+    table"), which a marker naming the ask does not need. A brief the app
+    wrote with no such part is not his to quote at all, so it gets no label
+    and the caller falls back to the message this result answers.
+    """
+    text = str(brief or "")
+    m = re.search(r"(?i)\bhis question:\s*", text)
+    if m:
+        ask = text[m.end():].strip()
+        return re.split(r"(?i)\s+and\s+", ask, maxsplit=1)[0].strip(" .;,:-	")
+    if text.startswith(_REC_BRIEF[:40]):
+        return ""
+    return text
 
 
 def _late_brief_label(brief: str | None, limit: int = 70) -> str:

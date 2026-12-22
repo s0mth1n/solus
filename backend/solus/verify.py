@@ -30,8 +30,22 @@ from __future__ import annotations
 import os
 import re
 
-# what a tool call that actually sends something is called, in this repo
+# WHAT BACKS A SEND CLAIM IS AN OUTCOME, NOT A TOOL NAME (#289, 12-20).
+#
+# This list used to hold tool names, and the audit row's ok flag is
+# "the result does not start with error/denied/no such/no task". So a tool
+# whose own result says "Not sent: he said no to the card", or "accepted ...
+# I cannot confirm it landed", or "refused: sending is his call" wrote a
+# successful row - and the claim check then used that row to back "Sent it to
+# Suresh". Adding `send_person` here would have made a denied card the
+# evidence for the one sentence this whole path exists to stop, on the front
+# lane where the reply is checked against the turn's own rows.
+#
+# `send_confirmed` is written by the send itself, only where the channel gave
+# back the id that proves it has the words (tools._send_person). No other
+# outcome writes it, so no other outcome can back the word "sent".
 SEND_ACTS = frozenset({
+    "send_confirmed",
     "mail_send", "message_send", "whatsapp_send", "reply_send",
     "telegram_send", "sms_send", "phone_send", "share_send",
 })
@@ -130,6 +144,20 @@ _SEND_VERB = re.compile(
     r"(?i)\b(?:sent|emailed|e-mailed|mailed|messaged|texted|forwarded|"
     r"replied|invited)\b")
 
+# A SENTENCE THAT OPENS WITH THE VERB CLAIMS THE ACT TOO (12-20). Every gate
+# above wants a subject - "I sent", "we have emailed" - and the shape a reply
+# reaches for most when it reports a finished action carries none: "Sent it to
+# Suresh on WhatsApp." went out to him with nothing sent, because the sentence
+# never entered the claim scan at all. The lead is the same past tense the
+# rest of this file reads, with the acknowledgements a reply may open with in
+# front of it ("Done. Sent it ..."), and the class is still decided by the
+# recipient slot below: "Sent from my phone" names no third party and stays a
+# chat reference.
+_LEAD_SEND = re.compile(
+    r"(?i)^\s*(?:(?:ok(?:ay)?|done|and|also|then)\b[\s,.!:;-]*)*"
+    r"(?:sent|emailed|e-mailed|mailed|messaged|texted|forwarded|replied|"
+    r"invited)\b")
+
 
 # A CHAT REFERENCE IS NOT AN OUTBOUND SEND (12-18). "The key line I sent at
 # 12:19" is true because he received it in this conversation, and the audit
@@ -180,7 +208,8 @@ def _claims_in(sentence: str) -> list:
     text = sentence.strip()
     if not text or text.endswith("?"):
         return []
-    if not (_PAST.search(text) or _STATE.search(text) or _VERIFY.search(text)):
+    if not (_PAST.search(text) or _STATE.search(text) or _VERIFY.search(text)
+            or _LEAD_SEND.search(text)):
         return []
     if _NEGATED.search(text):
         return []
