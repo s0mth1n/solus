@@ -20782,6 +20782,9 @@ class Solus:
                 # its own turn below (never dropped)
                 await self._maybe_steer_cards(text)
             if not item.get("document_file_id") \
+                    and self._reading_correction(text):
+                return
+            if not item.get("document_file_id") \
                     and await self._maybe_steer(text, item["message_id"]):
                 return
             if _ACK_ONLY.match(text) and not self.pending_approvals \
@@ -21870,6 +21873,38 @@ class Solus:
                else "the only one here")
         return {"what": name, "why": why, "path": str(one.get("path") or ""),
                 "task": None}
+
+    def _reading_correction(self, text: str) -> bool:
+        """Fold a correction of a taken reading into the task that reading
+        started, rather than opening a second one.
+
+        THE PART THAT MAKES IT FEEL LIKE IT WAS LISTENING (owner, 12-22): a
+        reading is offered to be corrected ("say which one you meant if
+        not"), so "no, the other one" has to reach the same job. A correction
+        that started parallel work would leave him with two answers and the
+        wrong one still running - the exact cost the reading line is meant to
+        remove.
+        """
+        rd = self.__dict__.get("_reading")
+        t = " ".join((text or "").split())
+        if not rd or not t or not _READING_CORRECTION.search(t):
+            return False
+        try:
+            row = self.store.db.execute(
+                "SELECT id, title FROM tasks WHERE created >= ? "
+                "ORDER BY id DESC LIMIT 1", (float(rd.get("at") or 0) - 1,)
+            ).fetchone()
+        except Exception:       # noqa: BLE001 - a correction that cannot find
+            return False        # its task flows on as its own turn
+        if row is None:
+            return False
+        try:
+            self.store.note_add(row["id"], text)
+        except Exception:       # noqa: BLE001
+            return False
+        self.trace("reading_corrected", id=row["id"], what=rd.get("phrase", ""),
+                   **{"as": rd.get("what", "")}, text=t[:60])
+        return True
 
     def _referent_ask_line(self, text: str, phrase: str = "") -> str:
         """The question for a missing referent, wherever the gate is: the
@@ -28346,6 +28381,8 @@ class Solus:
                                why=_read.get("why", ""))
                     self.__dict__["_reading_this_turn"] = dict(
                         _read, phrase=_ref)
+                    self.__dict__["_reading"] = dict(
+                        _read, phrase=_ref, at=time.time())
                     text = _substitute_reading(text, _ref, _read["what"])
                 elif _ref:
                     # a vague ask asks what the thing is: it never starts a
@@ -51212,6 +51249,11 @@ _READING_DESTRUCTIVE = re.compile(
 #: the one shape where a wrong reading costs him a message he cannot take back.
 _READING_SEND_TO = re.compile(
     r"(?i)\bsend\b.*\b(?:to|for)\s+[A-Za-z@]")
+
+
+_READING_CORRECTION = re.compile(
+    r"(?i)^\s*(?:no|nope|nah|not that|not the|wrong|actually|i meant|"
+    r"i said|the other)\b")
 
 
 def _destructive_order(text: str) -> bool:

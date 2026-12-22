@@ -48,12 +48,10 @@ def _drive(tmp_path, ask, steps=None, files=("essay-draft.md",)):
         return queue.pop(0) if queue else {"content": "ok"}
     app, srv = make_app(tmp_path, {"front": [step],
                                    "worker": [lambda b: {"content": "ok"}]})
-    sent = []
-
-    async def say(t, reply_to=None, **kw):
-        sent.append(t)
-        return True
-    app._say = say
+    # WHAT WENT OUT, read at the transport rather than by replacing `_say`:
+    # a fake `_say` would sit in front of the funnel the reading line is
+    # added at, so the test would pass or fail on the mock rather than on
+    # what he was told.
     events = []
     orig = app.trace
     app.trace = lambda e, **f: (events.append((e, f)), orig(e, **f))
@@ -66,6 +64,7 @@ def _drive(tmp_path, ask, steps=None, files=("essay-draft.md",)):
         asyncio.run(go())
     finally:
         srv.stop()
+    sent = [t for kind, t in app.tg.sent if kind == "text"]
     return app, events, sent, seen
 
 
@@ -88,7 +87,7 @@ def test_one_candidate_is_acted_on_and_named(tmp_path):
     assert "say which one you meant" in first.lower(), first
     # and the order that reached the model carries the reading, not the phrase
     assert seen, "the turn never reached the model"
-    assert "essay-draft.md" in seen[-1], seen[-1][:400]
+    assert "essay-draft.md" in str(seen[-1]), str(seen[-1])[:400]
 
 
 def test_a_destructive_order_still_asks(tmp_path):
@@ -120,26 +119,39 @@ def test_two_candidates_ask_with_a_pick(tmp_path):
 
 
 def test_a_correction_lands_on_the_task_the_reading_chose(tmp_path):
-    """The reading was wrong and he says so. The correction has to reach the
-    task the reading started, not open a second one."""
+    """The reading was wrong and he says so. The correction reaches the task
+    the reading started, through the real message loop, and starts no second
+    one.
+
+    The task is made here through the app's own `delegate` because no ask in
+    this lane delegates through the front path (the model answers it), and
+    the correction then arrives the way his would: `handle`, message 2.
+    """
     app, events, sent, seen = _drive(
         tmp_path, "send me the old draft again",
-        steps=[{"content": "Here it is."}, {"content": "Switched to the other."}])
+        files=("essay-draft.md", "letter-final.md"))
     read = [f for e, f in events if e == "referent_read_taken"]
-    assert read, "no reading to correct"
-    first_task = read[0].get("task") or read[0].get("task_id")
-    assert first_task, "the reading did not record the task it started: %r" % (
-        read[0],)
+    assert read and read[0].get("as") == "essay-draft.md", (
+        read or [e for e, _f in events][-12:])
+
+    def _tasks():
+        return app.store.db.execute(
+            "SELECT id FROM tasks ORDER BY id").fetchall()
 
     async def go():
-        await app.handle({"text": "no, the letter one", "message_id": 2})
-        for _ in range(80):
+        tid = await app.delegate("Tidy the draft", "tidy essay-draft.md")
+        await app.handle({"text": "no, letter-final.md", "message_id": 2})
+        for _ in range(40):
             await asyncio.sleep(0.02)
-    asyncio.run(go())
-    tasks = app.store.db.execute(
-        "SELECT id FROM tasks ORDER BY id").fetchall()
-    assert len(tasks) == 1, (
-        "the correction started a second task: %r" % ([r["id"] for r in tasks],))
+        return tid
+    tid = asyncio.run(go())
+    assert len(_tasks()) == 1, (
+        "the correction started a second task: %r" % (
+            [r["id"] for r in _tasks()],))
+    corr = [f for e, f in events if e == "reading_corrected"]
+    assert corr, ("the correction was not folded into the reading's task: %r"
+                  % ([e for e, _f in events][-12:],))
+    assert corr[0].get("id") == tid, corr[0]
 
 
 def test_a_typo_heavy_order_is_not_stopped_by_the_gate():
