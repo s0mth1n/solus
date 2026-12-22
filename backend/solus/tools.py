@@ -3381,6 +3381,21 @@ def _remember(args, ctx, app):
     new_id = ctx.store.remember(args["kind"], text[:500], status=status,
                                 source="tool", trust=trust,
                                 source_message_id=_origin_msg(ctx, app))
+    # SAVED MEANS READ BACK, NOT WRITTEN (#294, 12-21). The store answers
+    # None both for "a live row already says this" and for "it was not
+    # kept", and this tool said "saved" to either - so a fact that was
+    # dropped, or written without its index entry, went out to him as
+    # remembered and the recall a while later could not find it. The only
+    # question that settles it is the read path's own, so it is asked here:
+    # a row that is in the store and live, or a fact recall can find.
+    _row = None
+    try:
+        _row = ctx.store.memory_get(int(new_id)) if new_id else None
+    except (TypeError, ValueError):
+        _row = None
+    if _row is None and not ctx.store.memory_can_find(text):
+        return ("not saved: the store did not keep it. Do not tell him it is "
+                "remembered - say plainly that you did not save it.")
     # the front dispatcher runs the write-time supersede check on this id
     ctx.last_remembered = (args["kind"], text[:500], new_id)
     return "saved"
