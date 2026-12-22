@@ -1139,5 +1139,19 @@
     "find": "    t = \" \".join((text or \"\").split())\n    return bool(_READING_DESTRUCTIVE.search(t) or _READING_SEND_TO.search(t))",
     "replace": "    return False",
     "test": "tests/test_a_vague_order_takes_its_likeliest_reading.py::test_a_buying_order_takes_no_reading"
+  },
+  {
+    "name": "a job's question is bounced as an acknowledgement (the delivery funnel)",
+    "file": "backend/solus/agent.py",
+    "find": "    t = \" \".join((text or \"\").split())\n    if not t or len(t.split()) > 30:\n        return False\n    if not _ACK_PROMISE.search(t):",
+    "replace": "    t = \" \".join((text or \"\").split())\n    if t.endswith(\"?\"):\n        return True\n    if not t or len(t.split()) > 30:\n        return False\n    if not _ACK_PROMISE.search(t):",
+    "test": "tests/test_a_job_question_is_delivered_as_written.py::test_a_job_that_ends_on_a_question_reaches_him_verbatim"
+  },
+  {
+    "name": "a worker's answer is not carried into the result (the delivery wiring)",
+    "file": "backend/solus/agent.py",
+    "find": "            _r = {\"task_id\": task_id, \"ok\": status == \"done\",\n                  \"text\": text, \"files\": ctx.files,",
+    "replace": "            _r = {\"task_id\": task_id, \"ok\": status == \"done\",\n                  \"text\": \"\", \"files\": ctx.files,",
+    "test": "tests/test_a_job_question_is_delivered_as_written.py::test_a_worker_that_ends_on_a_question_reaches_the_funnel_with_it"
   }
 ]
