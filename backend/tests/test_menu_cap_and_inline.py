@@ -48,8 +48,14 @@ def test_the_inline_picker_finds_the_command_the_menu_trimmed():
 def test_the_first_word_filters_and_the_rest_is_carried():
     """Their rule: the word filters by name or summary, the rest is the
     argument. A summary match is a hit too, so /pause comes back for "new"
-    because its summary says "Pause new automatic work"."""
-    results, _ = telegram.inline_results(Solus.COMMANDS, "new hello world")
+    because its summary says "Pause new automatic work".
+
+    Built on a catalog of its own rather than Solus.COMMANDS: F of the
+    no-commands plan left that one name (/start), and this is a rule about
+    the picker, not about what Solus offers."""
+    catalog = (("/new", "/new", "Mark a new topic in this chat", False),
+               ("/pause", "/pause", "Pause new automatic work", True))
+    results, _ = telegram.inline_results(catalog, "new hello world")
     ids = [r["id"] for r in results]
     assert "new" in ids and "pause" in ids, ids
     got = [r for r in results if r["id"] == "new"][0]
@@ -78,7 +84,7 @@ def test_a_stranger_gets_an_empty_list_not_the_catalog():
     """The edge: an inline query arrives from a chat the bot is not in."""
     tg = telegram.Telegram("123:abc", [424242])
     out = _poll(tg, [{"update_id": 1, "inline_query": {
-        "id": "iq1", "from": {"id": 999}, "query": "new", "offset": ""}}])
+        "id": "iq1", "from": {"id": 999}, "query": "start", "offset": ""}}])
     answers = [j for m, j in tg.calls if m == "answerInlineQuery"]
     assert answers and answers[0]["results"] == [], tg.calls
     assert out == [], out
@@ -87,7 +93,7 @@ def test_a_stranger_gets_an_empty_list_not_the_catalog():
 def test_the_owners_inline_query_is_answered_and_sends_no_message():
     tg = telegram.Telegram("123:abc", [424242])
     out = _poll(tg, [{"update_id": 1, "inline_query": {
-        "id": "iq2", "from": {"id": 424242}, "query": "new", "offset": ""}}])
+        "id": "iq2", "from": {"id": 424242}, "query": "start", "offset": ""}}])
     answers = [j for m, j in tg.calls if m == "answerInlineQuery"]
     assert answers and answers[0]["results"], tg.calls
     assert answers[0]["inline_query_id"] == "iq2"

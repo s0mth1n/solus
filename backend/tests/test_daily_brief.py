@@ -113,12 +113,14 @@ def test_one_word_turns_it_off_and_on(tmp_path, monkeypatch):
         # this test was red, independent of the hour.
         await app.handle({"text": text, "message_id": next(ids)})
         await asyncio.sleep(0.2)
-    _run(say("/brief off"))
+    # F (12-21): "brief off" and "brief on" are the phrase table's own
+    # entries; a TIME has no phrase, so 9:30 stays on the kept handler.
+    _run(say("brief off"))
     assert app.store.kv_get("brief_on") == "0"
     assert app._brief_due(now=due_at) is False
-    _run(say("/brief on"))
+    _run(say("brief on"))
     assert app._brief_due(now=due_at) is True
-    _run(say("/brief 9:30"))
+    _run(app._command("/brief 9:30", {"message_id": next(ids)}))
     assert (app.cfg.brief_hour, app.cfg.brief_minute) == (9, 30)
     assert any("Daily brief" in t for t in _texts(app))
     srv.stop()

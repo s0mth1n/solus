@@ -24,6 +24,47 @@ question, and a name with no record is not a person.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Sent:
+    """What a channel's send reports, as the fact it is - never one value for
+    two facts.
+
+    `send_to` used to answer with the transport's message id or None, and None
+    meant "the platform accepted it and gave nothing back" to the transport
+    and "sent" to its caller. #289 is what that cost: a reply said "Sent it to
+    Suresh on WhatsApp." with no id anywhere, the ledger row was written
+    "sent" with an empty id, and nothing could tell that sentence from a true
+    one.
+
+    Three states, and a fourth thing that is not a state: a send that fails
+    and leaves nothing to retry still raises, which is how the caller says why.
+      sent      the transport gave back the id that proves it has the words
+      accepted  it took the request and gave no id back
+      queued    it did not go now, and the channel is holding it for a retry
+    """
+    state: str = "accepted"          # sent | accepted | queued
+    message_id: str = ""
+
+    @property
+    def confirmed(self) -> bool:
+        return self.state == "sent"
+
+
+def sent_of(got) -> Sent:
+    """A channel's return value, read as the fact it is.
+
+    Channels answer in three shapes: this record, the transport's own id (the
+    real `send_to`, and every fake in the suite), and nothing at all. An id is
+    its own confirmation; nothing is not one, and is never read as one."""
+    if isinstance(got, Sent):
+        return got
+    if got is None:
+        return Sent("accepted", "")
+    mid = str(got)
+    return Sent("sent", mid) if mid else Sent("accepted", "")
 
 
 async def _telegram(app, address: str, words: str):
@@ -165,9 +206,14 @@ async def _whatsapp(app, address: str, words: str):
     from .whatsapp import WA_TO
     token = WA_TO.set(str(address))
     try:
-        return await wa.send(words)
+        mid = await wa.send(words)
     finally:
         WA_TO.reset(token)
+    # ITS SEND ANSWERS WITH AN ID OR WITH NOTHING, AND NOTHING HERE IS NOT
+    # "SENT" (#289): the bridge queues a message it could not post and returns
+    # None for it, so the words have not gone and the row must not say they
+    # did.
+    return Sent("sent", str(mid)) if mid else Sent("queued", "")
 
 
 CHANNELS: dict[str, dict] = {

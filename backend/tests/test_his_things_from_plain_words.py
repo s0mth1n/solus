@@ -264,18 +264,37 @@ def test_an_archive_line_that_reads_like_an_instruction_stays_data(tmp_path):
     assert before == _counts(app), "a search wrote something"
 
 
-def test_the_answer_carries_no_pointer_to_a_command():
+def test_the_answer_carries_no_pointer_to_a_command(tmp_path):
     """Part F removes the commands, so an answer that ends by telling him to
-    type one is a pointer to nothing. The two readers that still do are
-    rewritten on the way out, and this pins the rewrite on their exact
-    sentences."""
-    assert T._his_plain("\n/docs <words> finds a passage in them.") == \
-        "\nSay what you are looking for and I will search them."
-    assert T._his_plain(" - /backups all lists them.") == \
-        " - ask for all the backups to see them."
-    assert "/restore <name>" not in T._his_plain(
-        "\n/restore <name> puts one back; a date or the start of the name is "
-        "enough if it picks only one.")
+    type one is a pointer to nothing.
+
+    This used to pin `_his_plain`, a rewrite applied to the two readers on the
+    way out because their own sentences ended "/docs <words> finds a passage
+    in them" and "/restore <name> puts one back". F fixed the readers
+    themselves, so the rewrite and its helper went with the problem it
+    existed for - and the subject of this check went with them. What is
+    pinned now is the answer he actually gets, from a store that has
+    something to say, because a helper that rewrote strings could pass while
+    the reader it was protecting said something else.
+    """
+    app, srv = make_app(tmp_path, [])
+    _seed(app)
+    try:
+        docs = run(T.his_things("docs", None, app=app))
+        empty = run(T.his_things("backups", "all the backups", app=app))
+        # A POPULATED LIST IS WHERE A "/backups" POINTER WOULD ACTUALLY
+        # APPEAR (main 12-21): an empty answer cannot contain one, so the
+        # empty case alone would pass without the check having a subject.
+        # The copy is made by the weekly writer itself, not by rows planted
+        # in the folder, because a planted folder tests the fixture.
+        run(app._backup_run({}))
+        listed = run(T.his_things("backups", "all the backups", app=app))
+    finally:
+        srv.stop()
+    assert "rent-receipt.pdf" in docs, docs
+    assert listed != empty and "weekly snapshot" in listed, listed
+    for body in (docs, empty, listed):
+        assert "/" not in body, body
 
 
 def test_the_backups_reader_is_asked_for_all_only_when_he_says_all(tmp_path):

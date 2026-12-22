@@ -55,6 +55,8 @@ def test_the_upgrade_rehearsal_installs_the_old_revision_first():
     nothing: the old side has to be a different, older commit."""
     from solus import rehearsal
     src, branch, head, dirty = rehearsal._source()
-    old = "64f80c7"
-    assert head and not head.startswith(old), (head, old)
+    old = rehearsal.old_rev(src)
+    assert old, (f"{rehearsal.OLD_REV_REF} does not resolve in {src}: the "
+                 "upgrade would have no old side (#490)")
+    assert head and old != head, (head, old)
     assert os.path.isdir(os.path.join(src, "deploy"))
