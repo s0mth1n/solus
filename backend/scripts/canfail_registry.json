@@ -1125,5 +1125,12 @@
     "find": "    return _store_strip_imperative(text)\n",
     "replace": "    return text\n",
     "test": "tests/test_mechanisms_direct.py::test_the_agent_path_uses_the_store_strip"
+  },
+  {
+    "name": "an unrelated ask is folded into the running job (the overlap gate)",
+    "file": "backend/solus/agent.py",
+    "find": "        if _is_new_request(text) and _topic_overlap(text, task) == 0 \\\n",
+    "replace": "        if False and _is_new_request(text) and _topic_overlap(text, task) == 0 \\\n",
+    "test": "tests/test_a_steer_is_split_by_overlap.py::test_an_ask_that_shares_nothing_never_reaches_the_judge"
   }
 ]

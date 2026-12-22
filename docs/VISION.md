@@ -42,7 +42,7 @@ done, this file is the only place they live.
 - **A job's result comes back when it is ready, without being asked for,** one per job.
 - **A job that is stuck or waiting says so, with the cause.**
 - **A message during a job steers that job,** in the same turn, rather than starting a second one.
-- **A steer that shares words with the running job folds into it as a note, and one that shares nothing is answered as its own clarifying question.** Neither becomes a guess: the judge reads the overlap, so "also check what the same desks cost in euros" reaches the running work while "book me a table on Friday night" comes back as its own ask. A new ask whose words do overlap the running task can still land as a note, and that is the accepted cost - a note in a running task is cheaper than a question in front of him mid-burst.
+- **A steer that shares words with the running job folds into it as a note, and one that shares nothing is answered as its own clarifying question.** <!--claim: rule_22_steer_overlap | code=solus/agent.py::self.trace("steer_skipped_new_topic", task=task["id"]) | test=tests/test_a_steer_is_split_by_overlap.py::test_an_ask_that_shares_nothing_never_reaches_the_judge --> Neither becomes a guess: the judge reads the overlap, so "also check what the same desks cost in euros" reaches the running work while "book me a table on Friday night" comes back as its own ask. A new ask whose words do overlap the running task can still land as a note, and that is the accepted cost - a note in a running task is cheaper than a question in front of him mid-burst.
 - **Redirecting stops the old job and starts the new one,** and both are confirmed.
 - **A parked job is never described as running,** and a resumed job says it resumed.
 
