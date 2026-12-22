@@ -1724,6 +1724,28 @@ _WRITE_VERBS = frozenset((
 _REDIR_TARGET = re.compile(r"""(?:\d*>>?)\s*([^\s'"|;&<>()]+)""")
 
 
+def outside_line(real: str, written: str = "", *, action: str = "touch that",
+                 shown=None) -> str:
+    """What a refusal actually means, in words that are true (#337).
+
+    THE SENTENCE PROMISED MORE THAN THE CODE DID (main 12-20). It said "I can
+    only work inside my own space", and then `cat /etc/passwd` ran in the
+    sandbox and handed back the file - because a READ of a system root is
+    allowed by design, which confine() states in its own docstring ("READ AND
+    WRITE DO NOT SHARE ONE ANSWER"). The rule is narrow and sayable: the
+    system's own read-only roots may be read, and anything is written only
+    inside his folder and the worker's scratch. A refusal is that rule, not a
+    claim about what the machine can see.
+    """
+    where = shown if shown is not None else real
+    line = (f"I can't {action} from here: {where} is outside the places I'm "
+            "allowed to reach. I can read the system's own read-only "
+            "folders, and I can only write inside my workspace.")
+    if written and written != where:
+        line += f" You wrote {written}."
+    return line
+
+
 def _write_targets(cmd: str) -> set:
     """The path tokens this command WRITES, judged per token: a redirect's
     target, or any path argument of a segment whose verb writes.

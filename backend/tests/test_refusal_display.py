@@ -34,7 +34,14 @@ UNSAFE = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 @pytest.mark.parametrize("bad", list(UNSAFE))
 def test_a_bidi_control_in_a_refused_path_is_not_shown_raw(tmp_path, bad):
     out = _run(tmp_path, f"echo x > /etc/{bad}evil.conf")
-    assert "outside it" in out, out
+    # THE SENTENCE IS THE RULE, NOT A CLAIM ABOUT THE BOX (#337). Pinned by
+    # its own words rather than a fragment: "outside it" was a fragment, and
+    # it is exactly what this change replaces, so a fragment here either
+    # fails on the new wording or passes on the old one - both wrong.
+    assert ("is outside the places I'm allowed to reach. I can read the "
+            "system's own read-only folders, and I can only write inside "
+            "my workspace.") in out, out
+    assert "outside it" not in out, out
     assert bad not in out, f"{bad!r} reached the sentence he reads: {out!r}"
 
 
