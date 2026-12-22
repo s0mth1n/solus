@@ -15,11 +15,20 @@ exists, and it is skipped there VISIBLY rather than folded into the same skip
 as the mode - a guard that skips in the environment that produced the defect
 is not a guard.
 
+TWO TESTS, NOT ONE TEST AND A SKIP (12-21). They used to be one test whose
+group lookup sat in a `try` after the mode assertion, with `pytest.skip` in
+the `except` - rule 4 of docs/CHECKS-THAT-CANNOT-FAIL.md. On a host with no
+SHELL_USER group that reported `skipped` having already asserted the mode, so
+the mode's pass was invisible in the summary and the group check read as the
+whole test. Now the mode check never skips and the group-owner check decides
+before it does any work, which is the shape rule 4 asks for.
+
 The workspace root is pointed at the test's own folder, because this box's
 real one is not writable and start_command would fall back to the data dir,
 so the test would measure a folder nobody asked it about.
 """
 import asyncio
+import contextlib
 import grp
 import os
 import shutil
@@ -32,8 +41,22 @@ from test_core import make_app
 SHELL_USER = "solus-shell"
 
 
-def test_a_job_first_to_the_scratch_gets_a_folder_the_shell_user_can_enter(
-        tmp_path, monkeypatch):
+def _shell_user_gid():
+    """The shell user's gid, or None where this host has no such group.
+
+    PROBED BEFORE ANY WORK (12-21). A None here is "cannot see", never a
+    truthy stand-in: the caller skips on it, and the skip happens before the
+    job is started rather than after an assertion has already run.
+    """
+    try:
+        return grp.getgrnam(SHELL_USER).gr_gid
+    except KeyError:
+        return None
+
+
+@contextlib.contextmanager
+def _job_first_to_the_scratch(tmp_path, monkeypatch):
+    """A task scratch folder nothing has touched, and the job that made it."""
     ws = tmp_path / "ws"
     ws.mkdir()
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
@@ -54,16 +77,27 @@ def test_a_job_first_to_the_scratch_gets_a_folder_the_shell_user_can_enter(
     jid = out.split("started #", 1)[1].split(":", 1)[0] if "started #" in out else ""
     try:
         assert os.path.isdir(cwd), "the job did not make its working folder"
+        yield cwd
+    finally:
+        if jid:
+            bgjob.stop(jid, data_dir=str(app.cfg.data_dir), grace=1.0)
+
+
+def test_a_job_first_to_the_scratch_gets_a_folder_the_shell_user_can_enter(
+        tmp_path, monkeypatch):
+    with _job_first_to_the_scratch(tmp_path, monkeypatch) as cwd:
         st = os.stat(cwd)
         # portable: 0o2770 against 0o42700 is the whole difference between
         # the folder the shell user can enter and the one bwrap refuses
         assert st.st_mode & 0o7770 == 0o2770, oct(st.st_mode)
-        try:
-            gid = grp.getgrnam(SHELL_USER).gr_gid
-        except KeyError:
-            pytest.skip("mode checked above; the group owner needs a "
-                        + SHELL_USER + " group on this host")
+
+
+def test_a_job_first_to_the_scratch_is_owned_by_the_shell_group(
+        tmp_path, monkeypatch):
+    gid = _shell_user_gid()
+    if gid is None:
+        pytest.skip("the group owner needs a " + SHELL_USER
+                    + " group on this host")
+    with _job_first_to_the_scratch(tmp_path, monkeypatch) as cwd:
+        st = os.stat(cwd)
         assert st.st_gid == gid, (st.st_gid, gid)
-    finally:
-        if jid:
-            bgjob.stop(jid, data_dir=str(app.cfg.data_dir), grace=1.0)
