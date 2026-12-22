@@ -174,9 +174,12 @@ def test_the_outage_is_detected_once_per_ask(tmp_path):
 
 
 def test_commands_still_work_while_offline(tmp_path):
+    """The readout answers with no model, which is the only door left while
+    the model is down: F took the command off the chat path, and the plain
+    words reach the same readout through the model. Filed with #477."""
     app, srv = _down(tmp_path)
     said = _say(app)
-    _ask(app, "/schedules")
+    run(app._command("/schedules", {"message_id": 1}))
     srv.stop()
     assert said and "No schedules." in said[0]
     assert not any("No model is reachable" in s for s in said)

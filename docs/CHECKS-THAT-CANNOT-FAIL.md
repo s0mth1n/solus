@@ -42,7 +42,10 @@ statements. Seven AST detectors plus two targeted passes, 4.5 seconds.
   skipped" while the table three lines below says it was not run.
 - `tests/test_browser_ax.py` and `tests/test_browser_forms.py` carry a
   module-level `skipif` on Chrome, so 26 tests never run on a box without it
-  and a green run says nothing about them.
+  and a green run says nothing about them. (12-21: `tests/ci_must_run.txt`
+  names them as tracked and not yet listed, and they join it in the same
+  commit that installs a browser on the runner - listing them first would red
+  every run until then. #493 owns that work.)
 - `tests/test_shell_identity.py` and `tests/test_skill_import.py` skip from
   inside an `except` around an environment probe. Honest, since the probe is a
   real precondition, but each is a check that reports neither pass nor fail.
@@ -372,3 +375,67 @@ Compare syntax trees for a bare name repeated, not the text of two calls.
 The five that survived both scans were tests whose name promises a claim and
 whose body only proves the call does not raise, plus one `assert B and True`
 where `B` is a module and therefore always truthy.
+
+## The third outcome, and the exit code that carries it
+
+A check answers one question about the tree, and it can fail to answer. The
+failure that costs the most is the quiet one: the path it was given is not
+there, the artifact it reads is missing, the tool it shells out to is not
+installed, and it reports "nothing to report" with exit 0. That reads as green,
+and green is the one answer nobody investigates.
+
+So every check gives three answers, and each has its own code:
+
+| code | answer |
+| --- | --- |
+| 0 | the question was answered, and the answer is yes |
+| 1 | the question was answered, and the answer is no |
+| 2 | **could not check**: what the check needed - a file, a path, a report, a tool - was not there, so no answer was given |
+
+Where a script already spends 2 on a bad command line, could-not-check is 3 and
+the row says so: `scripts/android_16kb_check.py` keeps 2 for "called wrongly"
+and uses 3 for "no zipalign here can answer `-P 16`". The number is the
+script's to declare; what is not optional is that it is distinct from 0 and
+from 1.
+
+**The inventory is enforced, not remembered.**
+`backend/scripts/check_outcomes.json` lists every script in `backend/scripts/`
+and `scripts/`: as a check with its three answers, the thing that makes it
+unable to answer, and the test that proves the third one; or as something else
+with the reason it is not a check. `tests/test_every_check_says_when_it_could_not.py` fails when a script is in neither list, when a check has no test for
+its third answer, and when a row names a test that is not in the tree. A new
+check therefore cannot join by being written: it joins with its third outcome
+and the test that pins it, or the suite reds.
+
+Four checks got that outcome on 12-20, and each had the same shape:
+
+- `dangling_names.py` and `no_caller.py` walked a path that was not there,
+  found nothing, and answered "0 dangling name(s)" and "every function has a
+  caller". `os.walk` on a missing path yields nothing, which is
+  indistinguishable from a clean tree unless the walk is counted.
+- `secrets_scan.py` printed "0 files, 0 findings - clean" for a directory with
+  nothing in it, and that sentence is what a publish step cites. Its private
+  env file, when it could not be read, exited 1 - a finding - for what was
+  really "the values this pass hunts were never loaded".
+- `docs_truth.py` read a doc that is not there as a claim that failed. No claim
+  in a document nobody opened was measured, and "1 failed" sends the reader to
+  the wrong place.
+- `tests_for_changes.py` read git's empty stdout - a sha that does not resolve,
+  a parent missing from a shallow clone - as "no package modules changed",
+  which is the same sentence as "run no tests".
+
+**The must-run list is the same rule one layer up (12-21).**
+`tests/ci_must_run.txt` names the tests whose absence a green run would hide:
+the two deploy rehearsals (#490) and the 26 browser tests (#493).
+`ci_compare.py` gives each listed test the four states #355 asks a
+reconciliation for - passed, skipped, absent, failed - and exits 1 unless it
+passed, printing the skip reason, because "1 passed, 1 skipped" reads as a
+rehearsal that ran. The list itself being unreadable is 2: a gate that cannot
+find what must run has measured nothing. The skip in the test stays honest and
+the test is untouched; it is the certification that refuses to count it.
+
+What this does not do: it does not make a check able to tell a *wrong* answer
+from a right one, and it does not touch the checks whose verdicts are richer
+than three - `canfail.py` keeps its own vocabulary (caught, cannot_fail, stale,
+red_without_the_mutation, manual_ok) and its own two extra refusals, and its row
+says so rather than flattening them.

@@ -32,7 +32,11 @@ from test_core import make_app, run
 CONTROLS = [
     # work_state: the readout of what it is doing and what it has done
     ("status", "work_state", "status"),
-    ("what's running", "work_state", "ps"),
+    # "what's running" is NOT here (F, 12-21, second pass): it answers the
+    # local health readout - up, rss, db, last task - which is the /status it
+    # was on main, and it makes no model call. ps is the words that name
+    # processes, which is what this row is for.
+    ("what processes are running", "work_state", "ps"),
     ("what are you working on", "work_state", "wyd"),
     ("what are you doing", "work_state", "wyd"),
     ("show me the task board", "work_state", "board"),
@@ -58,11 +62,16 @@ CONTROLS = [
     ("what files did I send you", "his_things", "docs"),
     ("what backups do I have", "his_things", "backups"),
     ("memory history", "his_things", "memory-log"),
-    # THE TWO THAT HAVE NO TOOL (the ruling, 12-21): they keep the command
-    # path, and F must not delete _command because the plain path calls it as
-    # an internal handler.
-    ("turn voice off", "command", "/voice off"),
-    ("brief on", "command", "/brief on"),
+    # THE TWO WITH NO FRONT TOOL (the ruling, 12-21; F kept them). F of the
+    # no-commands plan moved them off the command dispatcher onto
+    # settings.apply - the same function set_setting calls - because
+    # set_setting itself is behind the admin reveal and an ordinary turn is
+    # not offered it. So the plain words still answer, with no schema bytes
+    # and no chat message reaching the dispatcher.
+    ("turn voice off", "setting", ("voice", "off")),
+    ("reply in text from now on", "setting", ("voice", "off")),
+    ("brief on", "setting", ("brief", "on")),
+    ("switch the morning brief off", "setting", ("brief", "off")),
 ]
 
 
@@ -107,28 +116,31 @@ def _answers(srv, tool_output):
 
 def _label(row):
     what = row[2]
-    return f"{row[1]}:{what if isinstance(what, str) else what.get('kind')}"
+    if isinstance(what, str):
+        return f"{row[1]}:{what}"
+    if isinstance(what, tuple):
+        return "%s:%s" % (row[1], what[0])
+    return "%s:%s" % (row[1], what.get("kind") or what.get("key") or "?")
 
 
 @pytest.mark.parametrize("said,how,what", CONTROLS,
                          ids=[_label(c) for c in CONTROLS])
 def test_the_plain_words_reach_the_controls_own_code(tmp_path, said, how, what):
-    if how == "command":
+    if how == "setting":
         app, srv = make_app(tmp_path, {"front": [{"content": "MODEL ANSWER"}] * 4,
                                        "worker": []})
-        calls = []
-        _record_command(app, calls)
         try:
             _say_text(app, said)
+            key, value = what
+            assert srv.requests == [], (
+                f"{said!r} asked the model; it is a setting, not a task")
+            if key == "voice":
+                assert app.store.kv_get("voice_out") == value
+            else:
+                assert (app.store.kv_get("brief_on") == "0") == (value == "off")
         finally:
             srv.stop()
-        tokens = [" ".join(c.lower().split()) for c in calls if c.strip()]
-        assert what in tokens, (
-            f"{said!r} reached {tokens or 'no command path'}, wanted {what}. "
-            f"These are the controls with no tool: add the words to "
-            f"agent._PLAIN_CONTROLS.")
         return
-
     args_to_send = what if isinstance(what, dict) else {"kind": what}
     app, srv = make_app(tmp_path, {"front": [
         {"tool_calls": [(how, args_to_send)]},

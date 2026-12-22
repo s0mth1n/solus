@@ -13,6 +13,9 @@ case from a produced reason either, so both arms are pinned here.
 
 import asyncio
 import os
+from datetime import datetime, timezone
+
+from clockpin import pin_clock
 
 from solus.config import Config, Provider
 from solus.llm import LLM, _RateLimited
@@ -55,7 +58,17 @@ def _call(llm, p):
         p, [{"role": "user", "content": "hi"}], None, 64))
 
 
-def test_a_headerless_daily_cap_is_a_day_wait(tmp_path):
+def test_a_headerless_daily_cap_is_a_day_wait(tmp_path, monkeypatch):
+    """A day cap's wait is day-scale, not a minute.
+
+    PINNED (#392, 12-21) at 12:00Z, mid-day, where the day has 43200s left:
+    this read the real clock, so its `> 3600` was true for 23 hours a day and
+    false in the last one. The last hour is not this test's claim - there the
+    day genuinely has minutes left, and the classification is what has to
+    hold; test_failure_paths.py::test_a_day_cap_is_named_as_one_at_2330Z
+    pins that case.
+    """
+    pin_clock(monkeypatch, datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc))
     llm, p = _llm(tmp_path, _Resp(
         429, '{"error": {"message": "Rate limit exceeded: free-models-per-day"}}'))
     try:

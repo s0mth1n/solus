@@ -617,8 +617,8 @@ FRONT_TOOLS = [
         "in his zone, so never filter the dates yourself.",
         {"day": {"type": "string"}}, []),
     _fn("set_setting", "Change a setting in one sentence: quiet_hours, "
-        "voice, model, cap, shell, browser, allowlist. undo reverts the "
-        "last one.",
+        "voice, brief, model, cap, shell, browser, allowlist. undo reverts "
+        "the last one. brief takes on, off, or a time like 07:30.",
         {"action": {"type": "string",
                     "enum": ["set", "undo", "list"]},
          "key": {"type": "string"},
@@ -11651,6 +11651,12 @@ async def _send_person(args, ctx, app):
     go, and a channel that cannot reach them is said before any card. Every
     attempt lands in the delivery ledger, so "did I tell Suresh" is answered
     from a row rather than from hope.
+
+    THE RESULT WORD IS THE CHANNEL'S OWN FACT (#289, VISION rule 44): "Sent
+    to" prints only where the transport gave back the id that proves it has
+    the words. Without one the sentence says the channel accepted the message
+    and that it cannot be confirmed, and the row says the same thing in its
+    status, so the sentence and the row cannot disagree.
     """
     if getattr(ctx, "is_worker", False):
         return ("refused: sending to another person is his call and his tap. "
@@ -11793,7 +11799,7 @@ async def _send_person(args, ctx, app):
         person, key, address, channel_name = again, key_now, address_now, \
             channel_now
     try:
-        mid = await _ob.deliver(app, key, address, words)
+        got = await _ob.deliver(app, key, address, words)
     except Exception as e:            # noqa: BLE001 - the reason is the answer
         err = f"{type(e).__name__}: {e}"[:200]
         _ob.ledger_add(store, person, key, words, "failed", added=added,
@@ -11802,13 +11808,43 @@ async def _send_person(args, ctx, app):
         return (f"error: could not send to {person['name']} on "
                 f"{channel_name}: {_words(e)}. Nothing was sent. Tell him, and say "
                 "retry if he wants it tried again.")
-    row = _ob.ledger_add(store, person, key, words, "sent", added=added,
-                         address=address, message_id=str(mid or ""))
-    _ppl.add_fact(store, int(person["id"]), "sent", words,
-                  source="delivery ledger")
+    # THE RESULT WORD AND THE ROW COME FROM THE SAME FACT (#289). The channel
+    # says what it knows: an id back is a send, no id is an acceptance nobody
+    # can confirm, and a queued message has not gone. "Sent to X" printed on
+    # any of the three was how a man was told a message reached Suresh when
+    # nothing had, and the row that read "sent" with an empty id answered the
+    # next turn's "did I tell him" with a yes it did not have.
+    sent = _ob.sent_of(got)
+    row = _ob.ledger_add(store, person, key, words, sent.state, added=added,
+                         address=address, message_id=sent.message_id)
+    if sent.confirmed:
+        # THE ACT THE CLAIM CHECK READS CARRIES THE OUTCOME (#289). The tool
+        # call's own audit row is ok for every result that is not an error
+        # prefix, so it cannot tell a send from a denial, a queue or a
+        # refusal - and a claim check reading that row would take a refused
+        # card as evidence that a message went. This row is written by the
+        # send, only when the channel gave back an id.
+        try:
+            _mid = getattr(app, "_current_msg_id", None)
+            store.audit_add("front", "send_confirmed",
+                            f"msg={_mid}" if _mid else "", True)
+        except Exception:      # noqa: BLE001 - a record, never the reply
+            pass
+    if sent.confirmed:
+        # what he sent them is a fact about that person only when it went
+        _ppl.add_fact(store, int(person["id"]), "sent", words,
+                      source="delivery ledger")
     _ppl.touch(store, int(person["id"]))
-    return (f"Sent to {person['name']} on {channel_name}: \"{words}\" "
-            f"(recorded in the delivery ledger, #{row}).")
+    if sent.state == "sent":
+        return (f"Sent to {person['name']} on {channel_name}: \"{words}\" "
+                f"(recorded in the delivery ledger, #{row}).")
+    if sent.state == "queued":
+        return (f"{channel_name} did not take the message for "
+                f"{person['name']} just now: it is queued and will be tried "
+                f"again, so nothing has gone yet (delivery ledger #{row}).")
+    return (f"{channel_name} accepted the message for {person['name']}, but "
+            "gave no message id back, so I cannot confirm it landed "
+            f"(delivery ledger #{row}).")
 
 
 async def _person(args, ctx, app):
@@ -12432,6 +12468,16 @@ async def _set_reminder(args, ctx, app):
         _now_app = time.time()
     rid = ctx.store.reminder_add(_now_app + minutes * 60, args["text"][:300],
                                  msg_id=getattr(app, "_current_msg_id", None))
+    # THE ALARM IS ARMED HERE, NOT WHEN SOMETHING ELSE WAKES THE PHONE (#507):
+    # the app has the exact alarm and nothing called it, so the reminder's own
+    # due time is what has to wake the process. The call traces its own
+    # failures and a later scheduler pass retries them; it never costs the ack.
+    _arm = getattr(app, "_arm_next_wake", None) if app is not None else None
+    if _arm is not None:
+        try:
+            await _arm("reminder_set")
+        except Exception:       # noqa: BLE001 - an ack is never lost to this
+            pass
     from . import agent as _ag3
     _ag3._TURN_REMINDER.set(True)
     if app is not None and not getattr(ctx, "is_worker", False):
@@ -13832,7 +13878,8 @@ def _sched_matches(row, query: str) -> int:
     return score
 
 
-def _quiet_note(cfg, due: float, text: str = "") -> str:
+def _quiet_note(cfg, due: float, text: str = "",
+                time_from: str = "model") -> str:
     """A job moved into his quiet hours starts when they end, and the reply
     says so rather than naming a time the job will not keep (12-17).
 
@@ -13842,6 +13889,12 @@ def _quiet_note(cfg, due: float, text: str = "") -> str:
     # A SCHEDULE ROW IS A JOB (main 12-17): the note applies to all of them,
     # because the fire loop holds all of them. The predicate that used to
     # decide here was a phrase list, and it disagreed with the row.
+    #
+    # UNLESS THE TIME IS HIS (owner decision 12-21): that fire runs at the
+    # time he named, so a note promising the quiet end is the reply lying
+    # about the row in the other direction.
+    if str(time_from or "model") == "owner":
+        return ""
     try:
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -13986,10 +14039,23 @@ def _schedule_change(args, ctx, name: str, row, app=None) -> str:
             return "error: recurring jobs need at least 5 minutes between fires. Nothing changed."
     old = cadence_words(row["every_seconds"], row["cron"])
     ctx.store.schedule_set_cadence(row["id"], every, cron, due)
+    # A CHANGE THAT NAMES A CLOCK IS HIM NAMING THE TIME (owner correction
+    # 12-21): "make it every day at 8am" makes the row his, so it fires at
+    # 08:00 instead of being held. A pure cadence change ("every 6 hours")
+    # names no hour - the next due is counted from now - so the row keeps
+    # whatever `time_from` it already had.
+    # An explicit INTERVAL is his too, and a hold does not just move an
+    # interval's fire, it breaks the spacing he chose: "every 6 hours" from
+    # 22:00 fires 04:00, 10:00, 16:00, 22:00, and holding the 04:00 one to
+    # 07:00 distorts the cadence. So the same question as every other door.
+    from .agent import _TURN_TEXT as _TURN, _hour_is_his
+    if _hour_is_his(_TURN.get() or ""):
+        ctx.store.schedule_mark_time_from(row["id"], "owner")
     after = ctx.store.schedule_get(row["id"])
     new = cadence_words(after["every_seconds"], after["cron"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
-    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"])
+    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"],
+                         after["time_from"])
     if not after["active"]:
         return (f"changed {name} from {old} to {new}. It stays paused, so "
                 f"{clock} is when it fires once you resume it.")
@@ -14042,6 +14108,12 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
             return (f"error: that would put {job_of(row)} in the past. "
                     "Say a later time, or move it to a clock time.")
         ctx.store.schedule_defer(row["id"], target)
+        # THE SAME QUESTION ON THE RELATIVE PATH (owner correction 12-21):
+        # "an hour later" names when, so the row is his and it fires at the
+        # moved time rather than holding to the quiet end.
+        from .agent import _TURN_TEXT as _TURN, _hour_is_his as _his
+        ctx.store.schedule_mark_time_from(
+            row["id"], "owner" if _his(_TURN.get() or "") else "model")
         after = ctx.store.schedule_get(row["id"])
         clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
         return f"moved {job_of(row)} to {clock}; that is its next fire."
@@ -14061,9 +14133,18 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
         # could half-do; the repeat is edited where it lives instead.
         return _schedule_change(args, ctx, job, row, app=app)
     ctx.store.schedule_defer(row["id"], due)
+    # A MOVE IS HIM CHOOSING THE TIME ONLY WHEN HE NAMED ONE (owner
+    # correction 12-21). "move it to 9:30" or "an hour later" is his; "move
+    # it to the morning" is not - the hour in it came from the model, and a
+    # row marked his on those words fires at 3am on an hour we picked. So
+    # the tool asks the turn the same question the create path asks.
+    from .agent import _TURN_TEXT as _TURN, _hour_is_his as _his
+    ctx.store.schedule_mark_time_from(
+        row["id"], "owner" if _his(_TURN.get() or "") else "model")
     after = ctx.store.schedule_get(row["id"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
-    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"])
+    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"],
+                         after["time_from"])
     if not after["active"]:
         return (f"moved {job} to {clock}; it is paused, so that is the "
                 "time it fires when you resume it.")
@@ -14858,31 +14939,6 @@ async def _need_access(args, ctx, app=None, tid=None):
 _HIS_KINDS = ("docs", "backups", "archives", "skills", "memory",
               "memory-log", "rules", "todo", "project", "goal", "help")
 
-# TWO READERS STILL POINT AT COMMANDS (12-21). _docs_text and _backups_text end
-# by naming the command that used to reach them, and part F removes those
-# commands, so a reply telling him to type /backups all would be a pointer to
-# nothing. The rewrite is here, in one place and easy to delete, until those
-# two readers say the plain words themselves.
-_HIS_HINTS = (
-    ("\n/docs <words> finds a passage in them.",
-     "\nSay what you are looking for and I will search them."),
-    (" /docs lists what I can search.",
-     " Say what you are looking for and I will search what I have."),
-    (" - /backups all lists them.", " - ask for all the backups to see them."),
-    ("\n/restore <name> puts one back; a date or the start of the name is "
-     "enough if it picks only one.",
-     "\nSay which one to put back - a date or the start of its name is "
-     "enough if it picks only one."),
-)
-
-
-def _his_plain(text: str) -> str:
-    """The same answer, with no pointer to a command that is going away."""
-    for old, new in _HIS_HINTS:
-        text = text.replace(old, new)
-    return text
-
-
 def _his_archives(app, words: str) -> str:
     """His archived conversations: the list, one page of it, or a search.
 
@@ -15082,14 +15138,14 @@ async def his_things(kind: str, words: str | None = None, *, app,
     if ctx is None:
         ctx = ToolContext(getattr(app, "cfg", None), app.store)
     if k == "docs":
-        return _his_plain(app._docs_text(said))
+        return app._docs_text(said)
     if k == "backups":
         # 'all', 'everything', 'the older ones': the reader's long list. Any
         # other words leave it at the newest twelve, which is what he asked
         # for by not asking for more.
         show_all = bool(re.search(r"\b(all|everything|older|more)\b",
                                   said.lower()))
-        return _his_plain(app._backups_text(show_all=show_all))
+        return app._backups_text(show_all=show_all)
     if k == "archives":
         return _his_archives(app, said)
     if k == "skills":

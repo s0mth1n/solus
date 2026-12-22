@@ -14,10 +14,17 @@
     "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
   },
   {
+    "name": "a job that finished on its own is counted as stopped by the stop",
+    "file": "backend/solus/bgjob.py",
+    "find": "        if (j not in was_alive and j not in touched\n                and not carried.get(t)):\n            continue",
+    "replace": "        if False:  # mutation: every row in the registry is this stop's\n            continue",
+    "test": "tests/test_a_stop_with_jobs_is_not_slow.py::test_a_job_that_ended_on_its_own_is_not_in_the_count"
+  },
+  {
     "name": "a long message is sent as the excerpt the card showed, losing his words",
     "file": "backend/solus/tools.py",
-    "find": "        mid = await _ob.deliver(app, key, address, words)",
-    "replace": "        mid = await _ob.deliver(app, key, address, words[:1500])",
+    "find": "        got = await _ob.deliver(app, key, address, words)",
+    "replace": "        got = await _ob.deliver(app, key, address, words[:1500])",
     "test": "tests/test_a_long_message_is_sent_whole.py::test_a_long_message_gets_a_card_and_is_sent_whole"
   },
   {
@@ -40,6 +47,13 @@
     "find": "        elif words and words in str(text or \"\"):",
     "replace": "        elif False:",
     "test": "tests/test_a_message_to_himself_is_a_reply.py::test_a_reply_that_echoes_the_words_does_not_get_a_second_copy"
+  },
+  {
+    "name": "a stop leaves a child of the command behind when the group sweep is off",
+    "file": "backend/solus/bgjob.py",
+    "find": "        groups = [(j, _own_groups(rows.get(j) or {})) for j, _p, _t in targets]",
+    "replace": "        groups = []  # mutation: the token sweep is the only sweep",
+    "test": "tests/test_a_stop_takes_the_whole_sandbox.py::test_a_stop_kills_a_child_of_the_command_that_carries_no_token"
   },
   {
     "name": "a URL where a file belongs is read as an upload source",
@@ -392,6 +406,13 @@
     "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
   },
   {
+    "name": "a reminder the backstop wrote is denied in the same message",
+    "file": "backend/solus/agent.py",
+    "find": "        if (_row is not None and reply and REMINDER_NO_WRITE in reply",
+    "replace": "        if (False and _row is not None and reply and REMINDER_NO_WRITE in reply",
+    "test": "tests/test_a_reminder_set_is_not_denied_in_the_same_message.py::test_the_message_he_reads_is_the_ack_and_not_a_denial_of_it"
+  },
+  {
     "name": "a report whose origin cannot be replied to is not replied to",
     "file": "backend/solus/agent.py",
     "find": "        return n < 0 and bool(getattr(self, \"appapi\", None))",
@@ -439,13 +460,6 @@
     "find": "        except Exception as e:      # noqa: BLE001\n            self.trace(\"line_unsaid\", where=\"app_secret_saved\", what=\"_say\", err=type(e).__name__)",
     "replace": "        except Exception as e:      # noqa: BLE001\n            pass",
     "test": "tests/test_a_line_that_could_not_be_said_is_named.py::test_a_line_that_could_not_be_said_is_named"
-  },
-  {
-    "name": "a split message loses the space at its boundary again",
-    "file": "backend/solus/msgshape.py",
-    "find": "    if cur and _m(cur) + _m(sep) <= limit:\n        parts.append(cur + sep)\n        return \"\"",
-    "replace": "    if cur and _m(cur) + _m(sep) <= limit:\n        parts.append(cur)\n        return \"\"",
-    "test": "tests/test_the_parts_are_the_message.py::test_every_sentence_boundary_is_the_same_message"
   },
   {
     "name": "a stated value that did not land is recorded and only counted",
@@ -674,8 +688,8 @@
   {
     "name": "the context breakdown is answered by the model",
     "file": "backend/solus/agent.py",
-    "find": "        if cmd in (\"/context\", \"/ctx\"):",
-    "replace": "        if False:  # mutation: the command falls through to the model",
+    "find": "        if isinstance(text, str) and _CONTEXT_PLAIN.match(text):",
+    "replace": "        if isinstance(text, str) and False:  # mutation: the context read falls through to the model",
     "test": "tests/test_context_command.py::test_context_is_counted_here_with_no_model_call"
   },
   {
@@ -735,32 +749,11 @@
     "test": "tests/test_pool_state_survives_restart.py::test_the_failure_streak_comes_back_at_its_rung"
   },
   {
-    "name": "the fence measures its code without the markers",
-    "file": "backend/solus/msgshape.py",
-    "find": "            if not cur and _m(render([line])) > limit:",
-    "replace": "            if not cur and _m(line) > limit:",
-    "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
-  },
-  {
     "name": "the first line loses its hard cap",
     "file": "backend/solus/agent.py",
     "find": "    return out[:limit]",
     "replace": "    return out",
     "test": "tests/test_core.py::test_first_line_trims"
-  },
-  {
-    "name": "the flat guard rejects a correct fence split again",
-    "file": "backend/solus/msgshape.py",
-    "find": "    return \"\".join(t for t in toks if t)",
-    "replace": "    return \"\\n\".join(t for t in toks if t)",
-    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_long_code_line_survives_the_whole_splitter"
-  },
-  {
-    "name": "the flat guard rstrips a fence body that ends in a space",
-    "file": "backend/solus/msgshape.py",
-    "find": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close])))",
-    "replace": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close]).rstrip()))",
-    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_body_with_spaces_is_not_sent_to_the_fallback"
   },
   {
     "name": "the floor collapses a reply that came after a new turn",
@@ -810,13 +803,6 @@
     "find": "                if _frm.get(\"id\") in self.allowed:\n                    try:\n                        await self.answer_inline",
     "replace": "                if True:  # CANFAIL\n                    try:\n                        await self.answer_inline",
     "test": "tests/test_menu_cap_and_inline.py::test_a_stranger_gets_an_empty_list_not_the_catalog"
-  },
-  {
-    "name": "the ladder is walked by preference, not in order (firejail asked first)",
-    "file": "backend/solus/confinement.py",
-    "find": "RUNGS = (\"bwrap\", \"landlock\", \"firejail\")",
-    "replace": "RUNGS = (\"firejail\", \"landlock\", \"bwrap\")",
-    "test": "tests/test_confinement_ladder.py::test_the_ladder_is_walked_in_order_and_the_first_rung_that_holds_wins"
   },
   {
     "name": "the log redactor stops redacting",
@@ -954,8 +940,8 @@
   {
     "name": "the stop reply says stopped and nothing stops",
     "file": "backend/solus/agent.py",
-    "find": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = await self.stop_all()",
-    "replace": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = 1  # the reply says stopped, nothing is stopped",
+    "find": "                _n = await self.stop_all()",
+    "replace": "                _n = 1  # the reply says stopped, nothing is stopped",
     "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
   },
   {
@@ -1048,6 +1034,76 @@
     "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
     "replace": "        if False:  # mutation: a slow front call runs inline again",
     "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
+  },
+  {
+    "name": "a sentence that opens with the send verb is not a claim",
+    "file": "backend/solus/verify.py",
+    "find": "            or _LEAD_SEND.search(text)):",
+    "replace": "            ):",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_sentence_that_opens_with_the_verb_is_a_send_claim"
+  },
+  {
+    "name": "the late marker quotes the brief the app wrote",
+    "file": "backend/solus/agent.py",
+    "find": "        label = _late_brief_label(_his_own_brief(task_brief)) \\\n            if task_brief else \"\"",
+    "replace": "        label = _late_brief_label(task_brief) if task_brief else \"\"",
+    "test": "tests/test_a_late_result_never_quotes_the_brief_we_wrote.py::test_a_late_result_names_his_ask_and_not_the_brief_we_wrote"
+  },
+  {
+    "name": "a send with no id back is called sent",
+    "file": "backend/solus/tools.py",
+    "find": "    sent = _ob.sent_of(got)",
+    "replace": "    sent = _ob.Sent(\"sent\", str(got or \"\"))",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_a_send_the_transport_gave_no_id_for_is_not_called_sent"
+  },
+  {
+    "name": "send_to reads a missing id as a sent one",
+    "file": "backend/solus/telegram.py",
+    "find": "        from .outbound import Sent\n        return Sent(\"sent\", str(last)) if last not in (None, \"\") \\\n            else Sent(\"accepted\", \"\")",
+    "replace": "        from .outbound import Sent\n        return Sent(\"sent\", str(last or \"\"))",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_send_to_reports_an_id_and_no_id_as_different_facts"
+  },
+  {
+    "name": "the tool's name counts as a send again",
+    "file": "backend/solus/verify.py",
+    "find": "SEND_ACTS = frozenset({\n    \"send_confirmed\",",
+    "replace": "SEND_ACTS = frozenset({\n    \"send_confirmed\", \"send_person\",",
+    "test": "tests/test_a_send_claim_with_nothing_behind_it.py::test_the_tool_name_alone_never_backs_a_send_claim"
+  },
+  {
+    "name": "a split message loses the space at its boundary again",
+    "file": "backend/solus/msgshape.py",
+    "find": "    if cur and _m(cur) + _m(sep) <= limit:\n        parts.append(cur + sep)\n        return \"\"",
+    "replace": "    if cur and _m(cur) + _m(sep) <= limit:\n        parts.append(cur)\n        return \"\"",
+    "test": "tests/test_the_parts_are_the_message.py::test_every_sentence_boundary_is_the_same_message"
+  },
+  {
+    "name": "the fence measures its code without the markers",
+    "file": "backend/solus/msgshape.py",
+    "find": "            if not cur and _m(render([line])) > limit:",
+    "replace": "            if not cur and _m(line) > limit:",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_the_fence_path_measures_the_part_it_emits"
+  },
+  {
+    "name": "the flat guard rejects a correct fence split again",
+    "file": "backend/solus/msgshape.py",
+    "find": "    return \"\".join(t for t in toks if t)",
+    "replace": "    return \"\\n\".join(t for t in toks if t)",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_long_code_line_survives_the_whole_splitter"
+  },
+  {
+    "name": "the flat guard rstrips a fence body that ends in a space",
+    "file": "backend/solus/msgshape.py",
+    "find": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close])))",
+    "replace": "        toks.append(re.sub(r\"\\n\", \"\", \"\\n\".join(lines[i + 1:close]).rstrip()))",
+    "test": "tests/test_a_fence_part_fits_its_limit.py::test_a_fence_body_with_spaces_is_not_sent_to_the_fallback"
+  },
+  {
+    "name": "the ladder is walked by preference, not in order (firejail asked first)",
+    "file": "backend/solus/confinement.py",
+    "find": "RUNGS = (\"bwrap\", \"landlock\", \"firejail\")",
+    "replace": "RUNGS = (\"firejail\", \"landlock\", \"bwrap\")",
+    "test": "tests/test_confinement_ladder.py::test_the_ladder_is_walked_in_order_and_the_first_rung_that_holds_wins"
   },
   {
     "name": "the transliteration floor is put back above the last release a non-x86 box can install",

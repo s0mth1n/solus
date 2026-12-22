@@ -3,13 +3,20 @@
 The doctor named the newest copy and the ctl could check one, but from chat
 there was no way to see what copies exist or to pick one, so a copy he had was
 a line in a report he could not act on.
+
+F of the no-commands plan (12-21) took /backups and /restore off the chat
+path. The listing has a plain door - his_things(kind="backups"), part B - so
+those tests drive a real turn with the scripted model. Restoring has none in
+these tests' shape: part C's plain door is a card that acts only at the tap,
+and what is pinned here is the naming, the refusal and the safety copy the
+handler produces, so those call the kept handler directly.
 """
 import os
 import sqlite3
 import time
 
 from solus import migrations
-from test_core import make_app, run
+from test_core import make_app, run, tool_text, tool_texts
 
 
 def said(app):
@@ -31,19 +38,21 @@ def take_copy(app, tag="tasks.ack_sent", age_days=0):
 
 
 def test_backups_lists_what_he_can_go_back_to(tmp_path):
-    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("his_things", {"kind": "backups"})]},
+        {"content": "ok"}], "worker": []})
     try:
         app.store.remember("fact", "the invoice was paid on the 14th")
         copy = take_copy(app)
-        run(app.handle({"text": "/backups", "message_id": 1}))
-        text = said(app)[-1]
+        run(app.handle({"text": "what backups do I have?", "message_id": 1}))
+        text = tool_text(srv)
     finally:
         srv.stop()
     assert os.path.basename(copy) in text, text
     assert "before a migration" in text, text
     assert "opens" in text, text
     assert "1 facts" in text, text
-    assert "/restore <name>" in text, text
+    assert "Say which one to put back" in text, text
 
 
 def test_a_copy_that_will_not_open_is_listed_and_not_offered(tmp_path):
@@ -53,10 +62,10 @@ def test_a_copy_that_will_not_open_is_listed_and_not_offered(tmp_path):
         size = os.path.getsize(copy)
         with open(copy, "r+b") as f:      # a real, unopenable copy
             f.truncate(size // 2)
-        run(app.handle({"text": "/backups", "message_id": 1}))
+        run(app._command("/backups", {"message_id": 1}))
         listing = said(app)[-1]
-        run(app.handle({"text": f"/restore {os.path.basename(copy)}",
-                        "message_id": 2}))
+        run(app._command(f"/restore {os.path.basename(copy)}",
+                         {"message_id": 2}))
         refused = said(app)[-1]
     finally:
         srv.stop()
@@ -70,7 +79,7 @@ def test_restore_needs_the_name_and_says_what_it_replaces(tmp_path):
     try:
         app.store.remember("fact", "the invoice was paid on the 14th")
         copy = take_copy(app)
-        run(app.handle({"text": "/restore", "message_id": 1}))
+        run(app._command("/restore", {"message_id": 1}))
         asked = said(app)[-1]
         rows = [r["text"] for r in app.store.db.execute(
             "SELECT text FROM memory").fetchall()]
@@ -89,8 +98,8 @@ def test_restoring_a_named_copy_brings_it_back_and_keeps_a_way_out(tmp_path):
         app.store.remember("fact", "the invoice was paid on the 14th")
         copy = take_copy(app)
         app.store.remember("fact", "written after the copy")
-        run(app.handle({"text": f"/restore {os.path.basename(copy)}",
-                        "message_id": 1}))
+        run(app._command(f"/restore {os.path.basename(copy)}",
+                         {"message_id": 1}))
         text = said(app)[-1]
         rows = [r["text"] for r in app.store.db.execute(
             "SELECT text FROM memory").fetchall()]
@@ -127,8 +136,15 @@ def test_twelve_copies_are_all_listed_and_the_older_ones_say_why(
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         copies = _copies(app, 12)
-        run(app.handle({"text": "/backups", "message_id": 1}))
-        text = said(app)[-1]
+        # The plain door's own function, called as the front turn calls it.
+        # Not through app.handle: the egress scrubber replaces any string that
+        # passes a card-number check, and one of these twelve stamps is
+        # Luhn-valid, so the model's copy of the listing says "[redacted]"
+        # where that copy's name was. That is the scrubber's business (its own
+        # tests own it); what this test pins is that the listing names every
+        # copy, so it reads the listing before that layer.
+        from solus import tools as _tools
+        text = run(_tools.his_things("backups", app=app))
     finally:
         srv.stop()
     for path in copies:
@@ -138,17 +154,22 @@ def test_twelve_copies_are_all_listed_and_the_older_ones_say_why(
 
 
 def test_more_than_twelve_says_how_many_older_and_how_far_back(tmp_path):
-    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("his_things", {"kind": "backups"})]},
+        {"content": "ok"},
+        {"tool_calls": [("his_things", {"kind": "backups",
+                                       "words": "all"})]},
+        {"content": "ok"}], "worker": []})
     try:
         _copies(app, 14)
-        run(app.handle({"text": "/backups", "message_id": 1}))
-        short = said(app)[-1]
-        run(app.handle({"text": "/backups all", "message_id": 2}))
-        full = said(app)[-1]
+        run(app.handle({"text": "what backups do I have?", "message_id": 1}))
+        short = tool_texts(srv)[0]
+        run(app.handle({"text": "show me all the backups", "message_id": 2}))
+        full = tool_texts(srv)[1]
     finally:
         srv.stop()
     assert "And 2 older" in short, short
-    assert "/backups all lists them" in short, short
+    assert "ask for all the backups" in short, short
     assert len(full.splitlines()) > len(short.splitlines()), (short, full)
 
 
@@ -161,9 +182,9 @@ def test_a_date_that_picks_one_copy_is_enough_and_two_is_a_question(
         app.store.remember("fact", "the invoice was paid on the 14th")
         copies = _copies(app, 3)          # same tag prefix, different stamps
         stamp = os.path.basename(copies[0]).split("-")[-1][:8]
-        run(app.handle({"text": f"/restore {stamp}", "message_id": 1}))
+        run(app._command(f"/restore {stamp}", {"message_id": 1}))
         by_date = said(app)[-1]
-        run(app.handle({"text": "/restore pre-migration-tasks", "message_id": 2}))
+        run(app._command("/restore pre-migration-tasks", {"message_id": 2}))
         ambiguous = said(app)[-1]
     finally:
         srv.stop()

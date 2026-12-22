@@ -5272,7 +5272,8 @@ def test_flush_note_reaches_the_provider(tmp_path):
 def test_status_command_is_local_and_complete(tmp_path):
     app, srv = make_app(tmp_path, [])
     app.store.task_create("phones", "research phones")
-    run(app.handle({"text": "/status", "message_id": 1}))
+    # F (12-21): /status is the plain status readout, answered locally
+    run(app.handle({"text": "what's running?", "message_id": 1}))
     body = app.tg.sent[-1][1]
     assert "up " in body and "rss" in body and "db " in body
     assert "running:" in body and "last task:" in body
@@ -5709,7 +5710,9 @@ def test_soul_file_loaded_and_reloaded_on_change(tmp_path):
     os.utime(path, (_t.time() + 5, _t.time() + 5))
     sys2 = app._front_messages("hi")[0]["content"]
     assert "pirate" in sys2 and "No em dashes" not in sys2
-    run(app.handle({"text": "/style", "message_id": 1}))
+    # F (12-21): /style is gone from chat and the voice file reloads by
+    # itself on a changed mtime, so the handler is where this is pinned
+    run(app._command("/style", {"message_id": 1}))
     assert any("reloaded" in b for k, b in app.tg.sent if k == "text")
     srv.stop()
 
@@ -7239,7 +7242,9 @@ def test_a_failed_job_never_claims_no_reason_was_given():
     from solus.agent import _stopped_line
     line = _stopped_line("Free LLM providers", "")
     assert "no reason" not in line.lower(), line
-    assert line.startswith("Free LLM providers stopped partway."), line
+    # THE TITLE IS NAMED AS A TITLE (#384, 12-21): unquoted, "Free LLM
+    # providers stopped partway" reads as though the ask itself stopped.
+    assert line.startswith('The job "Free LLM providers" stopped partway.')
     line = _stopped_line("Free LLM providers", "MemoryError: killed.")
     assert "MemoryError: killed" in line and "no reason" not in line.lower()
     assert _stopped_line("", "") == ("That stopped partway. Say the word "
@@ -10897,7 +10902,9 @@ def test_the_failure_line_carries_the_retry_offer_once():
                                       "something broke on my side"))
     assert line.lower().count("try it again") == 1, line
     assert ".." not in line, line
-    assert line.startswith("That one failed: Flights Pune to Delhi")
+    # the title is quoted now (#384): unquoted it read as the start of the
+    # sentence rather than the name of the job
+    assert line.startswith('That one failed: The job "Flights Pune to Delhi')
     # an outcome that already carries the offer gets no second one
     twice = _failed_line(line)
     assert twice.lower().count("try it again") == 1, twice

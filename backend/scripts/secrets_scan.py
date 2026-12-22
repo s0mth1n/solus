@@ -10,8 +10,11 @@ publish; a clean run prints the report the publish step cites.
     python3 scripts/secrets_scan.py --env-file /etc/solus/solus.env
     python3 scripts/secrets_scan.py --dir PATH      # scan another tree
 
-Exit 0 = clean, 1 = findings. The report NEVER prints a matched value:
-file, line number and the pattern label only.
+Exit 0 = clean, 1 = findings, 2 = could not check: there was no file to
+read, or the private env file the scan hunts for could not be read. A scan
+that read nothing is not a clean tree, and "clean" is the answer a publish
+step cites. The report NEVER prints a matched value: file, line number and
+the pattern label only.
 """
 import os
 import re
@@ -21,6 +24,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
 sys.path.insert(0, BACKEND)
+
+#: the third outcome, shared by every check in this tree: not 0 (nothing to
+#: report) and not 1 (a finding), but "I could not look".
+COULD_NOT_CHECK = 2
 
 from solus.redact import _PEM_BEGIN  # noqa: E402
 
@@ -71,10 +78,13 @@ _ALLOW = re.compile(r"(?i)(example|sample|fixture|placeholder|changeme"
                     r"secretscan:allow)")
 
 
-def _literals(env_file: str | None) -> list:
+def _literals(env_file: str | None) -> list | None:
     """Exact values from a private env file: KEY=VALUE lines, values of
     8+ chars, each one a literal to hunt. The env file itself is never
-    scanned (it is private local config, outside git)."""
+    scanned (it is private local config, outside git).
+
+    None means the file could not be read, which is neither a finding nor a
+    clean result: the values this pass exists to hunt were never loaded."""
     out = []
     if not env_file:
         return out
@@ -88,8 +98,11 @@ def _literals(env_file: str | None) -> list:
                 if len(v) >= 8:
                     out.append(v)
     except OSError as e:
-        print(f"secrets-scan: cannot read env file: {e}")
-        sys.exit(1)
+        # NOT A FINDING AND NOT A PASS: the exact values this pass exists to
+        # hunt were never read, so "clean" would be a report about nothing.
+        print(f"secrets-scan: could not check the env file: {e}",
+              file=sys.stderr)
+        return None
     return out
 
 
@@ -149,8 +162,19 @@ def main() -> int:
     if "--env-file" in args:
         env_file = args[args.index("--env-file") + 1]
     literals = _literals(env_file)
+    if literals is None:
+        return COULD_NOT_CHECK
+    tracked = _tracked(root)
+    if not tracked:
+        # A SCAN THAT READ NOTHING IS NOT A CLEAN TREE (12-20). An empty or
+        # missing directory used to print "0 files, 0 findings - clean" and
+        # exit 0, and that sentence is what the publish step cites.
+        print(f"secrets-scan: could not check {root}: it holds no file to "
+              "read, so 'clean' would be a report about nothing",
+              file=sys.stderr)
+        return COULD_NOT_CHECK
     findings = scan(root, literals)
-    files = len(_tracked(root))
+    files = len(tracked)
     if findings:
         print(f"secrets-scan: {len(findings)} finding(s) in {files} "
               f"files - publish BLOCKED")

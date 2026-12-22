@@ -110,6 +110,15 @@ def notice(row: dict) -> str:
         head = f"#{jid} did not start: {what}, so the command did not run."
         if why:
             head += f" The sandbox said: {why}"
+    elif state == "stop_failed":
+        # A STOP THAT DID NOT LAND IS NOT A DEATH (12-20, #271). It is said in
+        # his words, with what is still running, rather than announced as an
+        # ending he never asked about.
+        left = row.get("stop_failed_left") or []
+        head = (f"#{jid} could not be stopped"
+                + (": still running " + ", ".join(str(p) for p in left) if left else "")
+                + (". " + str(row.get("stop_failed_why") or "") if row.get("stop_failed_why") else "")
+                + ".")
     elif state == "stopping":
         # NOT AN ENDING, SO NOT ANNOUNCED AS ONE (12-20, review). observe()
         # no longer returns these, and this branch is here so a caller that
@@ -186,6 +195,8 @@ def summary(data_dir: str) -> str:
             # below said "gone without an exit status" while the command was
             # still running.
             when = "stopped, and its sandbox is still shutting down"
+        elif state == "stop_failed":
+            when = "could not be stopped; it may still be running"
         elif state == "finished":
             code = r.get("exit_code")
             why = bgjob.why_died(code)

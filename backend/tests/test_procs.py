@@ -215,6 +215,5 @@ def test_ps_answers_from_chat(tmp_path):
         assert said, "no answer"
         assert "Nothing has been started" in said[0] or "running" in said[0], \
             said
-        assert any(name == "/ps" for name, _u, _d, _m in app.COMMANDS)
     finally:
         srv.stop()

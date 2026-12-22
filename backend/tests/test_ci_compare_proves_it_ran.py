@@ -20,7 +20,13 @@ def _run(tmp_path, junit_body=None, known_body="a\nb\n"):
     known = tmp_path / "known.txt"
     if known_body is not None:
         known.write_text(known_body)
-    return subprocess.run([sys.executable, SCRIPT, str(junit), str(known)],
+    # AN EMPTY MUST-RUN LIST, SAID EXPLICITLY (12-21): these tests are about
+    # the floor and the red comparison, and the default path is the real list,
+    # whose entries are not in these two-case reports.
+    must = tmp_path / "must.txt"
+    must.write_text("")
+    return subprocess.run([sys.executable, SCRIPT, str(junit), str(known),
+                           "2", str(must)],
                           capture_output=True, text=True,
                           env={**os.environ, "CI_COLLECTED_FLOOR": "2"})
 

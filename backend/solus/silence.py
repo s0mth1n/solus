@@ -168,6 +168,13 @@ REGISTRY = {
         "_boot_recovery and _recover_rows call it, and both speak: the ask is "
         "named to him with a retry offer, or the task row is delivered with "
         "the line it holds"),
+    "agent.py:_poll_loop:raise:3": _c(
+        "the raise is the poll task's own death being handed up to the "
+        "supervisor after solus/bgtasks retrieved it: the guard traces "
+        "bg_task_failed with the coroutine and the error, and the supervisor "
+        "counts the death, says the line once, retries with its ladder and "
+        "gives up out loud - so a poller that dies is neither silent nor "
+        "charged to whatever runs next"),
     "agent.py:_poll_loop:raise:2": _c(
         "PollStalled is raised on purpose for the supervisor: _check_poll_stall "
         "is what noticed the missing round-trip, and the supervisor says the "
@@ -215,6 +222,13 @@ REGISTRY = {
         "is spoken there through the goal's own send funnel"),
     "agent.py:stop_all:task_finish:1": _c(
         "stop-all returns the count and both callers put it in the answer"),
+    # THE STRAY-ROW SWEEP (F, 12-21). A row marked running with no live
+    # worker behind it is finished cancelled here, not left for a boot that
+    # may not come. It is counted in the same number and named in the same
+    # "Stopped: ..." line as the live ones, so it speaks the same way.
+    "agent.py:stop_all:task_finish:2": _c(
+        "the stray-row sweep is counted in the same number and named in the "
+        "same Stopped line the bare stop sends him"),
     "agent.py:_front_tool_inner:task_finish:1": _c(
         "the stop tool returns 'task N stopped' and the front turn says it"),
     "agent.py:_jobs_spec:job_delete:1": _c(

@@ -2,39 +2,59 @@
 # 50505193418 (ubuntu-latest, non-root, bubblewrap, network, Python 3.11).
 # ci_compare.py fails a PR only on a failure not listed here.
 #
-# PRUNED 12-19: of the 70 node lines this file carried, 54 (52 distinct tests)
-# passed on that run, so they were removed. A list that excuses a passing test
-# will excuse the next real regression in it. Every line kept below still
-# failed on that run, and the two duplicate lines in the old file are gone with
-# them. Re-record this list from a CI run, not from a root box: the root box's
-# own failures are the other half of the picture and they are not the gate.
+# An entry is a red on main with a named owner and an issue, and it is removed
+# in the commit that fixes it. A red that is a function of when or where the
+# suite runs is never an entry - it is a defect in the test and it gets an
+# issue like any other (see #392, #395). A red that nobody owns is never an
+# entry either; an unowned red is how a gate starts excusing itself.
+#
+# RECONCILED 12-20 (#355). Every line was checked against a real run:
+# workflow_dispatch 50692020210, main 5a32f024, tests job 23:12:08Z-23:37:39Z.
+# Its compare step printed "6 red, 6 new, 22 known-red now pass". All 22 lines
+# this file carried were present in that report and passing, so all 22 came
+# out. A list that excuses a passing test will excuse the next real regression
+# in it, which is what this file's own header has said since 12-19.
+#
+# The six reds that run carried are NOT listed here, on purpose:
+#   #392 - the 429 clock family, three tests. A daily-cap 429 is classified
+#          from a duration that shrinks to zero at UTC midnight, so it reads as
+#          a plain 429 in the last hour before midnight. Fixed in the tests and
+#          the classification, not hidden here.
+#   #395 - test_archives_search_uses_metadata_history_search: the process zone
+#          compared against his zone, red for 5.5 hours a day on a UTC runner.
+#   #396 - test_e2e::test_delegate_worker_file_delivery: the store losing its
+#          WAL mid-run. That is a product defect, not a line.
+#   #397 - a bwrap child outliving its test. It does red on the CI box, so it
+#          is listed below as three tests, and all three come out when #397
+#          lands.
+#
+# On the record and deliberately NOT a line: #398, the deploy rehearsal's
+# whole-box test failing at step 5 of 7 on pre-merge main 2f312024. It is a box
+# red that no CI run shows, and a matching line would make ci_compare print it
+# as "now passing" on every run, which is a claim nothing measured.
 #
 # Remove a line when its test passes; never add one to hide a real regression -
 # say why in the PR when you do.
-tests/test_comparison_numbers.py::test_a_marker_that_vanishes_is_a_red
-tests/test_comparison_numbers.py::test_the_marker_sentence_counts_the_markers_in_the_file
-tests/test_no_test_grabs_the_ambient_loop.py::test_no_test_grabs_the_ambient_event_loop
-tests/test_comparison_numbers.py::test_a_row_that_gains_a_test_moves_the_completion_count
-tests/test_comparison_numbers.py::test_the_board_row_count_is_the_table_row_count
-tests/test_comparison_numbers.py::test_the_completion_count_is_the_table_s
-tests/test_comparison_numbers.py::test_the_completion_sentence_names_the_head_it_was_computed_at
-tests/test_comparison_numbers.py::test_the_evidence_sentence_counts_the_rows_that_carry_a_marker
-tests/test_comparison_numbers.py::test_the_weight_distribution_is_the_declared_one
-tests/test_score_audit.py::test_every_marker_sits_on_a_matrix_row_and_names_that_row
-tests/test_score_audit.py::test_every_matrix_row_has_nine_cells
-tests/test_score_audit.py::test_the_headline_agrees_with_the_table
-tests/test_score_audit.py::test_the_marker_check_still_bites
-tests/test_score_audit.py::test_the_matrix_keeps_its_rows_and_its_weight
 
-# Added 12-20 from run 50643069638 (main 9255af73, the CI box): the
-# leaking-fixture family, eight tests, all red on main itself. #213 fixes the
-# cause; remove these lines in the commit that lands it, and do not re-run them
-# to prove they are main's - the run above is the record.
-tests/test_photo_pdf.py::test_a_page_whose_read_comes_back_empty_does_not_lose_the_others
-tests/test_photo_pdf.py::test_a_photo_that_is_not_a_page_is_left_out_and_named
-tests/test_photo_pdf.py::test_three_pages_come_back_in_the_order_they_were_sent
-tests/test_photo_pdf.py::test_two_pages_become_one_pdf_in_order
-tests/test_photo_to_doc.py::test_make_this_a_pdf_returns_a_pdf
-tests/test_phone.py::test_price_guard_bounces_under_three_model_pages
-tests/test_phone.py::test_price_guard_passes_with_three_model_pages
-tests/test_phone.py::test_substituted_document_is_announced
+# #397: a bwrap child outlives the test that started it, and it moves between
+# runs, so this file carried four sightings of the one defect rather than one:
+# a single line would excuse one test forever while the same leak still failed
+# the compare step the next time it landed in a different test.
+#
+# THE LEAK MOVES, AND THE RECORD IS IN #397. Three different tests in
+# test_a_stop_reaches_the_command.py red with it inside eighty minutes on
+# 12-21: test_the_natural_stop_kills_the_command (12:06Z, head c79c9526),
+# test_never_mind_stops_the_work_and_says_what_it_stopped (13:16Z, 46c003fc)
+# and test_a_cancelled_schedule_stops_the_run_that_is_going (13:27Z, main
+# cfd12fb8). So a PR can red on a different test of that file on any run, and
+# a reader who does not know it will read that as the PR's fault.
+#
+# THREE OF THE FOUR CAME OUT 12-21, on measurement rather than on #397 landing.
+# Runs 50787404866 (11:44Z) and 50791968897 (12:06Z) each printed them as
+# "now passing, can leave the known-red list" on the CI box. The fourth was
+# still red at 12:06Z - the stop took 4.05s and its teardown found the bwrap
+# child still running - so it stays, and #397 stays open. The defect is the
+# stop path returning before the sandbox is reaped; three tests that stopped
+# reddening are not that fix. If the leak lands in one of them again,
+# ci_compare fails that PR, which is the point of taking them out.
+tests/test_a_stop_reaches_the_command.py::test_the_natural_stop_kills_the_command

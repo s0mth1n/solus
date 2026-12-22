@@ -518,7 +518,7 @@ CREATE TABLE IF NOT EXISTS outbound (
   address TEXT,                        -- where it went (chat id, address)
   words TEXT NOT NULL,                 -- the exact words he approved
   added TEXT,                          -- what Solus had to add, verbatim
-  status TEXT NOT NULL,                -- sent | denied | failed
+  status TEXT NOT NULL,                -- sent | accepted | queued | denied | failed
   error TEXT,                          -- why a failed send failed
   card_id TEXT,
   message_id TEXT,
@@ -698,6 +698,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   text TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
   creator TEXT NOT NULL DEFAULT 'owner',  -- 'owner' or 'task:<id>'
+  time_from TEXT NOT NULL DEFAULT 'model', -- whose clock phrase: owner or model
   full_tools INTEGER NOT NULL DEFAULT 0,  -- 1: scheduled worker keeps shell/phone
   fires_today INTEGER NOT NULL DEFAULT 0, -- per-day fire cap bookkeeping
   fires_day TEXT NOT NULL DEFAULT '',
@@ -2337,6 +2338,31 @@ WAL_AUTOCHECKPOINT_PAGES = 1000
 #: How often the agent truncates the WAL and records what the checkpoint did.
 WAL_CHECKPOINT_PERIOD_S = 300
 
+
+def crash_signature(data_dir: str) -> dict:
+    """The files a crash leaves, read before anything opens the database.
+
+    Measured on the box (12-18): a clean stop leaves solus.db at 512000 with no
+    -wal and no -shm at all, and all four SIGBUS core dumps left a 0-byte -wal
+    beside a populated -shm (32768). That pair is the one thing the four
+    crashes agree on, and it is readable from the directory before SQLite
+    touches anything - opening the database can checkpoint or create the very
+    files this reads, so it has to be read first (#406).
+
+    A STATEMENT ABOUT HOW THE LAST PROCESS ENDED, NOT ABOUT THE DATA. Nothing
+    here says what was lost, because nothing here can know: a 0-byte WAL is one
+    that was reset, and what was in it before that is not in the file any more.
+    {} when the pair is not there.
+    """
+    db = os.path.join(data_dir, "solus.db")
+    try:
+        sizes = {suf: os.path.getsize(db + suf) for suf in ("", "-wal", "-shm")}
+    except OSError:
+        return {}
+    if sizes["-wal"] != 0 or sizes["-shm"] <= 0 or sizes[""] <= 0:
+        return {}
+    return {"db": sizes[""], "wal": 0, "shm": sizes["-shm"]}
+
 #: How long a checkpoint may wait for SQLite's locks before it gives up and
 #: reports busy. It runs on its own connection, so this is the whole of its
 #: effect on the writers - 250 ms, not the app's 3000 ms busy timeout.
@@ -2660,6 +2686,13 @@ class Store:
         #: has no flock. It runs anyway and the fact is in the kv, where the
         #: pulse and the doctor read it (main 12-19)
         self.dir_unlocked = self._dir_lock.get("unlocked") or ""
+        # READ BEFORE ANYTHING OPENS THE DATABASE (#406): the open can
+        # checkpoint or create the files this reads, so it is read from the
+        # directory first. An inspection is not the process that crashed, so it
+        # does not claim the signature.
+        self.crash_signature = {} if read_only else crash_signature(data_dir)
+        if self.crash_signature:
+            self._log_line("store_crash_signature", **self.crash_signature)
         path = os.path.join(data_dir, "solus.db")
         if self.read_only:
             # AN INSPECTION IS NOT A WRITER (12-18, re-cut 12-19). --status,
@@ -9415,14 +9448,15 @@ class Store:
                      cron: str | None = None,
                      delete_after_run: bool = False,
                      creator: str = "owner",
-                     full_tools: bool = False) -> int:
+                     full_tools: bool = False,
+                     time_from: str = "model") -> int:
         cur = self.db.execute(
             "INSERT INTO schedules(every_seconds, next_due, text, cron,"
-            " delete_after_run, creator, full_tools)"
-            " VALUES (?,?,?,?,?,?,?)",
+            " delete_after_run, creator, full_tools, time_from)"
+            " VALUES (?,?,?,?,?,?,?,?)",
             (every_seconds, next_due, text, cron,
              1 if delete_after_run else 0, creator,
-             1 if full_tools else 0))
+             1 if full_tools else 0, str(time_from or "model")))
         self.db.commit()
         sid = int(cur.lastrowid)
         self.action_log("schedule", sid)
@@ -9430,7 +9464,8 @@ class Store:
 
     def schedule_replace(self, every_seconds, next_due: float, text: str,
                          cron: str | None = None, creator: str = "owner",
-                         full_tools: bool = False):
+                         full_tools: bool = False,
+                         time_from: str = "model"):
         """Insert a schedule that CORRECTS an existing one: any live
         one-shot whose subject words contain (or are contained in) the
         new text's is the same reminder moved - cancel it in the same
@@ -9451,10 +9486,10 @@ class Store:
                     cancelled.append(dict(r))
         cur = self.db.execute(
             "INSERT INTO schedules(every_seconds, next_due, text, cron,"
-            " delete_after_run, creator, full_tools)"
-            " VALUES (?,?,?,?,0,?,?)",
+            " delete_after_run, creator, full_tools, time_from)"
+            " VALUES (?,?,?,?,0,?,?,?)",
             (every_seconds, next_due, text, cron, creator,
-             1 if full_tools else 0))
+             1 if full_tools else 0, str(time_from or "model")))
         sid = int(cur.lastrowid)
         for r in cancelled:
             self.db.execute("UPDATE schedules SET active=0 WHERE id=?",
@@ -9470,7 +9505,8 @@ class Store:
         return self.db.execute(
             "SELECT id, every_seconds, next_due, last_run_at, last_status,"
             " cron, delete_after_run, text, active, creator, full_tools,"
-            " fired_pending, precheck, deliver FROM schedules WHERE id=?", (sid,)).fetchone()
+            " fired_pending, precheck, deliver, time_from FROM schedules"
+            " WHERE id=?", (sid,)).fetchone()
 
     def schedule_count_active(self) -> int:
         return self.db.execute(
@@ -9548,6 +9584,18 @@ class Store:
                         (when, sid))
         self.db.commit()
 
+    def schedule_mark_time_from(self, sid: int, who: str) -> bool:
+        """Say whose clock phrase a job now carries (owner decision 12-21).
+
+        Written when the time changes by HIS instruction - a move in chat -
+        because the column is about the phrase on the row, not about who
+        first created it."""
+        cur = self.db.execute(
+            "UPDATE schedules SET time_from=? WHERE id=?",
+            ("owner" if str(who) == "owner" else "model", int(sid)))
+        self.db.commit()
+        return cur.rowcount > 0
+
     def schedule_mark_full_tools(self, sid: int, full: bool) -> bool:
         cur = self.db.execute(
             "UPDATE schedules SET full_tools=? WHERE id=?",
@@ -9560,8 +9608,9 @@ class Store:
     def schedules_due(self, now: float) -> list:
         return self.db.execute(
             "SELECT id, every_seconds, cron, delete_after_run, text,"
-            " full_tools, next_due, precheck, deliver FROM schedules "
-            "WHERE active=1 AND fired_pending=0 AND next_due<=?",
+            " full_tools, next_due, precheck, deliver, time_from"
+            " FROM schedules"
+            " WHERE active=1 AND fired_pending=0 AND next_due<=?",
             (now,)).fetchall()
 
     def schedule_fired(self, sid: int, every_seconds,
@@ -9727,7 +9776,8 @@ class Store:
 
     def schedule_skip_with_notice(self, schedule_id: int, next_due: float,
                                   missed_hhmm: str, slot: float,
-                                  text: str) -> str:
+                                  text: str, status: str | None = None,
+                                  say_after: float = 0.0) -> str:
         """Spend the slot AND record its notice in one transaction (#286).
 
         THE TWO WRITES ARE ONE ACT, and the plan says so because the failure
@@ -9736,19 +9786,30 @@ class Store:
         owed - a job skipped with nobody told, which is the defect this
         record exists to fix. Both writes go through this connection and one
         commit, so either both are on disk or neither is; a failure rolls the
-        advance back and the next pass sees the slot still due."""
+        advance back and the next pass sees the slot still due.
+
+        A QUIET HOURS HOLD IS THE SAME SHAPE (owner decision 12-21): the row
+        moves to the quiet end and the sentence is owed, so it comes through
+        here too rather than through a second writer. `status` is the words
+        the row carries (the skip's own when omitted), and `say_after` is the
+        moment the sentence may be said - the quiet end for a hold, so it is
+        not said inside the window it is about."""
         key = f"{int(schedule_id)}:{int(float(slot))}"
+        words = status or f"missed {missed_hhmm} (down)"
         rows = self.skip_notices()
         have = any(str(r.get("key")) == key for r in rows)
         try:
             self.db.execute(
                 "UPDATE schedules SET next_due=?, last_status=? WHERE id=?",
-                (next_due, f"missed {missed_hhmm} (down)", int(schedule_id)))
+                (next_due, words, int(schedule_id)))
             if not have:
-                rows.append({"key": key, "schedule_id": int(schedule_id),
-                             "slot": float(slot), "next_due": float(next_due),
-                             "text": str(text), "state": "pending",
-                             "tries": 0, "ts": time.time()})
+                row = {"key": key, "schedule_id": int(schedule_id),
+                       "slot": float(slot), "next_due": float(next_due),
+                       "text": str(text), "state": "pending",
+                       "tries": 0, "ts": time.time()}
+                if say_after:
+                    row["say_after"] = float(say_after)
+                rows.append(row)
                 self.db.execute(
                     "INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
                     (self.SKIP_NOTICE_KV, json.dumps(self._skip_trim(rows))))
@@ -10634,12 +10695,72 @@ class Store:
                 "deleted": sorted(set(hits)),
                 "replaced": sorted(set(replaced))}
 
+    #: the side whose loss needs no repair: SQLite rebuilds the wal-index from
+    #: the -wal, which is the file the frames are actually in
+    _REBUILT_SIDE = "-shm"
+
+    def lost_sides(self, orph: dict | None = None) -> list:
+        """Which sides of the database a verdict says are lost, as suffixes.
+
+        Read from `targets`, which is the one field every producer of a verdict
+        sets. `deleted` and `replaced` say HOW a side was lost, and they are
+        not always there: a caller that only knows what moved - the alive
+        loop's verdict, a test's - must get the same answer as one holding the
+        full scan, or the two paths disagree about the same files (#406).
+        """
+        orph = self.orphaned() if orph is None else (orph or {})
+        path = os.path.join(self.data_dir, "solus.db")
+        out = set()
+        for t in (orph or {}).get("targets") or []:
+            t = str(t)
+            if t.endswith(" (deleted)"):
+                t = t[:-len(" (deleted)")]
+            if t == path or t.startswith(path + "-"):
+                out.add(t[len(path):])
+        return sorted(out)
+
+    def wal_index_only(self, orph: dict | None = None) -> bool:
+        """Is the only thing lost the wal-index, which SQLite rebuilds?
+
+        A -shm removed under this connection is not a lost write: the frames
+        are in the -wal, which is untouched, and the next opener recovers the
+        index from them. On the box it was reported as a lost WAL all the same,
+        and the price was a reopen and a replay per worker exit - a row written
+        twice (12-20) and the window the crash came through (#406).
+        """
+        sides = self.lost_sides(orph)
+        return bool(sides) and all(s == self._REBUILT_SIDE for s in sides)
+
+    def adopt_rebuilt_wal_index(self, orph: dict | None = None) -> bool:
+        """Carry on when the only side lost is a rebuilt wal-index.
+
+        The files on disk are this connection's from here on, so they are
+        adopted as its own and `sides_moved()` stops asking about a -shm that
+        is already gone. True means the verdict was adopted and there is
+        nothing to repair; False means a real orphan, and the caller repairs it
+        exactly as before.
+
+        THE DECISION IS ONE FUNCTION, NOT ONE PER CALLER (#406): the write path
+        and the alive loop both ask here, so a verdict cannot be an orphan on
+        one and nothing on the other.
+        """
+        if not self.wal_index_only(orph):
+            return False
+        self._ids = self._identities()
+        self._log_line("store_wal_index_rebuilt",
+                       targets=list((orph or {}).get("targets") or []),
+                       sides=self.lost_sides(orph))
+        return True
+
     def _connection_is_orphaned(self) -> dict:
         """The write-path question, cheap first: the stats decide whether the
         descriptor scan is worth running."""
         if not self.sides_moved():
             return {}
-        return self.orphaned()
+        orph = self.orphaned()
+        if orph and self.adopt_rebuilt_wal_index(orph):
+            return {}
+        return orph
 
     def _note_write(self, sql, args) -> None:
         """Remember what the transaction in flight wrote, so a commit that has
