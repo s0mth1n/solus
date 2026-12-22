@@ -90,8 +90,18 @@ def test_a_turn_reaches_a_collector_as_otlp_spans(tmp_path):
         app, srv = _app(tmp_path, url)
         try:
             await app.handle({"text": "hi there", "message_id": 1})
+            # TWO SIDES, AND THE TEST USED TO READ THE EARLIER ONE (#481).
+            # The collector records a request when it has read the body, which
+            # is before it answers; the counter this test asserts on is raised
+            # by flush() after _send returns. Waiting only on the collector
+            # left the assertion reading a counter the client had not reached
+            # yet, and the gap is however long the reply, the client and the
+            # scheduler take - microseconds on an idle box, long enough to
+            # lose the race under a loaded one. Wait for the state asserted
+            # on, which is the counter, and let the collector's copy be the
+            # proof the wire carried it.
             for _ in range(100):
-                if col.requests:
+                if col.requests and telemetry.stats()["sent"]:
                     break
                 await asyncio.sleep(0.05)
             assert col.requests, "nothing reached the collector"

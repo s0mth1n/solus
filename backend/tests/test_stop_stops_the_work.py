@@ -81,15 +81,35 @@ def test_the_running_worker_is_actually_cancelled(tmp_path):
 
 def test_the_stopped_work_never_arrives(tmp_path):
     """A flag can say stopped. Only the work being dead keeps the result from
-    landing, and this waits past the moment it would have."""
-    app, srv = make_app(tmp_path, _script(answer_after_sleep=2))
+    landing.
+
+    THE WINDOW IS THE WORKER'S DEATH, NOT A CLOCK (#481). This used a `sleep 2`
+    command and then slept 3.0s "past where the answer would have come", which
+    made the test a bet that the box handles "/stop" inside two seconds. It
+    does on an idle box and it did not on a loaded one: run 50761652385 (head
+    964758ce) failed here 5.9s in with the worker's result in his texts,
+    because the command had already finished before the stop was handled. The
+    command is now the same 30s one the first test uses, so the stop always
+    lands inside it, and what is waited for is the worker's own task ending
+    cancelled - the state that is supposed to keep the result from landing.
+    That the task really ends cancelled is the first test's assertion; this is
+    the delivery side of it, and it no longer depends on how fast the box is.
+    """
+    app, srv = make_app(tmp_path, _script())     # the 30s command
 
     async def go():
         await app.handle({"text": "slow task", "message_id": 1})
-        assert await _running_worker(app) is not None, \
+        task = await _running_worker(app)
+        assert task is not None, \
             "no command was running, so the stop had nothing to stop"
         await app.handle({"text": "stop", "message_id": 2})
-        await asyncio.sleep(3.0)     # past where the answer would have come
+        for _ in range(200):
+            if task.done():
+                break
+            await asyncio.sleep(0.05)
+        assert task.done(), ("the stop left the worker running, so nothing "
+                             "here says the result would not have landed")
+        await asyncio.sleep(1.0)    # the delivery loop's own beat
 
     run(asyncio.wait_for(go(), timeout=60))
     assert not any("WORKER RESULT" in b for b in _texts(app)), _texts(app)
