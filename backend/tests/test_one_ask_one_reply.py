@@ -311,7 +311,13 @@ def test_a_fast_task_says_the_answer_and_nothing_before_it(tmp_path):
                    {"content": "STATUS: DONE\nThe deploy check passed."}],
     }
     app, srv = make_app(tmp_path, script)
-    app.cfg.ack_delay_s = 4.0            # the shipped wait: the ack is dropped
+    # The case is a task that answers before the start line's wait ends, so
+    # that wait is set well past how long this scripted job can take. It was
+    # the shipped 4 s, and on a loaded CI runner the job sometimes took longer:
+    # the start line then went out by design and the test saw two sends (main
+    # CI, 2 runs). The property is unchanged: when the answer comes first, it
+    # is the only line, and it is not the research milestone.
+    app.cfg.ack_delay_s = 30.0
     sent = []
     orig = app.tg.send
 
