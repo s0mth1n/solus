@@ -3481,10 +3481,32 @@ class Stick:
         now = time.time()
         # a message a failed send kept retries on its own backoff here, so a
         # quiet hour does not hold it until his next message (12-16)
-        try:
-            await self.tg._flush_outbox()
-        except Exception as e:  # noqa: BLE001 - the sweep never dies on this
-            self.trace("outbox_flush_failed", err=type(e).__name__)
+        # A TRANSPORT OUTBOX IS A CAPABILITY, NOT A REQUIREMENT (#312). The
+        # app-only adapter (NullTG, behind MirrorTG when the app API is on)
+        # has no _flush_outbox, so calling it raised AttributeError on every
+        # pass and traced outbox_flush_failed - a broken flush reported where
+        # there is no outbox to flush. A channel that owns an outbox is asked
+        # to drain it; one that does not is simply not asked, and the rest of
+        # the sweep runs either way. A real flush failure is still traced,
+        # with its stage, so the two can never be read as the same thing.
+        _flush = getattr(self.tg, "_flush_outbox", None)
+        if callable(_flush):
+            # a change back to a channel with an outbox is a change: clear
+            # the name so a later return to app-only is traced again
+            self._flush_skipped_for = None
+            try:
+                await _flush()
+            except Exception as e:  # noqa: BLE001 - the sweep never dies on this
+                self.trace("outbox_flush_failed", stage="delivery_sweep",
+                           err=type(e).__name__)
+        else:
+            # once per adapter, not once per pass: the sweep runs every 20s,
+            # so tracing this each pass would bury the log the incident was
+            # read from. A different adapter is a new fact and is traced.
+            _name = type(self.tg).__name__
+            if getattr(self, "_flush_skipped_for", None) != _name:
+                self._flush_skipped_for = _name
+                self.trace("outbox_flush_skipped", adapter=_name)
         try:
             rows = self.store.tasks_undelivered(now)
         except Exception as e:  # noqa: BLE001
