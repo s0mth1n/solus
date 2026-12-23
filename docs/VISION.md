@@ -65,7 +65,7 @@ done, this file is the only place they live.
 
 - **It is honest about what it checked.** It says "I checked" only when it did. It says when something is a guess, and it never invents a result.
 - **One chain checks every reply,** whether it is the front turn's answer or the answer delivered for a delegated job.
-- **The order of those checks is a rule:** shape before content, a withdrawal before an annotation, specific before general, one source of truth per fact, and nothing added may be withdrawn by a check that runs after it.
+- **The order of those checks is a rule:** shape before content, a withdrawal before an annotation, specific before general, one source of truth per fact, and nothing added may be withdrawn by a check that runs after it. <!--claim: rule_35_chain_order | code=stick/agent.py::EVIDENCE_ORDER = ( | test=tests/test_the_chain_order_is_a_rule.py::test_the_chain_runs_in_the_declared_order -->
 - **A sentence crediting a page whose fetch came back unusable** is removed, and the address is named instead.
 - **A refusal or a report about a condition is composed from the value that was tested,** never from an argument name or the exception type that happened to be nearby.
 - **A marker sentence is composed from the record of what this turn actually did:** never a constant, and never written at a call site.
@@ -99,7 +99,7 @@ done, this file is the only place they live.
 - **A provider in a cooldown is skipped until the cooldown ends.**
 - **The same tool call twice in one job returns "already ran"** rather than running again. <!--claim: rule_65_already_ran | code=stick/agent.py::You already ran this exact call | test=tests/test_the_same_call_twice_already_ran.py::test_a_repeated_successful_call_runs_once -->
 - **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
-- **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.
+- **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat. <!--claim: rule_67_no_key_in_code | code=backend/scripts/key_scan.py::def scan( | test=tests/test_no_key_in_the_tree.py::test_the_tree_carries_no_key_literal -->
 - **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.
 
 ### Trust

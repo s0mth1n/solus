@@ -14440,40 +14440,38 @@ class Stick:
             # front turn runs, so it has to be able to see the path.
             "where": where,
         }
-        steps = (
-            # mechanical removal FIRST, judgement second: the strip deletes
-            # text that is not ours, and a guard that runs before it judges
-            # words it is about to delete
-            ("injected", lambda r: self._strip_injected(r)),
-            ("check_back_promise", lambda r: self._back_check_back_promise(
-                r, text)),
-            ("reminder_claim", lambda r: self._back_reminder_claim(r)),
-            ("flight_origin", lambda r: self._back_flight_origin(r, text)),
-            ("running_names", lambda r: self._back_running_names(r)),
-            ("verify_line", lambda r: self._back_verify_line(r)),
-            # a page the run fetched and got nothing usable from is
-            # narrower than a source the run never read, so it speaks first
-            ("unread_pages", lambda r: self._back_unread_pages(r)),
-            ("unheld_sources", lambda r: self._back_unheld_sources(r)),
-            ("page_absence", lambda r: self._back_page_absence_claims(r)),
-            ("unverified_limits", lambda r: self._back_unverified_limits(r)),
-            ("stripped_aggregates", lambda r: self._back_stripped_aggregates(r)),
-            ("unearned_counts", lambda r: self._back_unearned_counts(r)),
-            ("expired_offers", lambda r: self._back_expired_offers(r)),
-            ("price_asof", lambda r: self._back_price_asof(r)),
-            ("rule_clash", lambda r: self._back_rule_clash(r, text)),
-            ("figure_correction",
-             lambda r: self._back_figure_correction(r)),
-            # ROW 66, LAST ON PURPOSE: the receipt is written after every
-            # guard, so nothing edits it. Front lane only - a worker's answer
-            # carries its own Sources line, written by the run that read the
-            # pages, and this ledger is the turn's.
-            ("sources_footer", lambda r: (self._sources_footer(r)
-                                          if where == "front" else r)),
-        )
+        steps = {
+            "injected": lambda r: self._strip_injected(r),
+            "check_back_promise": lambda r: self._back_check_back_promise(
+                r, text),
+            "reminder_claim": lambda r: self._back_reminder_claim(r),
+            "flight_origin": lambda r: self._back_flight_origin(r, text),
+            "running_names": lambda r: self._back_running_names(r),
+            "verify_line": lambda r: self._back_verify_line(r),
+            "unread_pages": lambda r: self._back_unread_pages(r),
+            "unheld_sources": lambda r: self._back_unheld_sources(r),
+            "page_absence": lambda r: self._back_page_absence_claims(r),
+            "unverified_limits": lambda r: self._back_unverified_limits(r),
+            "stripped_aggregates":
+                lambda r: self._back_stripped_aggregates(r),
+            "unearned_counts": lambda r: self._back_unearned_counts(r),
+            "expired_offers": lambda r: self._back_expired_offers(r),
+            "price_asof": lambda r: self._back_price_asof(r),
+            "rule_clash": lambda r: self._back_rule_clash(r, text),
+            "figure_correction": lambda r: self._back_figure_correction(r),
+            "sources_footer": lambda r: (self._sources_footer(r)
+                                         if where == "front" else r),
+        }
+        if set(steps) != set(EVIDENCE_ORDER):
+            # a guard added to one and not the other is a guard that never
+            # runs, or runs in no declared place: refuse rather than guess
+            raise RuntimeError(
+                "evidence chain and EVIDENCE_ORDER disagree: "
+                f"{sorted(set(steps) ^ set(EVIDENCE_ORDER))}")
         out = reply
         try:
-            for name, fn in steps:
+            for name in EVIDENCE_ORDER:
+                fn = steps[name]
                 before = out
                 try:
                     out = fn(out) or ""
@@ -50156,7 +50154,9 @@ def _asks_only(ask: str) -> bool:
     return True
 
 
-_MUTATE_TOOLS = {"write_file", "edit_file", "apply_patch", "pdf"}
+# what writes is declared per tool in tools.py (#387); kept under its old
+# name for the readers that import it
+_MUTATE_TOOLS = set(tools.WRITE_TOOLS)
 _READ_SHELL = re.compile(
     r"(?i)^\s*(cat|ls|head|tail|grep|find|wc|echo|pwd|file|stat|which|"
     r"jq|sed -n|awk|sort|uniq|diff|env|date)\b")
@@ -50178,10 +50178,18 @@ _WRITE_HINT = re.compile(r">>?|;|&&|\||\bsed\s+-i|\btee\b")
 
 
 def _is_mutation(fname: str, args: str) -> bool:
-    if fname in _MUTATE_TOOLS:
+    """Does this call write? A declared write tool does, a declared read does
+    not, shell decides by its command line, and a tool nobody declared is a
+    write until it is (#387). An MCP tool is judged by its own gate, which
+    cards every tool its config does not mark safe."""
+    if fname in tools.WRITE_TOOLS:
         return True
-    if fname != "shell":
+    if fname == "shell":
+        pass
+    elif fname in tools.READ_ONLY_TOOLS or str(fname).startswith("mcp__"):
         return False
+    else:
+        return True
     cmd = _cmd_of(args)
     # redirection, a command chain or a write flag is a write even when the
     # line starts with a read verb ("cat a > b", "ls; touch f")
@@ -53275,6 +53283,42 @@ _TAG_QUESTION = re.compile(
     r"(?i),\s*(?:(?:is|are|was|were|do|does|did|have|has|had|will|would|"
     r"can|could|should)(?:n'?t| not)?\s+(?:it|they|we|you|i|there|that|he|"
     r"she)|right|yeah|no)\s*[?.!]*\s*$")
+# THE ORDER OF THE EVIDENCE CHECKS IS A RULE (VISION rule 35): shape before
+# content, a withdrawal before an annotation, specific before general, one
+# source of truth per fact, and nothing added may be withdrawn by a check that
+# runs after it. _evidence_chain runs its guards in exactly this order, and a
+# test pins it, so a refactor cannot reorder them silently.
+EVIDENCE_ORDER = (
+    # shape before content: the strip deletes text that is not ours, and a
+    # guard that ran before it would judge words it is about to delete
+    "injected",
+    # withdrawals before annotations: each of these removes or replaces a
+    # claim the reply cannot stand behind
+    "check_back_promise",
+    "reminder_claim",
+    "flight_origin",
+    "running_names",
+    # an annotation, but one later checks read: what was checked is said
+    # before anything is judged against it
+    "verify_line",
+    # specific before general: a page fetched and found empty is narrower
+    # than a source never read, so it speaks first
+    "unread_pages",
+    "unheld_sources",
+    "page_absence",
+    "unverified_limits",
+    "stripped_aggregates",
+    "unearned_counts",
+    "expired_offers",
+    "price_asof",
+    "rule_clash",
+    # one source of truth per fact: a figure he was told is corrected once,
+    # after every other check has had its say on the line it sits in
+    "figure_correction",
+    # nothing added may be withdrawn later: the receipt is written after
+    # every guard (row 66), so no check edits it
+    "sources_footer",
+)
 _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"

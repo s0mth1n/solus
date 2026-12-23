@@ -1729,6 +1729,57 @@ def google_tools() -> list:
     return list(GOOGLE_TOOLS)
 
 
+
+# EVERY TOOL SAYS WHETHER IT WRITES (#387). agent._is_mutation read a tool as
+# read-only by omission: a name missing from its four-name list was a read, so
+# a forgotten write tool passed the question-turn refusal and the
+# verify-after-write check. Each tool is now declared here, and a tool in
+# neither set is a write until it is declared (Home Assistant's ToolAnnotations
+# default, helpers/llm.py, Apache-2.0: a tool that declares nothing is taken
+# to write; the MCP spec's destructiveHint default agrees). shell is neither:
+# its command line decides. The declarations match what the list said on
+# 12-23, so no existing tool changes kind here.
+WRITE_TOOLS = frozenset(("write_file", "edit_file", "apply_patch", "pdf"))
+READ_ONLY_TOOLS = frozenset((
+    "day_view",
+    "agent_settings", "briefcase", "calendar_freebusy", "calendar_list",
+    "calendar_manage", "change", "command_history", "command_status",
+    "commitment", "constraint", "convert", "date_math", "delegate_group",
+    "delegate_task", "device_status", "docs_create", "docs_read",
+    "docs_structure", "documents", "drive_list", "drive_read",
+    "drive_search", "drive_upload", "edit_code", "edit_code_set",
+    "edit_document", "execute_code", "expense_sheet", "expense_total",
+    "explain_command", "export_patch", "fact_history", "file_done",
+    "fix_batch", "fix_change_finding", "fix_finding", "follow_up", "forget",
+    "generate_password", "google_connect", "group_digest", "group_memory",
+    "group_state", "his_things", "history_search", "home_devices",
+    "home_set_temperature", "home_state", "home_turn_off", "home_turn_on",
+    "hygiene_fix", "hygiene_gate", "hygiene_sweep", "image_generate",
+    "list_commands", "list_files", "list_schedules", "list_tasks",
+    "mail_draft", "mail_read", "mail_search", "mail_send", "mailbox_read",
+    "mailbox_search", "mailbox_send", "manage_schedule", "maps",
+    "mark_new_topic", "memory_age", "memory_export", "memory_file",
+    "memory_list", "memory_pin", "memory_refresh", "memory_timeline",
+    "memory_update", "messaging_admin", "need_access", "note_task",
+    "people_audit", "person", "phone_awake", "phone_frame", "phone_global",
+    "phone_launch", "phone_mcp", "phone_ping", "phone_read_list",
+    "phone_screenshot", "phone_stop", "phone_swipe", "phone_tap",
+    "phone_text", "phone_tree", "plan_update", "pre_push_review",
+    "project_map", "project_score", "propose_conventions", "react",
+    "read_document", "read_file", "read_receipt", "recall", "recall_why",
+    "receipt_currency", "recipe_list", "recipe_run", "recipe_save",
+    "remember", "repeat_command", "request_secret", "restore_file",
+    "review_change", "review_code", "review_conventions", "schedule_task",
+    "search_files", "send_download", "send_person", "service_set",
+    "set_reminder", "set_setting", "sheet_create", "sheet_read",
+    "sheet_update", "skill_hub", "skill_manage", "skill_read", "skill_save",
+    "skills_admin", "slides", "speak", "spreadsheet", "start_command",
+    "stop_command", "stop_task", "task_changes", "task_status",
+    "tool_search", "use_toolsets", "verify", "verify_code", "wasm_tool",
+    "watch", "watch_stop", "weather", "web_fetch", "web_research",
+    "web_search", "work_state", "worktree",
+))
+
 # Named tool groups, switchable per task: delegate_task can pin a task
 # to a set, and a worker can adjust mid-run with use_toolsets. Tools in
 # no group are available only while nothing is pinned (see tool_allowed),
