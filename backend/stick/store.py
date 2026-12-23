@@ -12220,6 +12220,13 @@ class Store:
         self.db.commit()
         return n
 
+    def notes_of(self, task_id: int, kind: str) -> list:
+        """Every note of one kind on a task, oldest first, consumed or not:
+        the record of a run (a hand-back note says who did which piece)."""
+        return [r[0] for r in self.db.execute(
+            "SELECT text FROM task_notes WHERE task_id=? AND kind=? "
+            "ORDER BY id", (task_id, kind)).fetchall()]
+
     def notes_take(self, task_id: int, kind: str = "owner") -> list:
         rows = self.db.execute(
             "SELECT id, text FROM task_notes WHERE task_id=? AND consumed=0 "
