@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         maven("https://chaquo.com/maven")
     }
 }
-rootProject.name = "Solus"
+rootProject.name = "Stick"
 include(":core", ":app")

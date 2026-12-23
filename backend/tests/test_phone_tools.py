@@ -557,7 +557,7 @@ def test_approval_survives_an_app_switch():
     not land on Stick. The app is reopened, the same Send button is found
     and tapped, and no second approval is asked."""
     msg = dict(TREE1, package="com.msg")
-    stick = {"package": "dev.solus.app", "elements": [
+    stick = {"package": "dev.stick.app", "elements": [
         {"class": "Button", "text": "Run", "clickable": True,
          "bounds": [0, 0, 100, 100]}]}
     asked = []
@@ -712,15 +712,15 @@ def _apps_app(rows, own=None, launched=None):
 
 
 def test_launch_prefers_own_package_for_a_shared_label():
-    rows = [{"label": "Stick", "package": "dev.solus.app"},
-            {"label": "Stick", "package": "dev.solus.app.dev", "self": True}]
+    rows = [{"label": "Stick", "package": "dev.stick.app"},
+            {"label": "Stick", "package": "dev.stick.app.dev", "self": True}]
     async def main():
-        app = _apps_app(rows, own="dev.solus.app.dev")
+        app = _apps_app(rows, own="dev.stick.app.dev")
         port = await app.start()
         pt = PhoneTools(token_file="", port=port)
         try:
             out = await pt.call("phone_launch", {"app": "Stick"})
-            assert out == "launch dev.solus.app.dev", out
+            assert out == "launch dev.stick.app.dev", out
         finally:
             app.srv.close()
     run(main())

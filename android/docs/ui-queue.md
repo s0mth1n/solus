@@ -1,4 +1,4 @@
-# Solus UI queue (parked, ready to resume) - Hermes Mobile direction
+# Stick UI queue (parked, ready to resume) - Hermes Mobile direction
 
 Owner order (2026-12-06, 9:26 PM): no app UI work until the builder's feature list is done.
 Owner order (11:33 PM): when released, build the UI like Hermes Mobile (Hy4ri/hermes-mobile,
@@ -18,9 +18,9 @@ animator duration scale (no independent animation loops).
 ## Queue, in start order
 
 ### 0. Theme foundation
-- Replace the mika-derived SolusTheme with a Material 3 scheme: dynamic color (Material You) on
-  Android 12+, static fallback presets adapted from theme/presets/. Keep the Solus name and accent.
-- Map our components (TopBar, GroupCard, ListRow, SolusButton, SolusTextField, StatusPill) onto
+- Replace the mika-derived StickTheme with a Material 3 scheme: dynamic color (Material You) on
+  Android 12+, static fallback presets adapted from theme/presets/. Keep the Stick name and accent.
+- Map our components (TopBar, GroupCard, ListRow, StickButton, StickTextField, StatusPill) onto
   Material 3 surfaces/typography instead of mika's custom look. Screens stay; the skin changes.
 
 ### 1. Chat screen (ui/chat/ChatScreen.kt + ui/chat/components/)
@@ -76,8 +76,8 @@ new build, or skip it entirely. Ask the owner when the UI is released. Default: 
   say so in their header comment." Keep the existing mika credit for the files already reused.
 - Adapt, don't wholesale-copy: no com.m57 package names, no Hermes services (gateway client,
   pairing, tunnel, billing, Play/F-Droid update code), no Hermes branding. Rebrand everything to
-  Solus. Adapted files get the header: "Adapted from Hermes Mobile
-  (https://github.com/Hy4ri/hermes-mobile, Apache-2.0). Modified for Solus." plus the NOTICE pointer.
+  Stick. Adapted files get the header: "Adapted from Hermes Mobile
+  (https://github.com/Hy4ri/hermes-mobile, Apache-2.0). Modified for Stick." plus the NOTICE pointer.
 - LICENSE: Hermes is Apache-2.0, compatible with the repo's Apache-2.0.
 
 ## Builder asks queued with this queue

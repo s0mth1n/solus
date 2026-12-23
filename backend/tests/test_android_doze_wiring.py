@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 ANDROID = os.path.join(os.path.dirname(os.path.dirname(HERE)), "android")
 APP = os.path.join(ANDROID, "app", "src", "main")
-KT = os.path.join("app", "src", "main", "kotlin", "dev", "solus", "app")
+KT = os.path.join("app", "src", "main", "kotlin", "dev", "stick", "app")
 NS = "{http://schemas.android.com/apk/res/android}"
 
 
@@ -52,7 +52,7 @@ def test_the_state_is_read_from_the_os_each_time_and_never_kept():
 
 
 def test_the_ping_carries_the_os_answer_and_omits_unknown():
-    src = _code(os.path.join(KT, "a11y", "SolusAccessibilityService.kt"))
+    src = _code(os.path.join(KT, "a11y", "StickAccessibilityService.kt"))
     ping = src[src.find('"ping" ->'):src.find('"arm" ->')]
     assert "battery_exempt" in ping, ping
     # reportValue is null for unknown, and ?.let drops the key then

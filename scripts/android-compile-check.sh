@@ -89,10 +89,10 @@ fetch "$MAVEN/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.7.3/$SER_JS
 fetch "$MAVEN/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.7.3/$SER_CORE" "$CACHE/$SER_CORE" "$SER_CORE_SHA"
 
 # what is compiled: the command surface, not the Compose screens
-SRC=$(ls "$ROOT"/android/core/src/main/kotlin/dev/solus/core/*.kt \
-         "$ROOT"/android/app/src/main/kotlin/dev/solus/app/Prefs.kt \
-         "$ROOT"/android/app/src/main/kotlin/dev/solus/app/SecureStore.kt \
-         "$ROOT"/android/app/src/main/kotlin/dev/solus/app/a11y/*.kt 2>/dev/null)
+SRC=$(ls "$ROOT"/android/core/src/main/kotlin/dev/stick/core/*.kt \
+         "$ROOT"/android/app/src/main/kotlin/dev/stick/app/Prefs.kt \
+         "$ROOT"/android/app/src/main/kotlin/dev/stick/app/SecureStore.kt \
+         "$ROOT"/android/app/src/main/kotlin/dev/stick/app/a11y/*.kt 2>/dev/null)
 [ -n "$SRC" ] || unavailable "no sources found under $ROOT/android"
 
 OUT=$(mktemp -d) || unavailable "no temp dir"

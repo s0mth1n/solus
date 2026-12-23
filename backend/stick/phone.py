@@ -1071,7 +1071,7 @@ class PhoneTools:
             self._pkg = str(res.get("package") or "")
             lines = [e.line() for e in snap.elements]
             note = ""
-            if "solus" in self._pkg.lower():
+            if "stick" in self._pkg.lower() or "solus" in self._pkg.lower():
                 note = ("NOTE: the foreground app is Stick itself, so this "
                         "is the chat screen, not the thing he asked about. "
                         "Do not read answers from it. phone_launch the "
@@ -1247,7 +1247,7 @@ class PhoneTools:
             return "error: the phone returned an unreadable screen tree"
         snap = self.refs.ingest(res)
         self._pkg = str(res.get("package") or "")
-        if "solus" in self._pkg.lower():
+        if "stick" in self._pkg.lower() or "solus" in self._pkg.lower():
             return ("error: the foreground app is Stick itself. "
                     "phone_launch the target app first.")
         box = _scroll_box(snap.elements)
