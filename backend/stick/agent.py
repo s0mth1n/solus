@@ -13199,9 +13199,14 @@ class Stick:
             # answer says it is waiting rather than pretending it is done.
             # The piece is shielded, never cancelled: cancelling at the
             # await would abort the send the tap had just authorised.
+            # a step handed to him always waits on a card: long enough for
+            # the card to go out, not the full wait, so the delivery is not
+            # held for a tap that may take hours
+            _wait = (min(self.HANDBACK_WAIT_S, 2.0) if it.get("needs_owner")
+                     else self.HANDBACK_WAIT_S)
             try:
                 out = await asyncio.wait_for(
-                    asyncio.shield(piece), timeout=self.HANDBACK_WAIT_S)
+                    asyncio.shield(piece), timeout=_wait)
             except asyncio.TimeoutError:
                 _on_card = id(piece) in (self.__dict__.get("_tap_waiting")
                                          or ())
@@ -33465,8 +33470,9 @@ class Stick:
                 pass
             try:
                 await self._say(self._key_out_line(ev), proactive=True)
-            except Exception:
-                pass
+            except Exception as e:      # noqa: BLE001 - traced, not raised
+                self.trace("line_unsaid", where="_say_key_out", what="_say",
+                           err=type(e).__name__)
 
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
                    proactive=False, owner_only=False, repeat_ok=False, **kw):
