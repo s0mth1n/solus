@@ -16032,7 +16032,11 @@ class Stick:
               "plan or deadline with its time, date and codes kept "
               "verbatim (a flight, an expiry, an appointment). Reply with up "
               "to 3 lines, each 'kind: fact' where kind is fact, "
-              "preference or project. Never begin a line with remember, "
+              "preference or project. A choice he has made ('let's go with "
+              "the 80k MacBook') is one line 'decision: <what he decided> | "
+              "about <the thing it is about, one or two words> | because "
+              "<his reason, only if he gave one>'. Never begin a line with "
+              "remember, "
               "note, save or keep, and never put two separate facts in "
               "one line. If nothing is durable, reply "
               "exactly NOTHING." + one + "\n\n" + text[:1500]}],
@@ -17128,7 +17132,18 @@ class Stick:
             seen_sets = []
             stored_any = False
             _worded_standing = False
+            _decided = []           # decisions this message put in the ledger
             for line in lines:
+                if line.strip().lower().startswith("decision:"):
+                    # A DECISION GOES TO THE LEDGER, NOT TO MEMORY (VISION
+                    # rule 44): a remembered impression of what was decided
+                    # fades and can be superseded by a paraphrase; the ledger
+                    # keeps the decision, why, when and the message.
+                    _d = self._record_decision(line, text, msg_id)
+                    if _d:
+                        stored_any = True
+                        _decided.append(_d)
+                    continue
                 if await self._offer_fact_line(line, text, msg_id,
                                                seen_sets, his_words=False):
                     stored_any = True
@@ -17160,6 +17175,19 @@ class Stick:
             if _floor and not lines:
                 self.trace("auto_remember_event_fallback", n=len(_floor))
             for x in _floor:
+                # his sentence that carried a decision is in the ledger; the
+                # same words in memory would be the remembered impression the
+                # ledger replaces (VISION rule 44)
+                _xt = set(re.findall(r"[a-z0-9]+", x.lower()))
+
+                def _carries(d, _xt=_xt):
+                    dt = {w for w in re.findall(r"[a-z0-9]+", d.lower())
+                          if len(w) > 2} - {"the", "and", "with"}
+                    return bool(dt) and len(dt & _xt) * 2 >= len(dt)
+                if any(_carries(d) for d in _decided):
+                    self.trace("auto_remember_decision_not_memory",
+                               text=x[:60])
+                    continue
                 if await self._offer_fact_line(f"fact: {x}", text, msg_id,
                                                seen_sets, his_words=True):
                     stored_any = True
@@ -17199,6 +17227,52 @@ class Stick:
                 except Exception:
                     pass
         self._fact_drop_check(text, msg_id)
+
+    def _decision_line(self, d: dict) -> str:
+        """One ledger row as the model reads it: when, what, why, and the
+        message it came from; a replaced one says so."""
+        when = self._local_now(float(d["made_at"])).strftime("%-d %b %Y")
+        out = f"Decision on {when}: {d['decision']}"
+        if d.get("why"):
+            out += f", because {d['why']}"
+        if d.get("source_message_id"):
+            out += f" (his message #{d['source_message_id']})"
+        if d.get("superseded_by"):
+            out += " [replaced by a later decision on the same thing]"
+        return out
+
+    def _record_decision(self, line: str, text: str, msg_id) -> str:
+        """One 'decision: what | about subject | because why' line from the
+        extractor, written to the decisions ledger. Returns the decision as
+        recorded, or "" when nothing was. The model only extracts:
+        the decision must come from his own words (grounded in his message)
+        and carry no secret, and a reason he did not give is dropped."""
+        body = line.split(":", 1)[1] if ":" in line else ""
+        parts = [p.strip() for p in body.split("|")]
+        what = parts[0] if parts else ""
+        about, why = "", ""
+        for p in parts[1:]:
+            low = p.lower()
+            if low.startswith("about "):
+                about = p[6:].strip()
+            elif low.startswith("because "):
+                why = p[8:].strip()
+        if not what or tools.looks_secret(what) \
+                or not tools.grounded_in(what, text):
+            self.trace("decision_rejected", text=what[:60])
+            return ""
+        if why and (tools.looks_secret(why)
+                    or not tools.grounded_in(why, text)):
+            why = ""
+        try:
+            did = self.store.decision_add(what, why,
+                                          source_message_id=msg_id,
+                                          origin="chat", about=about)
+        except Exception as e:          # noqa: BLE001 - traced, not raised
+            self.trace("decision_record_failed", err=type(e).__name__)
+            return ""
+        self.trace("decision_recorded", id=did, about=about[:40])
+        return what
 
     async def _offer_fact_line(self, line: str, text: str, msg_id,
                                seen_sets: list, his_words: bool) -> bool:
@@ -31842,6 +31916,16 @@ class Stick:
         mem = st.memory_dump(15)
         auto = st.recall_answer(text if isinstance(text, str) else "owner")
         seen, mem_lines = set(), []
+        # WHAT HE DECIDED IS READ FROM THE LEDGER (VISION rule 44), with its
+        # date, his reason and whether a later decision replaced it - only
+        # when the turn asks about deciding, so an ordinary turn's prompt is
+        # unchanged
+        if isinstance(text, str) and _DECIDE_ASK.search(text):
+            try:
+                for d in st.decisions(about=text, limit=4):
+                    mem_lines.append("- " + self._decision_line(d))
+            except Exception as e:      # noqa: BLE001 - memory still answers
+                self.trace("decision_read_failed", err=type(e).__name__)
         for m in auto + mem:
             if m not in seen:
                 seen.add(m)
@@ -53131,6 +53215,10 @@ _CORR_TAIL = re.compile(
     r"(?i)\bnot\s+(?:on\s+|the\s+)?(?:monday|tuesday|wednesday|"
     r"thursday|friday|saturday|sunday)\b[\s.!]*$")
 
+# "what did we decide about the laptop", "which one did I go with"
+_DECIDE_ASK = re.compile(
+    r"(?i)\b(?:decide[ds]?|decision|settled? on|went with|go(?:ing)? with|"
+    r"chose|chosen|picked)\b")
 _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"

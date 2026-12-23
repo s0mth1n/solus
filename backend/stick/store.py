@@ -636,6 +636,23 @@ CREATE TABLE IF NOT EXISTS commitments (
 );
 CREATE INDEX IF NOT EXISTS idx_commit_status ON commitments(status, due);
 
+-- A DECISION HE MADE IS A LEDGER ENTRY (VISION rule 44): what was decided,
+-- why, when, and the message it came from. A later decision on the same
+-- subject supersedes it; the old row is kept, never deleted (the Hermes
+-- curator ledger's append-only shape, MIT, reimplemented).
+CREATE TABLE IF NOT EXISTS decisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  decision TEXT NOT NULL,
+  why TEXT,
+  about TEXT,                -- the subject, in a word or two, for supersede
+  made_at REAL NOT NULL,
+  source_message_id INTEGER,
+  task_id INTEGER,
+  superseded_by INTEGER,
+  origin TEXT                -- chat | card
+);
+CREATE INDEX IF NOT EXISTS idx_decisions_about ON decisions(about);
+
 CREATE TABLE IF NOT EXISTS constraints (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   text TEXT NOT NULL,
@@ -965,6 +982,16 @@ def stated_held(value: str, norm_rows: list, hay: str) -> bool:
     return False
 
 
+
+
+# words that say a question is about deciding, not what it is about
+_DECISION_NOISE = frozenset((
+    "what", "did", "decide", "decided", "decision", "decisions", "about",
+    "the", "and", "for", "with", "was", "were", "have", "had", "our", "you",
+    "your", "his", "her", "they", "that", "this", "which", "when", "why",
+    "how", "who", "go", "going", "went", "with", "settle", "settled",
+    "choose", "chose", "chosen", "pick", "picked", "on",
+))
 
 class StoreUnreadable(RuntimeError):
     """A read that failed because the store is broken, not because it is empty.
@@ -11812,6 +11839,68 @@ class Store:
             (text, due, source_message_id, time.time(), origin))
         self.db.commit()
         return self.commitment_get(cur.lastrowid)
+
+    # ---- decisions (VISION rule 44) ----
+
+    def decision_add(self, decision: str, why: str = "",
+                     source_message_id: int | None = None,
+                     task_id: int | None = None, origin: str = "chat",
+                     about: str = "") -> int:
+        """Record a decision he made. A live decision on the same subject is
+        superseded by this one and kept. The same decision on the same
+        subject twice is one row."""
+        decision = " ".join(str(decision or "").split())[:400]
+        if not decision:
+            raise ValueError("empty decision")
+        why = " ".join(str(why or "").split())[:400]
+        about = " ".join(str(about or "").lower().split())[:80]
+        decision = self.redact_text(decision)
+        why = self.redact_text(why) if why else ""
+        if about:
+            same = self.db.execute(
+                "SELECT id FROM decisions WHERE about=? AND superseded_by IS "
+                "NULL AND lower(decision)=lower(?)", (about, decision)
+            ).fetchone()
+            if same:
+                return int(same[0])
+        cur = self.db.execute(
+            "INSERT INTO decisions(decision, why, about, made_at, "
+            "source_message_id, task_id, origin) VALUES (?,?,?,?,?,?,?)",
+            (decision, why or None, about or None, time.time(),
+             source_message_id, task_id, origin))
+        new_id = int(cur.lastrowid)
+        if about:
+            self.db.execute(
+                "UPDATE decisions SET superseded_by=? WHERE about=? AND "
+                "superseded_by IS NULL AND id<>?", (new_id, about, new_id))
+        self.db.commit()
+        return new_id
+
+    def decision_supersede(self, old_id: int, new_id: int) -> bool:
+        """Mark one decision replaced by another; the old row stays."""
+        cur = self.db.execute(
+            "UPDATE decisions SET superseded_by=? WHERE id=? AND id<>?",
+            (int(new_id), int(old_id), int(new_id)))
+        self.db.commit()
+        return (cur.rowcount or 0) > 0
+
+    def decisions(self, about: str = "", limit: int = 50) -> list:
+        """Decisions, newest first. `about` narrows them to rows that share a
+        word of three letters or more with the decision, its reason or its
+        subject; superseded rows are included and say what replaced them."""
+        rows = [dict(r) for r in self.db.execute(
+            "SELECT * FROM decisions ORDER BY id DESC LIMIT ?",
+            (int(limit) * 4,)).fetchall()]
+        words = {w for w in re.findall(r"[a-z0-9]+", str(about).lower())
+                 if len(w) > 2} - _DECISION_NOISE
+        if words:
+            def hit(r):
+                have = set(re.findall(r"[a-z0-9]+", " ".join(
+                    str(r.get(k) or "") for k in ("decision", "why", "about")
+                ).lower()))
+                return bool(words & have)
+            rows = [r for r in rows if hit(r)]
+        return rows[:int(limit)]
 
     def commitment_get(self, cid: int) -> dict | None:
         r = self.db.execute("SELECT * FROM commitments WHERE id=?",
