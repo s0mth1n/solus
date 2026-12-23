@@ -11,11 +11,11 @@ plugins {
 val ciKeystore = providers.environmentVariable("SOLUS_KEYSTORE").orNull?.takeIf { it.isNotEmpty() }
 
 android {
-    namespace = "dev.solus.app"
+    namespace = "dev.stick.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.solus.app"
+        applicationId = "dev.stick.app"
         minSdk = 30
         targetSdk = 34
         versionCode = 2
@@ -57,9 +57,9 @@ android {
 
 kotlin { jvmToolchain(17) }
 
-// The agent's Python package is the repo's solus/ directory; copy it in at build time so there is one source of truth.
+// The agent's Python package is the repo's backend/stick/ directory; copy it in at build time so there is one source of truth.
 val copyAgent = tasks.register<Copy>("copyAgent") {
-    from("../../solus") { into("solus") }
+    from("../../backend/stick") { into("stick") }
     into(layout.buildDirectory.dir("pysrc"))
 }
 tasks.matching { it.name.endsWith("PythonSources") || it.name.endsWith("PythonRequirements") }.configureEach { dependsOn(copyAgent) }

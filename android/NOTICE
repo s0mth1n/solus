@@ -1,8 +1,8 @@
-Solus Android app (interface only)
+Stick Android app (interface only)
 Copyright 2026 s0mth1n. Licensed under the Apache License 2.0 (see ../LICENSE).
 
 Parts follow Mika (https://github.com/wangzan101/mika, commit a8133a0), Copyright 2026 wangzan101,
 licensed under the Apache License 2.0. Modified files say so in their header comment.
 - Gradle layout (core + app modules) and dependency versions: gradle/libs.versions.toml.
 - Accessibility service configuration: app/src/main/res/xml/accessibility_service.xml (modified).
-Everything else is original code for Solus. Mika's agent loop, relay, sandbox and branding are not included.
+Everything else is original code for Stick. Mika's agent loop, relay, sandbox and branding are not included.

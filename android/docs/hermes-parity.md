@@ -2,9 +2,9 @@
 
 Reference: Hy4ri/hermes-mobile e747365 (Apache-2.0; adapted files carry headers and NOTICE entries).
 Owner order (2026-12-07): "take everything from hermes" — full parity, filtered by the standing
-Solus rules (no analytics, no update checker, no relay/Feishu, no Termux, one local agent).
+Stick rules (no analytics, no update checker, no relay/Feishu, no Termux, one local agent).
 
-Legend: [x] has · [~] partial · [ ] lacks · [—] not applicable to Solus (excluded by rule or architecture)
+Legend: [x] has · [~] partial · [ ] lacks · [—] not applicable to Stick (excluded by rule or architecture)
 
 ## Main chat page
 - [x] Message list: user right bubble, agent left bubble, markdown answers
@@ -78,9 +78,9 @@ Legend: [x] has · [~] partial · [ ] lacks · [—] not applicable to Solus (ex
 - [x] MCP servers screen (Settings > MCP servers): server states/tools, problems, locked-config approve (compile unverified at push, CI down)
 - [ ] Goals screen (sustained goals: /v1/goal exists)
 - [ ] Notification reliability extras (persistent "connected" notice, reply actions on message notifications)
-- [—] Connection profiles / multi-gateway switcher (Solus has one local agent)
+- [—] Connection profiles / multi-gateway switcher (Stick has one local agent)
 - [—] Billing, achievements, analytics, update checker (owner rules)
-- [—] Hosted bots/channels/webhooks/kanban/projects/plugins (gateway-client features, no Solus counterpart)
+- [—] Hosted bots/channels/webhooks/kanban/projects/plugins (gateway-client features, no Stick counterpart)
 - [—] Relay, Feishu (owner rules)
 
 ## Backend contract needs (consolidated, for core)

@@ -58,7 +58,7 @@ def test_the_boot_receiver_listens_for_a_reboot_and_a_reinstall():
 
 
 def test_the_alarm_is_exact_and_survives_doze():
-    src = _read("app/src/main/kotlin/dev/solus/app/a11y/Alarms.kt")
+    src = _read("app/src/main/kotlin/dev/stick/app/a11y/Alarms.kt")
     assert "setExactAndAllowWhileIdle" in src, src[:200]
     assert "canScheduleExactAlarms" in src, "no check for the user's grant"
     # the fallback still wakes the process, and the app says it may be late
@@ -66,27 +66,27 @@ def test_the_alarm_is_exact_and_survives_doze():
 
 
 def test_the_due_time_is_written_down_so_a_reboot_can_rearm():
-    src = _read("app/src/main/kotlin/dev/solus/app/a11y/Alarms.kt")
+    src = _read("app/src/main/kotlin/dev/stick/app/a11y/Alarms.kt")
     assert "Prefs.setText(c, KEY_AT" in src, "the armed time is not persisted"
-    boot = _read("app/src/main/kotlin/dev/solus/app/a11y/BootReceiver.kt")
+    boot = _read("app/src/main/kotlin/dev/stick/app/a11y/BootReceiver.kt")
     assert "Alarms.rearm" in boot, boot[:200]
 
 
 def test_the_agent_can_see_the_wake_and_arm_the_next_one():
-    src = _read("app/src/main/kotlin/dev/solus/app/a11y/"
-                "SolusAccessibilityService.kt")
+    src = _read("app/src/main/kotlin/dev/stick/app/a11y/"
+                "StickAccessibilityService.kt")
     assert re.search(r'"arm"\s*->', src), "no arm method on the socket"
     # the receiver of the builder lambda is the builder, so the call names the
     # service explicitly; either spelling is the same call
-    assert re.search(r"Alarms\.report\(this(@SolusAccessibilityService)?\)", src), \
+    assert re.search(r"Alarms\.report\(this(@StickAccessibilityService)?\)", src), \
         "ping does not report the wake"
-    recv = _read("app/src/main/kotlin/dev/solus/app/a11y/AlarmReceiver.kt")
+    recv = _read("app/src/main/kotlin/dev/stick/app/a11y/AlarmReceiver.kt")
     assert "Alarms.record(c)" in recv, "a fire is not recorded"
     # recorded before anything that can fail, so a fire is never invisible
     assert recv.index("Alarms.record(c)") < recv.index("KeepAliveService.start")
     # and the due time of that fire is kept before rearm clears it, or the
     # outcome would be read off the next wake and read "missed"
-    alarms = _read("app/src/main/kotlin/dev/solus/app/a11y/Alarms.kt")
+    alarms = _read("app/src/main/kotlin/dev/stick/app/a11y/Alarms.kt")
     assert ("Prefs.setText(c, KEY_DUE, Prefs.text(c, KEY_AT))"
             in alarms), "the due time of the last fire is not kept"
     assert alarms.index("Prefs.setText(c, KEY_DUE") < alarms.index(
@@ -98,7 +98,7 @@ def test_the_agent_can_see_the_wake_and_arm_the_next_one():
 def test_the_decisions_live_in_the_testable_module():
     """The pure half is in core, next to the tests that run in CI, not buried
     in an Android class that only a phone can exercise."""
-    core = _read("core/src/main/kotlin/dev/solus/core/AlarmPlan.kt")
+    core = _read("core/src/main/kotlin/dev/stick/core/AlarmPlan.kt")
     assert "fun next(" in core and "fun outcome(" in core, core[:200]
-    tests = _read("core/src/test/kotlin/dev/solus/core/AlarmPlanTest.kt")
+    tests = _read("core/src/test/kotlin/dev/stick/core/AlarmPlanTest.kt")
     assert "class AlarmPlanTest" in tests, tests[:200]

@@ -5,7 +5,7 @@ can sit on main unnoticed. `scripts/android-compile-check.sh` catches the first
 kind on every test run. This file is for the second kind, and for producing an
 APK: what to install, the exact commands, and the traps that cost an evening.
 
-Written 12-17 while building `app-debug.apk` (52.5 MB, `dev.solus.app` 0.2.0)
+Written 12-17 while building `app-debug.apk` (52.5 MB, `dev.stick.app` 0.2.0)
 on a plain Linux box with no Android Studio and no root.
 
 ## What the build needs
@@ -142,8 +142,8 @@ can only be proved on a phone:
 
 ```
 adb forward tcp:8787 tcp:8787
-T=$(adb shell run-as dev.solus.app cat files/solus/app_token)  # debug build
-adb shell dumpsys deviceidle whitelist | grep dev.solus.app   # empty = not exempt
+T=$(adb shell run-as dev.stick.app cat files/solus/app_token)  # debug build
+adb shell dumpsys deviceidle whitelist | grep dev.stick.app   # empty = not exempt
 adb shell dumpsys battery unplug
 adb shell input keyevent KEYCODE_POWER                         # screen off
 adb shell dumpsys deviceidle force-idle                        # prints "Now forced in to deep idle mode"

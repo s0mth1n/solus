@@ -19,8 +19,8 @@ from stick import appapi
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ANDROID = os.path.join(os.path.dirname(os.path.dirname(HERE)), "android")
-CORE = "core/src/main/kotlin/dev/solus/core/"
-APP = "app/src/main/kotlin/dev/solus/app/"
+CORE = "core/src/main/kotlin/dev/stick/core/"
+APP = "app/src/main/kotlin/dev/stick/app/"
 
 
 def _read(rel):
