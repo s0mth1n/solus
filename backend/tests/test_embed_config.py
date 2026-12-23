@@ -11,7 +11,7 @@ def setup_function(_):
     embed.set_model_dir(None)
     if hasattr(config, "_EMBED_OVERRIDE"):
         config._EMBED_OVERRIDE[0] = False
-    os.environ.pop("SOLUS_EMBED_MODEL", None)
+    os.environ.pop("STICK_EMBED_MODEL", None)
 
 
 def _model_dir(path):
@@ -42,7 +42,7 @@ def test_the_documented_key_sets_the_lane_model_dir(tmp_path):
 
 def test_an_empty_key_leaves_the_environment_in_charge(tmp_path, monkeypatch):
     model = _model_dir(tmp_path / "from-env")
-    monkeypatch.setenv("SOLUS_EMBED_MODEL", str(model))
+    monkeypatch.setenv("STICK_EMBED_MODEL", str(model))
     cfg = config.load(str(_config(tmp_path)))
     assert cfg.embed_model_path == ""
     assert embed._model_dir() == str(model)
@@ -51,7 +51,7 @@ def test_an_empty_key_leaves_the_environment_in_charge(tmp_path, monkeypatch):
 def test_the_environment_wins_over_the_key(tmp_path, monkeypatch):
     keyed = _model_dir(tmp_path / "from-config")
     fromenv = _model_dir(tmp_path / "from-env")
-    monkeypatch.setenv("SOLUS_EMBED_MODEL", str(fromenv))
+    monkeypatch.setenv("STICK_EMBED_MODEL", str(fromenv))
     config.load(str(_config(tmp_path, embed_path=keyed)))
     assert embed._model_dir() == str(fromenv)
 

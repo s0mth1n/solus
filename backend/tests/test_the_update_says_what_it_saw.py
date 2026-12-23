@@ -20,8 +20,8 @@ from test_update import _checkout, _fake_sudo
 def _token(tmp_path, monkeypatch):
     tok = tmp_path / "git-token"
     tok.write_text("x\n")
-    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(tok))
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(tok))
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     return tok
 
 
@@ -32,7 +32,7 @@ def _installer(prefix, body="exit 0"):
 
 def test_an_installer_that_exits_clean_without_moving_the_revision_is_not_updated(
         tmp_path, monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
     _fake_sudo(tmp_path, monkeypatch)
     _token(tmp_path, monkeypatch)
@@ -47,7 +47,7 @@ def test_an_installer_that_exits_clean_without_moving_the_revision_is_not_update
 
 def test_a_moved_revision_is_named_with_the_one_it_replaced(tmp_path,
                                                             monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
     _fake_sudo(tmp_path, monkeypatch)
     _token(tmp_path, monkeypatch)
@@ -64,7 +64,7 @@ def test_a_moved_revision_is_named_with_the_one_it_replaced(tmp_path,
 
 def test_a_revision_it_could_not_read_is_never_called_the_new_one(tmp_path,
                                                                  monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
     _fake_sudo(tmp_path, monkeypatch)
     _token(tmp_path, monkeypatch)

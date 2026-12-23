@@ -135,9 +135,9 @@ def test_the_app_installs_the_door_wrapper_when_whatsapp_is_on(tmp_path,
     cfg = make_cfg(tmp_path, provs)
     cfg.whatsapp_on = True
     cfg.whatsapp_allowed = ["919000000001"]
-    monkeypatch.setenv("SOLUS_WA_PHONE_NUMBER_ID", "1029384756")
-    monkeypatch.setenv("SOLUS_WA_ACCESS_TOKEN", "EAAG-test-token")
-    monkeypatch.setenv("SOLUS_WA_APP_SECRET", "app-secret-for-tests")
+    monkeypatch.setenv("STICK_WA_PHONE_NUMBER_ID", "1029384756")
+    monkeypatch.setenv("STICK_WA_ACCESS_TOKEN", "EAAG-test-token")
+    monkeypatch.setenv("STICK_WA_APP_SECRET", "app-secret-for-tests")
     app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     try:
         assert isinstance(app.tg, W.ChannelTG), type(app.tg)

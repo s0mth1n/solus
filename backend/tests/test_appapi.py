@@ -435,7 +435,7 @@ def test_tool_hook_runs_browser_tools_without_a_model(tmp_path):
 
 
 def test_health_reports_build(tmp_path, monkeypatch):
-    monkeypatch.setenv("SOLUS_BUILD", "abc1234def")
+    monkeypatch.setenv("STICK_BUILD", "abc1234def")
 
     async def go():
         api, _ = make(tmp_path)

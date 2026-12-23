@@ -19,7 +19,7 @@ from stick import config, home, tools
 from stick.store import Store
 from stick.tools import ToolContext, filter_tools, run_tool, tool_allowed
 
-TOKEN_ENV = "SOLUS_TEST_HOME_TOKEN"
+TOKEN_ENV = "STICK_TEST_HOME_TOKEN"
 BASE = "http://hub.test:8123"
 ENTITIES = [{"id": "light.kitchen", "name": "Kitchen light"},
             "switch.kettle",

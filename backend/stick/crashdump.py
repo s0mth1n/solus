@@ -18,7 +18,7 @@ anything the app sets for itself is dropped. That is the #535 shape, a setting
 the app has and the child does not inherit, and it is answered here by not
 depending on the environment at all: the worker arms this itself.
 
-Setting SOLUS_FAULTHANDLER to "0" turns it off, which is what a rehearsal
+Setting STICK_FAULTHANDLER to "0" turns it off, which is what a rehearsal
 needs - to reproduce a death with the default handler, or to compare the two.
 Unset, or any other value, means on. The default is on, because a crash nobody
 could read is the thing this exists to stop.
@@ -32,7 +32,7 @@ import time
 
 from . import privatefs
 
-ENV = "SOLUS_FAULTHANDLER"
+ENV = "STICK_FAULTHANDLER"
 NAME = "crash.log"
 
 # The file objects faulthandler writes through. A dump needs a real file

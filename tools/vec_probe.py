@@ -47,7 +47,7 @@ What it needs, none of it in the test build:
   * onnxruntime and numpy
   * the all-MiniLM-L6-v2 ONNX export + tokenizer.json, in a directory
     holding exactly `model.onnx` and `tokenizer.json`, pointed at by
-    SOLUS_EMBED_MODEL (or the module's own discovery path)
+    STICK_EMBED_MODEL (or the module's own discovery path)
 The model files this was measured with:
   model.onnx     sha256 6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452
   tokenizer.json sha256 be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037
@@ -222,7 +222,7 @@ def main() -> int:
     st = Store(data_dir)
     print("embedding model available:", embed.available(data_dir))
     if not embed.available(data_dir):
-        print("no model: set SOLUS_EMBED_MODEL to a directory holding "
+        print("no model: set STICK_EMBED_MODEL to a directory holding "
               "model.onnx and tokenizer.json. Not measuring.")
         return 2
     print("_vec_ready():", st._vec_ready())

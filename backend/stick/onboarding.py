@@ -85,7 +85,7 @@ class Onboarding:
             json.dump({"enabled": True, "token": p["token"],
                        "allowed_users": users}, f)
         os.replace(tmp, self.path)
-        os.environ["SOLUS_TG_TOKEN"] = p["token"]
+        os.environ["STICK_TG_TOKEN"] = p["token"]
         del self._p[pid]
         return {"ok": True, "allowed": len(users), "restart": True}
 

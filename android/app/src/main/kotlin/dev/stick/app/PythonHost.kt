@@ -49,7 +49,7 @@ object PythonHost {
         val tgToken = SecureStore.get(ctx, "key:TELEGRAM_BOT_TOKEN")
         val uid = Prefs.text(ctx, "tg_user")
         val withTelegram = !tgToken.isNullOrEmpty() && uid.isNotEmpty()
-        if (withTelegram) env.put("SOLUS_TG_TOKEN", tgToken)
+        if (withTelegram) env.put("STICK_TG_TOKEN", tgToken)
         return JSONObject().apply {
             put("env", env)
             // Telegram is master-switched by telegram.enabled in the agent core (default off).

@@ -29,18 +29,18 @@ paths:
 providers:
   - name: p1
     base_url: http://127.0.0.1:9/v1
-    api_key_env: SOLUS_P1_KEY
+    api_key_env: STICK_P1_KEY
     model: test-model
 services:
   app_api: true
 allowed_users: []
-telegram_token_env: SOLUS_TG_TOKEN
+telegram_token_env: STICK_TG_TOKEN
 """
 
 
 def _env(**extra):
     env = dict(os.environ, PYTHONPATH=HERE, PYTHONDONTWRITEBYTECODE="1")
-    env.pop("SOLUS_FAULTHANDLER", None)
+    env.pop("STICK_FAULTHANDLER", None)
     env.update({k: v for k, v in extra.items() if v is not None})
     return env
 
@@ -75,11 +75,11 @@ def test_a_process_that_dies_of_a_fatal_signal_leaves_a_stack(tmp_path):
     driver = (
         "import os, signal\n"
         "from stick import crashdump\n"
-        "crashdump.arm(os.environ['SOLUS_TEST_DATA'], 'driver')\n"
+        "crashdump.arm(os.environ['STICK_TEST_DATA'], 'driver')\n"
         "os.kill(os.getpid(), signal.SIGBUS)\n"
     )
     proc = subprocess.run([PY, "-c", driver], cwd=HERE,
-                          env=_env(SOLUS_TEST_DATA=str(data)),
+                          env=_env(STICK_TEST_DATA=str(data)),
                           capture_output=True, text=True, timeout=120)
     text = _read(data / "crash.log")
     assert text, ("no crash.log was written: nothing armed a handler for a "
@@ -113,7 +113,7 @@ def test_the_app_arms_it_on_its_start_path(tmp_path):
 def test_the_worker_arms_it_itself(tmp_path):
     cfg, data = _config(tmp_path)
     proc = subprocess.run([PY, "-m", "stick.workerd", "1"], cwd=str(tmp_path),
-                          env=_env(SOLUS_WORKER_CONFIG=str(cfg)),
+                          env=_env(STICK_WORKER_CONFIG=str(cfg)),
                           capture_output=True, text=True, timeout=120)
     text = _read(data / "crash.log")
     assert text, ("the worker started and wrote no crash.log header: the "
@@ -126,7 +126,7 @@ def test_the_worker_arms_it_itself(tmp_path):
 def test_the_switch_turns_it_off(tmp_path):
     cfg, data = _config(tmp_path)
     proc = subprocess.Popen([PY, "-m", "stick", str(cfg)], cwd=str(tmp_path),
-                            env=_env(SOLUS_FAULTHANDLER="0"),
+                            env=_env(STICK_FAULTHANDLER="0"),
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     try:
@@ -143,4 +143,4 @@ def test_the_switch_turns_it_off(tmp_path):
                 proc.wait(timeout=30)
     text = _read(data / "crash.log")
     assert "crashdump_armed" not in text, (
-        "SOLUS_FAULTHANDLER=0 still armed the dump:\n" + text)
+        "STICK_FAULTHANDLER=0 still armed the dump:\n" + text)
