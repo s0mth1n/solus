@@ -56,6 +56,15 @@
       "op": "string"
     }
   },
+  "day_view": {
+    "enums": {},
+    "required": [
+      "day"
+    ],
+    "types": {
+      "day": "string"
+    }
+  },
   "delegate_group": {
     "enums": {},
     "required": [

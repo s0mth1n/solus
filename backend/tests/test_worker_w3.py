@@ -115,7 +115,13 @@ def _front_schema(enabled=None):
 # the front model reads about its tools. That is a job with its own tests, not
 # an edit made to turn a number green. If the prose is trimmed, this line
 # comes back down to the number the trim actually reached.
-SCHEMA_LINE = 18495      # bytes, about 4075 tokens at four bytes a token
+# 18870 (12-23, #369): day_view joins the front, 369 bytes after its
+# description was cut to two lines - the one tool that reads his day from
+# every store that holds it, which replaced a pre-turn lane that answered an
+# agenda question from the reminders alone. Measured 18856; the line follows
+# the measurement plus the same small headroom, and the price is paid here,
+# by name, rather than absorbed.
+SCHEMA_LINE = 18870      # bytes, about 4718 tokens at four bytes a token
 
 
 def _schema_report(v) -> str:
