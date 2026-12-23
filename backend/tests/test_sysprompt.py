@@ -209,7 +209,10 @@ def test_a_real_turn_that_loses_the_profile_says_which_block_went(tmp_path):
     # sweep the window until the trace names the profile; the box is fixed, so
     # the answer is deterministic, and a run that never names it fails here
     named = None
-    for window in range(4000, 14001, 250):
+    # the top of the sweep follows the box: the front schema is part of what
+    # is fitted, and at 18856 bytes (12-23, day_view) the window where the
+    # profile goes and the summary stays sits just above 14000
+    for window in range(4000, 16001, 250):
         traced.clear()
         app._context_info = lambda w=window: {"full_tokens": w,
                                               "used_tokens": 0,
