@@ -1,7 +1,7 @@
 """Standing-constraints store: owner-visible, verbatim, late in the prompt."""
 import json
-from solus.store import Store
-from solus import tools
+from stick.store import Store
+from stick import tools
 from test_appapi import make, req, run
 
 

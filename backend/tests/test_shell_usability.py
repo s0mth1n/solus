@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import risk, shellrun, tools
-from solus.store import Store
+from stick import risk, shellrun, tools
+from stick.store import Store
 
 
 def _ctx(tmp_path):
@@ -141,7 +141,7 @@ def test_a_block_command_is_refused_by_the_shell_itself(tmp_path):
 
 
 def _risky():
-    from solus.agent import RISKY_SHELL
+    from stick.agent import RISKY_SHELL
     return RISKY_SHELL
 
 

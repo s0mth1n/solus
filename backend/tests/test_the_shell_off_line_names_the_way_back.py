@@ -20,7 +20,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import bgjob, prompts, tools  # noqa: E402
+from stick import bgjob, prompts, tools  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 # THE LINE CHANGED ON 12-18 (5909fa67, and 2a36de10 rewrote around it): it used

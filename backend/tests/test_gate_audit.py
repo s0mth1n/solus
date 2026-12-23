@@ -64,7 +64,7 @@ def test_a_question_about_a_stored_flight_reaches_the_model(tmp_path):
 def test_a_question_about_a_flight_he_has_is_not_a_route_ask(text):
     """A question about a particular flight asks for an attribute of it.
     The city is already known or already stored, so the guard stands down."""
-    from solus.agent import _flight_ask_no_origin, _flight_ask_needs_origin
+    from stick.agent import _flight_ask_no_origin, _flight_ask_needs_origin
     assert _flight_ask_no_origin(text) is False, text
     assert _flight_ask_needs_origin(text) is False, text
 
@@ -85,7 +85,7 @@ def test_a_question_about_a_flight_he_has_is_not_a_route_ask(text):
 def test_a_flight_search_with_no_city_is_still_a_route_ask(text):
     """The other direction: a request for flights that names no city still
     needs the city, because a worker with no route invents one."""
-    from solus.agent import _flight_ask_no_origin, _flight_ask_needs_origin
+    from stick.agent import _flight_ask_no_origin, _flight_ask_needs_origin
     assert _flight_ask_no_origin(text) is True, text
     assert _flight_ask_needs_origin(text) is True, text
 
@@ -106,7 +106,7 @@ def test_a_flight_ask_with_no_city_still_asks_for_the_city(tmp_path):
 
 def test_a_flight_statement_is_not_a_route_ask():
     """A possessive statement about a flight is not an ask for flights."""
-    from solus.agent import _flight_ask_no_origin
+    from stick.agent import _flight_ask_no_origin
     assert _flight_ask_no_origin(
         "my flight is tomorrow, what should I pack?") is False
 
@@ -161,7 +161,7 @@ def test_a_question_about_an_order_already_made_reaches_the_model(tmp_path):
     "have we reserved the table?",
 ])
 def test_a_question_about_an_existing_booking_is_not_a_new_booking(text):
-    from solus.agent import _book_order_ask
+    from stick.agent import _book_order_ask
     assert _book_order_ask(text) is False, text
 
 
@@ -177,7 +177,7 @@ def test_a_new_booking_ask_is_still_caught(text):
     """The guard's own job: a new booking or order with no place named is
     answered with one question, never a research essay with an invented
     venue."""
-    from solus.agent import _book_order_ask, _book_order_line
+    from stick.agent import _book_order_ask, _book_order_line
     assert _book_order_ask(text) is True, text
     assert "?" in _book_order_line(text)
 

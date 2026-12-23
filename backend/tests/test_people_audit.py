@@ -8,8 +8,8 @@ and an entry in the table that is not a person.
 
 import tempfile
 
-from solus import tools
-from solus.store import Store
+from stick import tools
+from stick.store import Store
 
 
 def _store(messages):

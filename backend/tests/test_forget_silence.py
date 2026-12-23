@@ -7,8 +7,8 @@ a missing sentence.
 """
 from types import SimpleNamespace
 
-from solus import memfiles, tools
-from solus.store import Store
+from stick import memfiles, tools
+from stick.store import Store
 
 
 def _ctx(tmp_path):

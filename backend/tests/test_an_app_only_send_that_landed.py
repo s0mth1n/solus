@@ -17,8 +17,8 @@ import asyncio
 import json
 
 from test_core import make_app, run
-from solus import agent as AG
-from solus.telegram import NullTG
+from stick import agent as AG
+from stick.telegram import NullTG
 
 
 class CountingNull(NullTG):
@@ -114,7 +114,7 @@ def test_a_failed_delivery_on_app_only_closes_the_task(tmp_path):
 
 
 def test_a_brief_the_app_took_spends_the_day(tmp_path, monkeypatch):
-    from solus import brief as _brief
+    from stick import brief as _brief
     app, srv = _app(tmp_path, {})
     app.tg = NullTG()
     monkeypatch.setattr(_brief, "build", lambda _app, _now=None: "the brief")
@@ -154,7 +154,7 @@ def test_a_question_the_app_took_is_traced_as_delivered(tmp_path):
 
 
 def test_a_secret_link_the_app_took_is_traced_as_sent(tmp_path):
-    from solus import consent
+    from stick import consent
     app, srv = _app(tmp_path)
     app.tg = NullTG()
     app.cfg.public_base_url = "https://solus.test"

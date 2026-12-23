@@ -17,7 +17,7 @@ import json
 import re
 
 from test_core import make_app
-from solus import compact
+from stick import compact
 
 FILLER = ("so anyway i was walking past the market and thinking about the "
           "week ahead " * 40)
@@ -121,7 +121,7 @@ def test_a_correction_arrives_marked_rather_than_as_two_values():
     """The old value is never dropped - code cannot see the "not" that makes a
     correction a correction - so the summary states the current value as
     current and names the old one as superseded, and the digest keeps it."""
-    from solus import llm
+    from stick import llm
     summary = ("[earlier steps, summarised to fit the context; trust the "
                "Facts section, re-fetch anything else you still need]\n"
                "## Goal\nknow when the meeting is\n## Facts\n"

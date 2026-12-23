@@ -9,7 +9,7 @@ comes back under its own origin_id is fine by luck; the row it displaced is
 not.)
 """
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _index_texts(st):

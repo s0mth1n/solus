@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus import agent as A  # noqa: E402
+from stick import agent as A  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 INCIDENT = "Background job started: id 1, title sleep 300"

@@ -53,7 +53,7 @@ is minutes rather than seconds and is the one number this box cannot measure.
 | step | how it ran here | what needs a host |
 | --- | --- | --- |
 | install | the real `deploy/install.sh` into a temp root, clone from a local origin, `systemctl` a stand-in that recorded `daemon-reload`, `enable solus`, `restart solus` | `apt-get`, the `solus` system user, a real systemd, `pip install` |
-| health | real: `python -m solus --health` on the config install wrote | nothing |
+| health | real: `python -m stick --health` on the config install wrote | nothing |
 | answer | real process, real long poll, message in, reply out | the model: a local stub, because this box has no model key. The step says `mocked`, it is not implied |
 | failures | each reproduced for real, and the line shown is the line printed | the port case is real on any box |
 
@@ -63,7 +63,7 @@ Four of the five already printed the fix. The one that did not was found by
 following the README as written:
 
 - **The version commands were not runnable on a box.** The README showed
-  `python -m solus --version`, which only works from `backend/`, because the
+  `python -m stick --version`, which only works from `backend/`, because the
   package is imported from the working directory. On a deployed box that is
   the wrong directory to be in. `solus-ctl` gained `version` and `whats-new`
   modes, and the README now shows those, with the checkout form named

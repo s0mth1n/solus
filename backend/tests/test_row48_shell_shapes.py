@@ -22,8 +22,8 @@ proof branch that asserts a failure would be asserting the bug.
 """
 import pytest
 
-from solus import risk
-from solus.agent import RISKY_SHELL
+from stick import risk
+from stick.agent import RISKY_SHELL
 
 
 def tier(cmd, data="./data"):

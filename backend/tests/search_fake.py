@@ -7,11 +7,11 @@ when a search comes back, strong or weak - is worth measuring, so it needs a
 deterministic provider rather than a marker that excuses it from the run.
 
 The fake is a provider like any other: it is registered in
-solus.search._PROVIDERS and named in the config's chain, so the code under
+stick.search._PROVIDERS and named in the config's chain, so the code under
 test walks the same chain, calls the same .available()/.search() and gets
 the same shape of lines.  Nothing is patched at the call site.
 """
-from solus import search as S
+from stick import search as S
 
 
 class FakeProvider:

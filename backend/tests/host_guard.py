@@ -137,9 +137,9 @@ def arm() -> None:
     that has to be remembered at a second call site is one that will be
     forgotten.
     """
-    if not getattr(sys, "_solus_host_guard", False):
+    if not getattr(sys, "_stick_host_guard", False):
         sys.addaudithook(_audit)
-        sys._solus_host_guard = True
+        sys._stick_host_guard = True
     _ARMED[0] = True
     arm_tasks()
 
@@ -353,7 +353,7 @@ def _record(loop, context) -> None:
     the test with the exception's own text". A loop context with no exception
     is a different thing: `Task was destroyed but it is pending!` is what the
     product's own fire-and-forget receipt task reports when a test's loop is
-    torn down under it (solus/agent.py:36350, measured: test_word_sets.py and
+    torn down under it (stick/agent.py:36350, measured: test_word_sets.py and
     test_turn_review.py, 29 passed with the arms off and reds with them on),
     and the test did not leak that task - it is the app being torn down. A
     task still running at teardown is the snapshot arm's job, and it judges
@@ -536,17 +536,17 @@ def arm_tasks() -> None:
     _ARMED_TASKS[0] = True
     import asyncio.base_events as _be
     init = _be.BaseEventLoop.__init__
-    if not getattr(init, "_solus_watch_tasks", False):
+    if not getattr(init, "_stick_watch_tasks", False):
         def _init(self, *a, **k):
             init(self, *a, **k)
             try:
                 _remember(self)
             except Exception:       # noqa: BLE001
                 pass
-        _init._solus_watch_tasks = True
+        _init._stick_watch_tasks = True
         _be.BaseEventLoop.__init__ = _init
     set_loop = asyncio.set_event_loop
-    if not getattr(set_loop, "_solus_watch_tasks", False):
+    if not getattr(set_loop, "_stick_watch_tasks", False):
         def _set(loop):
             set_loop(loop)
             if loop is not None:
@@ -554,7 +554,7 @@ def arm_tasks() -> None:
                     _remember(loop)
                 except Exception:   # noqa: BLE001
                     pass
-        _set._solus_watch_tasks = True
+        _set._stick_watch_tasks = True
         asyncio.set_event_loop = _set
     try:
         _remember(asyncio.get_running_loop())

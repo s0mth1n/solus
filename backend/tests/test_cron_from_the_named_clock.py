@@ -24,8 +24,8 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus.agent import _parse_when  # noqa: E402
-from solus.cron import cron_next  # noqa: E402
+from stick.agent import _parse_when  # noqa: E402
+from stick.cron import cron_next  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")

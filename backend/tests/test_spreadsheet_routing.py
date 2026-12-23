@@ -10,7 +10,7 @@ winning.
 The writer itself is held by tests/test_xlsx_write.py, which reads the file back
 through docread, a reader that predates the writer.
 """
-from solus import agent, tools
+from stick import agent, tools
 
 
 def test_a_spreadsheet_ask_is_not_a_pdf_ask():

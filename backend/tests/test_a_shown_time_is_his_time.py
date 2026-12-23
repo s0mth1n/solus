@@ -16,8 +16,8 @@ import time
 
 import pytest
 
-from solus import cmdhist, dates, facthistory, kanban, people
-from solus.store import Store
+from stick import cmdhist, dates, facthistory, kanban, people
+from stick.store import Store
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +83,7 @@ def test_every_shown_site_goes_through_one_helper():
     import os
     import re
     root = os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "solus")
+        os.path.abspath(__file__))), "stick")
     allowed = {"telegram.py", "whatsapp.py", "agent.py", "dates.py",
                "kanban.py", "store.py", "migrations.py", "budget.py"}
     bad = []

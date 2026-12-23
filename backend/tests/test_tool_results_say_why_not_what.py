@@ -14,7 +14,7 @@ written rather than in his chat.
 import ast
 import pathlib
 
-from solus import tools as tools_mod
+from stick import tools as tools_mod
 
 
 def _return_nodes(tree):

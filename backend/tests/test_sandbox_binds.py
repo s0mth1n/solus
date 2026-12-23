@@ -14,7 +14,7 @@
 import os
 import tempfile
 
-from solus import sandbox, shellrun
+from stick import sandbox, shellrun
 
 
 def _run(cmd, cwd, timeout=30):

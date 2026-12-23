@@ -9,7 +9,7 @@ report the caller reads back to him.
 
 import json
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _log(path):
@@ -21,7 +21,7 @@ def test_a_memory_whose_vector_failed_says_so(tmp_path):
     st = Store(str(tmp_path))
     st._vec_ready = lambda: True
     st._vec_table = lambda: True
-    import solus.embedding as embed
+    import stick.embedding as embed
 
     def boom(*a, **k):
         raise RuntimeError("the embedding lane is down")

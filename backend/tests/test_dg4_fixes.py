@@ -147,7 +147,7 @@ def test_quota_price_limit_never_stated_flat_from_memory():
     """MP-6: the reply said '10,000 images per day' - the real unit was
     Neurons, and no reset time. A limit, price or quota is fetched live
     with source and date, or stated as unverified."""
-    from solus import prompts
+    from stick import prompts
     assert "fetched live" in prompts.FRONT
     assert "unverified" in prompts.FRONT
     assert "limit, price, quota" in prompts.FRONT

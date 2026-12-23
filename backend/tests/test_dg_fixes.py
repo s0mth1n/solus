@@ -130,9 +130,9 @@ def test_stop_with_keep_qualifier_stops_only_the_named(tmp_path):
 def test_prompt_marks_stale_fast_facts():
     """DG-4: a 'current price' answered from a 2-day-old memory fact must
     say so or fetch fresh - pinned at the front prompt."""
-    from solus import prompts
+    from stick import prompts
     s = prompts.PHONE_OFF + prompts.PHONE_ON
     body = open(os.path.join(os.path.dirname(__file__), "..",
-                             "solus", "prompts.py")).read()
+                             "stick", "prompts.py")).read()
     assert "not today" in body and "fetch fresh" in body
     assert "never present a stale value" in body

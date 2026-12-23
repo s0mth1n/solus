@@ -15,7 +15,7 @@ import asyncio
 
 
 def test_the_fold_asks_for_uncertainty_in_the_same_shape_as_compaction():
-    from solus import compact, summ
+    from stick import compact, summ
     for p in (summ.PROMPT, compact.PROMPT):
         assert "UNVERIFIED: <claim> - <basis>" in p, p[:200]
     for word in ("might", "maybe", "I think", "not sure"):
@@ -65,7 +65,7 @@ def test_a_summary_that_keeps_the_hedge_survives_the_fold(tmp_path):
 def test_the_unverified_line_is_not_read_as_a_plan(tmp_path):
     """strip_plans removes invented to-dos; it must not take the doubt line
     with them."""
-    from solus import summ
+    from stick import summ
     text = ("He might fly Friday.\n"
             "UNVERIFIED: the day - he only said he thinks so\n"
             "Next steps: book it")
@@ -79,7 +79,7 @@ def test_the_doubt_line_has_one_spelling(tmp_path):
     "UNVERIFIED:", so a model can follow either. Both end up stored the same
     way, or the fold and compaction write the same line in two cases and
     neither recognises the other's."""
-    from solus import summ
+    from stick import summ
     for given in ("Unverified: the day - he only said he thinks so",
                   "## Unverified: the day - he only said he thinks so",
                   "UNVERIFIED: the day - he only said he thinks so",
@@ -152,7 +152,7 @@ def test_a_summary_without_the_marker_adds_no_instruction(tmp_path):
 
 
 def test_the_warning_catches_an_invented_name_or_number():
-    from solus import summ
+    from stick import summ
     msgs = ["i think mom's flight might be friday, not sure yet",
             "don't book the 6am one", "book it only if it's under 4000",
             "the booking ref is QX7741"]
@@ -170,7 +170,7 @@ def test_the_warning_cannot_see_a_hedge_collapsed_into_a_fact():
     """Stated as a test because it is the boundary of the check, not a gap
     somebody will find later: a hedge, a negation and a condition are all
     made of words the messages already contain."""
-    from solus import summ
+    from stick import summ
     msgs = ["i think mom's flight might be friday, not sure yet",
             "don't book the 6am one", "book it only if it's under 4000"]
     assert summ.invented_names("Mom's flight is Friday 6pm.", msgs) == []

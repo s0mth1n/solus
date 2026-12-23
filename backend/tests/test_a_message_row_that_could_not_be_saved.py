@@ -9,7 +9,7 @@ prove it.
 """
 import os
 
-from solus.store import Store, StoreOrphaned
+from stick.store import Store, StoreOrphaned
 from test_core import make_app
 
 

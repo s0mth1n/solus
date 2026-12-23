@@ -11,7 +11,7 @@ failed, so any failure read as a leak (main 12-16).
 
 import os
 
-from solus import sandbox, shellrun
+from stick import sandbox, shellrun
 
 HIS_ERRORS = (
     "/bin/bash: line 1: /var/lib/solus/solus-probe-outside-13869: "

@@ -14,9 +14,9 @@ import asyncio
 
 import pytest
 
-from solus import shellrun, tools
-from solus.config import Config
-from solus.store import Store
+from stick import shellrun, tools
+from stick.config import Config
+from stick.store import Store
 
 PRINT_ONLY = ("--version", "-V", "--help", "-h", "-v", "help", "version")
 VERBS = sorted(shellrun._NET_VERBS)

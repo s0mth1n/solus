@@ -19,8 +19,8 @@ import time
 import httpx
 import pytest
 
-from solus import doctor, telegram
-from solus.telegram import Telegram
+from stick import doctor, telegram
+from stick.telegram import Telegram
 from test_core import make_app
 
 

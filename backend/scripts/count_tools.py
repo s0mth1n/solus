@@ -23,9 +23,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from solus import phone, tools  # noqa: E402
+from stick import phone, tools  # noqa: E402
 
-# Nine names are dispatched by the turn loop in solus/agent.py rather than by
+# Nine names are dispatched by the turn loop in stick/agent.py rather than by
 # run_tool, because they act on the turn itself (spawn a worker, read its
 # status, update the plan). This set is a CLAIM, and the check below verifies
 # it: every name here must appear in agent.py's own dispatch, parsed the way
@@ -43,7 +43,7 @@ def _names(schemas) -> list[str]:
 
 
 def _phone_dispatch_names(path=None) -> set[str]:
-    """The names solus/phone.py's _dispatch actually answers.
+    """The names stick/phone.py's _dispatch actually answers.
 
     Read from the source rather than assumed: the phone module declares its
     tools in tools() and dispatches them with an if-chain, so a name can be
@@ -51,7 +51,7 @@ def _phone_dispatch_names(path=None) -> set[str]:
     makes that visible; a prefix check would call it handled because of how
     it is spelled.
     """
-    src_path = path or (Path(__file__).resolve().parents[1] / "solus" / "phone.py")
+    src_path = path or (Path(__file__).resolve().parents[1] / "stick" / "phone.py")
     tree = ast.parse(Path(src_path).read_text(encoding="utf-8"))
     found: set[str] = set()
     for node in ast.walk(tree):
@@ -77,7 +77,7 @@ def _phone_dispatch_names(path=None) -> set[str]:
 
 
 def _turn_loop_dispatch_names(path=None) -> set[str]:
-    """The names solus/agent.py's own tool dispatchers answer.
+    """The names stick/agent.py's own tool dispatchers answer.
 
     Read from the source, not assumed from _TURN_LOOP: the turn-loop tools are
     dispatched by an if-chain inside the agent's front and worker tool
@@ -85,7 +85,7 @@ def _turn_loop_dispatch_names(path=None) -> set[str]:
     exactly what happened to need_access, and a list of promises cannot notice
     it. Parsing the chain is the same treatment phone.py's _dispatch gets.
     """
-    src_path = path or (Path(__file__).resolve().parents[1] / "solus" / "agent.py")
+    src_path = path or (Path(__file__).resolve().parents[1] / "stick" / "agent.py")
     tree = ast.parse(Path(src_path).read_text(encoding="utf-8"))
     handlers = {"_front_tool_inner", "_worker_tool_inner", "_worker_tool"}
     found: set[str] = set()
@@ -115,7 +115,7 @@ def unhandled_names(distinct, impls, phone_names, turn_loop=None,
                     turn_dispatch=None) -> list[str]:
     """Offered names with nothing behind them.
 
-    A phone tool is handled when solus/phone.py's _dispatch answers it, not
+    A phone tool is handled when stick/phone.py's _dispatch answers it, not
     because it starts with phone_ and not because it is declared in tools():
     a name that merely looks like one (phone_bogus_tool) has to count as
     unhandled, or the check measures the spelling of a tool instead of its
@@ -165,7 +165,7 @@ def main() -> int:
              "" if _TURN_LOOP <= turn_dispatch else
              " (missing: " + ", ".join(sorted(_TURN_LOOP - turn_dispatch))
              + ")"))
-    print("phone tools declared by solus/phone.py: %d" % len(phone_names))
+    print("phone tools declared by stick/phone.py: %d" % len(phone_names))
     print("phone names _dispatch answers: %d" % len(_phone_dispatch_names()))
     print("unhandled: %d%s" % (len(unhandled),
                                (": " + ", ".join(unhandled)) if unhandled else ""))

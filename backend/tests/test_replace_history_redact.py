@@ -11,7 +11,7 @@ The fix is the same call add_message makes, at the same boundary: whatever
 goes into messages is redacted there, so no caller has to remember.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 CANARY = "ghp_9fKq2LmZpR4tXv7Bn8Ws3Yc6Jd1Hg5Ae0Ui2"
 CARD = "4111 1111 1111 1111"

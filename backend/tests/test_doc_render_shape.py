@@ -16,8 +16,8 @@ out.
 
 import subprocess
 
-from solus import tools
-from solus.store import Store
+from stick import tools
+from stick.store import Store
 from test_core import make_cfg, run
 
 
@@ -116,7 +116,7 @@ def test_the_stated_figures_sentence_never_ships_over_a_dropped_figure(tmp_path)
     # and it cannot come back on a table document either: the note is the
     # read-back's own words about a drop, and a drop is exactly when the
     # sentence is false
-    from solus.agent import _read_back
+    from stick.agent import _read_back
     rows = ("| Airline | Flight | Departs | Arrives | Duration | Fare |\n"
             "| --- | --- | --- | --- | --- | --- |\n"
             "| IndiGo | 6E 2375 | 07:25 | 09:35 | 2h 10m | 8,146 |")

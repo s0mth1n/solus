@@ -14,7 +14,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddc848df30>
 
     def test_measured_as_the_user_the_shell_runs_as_is_named(monkeypatch):
         import pwd
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         me = pwd.getpwuid(doctor.os.geteuid()).pw_name
         monkeypatch.setattr(doctor, "_target_user",
                             lambda *a, **k: (me, "the data folder"))
@@ -40,7 +40,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddc848e060>
         env-file check raising, the report came back confined with the sentence
         "There is no env file on this box to read" - false, the file was there and
         the check failed. A check nobody could take is a red."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(
@@ -64,7 +64,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddc16bf650>
     def test_absent_is_only_said_when_the_filesystem_said_so(monkeypatch):
         """Absent and unknown are different answers, and only one of them is
         established by os.path.exists()."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(doctor, "_env_unreadable_inside",
@@ -88,7 +88,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_deny_reason
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push origin main"})}}
@@ -120,7 +120,7 @@ tests/test_approval_fields.py:161: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f13e9222660>, tid = 9
+a = <stick.agent.Solus object at 0x7f13e9222660>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -146,7 +146,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_session_all
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push --force origin main"})}}
@@ -179,7 +179,7 @@ tests/test_approval_fields.py:484: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f13ea7f2710>, tid = 9
+a = <stick.agent.Solus object at 0x7f13ea7f2710>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -238,7 +238,7 @@ E                                            AssertionError: assert False is Tru
 E                                             +  where False = <function run at 0x7fddcb250220>(<coroutine object Solus._ack_task at 0x7fddc0dd4ca0>)
 E                                             +    where <function run at 0x7fddcb250220> = asyncio.run
 E                                             +    and   <coroutine object Solus._ack_task at 0x7fddc0dd4ca0> = _ack_task(1, origin=1, ask='check the water filter')
-E                                             +      where _ack_task = <solus.agent.Solus object at 0x7fddc0e1c050>._ack_task
+E                                             +      where _ack_task = <stick.agent.Solus object at 0x7fddc0e1c050>._ack_task
 
 tests/test_a_refused_ack_stops_being_retried.py:99: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -691,8 +691,8 @@ ___________ test_a_bare_hour_follows_the_faked_date_not_the_real_one ___________
         equals the faked one and fails at midnight, so this case forces them
         apart by a date nothing else in the run will be."""
         import time as _t
-        from solus import agent as ag
-        from solus.agent import _parse_when
+        from stick import agent as ag
+        from stick.agent import _parse_when
     
         class FakeTime:
             def __init__(self, epoch):
@@ -924,7 +924,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         (b) `rm` inside his folder still does;
         (c) `cat` of a path outside still does.
         """
-        from solus import shellrun
+        from stick import shellrun
     
         root = tmp_path / "Solus"
         root.mkdir()
@@ -954,7 +954,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         app._ask_approval = rec
         app._phone_approve = rec
         app.approve = rec
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
         call = {"id": "c1", "function": {
             "name": "shell",
@@ -1101,7 +1101,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8ae6990>
             tmp_path, monkeypatch):
         """The inverse that an over-tight guard would bite: a redirect inside his
         folder is a normal write, and a redirect to a system root is refused."""
-        from solus import tools
+        from stick import tools
     
         root = tmp_path / "Solus-live"
         root.mkdir()
@@ -1343,16 +1343,16 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_a_tree_torn
         current, the code needs nothing". Dirt detection cannot see that, so an
         interrupted install is restored without asking status anything."""
         env, prefix = _installed_root(tmp_path)
-        tracked = prefix / "backend/solus/__init__.py"
+        tracked = prefix / "backend/stick/__init__.py"
         # the index entry that a killed checkout had already written: the file looks
         # accounted for, and status stops looking at it
         subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
-                        "backend/solus/__init__.py"], check=True)
+                        "backend/stick/__init__.py"], check=True)
         tracked.write_text("# half of a checkout that was killed\n")
         # it starts torn: a test that began with the whole file could pass without
         # the install doing anything at all
         assert tracked.read_text() == "# half of a checkout that was killed\n"
-        whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/solus/__init__.py"],
+        whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/stick/__init__.py"],
                                capture_output=True, text=True).stdout
         assert tracked.read_text() != whole, whole        # it starts torn, not whole
         status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
@@ -1395,7 +1395,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13f1e47230>
         Three lines, three DIFFERENT tasks named - not one line repeated."""
         # the receipt fires on a task that outlives the threshold, so the
         # threshold is lowered here instead of making the work slow (main 12-13)
-        import solus.agent as A
+        import stick.agent as A
         monkeypatch.setattr(A, "_PROGRESS_RECEIPT_S", 0.5)
         asks = ["compare three free LLM tiers and pick one",
                 "write me a shopping list file for the weekend",
@@ -1410,7 +1410,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13f1e47230>
         # a thumbs up and never became a task at all. Two start lines, three asks.
         # The steering trade has its own tests; here the judge is held out of the
         # way so the thing under test - one start line per task - is what runs.
-        import solus.agent as _A
+        import stick.agent as _A
     
         async def _not_a_steer(self, text, task):
             return False
@@ -1606,8 +1606,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_doe
         import os as _os
         import subprocess as _sp
         import sys as _sys
-        from solus.store import Store
-        from solus.__main__ import acquire_lock
+        from stick.store import Store
+        from stick.__main__ import acquire_lock
         data = tmp_path / "d"
         live = Store(str(data))          # the agent, holding its WAL open
         live.kv_set("alive_ts", "1")
@@ -1656,7 +1656,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_rea
         shape where the guard passes and the pending check is the code that runs.
         """
         import os as _os
-        from solus.store import Store
+        from stick.store import Store
         d = tmp_path / "d"
         live = Store(str(d))               # open, and no lock file taken
         live.kv_set("alive_ts", "1")
@@ -3331,10 +3331,10 @@ __________________ test_every_third_party_import_is_declared ___________________
 >       assert not missing, "a fresh checkout cannot import these:\n" + "\n".join(
             sorted(set(missing)))
 E       AssertionError: a fresh checkout cannot import these:
-E         solus/shellgate/ast_view.py imports tree_sitter, no tree_sitter in requirements.txt or requirements-dev.txt
-E         solus/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
+E         stick/shellgate/ast_view.py imports tree_sitter, no tree_sitter in requirements.txt or requirements-dev.txt
+E         stick/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
 E         tests/test_a_degraded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
-E       assert not ['solus/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.tx...raded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt']
+E       assert not ['stick/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.tx...raded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt']
 
 tests/test_gate_env.py:127: AssertionError
 ___________ test_a_thread_started_on_telegram_continues_on_whatsapp ____________
@@ -3449,7 +3449,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_smart_mode_
             asked.append((cmd, tier))
             return False
         app._ask_approval = ask
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
     
         def call(cmd):
@@ -3863,7 +3863,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
             "no card was offered for a command that wants the network"
 E       AssertionError: no card was offered for a command that wants the network
 E       assert {}
-E        +  where {} = <solus.agent.Solus object at 0x7fa9414d4e10>.pending_approvals
+E        +  where {} = <stick.agent.Solus object at 0x7fa9414d4e10>.pending_approvals
 
 tests/test_shell_network_gate.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -3888,7 +3888,7 @@ tests/test_mail_reads_without_touching_and_asks_before_sending.py:137: Assertion
 _____________ test_no_top_level_name_is_defined_twice[docread.py] ______________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
-path = '/home/tester/solus/backend/solus/docread.py'
+path = '/home/tester/solus/backend/stick/docread.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -4011,7 +4011,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
                                  "User-Agent": "SolusSkillImport/1"},
                         extensions={"sni_hostname": host}) as r:
 
-solus/skillimport.py:134: 
+stick/skillimport.py:134: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 /usr/lib/python3.13/contextlib.py:214: in __aenter__
     return await anext(self.gen)
@@ -4093,18 +4093,18 @@ tests/test_appapi.py:33: in run
 /usr/lib/python3.13/asyncio/base_events.py:726: in run_until_complete
     return future.result()
            ^^^^^^^^^^^^^^^
-solus/skillimport.py:275: in import_skill
+stick/skillimport.py:275: in import_skill
     text = await _fetch(url, resolve, send)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-solus/skillimport.py:266: in _fetch
+stick/skillimport.py:266: in _fetch
     return await asyncio.wait_for(fetch_text(url, resolve, send),
 /usr/lib/python3.13/asyncio/tasks.py:514: in wait_for
     return await fut
            ^^^^^^^^^
-solus/skillimport.py:204: in fetch_text
+stick/skillimport.py:204: in fetch_text
     return decode_text(await fetch_bytes(url, resolve, send))
                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-solus/skillimport.py:185: in fetch_bytes
+stick/skillimport.py:185: in fetch_bytes
     status, loc, ctype, body = await send(ip, host, path)
                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
@@ -4138,9 +4138,9 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
             raise _bad("the host timed out", 502)
         except httpx.HTTPError as e:
 >           raise _bad(f"could not fetch it ({type(e).__name__})", 502)
-E           solus.curator.CuratorError: could not fetch it (ProxyError)
+E           stick.curator.CuratorError: could not fetch it (ProxyError)
 
-solus/skillimport.py:152: CuratorError
+stick/skillimport.py:152: CuratorError
 _____________ test_a_reminder_he_set_at_midnight_fires_at_midnight _____________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4159,7 +4159,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_a_reminder_
         00:00 with the result naming 00:00, and a proactive line at 03:00 is still
         held.
         """
-        from solus import agent as ag
+        from stick import agent as ag
         app, srv = make_app(tmp_path / "mid", [])
         ctx = tools.ToolContext(app.cfg, app.store)
         tok = ag._TURN_TEXT.set("remind me at midnight to check the box")
@@ -4190,7 +4190,7 @@ ____________________ test_too_long_command_is_not_a_denial _____________________
 tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_too_long_command_is_not_a0')
 
     def test_too_long_command_is_not_a_denial(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         a = object.__new__(Solus)
         a.trace = lambda *a_, **k: None
         a._denials = {}
@@ -4218,11 +4218,11 @@ _________ test_a_test_that_goes_red_when_its_code_is_broken_is_proven __________
     @pytest.mark.timeout(300)
     def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
         line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
-                '<!--claim: row_48 | code=solus/risk.py::def cannot_see(cmd: '
+                '<!--claim: row_48 | code=stick/risk.py::def cannot_see(cmd: '
                 'str, depth: int = 0) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
 >       assert got["result"] == "proven", got
-E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 14.83s'}
+E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 14.83s'}
 E       assert 'red-baseline' == 'proven'
 E         
 E         - proven
@@ -4240,11 +4240,11 @@ ________ test_a_green_test_that_ignores_the_rows_code_is_called_vacuous ________
         named test has to go red. A test that stays green with its own subject
         broken is not evidence, and the audit has to say so."""
         line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-                '<!--claim: row_3 | code=solus/llm.py::def _turn_digest(turn: '
+                '<!--claim: row_3 | code=stick/llm.py::def _turn_digest(turn: '
                 'list) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
 >       assert got["result"] == "vacuous", got
-E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 15.73s'}
+E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 15.73s'}
 E       assert 'red-baseline' == 'vacuous'
 E         
 E         - vacuous
@@ -4323,7 +4323,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
     def test_a_rollback_keeps_his_data_and_still_answers():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
@@ -4425,7 +4425,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddbb5cfa10>
         """
         import json
         from test_core import make_app
-        from solus import shellrun
+        from stick import shellrun
         app, srv = make_app(tmp_path, [])
         monkeypatch.setattr(sf, "_PATH",
                             [str(app.cfg.data_dir) + "/second_factor.seed"])
@@ -4515,7 +4515,7 @@ tests/test_standing_from_card.py:71: in go
     await _wait_card(app, "git push origin main")
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-app = <solus.agent.Solus object at 0x7f13d7dee2c0>
+app = <stick.agent.Solus object at 0x7f13d7dee2c0>
 needle = 'git push origin main', tries = 400
 
     async def _wait_card(app, needle, tries=400):
@@ -4638,7 +4638,7 @@ ____________ test_forced_final_on_errors_states_no_unverified_count ____________
 tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_forced_final_on_errors_st0')
 
     def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         from types import SimpleNamespace
     
         async def go(ctx, model_text):
@@ -4697,7 +4697,7 @@ reason = 'errors', task_id = 74, steps = 15, cap = 40, last_tool = 'plan_update'
         ^^^^^^^^^^^^^^^
 E       AttributeError: 'types.SimpleNamespace' object has no attribute '_note_stop'
 
-solus/agent.py:34820: AttributeError
+stick/agent.py:34820: AttributeError
 __________________ test_a_module_with_no_such_export_says_so ___________________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4892,8 +4892,8 @@ E           AssertionError: []
 E           assert 0 == 2
 E            +  where 0 = len([])
 E            +    where [] = watch_list()
-E            +      where watch_list = <solus.store.Store object at 0x7f13d7def6f0>.watch_list
-E            +        where <solus.store.Store object at 0x7f13d7def6f0> = <solus.agent.Solus object at 0x7f13d7deeea0>.store
+E            +      where watch_list = <stick.store.Store object at 0x7f13d7def6f0>.watch_list
+E            +        where <stick.store.Store object at 0x7f13d7def6f0> = <stick.agent.Solus object at 0x7f13d7deeea0>.store
 
 tests/test_watch_card_path.py:211: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -4972,7 +4972,7 @@ _____________ test_an_existing_install_upgrades_and_keeps_his_data _____________
     def test_an_existing_install_upgrades_and_keeps_his_data():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         result = rehearsal.run_upgrade_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
@@ -5082,7 +5082,7 @@ tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
   /home/tester/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_landlock.py::test_git_works_inside_the_wall
   /home/tester/solus/backend/tests/test_landlock.py:148: DeprecationWarning: This process (pid=30365) is multi-threaded, use of fork() may lead to deadlocks in the child.

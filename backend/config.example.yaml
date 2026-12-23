@@ -53,7 +53,7 @@ net:
 # {"NAME": {"value": "...", "hosts": ["example.com"]}}. The model writes
 # {{secret:NAME}} in browser_fill or browser_type; the value is filled in code,
 # only on those hosts, and scrubbed from every reply.
-# His own mailbox over IMAP/SMTP (solus/mail.py): any provider, not just
+# His own mailbox over IMAP/SMTP (stick/mail.py): any provider, not just
 # Gmail. The password is NOT here - `secret` names a vault item, read when mail
 # is used. Gmail, Fastmail, iCloud and most work servers take an app password
 # (2FA on, then a one-time app password in the provider's security settings);
@@ -75,7 +75,7 @@ services:
   #   Copy mcp.example.json there to get the weather tools (open-meteo).
   #   Cost, measured: npx route ~190 MB resident (npm exec wrapper ~104 MB
   #   + server ~89 MB after a call); node route ~89 MB. The wrapper's own
-  #   children used to survive close() and leak the server; solus/mcp-pgroup
+  #   children used to survive close() and leak the server; stick/mcp-pgroup
   #   kills the process group, so the npx number is now a real cost and not
   #   a leak. Two of five servers we tried (nominatim, rss) never handshake.
   #   mcp.json has to be approved before its tools appear (see doctor).
@@ -90,7 +90,7 @@ consent_ttl_minutes: 15         # how long an unanswered link stays open
 # Every instance points its provider at this instead of holding the raw keys,
 # so parallel instances share one pool and one set of cooldowns instead of
 # each burning its own copy of the same per-account ceiling.
-#   cd backend && python3 -m solus.gateway --config config.yaml
+#   cd backend && python3 -m stick.gateway --config config.yaml
 gateway:
   enabled: false                 # true = serve the OpenAI-compatible key pool
   host: 127.0.0.1                # loopback; put a tunnel in front for another box
@@ -260,7 +260,7 @@ providers:
     model: kilo-auto/free
     rpm: 3
 
-# Voice notes in (solus/asr.py). Nothing here is required: with a Groq key in
+# Voice notes in (stick/asr.py). Nothing here is required: with a Groq key in
 # the providers list above, voice notes are transcribed by Groq's free
 # whisper-large-v3 with no extra configuration. Set this block to use another
 # OpenAI-compatible /audio/transcriptions endpoint instead.
@@ -288,7 +288,7 @@ providers:
 # voice_max_mb: 25        # a bigger voice note is refused before it is uploaded
 # voice_max_seconds: 900  # and one longer than this
 
-# Voice notes out (solus/tts.py). The local voice needs no key and no account:
+# Voice notes out (stick/tts.py). The local voice needs no key and no account:
 # backend/scripts/get_voice.py fetches it into <data>/tts, and the host needs
 # the optional sherpa-onnx package plus ffmpeg for the ogg/opus encoder (see
 # docs/HOSTING.md). With no voice model the reply is text, as before.
@@ -347,7 +347,7 @@ paths:
   # a path; a tool call that names one is refused with the reason.
   deny: []
 
-# Optional, off by default: your own plugins (solus/plugins.py). A plugin is a
+# Optional, off by default: your own plugins (stick/plugins.py). A plugin is a
 # Python file at <data>/plugins/<name>.py (or <name>/__init__.py) with a
 # register(app) function, and NOTHING is imported unless its name is listed
 # here. A plugin runs with this process's privileges; its tools still go
@@ -401,7 +401,7 @@ import:
   timezone: ""          # IANA zone the export's times are in (Asia/Kolkata); empty = server local
 # one poll loop for every recurring maintenance job (the nightly prune
 # lives here): catch-up after downtime, one coalesced run, overlap-guarded
-# Web research (solus/research.py): one call searches, reads the top pages
+# Web research (stick/research.py): one call searches, reads the top pages
 # and returns the passages that answer, each with the URL it came from. The
 # search chain is the keyless one above; nothing here needs an account.
 research:

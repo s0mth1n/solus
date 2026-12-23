@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from solus import curator, skillimport
+from stick import curator, skillimport
 from test_appapi import run
 from test_skill_import import GOOD, OK, fake
 

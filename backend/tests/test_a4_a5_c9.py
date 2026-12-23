@@ -1,5 +1,5 @@
 from tests.test_fixes import make_app, run
-from solus.agent import _one_question as q
+from stick.agent import _one_question as q
 
 
 def test_a4_third_person_reply_is_rewritten_to_you(tmp_path):
@@ -55,10 +55,10 @@ def test_a5_single_sentence_two_asks_keeps_the_first():
 
 
 def test_c9_stored_relative_date_carries_its_absolute_date(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     import time
     from datetime import datetime
-    from solus import usage
+    from stick import usage
     st = Store(str(tmp_path))
     ts = datetime(2026, 12, 9, 12, 0, tzinfo=usage.TZ).timestamp() \
         if usage.TZ else time.mktime((2026, 12, 9, 12, 0, 0, 0, 0, -1))

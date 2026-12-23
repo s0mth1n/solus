@@ -1,6 +1,6 @@
 import json
-from solus.store import Store
-from solus import audit, memfiles
+from stick.store import Store
+from stick import audit, memfiles
 from test_appapi import make, req, run
 
 KEY = "sk-or-v1-" + "0123456789abcdef" * 4

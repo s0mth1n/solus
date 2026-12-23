@@ -22,7 +22,7 @@ import json
 import os
 import sqlite3
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _unlink_sides(data_dir):
@@ -260,7 +260,7 @@ def test_a_reconnect_that_fails_leaves_the_store_able_to_try_again(tmp_path,
     the next write finds the orphan and tries again.
     """
     import pytest
-    import solus.store as sm
+    import stick.store as sm
 
     st = Store(str(tmp_path))
     st.kv_set("marker", "before")
@@ -325,7 +325,7 @@ def test_a_store_it_cannot_check_is_not_taken_aside(tmp_path, monkeypatch):
     answer is "unknown", and unknown refuses to touch the data.
     """
     import pytest
-    import solus.store as sm
+    import stick.store as sm
 
     (tmp_path / "solus.db").write_bytes(b"this is not a database\n" * 200)
     real = sm.sqlite3.connect
@@ -513,7 +513,7 @@ def test_the_kept_wal_is_recorded_beside_it(tmp_path):
 def test_health_names_an_orphan_that_was_never_announced(tmp_path):
     """The file is the evidence, not the record: health reads the directory,
     so an orphan kept by a process that died is still named."""
-    from solus import health as H
+    from stick import health as H
 
     d = tmp_path / "data"
     (d / "orphans").mkdir(parents=True)
@@ -530,7 +530,7 @@ def test_health_names_an_orphan_that_was_never_announced(tmp_path):
 def test_health_does_not_call_a_recorded_orphan_unannounced(tmp_path):
     """A keep writes its own sidecar and the store's record, so the healthy
     case must not be reported as a silence."""
-    from solus import health as H
+    from stick import health as H
 
     st = Store(str(tmp_path))
     st.kv_set("marker", "before")

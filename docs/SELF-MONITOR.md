@@ -1,6 +1,6 @@
 # Self-monitor
 
-`solus/watch.py` watches the box's own health and tells him when the answer
+`stick/watch.py` watches the box's own health and tells him when the answer
 changes. Health (`solus --health`) answers when someone asks; nothing was
 watching it. This runs every `selfmon_minutes` (default 10, 0 turns it off),
 beside the heartbeat and off the turn path.

@@ -11,7 +11,7 @@ synthesis and sending, never the model's tokens. See the issue thread for why.
 """
 import asyncio
 
-from solus import tts
+from stick import tts
 from test_core import make_app, run
 
 # Four sentences of about a hundred characters each: at the speech chunk size
@@ -209,7 +209,7 @@ def test_both_settings_come_from_a_real_config_file(tmp_path):
     his config file, and the constants are only what happens when it is
     absent."""
     import json
-    from solus import config
+    from stick import config
 
     data = tmp_path / "data"
     data.mkdir(exist_ok=True)

@@ -13,7 +13,7 @@ import shutil
 import threading
 import time
 
-from solus import downloads, shellrun
+from stick import downloads, shellrun
 
 
 def _download(tmp_path, name="report.pdf", body=b"%PDF-1.4 hello\n",

@@ -7,7 +7,7 @@ question, and it is the one the provenance was collected for.
 """
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _store():

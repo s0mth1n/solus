@@ -58,7 +58,7 @@ def test_the_soak_has_one_default_and_the_rehearsal_says_what_it_pays():
     src = open(INSTALL, encoding="utf-8").read()
     assert src.count("SOLUS_SOAK_SECONDS:-") == 1, "a second default appeared"
     # a rehearsal may pay less, and it has to say so in the transcript
-    from solus import rehearsal
+    from stick import rehearsal
     import inspect
     for fn in (rehearsal.run_rollback_rehearsal, rehearsal.run_upgrade_rehearsal):
         sig = inspect.signature(fn)
@@ -77,7 +77,7 @@ def test_the_soak_verdict_reads_the_installs_own_words():
     every later check read a tree the upgrade had updated correctly (main
     12-17). These are the three lines the install can print, and the verdict
     the rehearsal now takes from them."""
-    from solus.rehearsal import _soak_verdict
+    from stick.rehearsal import _soak_verdict
 
     ok, line = _soak_verdict("install: it is gone 120s after it started (pid 12).")
     assert ok is False and "it is gone 120s" in line, (ok, line)
@@ -101,7 +101,7 @@ def test_a_missing_config_is_a_failed_check_not_a_traceback(tmp_path):
     FileNotFoundError instead of a line naming the missing config (12-17).
     """
     import pytest as _pytest
-    from solus.rehearsal import _NoConfig, _stub_config
+    from stick.rehearsal import _NoConfig, _stub_config
 
     missing = tmp_path / "etc" / "config.yaml"
     with _pytest.raises(_NoConfig) as exc:
@@ -120,7 +120,7 @@ def test_every_install_site_keeps_the_installs_output():
     """
     import ast
     import inspect
-    from solus import rehearsal
+    from stick import rehearsal
 
     tree = ast.parse(inspect.getsource(rehearsal))
 
@@ -166,7 +166,7 @@ def test_a_skipped_soak_is_not_judged_and_every_consumer_guards():
     """
     import ast
     import inspect
-    from solus import rehearsal
+    from stick import rehearsal
 
     ok, line = rehearsal._soak_verdict(
         "  soak skipped (SOLUS_SOAK_SECONDS=0)\ninstall: done")

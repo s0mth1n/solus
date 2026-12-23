@@ -5,10 +5,10 @@ import json
 
 import asyncio
 
-from solus import dream as dr
+from stick import dream as dr
 from test_core import make_app, run
 from test_dream import chatter
-from solus.store import Store
+from stick.store import Store
 
 
 def test_T1_supersede_job_current_answer_only(tmp_path):

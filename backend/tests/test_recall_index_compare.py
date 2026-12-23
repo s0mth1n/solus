@@ -18,8 +18,8 @@ import time
 
 import pytest
 
-from solus import index
-from solus.store import Store
+from stick import index
+from stick.store import Store
 from test_core import make_cfg
 
 QUERIES = [

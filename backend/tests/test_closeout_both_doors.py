@@ -11,8 +11,8 @@ import json
 
 from test_core import make_app
 from test_whatsapp import creds
-from solus import whatsapp as wa
-from solus.telegram import Telegram
+from stick import whatsapp as wa
+from stick.telegram import Telegram
 
 ACK = "Researching that now"
 

@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def test_a_rollback_keeps_his_data_and_still_answers():
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal
+    from stick import rehearsal
 
     # WHAT THE OLD REVISION NEEDS IS A FACT OF THE BOX (main 12-19): a shallow
     # clone does not have it, and its frozen preflight refuses to start

@@ -3,8 +3,8 @@ import tempfile
 
 import pytest
 
-from solus import risk, shellrun
-import solus.agent as A
+from stick import risk, shellrun
+import stick.agent as A
 
 HP = A.RISKY_SHELL
 
@@ -109,7 +109,7 @@ def test_shell_mem_mb_from_config(tmp_path):
     resource limits per job)."""
     import asyncio
     from types import SimpleNamespace
-    from solus import tools
+    from stick import tools
     cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
                           shell_sandbox=False, shell_env_pass=(),
                           shell_mem_mb=64)
@@ -128,7 +128,7 @@ def test_one_shell_crash_leaves_the_sibling_job(tmp_path):
     must not affect another)."""
     import asyncio
     from types import SimpleNamespace
-    from solus import tools
+    from stick import tools
     cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
                           shell_sandbox=False, shell_env_pass=(),
                           shell_mem_mb=64)
@@ -157,7 +157,7 @@ def test_browser_contexts_budget_from_ram():
     """Measured 12-09 (headless chrome, PSS): ~230 MB idle + ~180 MB per
     context, 700 MB reserved for Solus + OS. The Nano gets no browser;
     a 2 GB box gets 6; an explicit knob wins."""
-    from solus.browser import contexts_budget
+    from stick.browser import contexts_budget
     assert contexts_budget(512) == 0          # Nano: no safe browser
     assert contexts_budget(900) == 0
     assert contexts_budget(1024) == 1
@@ -170,7 +170,7 @@ def test_browser_contexts_budget_from_ram():
 def test_absolute_writes_reroute_into_the_scratch(tmp_path):
     """mkdir -p /data && echo > /data/todo.txt must not vanish with exit 0:
     the paths reroute under the scratch and the note says where."""
-    from solus import shellrun
+    from stick import shellrun
     scr = tmp_path / "w1"
     scr.mkdir()
     cmd, moved = shellrun.reroute_absolute_paths(
@@ -183,7 +183,7 @@ def test_absolute_writes_reroute_into_the_scratch(tmp_path):
 
 
 def test_safe_system_paths_stay_put(tmp_path):
-    from solus import shellrun
+    from stick import shellrun
     cmd, moved = shellrun.reroute_absolute_paths(
         "cat /etc/passwd > /tmp/x; ls /usr/bin", str(tmp_path))
     assert "/etc/passwd" in cmd and "/tmp/x" in cmd and "/usr/bin" in cmd
@@ -194,7 +194,7 @@ def test_rerouted_write_actually_lands(tmp_path):
     """End to end through run(): the file exists afterwards and the note
     names the real path."""
     import io
-    from solus import shellrun
+    from stick import shellrun
     scr = tmp_path / "w2"
     scr.mkdir()
     with open(tmp_path / "cap.txt", "w") as tf:
@@ -223,7 +223,7 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     # bubblewrap the landlock floor ran the command confined and the refusal
     # below was never reached. What this test is about is the config's three
     # states, so every rung is made to fail - the same box on every host.
-    from solus import confinement
+    from stick import confinement
     monkeypatch.setattr(confinement, "prove",
                         lambda rung, *a, **k: {"rung": rung, "proven": False,
                                                "why": f"{rung} is stubbed out",
@@ -263,7 +263,7 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
         if os.geteuid() != 0:
             assert st["state"] == "cannot_tell", st
             # THE WORDS A PERSON READS, NOT THE EXCEPTION'S CLASS NAME
-            # (12-17, gate 7). The reason is built with solus/words.py's
+            # (12-17, gate 7). The reason is built with stick/words.py's
             # words(e), whose rule is that every string built from an
             # exception that a person may read says what went wrong and not
             # what kind of object raised it - the class name belongs in the
@@ -294,7 +294,7 @@ def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
     (12-17)."""
     import os as _os
 
-    from solus import __main__ as entry
+    from stick import __main__ as entry
     monkeypatch.delenv("SOLUS_CONFIG", raising=False)
     elsewhere = tmp_path / "etc"
     elsewhere.mkdir()

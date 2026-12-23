@@ -5,7 +5,7 @@ product's log, the store, the out folder and the backups.
 It must never print the value - that would put it in the very place the check
 looks - and a check that could not run is not a pass.
 """
-from solus import doctor
+from stick import doctor
 
 SECRET = "gsk_" + "k" * 40
 

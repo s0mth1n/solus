@@ -3,7 +3,7 @@ import json
 
 import httpx
 
-from solus.redact import scrub_messages
+from stick.redact import scrub_messages
 from test_failure_paths import make, ok, sse_ok, run
 
 GROQ = "gsk_" + "A1b2C3d4E5" * 3

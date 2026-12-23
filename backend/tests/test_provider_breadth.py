@@ -16,8 +16,8 @@ import time
 
 import httpx
 
-from solus.config import Config, Provider
-from solus.llm import AllProvidersDown, LLM
+from stick.config import Config, Provider
+from stick.llm import AllProvidersDown, LLM
 
 
 def _amd(**over):
@@ -284,7 +284,7 @@ def test_the_model_list_reaches_the_picker(tmp_path, monkeypatch):
 
 def test_a_keyless_entry_is_not_counted_as_worker_capacity(tmp_path,
                                                            monkeypatch):
-    from solus.agent import effective_workers
+    from stick.agent import effective_workers
 
     def nim(i):
         return Provider(name=f"nim{i}",

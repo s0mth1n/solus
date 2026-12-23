@@ -9,7 +9,7 @@ import os
 
 import pytest
 
-from solus import shellrun
+from stick import shellrun
 
 
 def run(coro):

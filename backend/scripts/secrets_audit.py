@@ -10,7 +10,7 @@ prints, returns or logs a match, and it changes nothing.
     python3 scripts/secrets_audit.py --db ... --json
 
 Exit 0 = clean, 1 = findings. The purge, when it is wanted, is a separate
-decision: solus/audit.py's secret_audit(scrub=True) rewrites in place and
+decision: stick/audit.py's secret_audit(scrub=True) rewrites in place and
 keeps the row.
 """
 import argparse
@@ -21,8 +21,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from solus import audit                      # noqa: E402
-from solus.store import Store                # noqa: E402
+from stick import audit                      # noqa: E402
+from stick.store import Store                # noqa: E402
 
 
 def main(argv=None) -> int:

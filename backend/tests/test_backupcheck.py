@@ -11,8 +11,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import backupcheck as B
-from solus.store import Store
+from stick import backupcheck as B
+from stick.store import Store
 
 
 class Store_:
@@ -279,7 +279,7 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
     over only when the copy needs it: a different owner, or a mode other than
     0600. So this test has to say which shape it is testing, and it used to
     inherit the process umask instead. The sweep found what that cost: run
-    after any file that builds an app, this test failed - solus/agent.py's
+    after any file that builds an app, this test failed - stick/agent.py's
     app turn calls privatefs.harden(), which sets the WHOLE PROCESS umask to
     077, so the copy came out 0600 already, the writer skipped the hand-off
     because there was nothing to hand over, and the assertion on the call
@@ -288,7 +288,7 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
     data dir's owner with mode 0600, which is what the restore depends on, so
     that is asserted directly as well as the hand-off itself.
     """
-    from solus import migrations
+    from stick import migrations
     data = _live(tmp_path)
     db = os.path.join(str(data), "solus.db")
     seen = []

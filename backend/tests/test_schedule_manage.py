@@ -16,8 +16,8 @@ import time
 import pytest
 
 from tests.test_fixes import make_app, run
-from solus import tools
-from solus.store import Store
+from stick import tools
+from stick.store import Store
 
 
 class Clock:

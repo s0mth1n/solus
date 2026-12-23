@@ -7,7 +7,7 @@ empty answer and raised for a name that is not one of the five.
 
 import json
 
-from solus import egress, memfiles
+from stick import egress, memfiles
 
 
 def test_a_why_that_cannot_be_serialised_does_not_break_the_record(

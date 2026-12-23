@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from solus import browser as B
+from stick import browser as B
 
 CHROME = shutil.which("google-chrome") or shutil.which("chromium")
 pytestmark = pytest.mark.skipif(not CHROME, reason="no Chrome")
@@ -254,7 +254,7 @@ def test_login_page_with_a_form_is_not_a_bot_wall(tmp_path):
 
 
 def test_device_regressions_logout_modal_select_hints(tmp_path):
-    from solus import browser as BR
+    from stick import browser as BR
 
     async def fn(b, base, files):
         await b.goto(base + "/secure")
@@ -291,7 +291,7 @@ def test_fill_finds_fields_by_loose_names(tmp_path):
 
 
 def test_review_hardening_fill_dismiss_click(tmp_path):
-    from solus import browser as BR
+    from stick import browser as BR
     PAGE = ("<html><body>"
             "<div id=privacy class=cookie-banner><button onclick=\"this.parentElement.remove()\">Accept all</button></div>"
             "<div class=modal id=perm><p>Allow location access?</p><button>Allow</button><button>Close</button></div>"

@@ -152,7 +152,7 @@ Ordered by what a silent drop would cost, so the next pass starts at the top.
 
 ## What this pass changed
 
-- `backend/solus/gmail.py`: `center` added to the extractor's block set, with
+- `backend/stick/gmail.py`: `center` added to the extractor's block set, with
   the reason and the upstream element named.
 - `backend/tests/test_gmail_html_text.py`: 44 cases over the extractor, one per
   block element, so a dropped element is red rather than silent.

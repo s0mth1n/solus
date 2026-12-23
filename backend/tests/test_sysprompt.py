@@ -14,7 +14,7 @@ standing rules, and the profile leaving is recorded rather than silent.
 import tempfile
 from datetime import datetime, timedelta, timezone
 
-from solus import sysprompt as S
+from stick import sysprompt as S
 from test_core import make_app
 
 LINE = ("he prefers an aisle seat on flights over three hours and tea in "
@@ -237,7 +237,7 @@ def test_every_lane_that_builds_a_system_message_fits_it():
     not forgotten, which is how the second and third were missed the first
     time."""
     import pathlib
-    src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
+    src = pathlib.Path(__file__).resolve().parents[1] / "stick" / "agent.py"
     text = src.read_text(encoding="utf-8")
     # ONE builder, one fit, and three lanes that call it: the guard used to
     # count three of each, which was the duplication itself.

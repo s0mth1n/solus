@@ -14,7 +14,7 @@ no ids at all. Nothing carries an id the transport did not give.
 import asyncio
 
 from test_core import make_app
-from solus.telegram import NullTG
+from stick.telegram import NullTG
 
 
 def _app(tmp_path, answer="hello there, all done"):

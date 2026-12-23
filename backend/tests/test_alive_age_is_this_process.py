@@ -14,8 +14,8 @@ process it is asking about.
 import os
 import time
 
-from solus import health
-from solus.store import Store
+from stick import health
+from stick.store import Store
 
 
 def test_a_restart_does_not_show_the_previous_process_age(tmp_path):

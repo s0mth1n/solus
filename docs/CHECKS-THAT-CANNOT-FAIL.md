@@ -109,7 +109,7 @@ These are the rules worth applying by hand, in the order they paid off today.
      the test that checks its defaults skipped instead of failing. Fixed in
      the commit that added this document.
    - `tests/test_classifying_a_command_does_not_open_the_store.py` caught
-     `Exception` around `from solus.shellgate import tiers`, so a shellgate
+     `Exception` around `from stick.shellgate import tiers`, so a shellgate
      that was present and broken skipped the test instead of failing it. That
      is the `test_worker_cap.py` shape one file over. Narrowed to
      `ImportError` on 12-21.

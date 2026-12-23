@@ -17,7 +17,7 @@ import os
 
 import pytest
 
-from solus import migrations, store, upgrade
+from stick import migrations, store, upgrade
 
 
 def _store_at_current(tmp_path):

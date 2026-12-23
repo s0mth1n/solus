@@ -15,7 +15,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.store import Store
+from stick.store import Store
 
 
 def test_a_todo_is_a_line_and_not_a_task(tmp_path):
@@ -195,7 +195,7 @@ def test_doing_a_todo_twice_does_not_start_a_second_task(tmp_path):
 # ---------- the board reads them too ----------
 
 def test_the_board_shows_open_todos_and_not_promoted_ones(tmp_path):
-    from solus import kanban
+    from stick import kanban
     st = Store(str(tmp_path))
     st.todo_add("book the train")
     promoted = st.todo_add("compare the plans")
@@ -210,14 +210,14 @@ def test_the_board_shows_open_todos_and_not_promoted_ones(tmp_path):
 
 
 def test_a_board_with_no_todos_still_says_none(tmp_path):
-    from solus import kanban
+    from stick import kanban
     st = Store(str(tmp_path))
     text = kanban.render(kanban.board(st))
     assert "To do (0)" in text and "none" in text, text
 
 
 def test_the_board_does_not_write_a_todo_either(tmp_path):
-    from solus import kanban
+    from stick import kanban
     st = Store(str(tmp_path))
     st.todo_add("leave me alone")
     before = [dict(r) for r in st.db.execute("SELECT * FROM todos").fetchall()]

@@ -11,7 +11,7 @@ were never measured in the shape that was broken.
 import asyncio
 
 from test_core import make_app
-from solus.telegram import NullTG
+from stick.telegram import NullTG
 
 
 def _traced(app):

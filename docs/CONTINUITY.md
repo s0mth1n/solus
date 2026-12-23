@@ -82,7 +82,7 @@ Two commits (the clock instant, the computed zone conversion) carried ids I allo
 
 ## Run-level facts live in one object
 
-A tool context is per worker turn. Facts a later turn must see go in `solus/runstate.py`, keyed by task, which the context references. Stage 1 holds only the page-text map and the search and fetch counts. The turn's own configuration and one call's working set stay on the context. A name added because it is convenient is not run state.
+A tool context is per worker turn. Facts a later turn must see go in `stick/runstate.py`, keyed by task, which the context references. Stage 1 holds only the page-text map and the search and fetch counts. The turn's own configuration and one call's working set stay on the context. A name added because it is convenient is not run state.
 
 ## A late answer is marked, never dropped
 

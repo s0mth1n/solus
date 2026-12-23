@@ -10,8 +10,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import health  # noqa: E402
-from solus.agent import _fetch_failed_line  # noqa: E402
+from stick import health  # noqa: E402
+from stick.agent import _fetch_failed_line  # noqa: E402
 
 
 # ---- 1. a failed photo fetch ------------------------------------------
@@ -76,7 +76,7 @@ def test_the_four_states_are_four_different_sentences(tmp_path):
 # ---- 3. a setting whose line is not in the file -----------------------
 
 def test_a_missing_setting_line_says_the_file_was_read(tmp_path):
-    from solus import settings
+    from stick import settings
     from test_core import make_app
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
@@ -94,7 +94,7 @@ def test_a_missing_setting_line_says_the_file_was_read(tmp_path):
 
 
 def test_an_unreadable_config_says_so_instead_of_no_file(tmp_path):
-    from solus import settings
+    from stick import settings
     from test_core import make_app
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     path = tmp_path / "config.yaml"
@@ -132,7 +132,7 @@ def test_a_failed_save_carries_the_error(tmp_path):
     behind it (gate 6)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from test_core import make_app
-    from solus import atomicwrite
+    from stick import atomicwrite
 
     app, _srv = make_app(tmp_path, [])
     target = tmp_path / "report.pdf"

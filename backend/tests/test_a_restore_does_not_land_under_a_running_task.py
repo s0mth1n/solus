@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_core import make_app, run  # noqa: E402
-from solus import migrations  # noqa: E402
+from stick import migrations  # noqa: E402
 
 
 def said(app):
@@ -74,7 +74,7 @@ def test_a_restore_stops_the_work_that_would_write_under_it(tmp_path):
         # a stop marks the task's scope so an in-flight tool call cannot
         # start a command afterwards; a real task start clears it, and this
         # test fabricates the id instead of starting one, so clear it here
-        from solus import shellrun
+        from stick import shellrun
         shellrun.revive_scope(f"task:{tid}")
     # nothing the worker wrote survives the restore, and it does not write
     # again after it

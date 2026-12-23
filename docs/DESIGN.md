@@ -10,17 +10,17 @@ Target: everything the owner's Instinct can do, Solus can do, on the same free-o
 
 | Capability | Status | Notes |
 | --- | --- | --- |
-| Forever chat with layered memory | Landed | One continuous chat, rolling summary with versions and rebuild from archive, facts with trust tags, dated recall, daily notes, nightly pass, memory files (USER, MEMORY, PEOPLE, PROJECTS), standing rules kept outside the summary, forget that scrubs archive, summaries and files. | <!--claim: forever_chat | file=solus/store.py -->
-| Fragment stitching and mid-task steering | In test | Merging a burst of short messages into one request and redirecting a running task from chat. | <!--claim: fragment_stitching | file=solus/agent.py -->
-| Background workers with verification | Landed, one part queued | Uncapped worker pool, per-worker timeout, approval gates, tentative-fact gate. Queued: a verify step before a worker's final report, and stable worker names in delivery lines. | <!--claim: background_workers | file=solus/agent.py -->
-| Web research with sources | Landed | web_search and web_fetch with untrusted-content wrapping and the weak-source gate. The source list landed 2026-12-16 (solus/research.py + solus/webread.py, the web_research tool: every excerpt carries the URL it was read from and the answer closes with 'Sources for the answer (the pages actually quoted)'). The cross-check for claims that rest on one page landed: research.check (solus/research.py:302, called at tools.py:6902) marks a claim carried by exactly one page as resting on one source rather than as verified, with tests/test_research_claims.py and tests/test_claims_are_earned.py on main. | <!--claim: web_research | file=solus/tools.py -->
-| Scheduled reminders and follow-ups | Landed | Reminders, cron-style schedules, watches, the commitments ledger (promises with due dates, overdue ones surface in the heartbeat). | <!--claim: reminders_and_schedules | file=backend/solus/cron.py -->
-| Notes and document saving | Landed | Daily notes, memory files the owner edits, write_file under out/, memory export to markdown. | <!--claim: notes_and_documents | file=solus/tools.py -->
-| File ingest and export | Partly landed | read_document, pdf, file_done, export. Missing: large-file chunked ingest with progress (the WhatsApp import below is the first user of that pattern). | <!--claim: file_ingest_export | file=solus/tools.py -->
-| WhatsApp history import | Landed (solus/waimport.py: stage, start, resume) | Per-chat export .txt or .zip into memory. | <!--claim: whatsapp_import | code=solus/waimport.py::def stage -->
-| Long-horizon task tracking | Partly landed | Tasks with plans and notes, sustained goals, commitments. Missing: a single owner-facing "open threads" view that joins goals, tasks and promises, and weekly review of stale ones. | <!--claim: long_horizon | file=backend/solus/goals.py -->
+| Forever chat with layered memory | Landed | One continuous chat, rolling summary with versions and rebuild from archive, facts with trust tags, dated recall, daily notes, nightly pass, memory files (USER, MEMORY, PEOPLE, PROJECTS), standing rules kept outside the summary, forget that scrubs archive, summaries and files. | <!--claim: forever_chat | file=stick/store.py -->
+| Fragment stitching and mid-task steering | In test | Merging a burst of short messages into one request and redirecting a running task from chat. | <!--claim: fragment_stitching | file=stick/agent.py -->
+| Background workers with verification | Landed, one part queued | Uncapped worker pool, per-worker timeout, approval gates, tentative-fact gate. Queued: a verify step before a worker's final report, and stable worker names in delivery lines. | <!--claim: background_workers | file=stick/agent.py -->
+| Web research with sources | Landed | web_search and web_fetch with untrusted-content wrapping and the weak-source gate. The source list landed 2026-12-16 (stick/research.py + stick/webread.py, the web_research tool: every excerpt carries the URL it was read from and the answer closes with 'Sources for the answer (the pages actually quoted)'). The cross-check for claims that rest on one page landed: research.check (stick/research.py:302, called at tools.py:6902) marks a claim carried by exactly one page as resting on one source rather than as verified, with tests/test_research_claims.py and tests/test_claims_are_earned.py on main. | <!--claim: web_research | file=stick/tools.py -->
+| Scheduled reminders and follow-ups | Landed | Reminders, cron-style schedules, watches, the commitments ledger (promises with due dates, overdue ones surface in the heartbeat). | <!--claim: reminders_and_schedules | file=backend/stick/cron.py -->
+| Notes and document saving | Landed | Daily notes, memory files the owner edits, write_file under out/, memory export to markdown. | <!--claim: notes_and_documents | file=stick/tools.py -->
+| File ingest and export | Partly landed | read_document, pdf, file_done, export. Missing: large-file chunked ingest with progress (the WhatsApp import below is the first user of that pattern). | <!--claim: file_ingest_export | file=stick/tools.py -->
+| WhatsApp history import | Landed (stick/waimport.py: stage, start, resume) | Per-chat export .txt or .zip into memory. | <!--claim: whatsapp_import | code=stick/waimport.py::def stage -->
+| Long-horizon task tracking | Partly landed | Tasks with plans and notes, sustained goals, commitments. Missing: a single owner-facing "open threads" view that joins goals, tasks and promises, and weekly review of stale ones. | <!--claim: long_horizon | file=backend/stick/goals.py -->
 
-Roadmap after the current queue, in order: (1) source-cited research answers - landed 2026-12-16 (solus/research.py + solus/webread.py, the web_research tool: every excerpt carries the URL it was read from, and a page that would not load is reported as that), (2) verify step and stable names for workers, (3) chunked file ingest, (4) open-threads view and weekly review. Nothing on the list needs a paid API. Anything that would (paid search, hosted embeddings, paid speech) is out of scope; local or free-tier alternatives only.
+Roadmap after the current queue, in order: (1) source-cited research answers - landed 2026-12-16 (stick/research.py + stick/webread.py, the web_research tool: every excerpt carries the URL it was read from, and a page that would not load is reported as that), (2) verify step and stable names for workers, (3) chunked file ingest, (4) open-threads view and weekly review. Nothing on the list needs a paid API. Anything that would (paid search, hosted embeddings, paid speech) is out of scope; local or free-tier alternatives only.
 
 ## 2. WhatsApp history import
 
@@ -86,7 +86,7 @@ Topology:
   through Meta's Cloud API (free monthly conversation quota) behind the
   same chat abstraction as Telegram; it needs a dedicated phone number
   (it cannot be his personal WhatsApp) and a Meta app setup. Built
-  2026-12-16 (solus/whatsapp.py, tests, docs/WHATSAPP.md): the webhook
+  2026-12-16 (stick/whatsapp.py, tests, docs/WHATSAPP.md): the webhook
   verifies Meta's signature, the allowlist is the same shape as
   Telegram's, and the channel starts only when the phone number id, the
   access token and the app secret are in the secret store.
@@ -151,7 +151,7 @@ capability of the agent, not only as hosting.
 - Network: off by default for executed code; allow-listed hosts only when
   a task needs it (clone a repo the owner named). Same net policy module
   as the tools.
-- Isolation, as built (solus/shellrun.py, solus/sandbox.py): the shell
+- Isolation, as built (stick/shellrun.py, stick/sandbox.py): the shell
   child gets an env allowlist (PATH, HOME, LANG, TZ ... plus
   limits.shell_env_pass), never the parent environment, so provider and bot
   keys are not visible to it. rlimits (CPU, address space, file size, open

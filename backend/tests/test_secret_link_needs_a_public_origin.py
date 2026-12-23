@@ -22,9 +22,9 @@ import os
 
 import yaml
 
-from solus import config as config_mod
-from solus import consent
-from solus import tools as T
+from stick import config as config_mod
+from stick import consent
+from stick import tools as T
 
 from test_core import make_app, run
 

@@ -1,6 +1,6 @@
 # The key gateway: one owner for the model keys
 
-`backend/solus/gateway.py`. An OpenAI-compatible surface in front of the
+`backend/stick/gateway.py`. An OpenAI-compatible surface in front of the
 NIM keys, so every instance (the VPS, a test box, a second agent) points at
 one pool instead of each burning its own copy of the same ceiling.
 
@@ -21,7 +21,7 @@ One process owns the keys. It answers `POST /v1/chat/completions` (streaming
 and not) and `GET /v1/models`, so an instance points its provider's
 `base_url` at it and needs no code change.
 
-The routing is not a second router: `KeyGateway` subclasses `solus.llm.LLM`
+The routing is not a second router: `KeyGateway` subclasses `stick.llm.LLM`
 and reuses the pool the client already carries - `_available()` (enabled,
 has a key, not cooling), `_fail()` (the escalating cooldown, where the
 server's `Retry-After` wins), `_learn_429()`/`_learn_ok()` (the learned
@@ -58,7 +58,7 @@ Run it inside the agent (it becomes one of the agent's loops when
 `gateway.enabled` is true), or on its own:
 
 ```bash
-cd backend && python3 -m solus.gateway --config config.yaml --port 8788
+cd backend && python3 -m stick.gateway --config config.yaml --port 8788
 ```
 
 It prints one line and then serves:

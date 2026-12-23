@@ -1,7 +1,7 @@
 """VISION.md: "What can you do?" gets a plain answer.
 
 In a few lines of what to ask for, not a list of commands. Nothing answered it:
-a grep of backend/solus/ for "what can you do" found nothing, and the only
+a grep of backend/stick/ for "what can you do" found nothing, and the only
 answer that existed was /help, which lists commands - the one thing VISION.md
 rules out. It is read in _plain_command_inner, before any model call, the way
 the clock question and the instructions question are.

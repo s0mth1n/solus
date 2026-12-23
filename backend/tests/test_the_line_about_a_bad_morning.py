@@ -12,7 +12,7 @@ than silence about why the box went down.
 """
 import time
 
-from solus.store import StoreOrphaned
+from stick.store import StoreOrphaned
 from test_core import make_app, run
 
 
@@ -81,7 +81,7 @@ def test_a_lost_digest_marker_is_named(tmp_path, monkeypatch):
     """The Sunday marker is what stops the digest going out twice in one day.
     Lost, the next nightly pass sends it again - so the write answers and the
     loss is named rather than the duplicate arriving unexplained."""
-    from solus import usage as _usage
+    from stick import usage as _usage
 
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:

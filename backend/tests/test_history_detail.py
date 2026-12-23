@@ -20,8 +20,8 @@ pkg/agent/context_seahorse.go); the code is ours, because they are Go and this
 is Python.
 """
 
-from solus import summ
-from solus import tools as T
+from stick import summ
+from stick import tools as T
 from test_core import make_app, run
 
 

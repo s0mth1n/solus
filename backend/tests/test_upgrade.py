@@ -66,7 +66,7 @@ def _commit_version(src, bare, version, migration_ok=True):
     """A release commit: VERSION bumped, and one more migration."""
     with open(src / "VERSION", "w") as f:
         f.write(version + "\n")
-    mig = src / "backend" / "solus" / "migrations.py"
+    mig = src / "backend" / "stick" / "migrations.py"
     text = mig.read_text()
     n = int(text.split("CURRENT = ", 1)[1].split()[0]) + 1
     if migration_ok:
@@ -121,7 +121,7 @@ def ticks(pid):
     return raw[raw.rindex(")") + 2:].split()[19]
 
 try:
-    with open(os.path.join(prefix, "backend/solus/BUILD")) as f:
+    with open(os.path.join(prefix, "backend/stick/BUILD")) as f:
         build = f.read().strip()[:12]
 except OSError:
     build = "unknown"
@@ -452,7 +452,7 @@ def test_a_real_upgrade_restarts_once_and_the_process_is_on_the_new_sha(box):
     assert _pid(box) != before_pid
     assert _running_build(box) == new_head[:12]
     # the stamp it loaded agrees, so the two cannot drift apart quietly
-    assert (box["root"] / "opt/solus/backend/solus/BUILD").read_text() \
+    assert (box["root"] / "opt/solus/backend/stick/BUILD").read_text() \
         .strip() == new_head[:12]
     # and the migration really ran on his data, so this was an upgrade and not
     # a reinstall

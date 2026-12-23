@@ -26,7 +26,7 @@ Two facts decide this file:
 import os
 import sqlite3
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _log_lines(data_dir):

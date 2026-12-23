@@ -21,7 +21,7 @@ import asyncio
 import httpx
 import pytest
 
-from solus.llm import AllProvidersDown
+from stick.llm import AllProvidersDown
 from test_core import make_app
 
 
@@ -52,7 +52,7 @@ def test_an_unknown_model_is_a_rejection_with_no_wait(tmp_path):
 
 
 def test_the_line_says_rejected_and_names_no_time():
-    from solus.agent import _reject_line
+    from stick.agent import _reject_line
     line = _reject_line("nvidia/no-such-vision-model-xyz",
                         "nim 404: 404 page not found")
     assert line.startswith("no-such-vision-model-xyz rejected"), line
@@ -75,7 +75,7 @@ def test_a_real_rate_limit_still_names_a_wait(tmp_path):
 
 
 def test_the_retired_marker_still_matches_a_retired_model():
-    from solus.llm import _RETIRED_MARK
+    from stick.llm import _RETIRED_MARK
     assert _RETIRED_MARK.search("The model foo/bar was retired on 12-01")
     assert _RETIRED_MARK.search("no such model: foo/bar")
     assert not _RETIRED_MARK.search("404 page not found")

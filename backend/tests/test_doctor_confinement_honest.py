@@ -21,7 +21,7 @@ from test_core import make_app, run
 
 
 def test_a_check_that_cannot_drop_is_a_skip_not_a_fail(monkeypatch):
-    from solus import doctor
+    from stick import doctor
 
     class _Cfg:
         data_dir = ""

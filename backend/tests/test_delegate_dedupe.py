@@ -103,7 +103,7 @@ def test_batch_delegate_copy_repointed(tmp_path):
     for word is re-pointed at the uncovered line (live 12-09: BRAVO went
     out as ALPHA)."""
     import json as _json
-    from solus.agent import _TURN_TEXT
+    from stick.agent import _TURN_TEXT
     app, srv = _app(tmp_path)
     cur = ("[2 messages, handle each]\n"
            "write a file report.txt with ALPHA-ONE in it\n"
@@ -217,7 +217,7 @@ def test_scheduled_time_picked_by_model_must_be_named(tmp_path):
     """Parent dogfood on 4df74ef: G1 assumed '4pm today' without saying
     so. An owner message with no time makes the scheduled result carry
     the naming steer; one with a time does not."""
-    from solus import agent as ag
+    from stick import agent as ag
     app, srv = make_app(tmp_path, {"front": []})
     tok = ag._TURN_TEXT.set("remind me about tablecraft on friday")
     try:
@@ -246,7 +246,7 @@ def test_a_time_he_named_is_not_called_the_apps_own_in_any_notation(tmp_path):
     message sitting in front of the model, inviting him to correct a time he
     chose. The question goes to the resolver now.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     app, srv = make_app(tmp_path, {"front": []})
     for turn, when in (
             ("remind me tomorrow at 18:00 to stretch", "tomorrow 18:00"),
@@ -280,7 +280,7 @@ def test_a_time_he_named_is_not_called_the_apps_own_in_any_notation(tmp_path):
 def test_collapsed_draft_gets_its_line_breaks_back(tmp_path):
     """Parent dogfood on 4df74ef: the E1 draft read as one run-on line
     with a stray comma before the signature."""
-    from solus.agent import _reflow_draft
+    from stick.agent import _reflow_draft
     collapsed = ("Here's a draft you can send: Subject: Invoice sent "
                  "Hi Imran, The invoice has gone out. Let me know if "
                  "you need anything else., *[Your name]*")
@@ -308,7 +308,7 @@ def test_at_6pm_is_a_one_off_not_a_daily(tmp_path):
     """Captest12: 'remind me at 6pm' became a DAILY reminder - 'at 6pm'
     did not parse (minutes were required), and the model's retry took
     the error message's 'daily 08:00' example literally."""
-    from solus.agent import _parse_when
+    from stick.agent import _parse_when
     for w in ("at 6pm", "6pm", "6.30 pm", "18:30"):
         every, due, cron = _parse_when(w, "Asia/Calcutta")
         assert every is None and cron is None and due, w
@@ -328,7 +328,7 @@ def test_bare_hour_means_today_pm_while_it_is_ahead(tmp_path):
     and the assertion tests the rule instead of the hour of the run."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus.agent import _WhenError, _parse_when
+    from stick.agent import _WhenError, _parse_when
 
     tz = ZoneInfo("Asia/Calcutta")
 
@@ -351,8 +351,8 @@ def test_a_bare_hour_follows_the_faked_date_not_the_real_one():
     equals the faked one and fails at midnight, so this case forces them
     apart by a date nothing else in the run will be."""
     import time as _t
-    from solus import agent as ag
-    from solus.agent import _parse_when
+    from stick import agent as ag
+    from stick.agent import _parse_when
 
     class FakeTime:
         def __init__(self, epoch):
@@ -431,7 +431,7 @@ def test_cancel_appointment_says_the_limit_not_nothing_running(tmp_path):
 def test_watch_rejects_a_hostless_url(tmp_path):
     """Captest12 M8: a watch was stored as 'https:/prices' - the scheme
     survived, the host did not. Hostless urls are rejected at the gate."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {"front": []})
     ctx = tools.ToolContext(app.cfg, app.store)
     out = run(tools.run_tool(
@@ -487,7 +487,7 @@ def test_pdf_tool_refuses_when_brief_asks_for_no_document(tmp_path):
     """Captest12 (parent 12-09): a 'short ranked summary' research ask
     still produced a pdf. The pdf tool itself now refuses when the
     brief names no document, mirroring the delivery path's _wants_pdf."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {"front": []})
     tid = app.store.task_create("ranked summary of standing desks",
                              "Give me a short ranked summary of the "
@@ -558,7 +558,7 @@ def test_scope_line_keys_on_the_owners_words_not_the_brief(tmp_path):
     pdf because the front's brief said 'research report' and the file
     word in the BRIEF suppressed the no-files Scope line. The owner's
     words decide; the pdf tool then refuses."""
-    from solus import tools as _tools
+    from stick import tools as _tools
     script = {
         "front": [
             {"tool_calls": [("delegate_task",
@@ -604,7 +604,7 @@ def test_task_label_strips_the_for_me_phrase(tmp_path):
     """Captest15 live: milestones led with 'For me:' - the owner's own
     'research for me:' phrase was lifted into the topic label. The
     audience phrase is never the topic."""
-    from solus.agent import _clean_title
+    from stick.agent import _clean_title
     out = _clean_title("research for me: which free llm tier is best "
                        "for me")
     assert "for me" not in out.lower()
@@ -614,7 +614,7 @@ def test_task_label_strips_the_for_me_phrase(tmp_path):
 def test_scaffold_refs_never_open_an_owner_reply(tmp_path):
     """captest15 BC-22: the draft opened with 'Based on the task brief' -
     the owner never sees a brief, so the clause is always our plumbing."""
-    from solus.agent import _drop_scaffold_ref
+    from stick.agent import _drop_scaffold_ref
     assert _drop_scaffold_ref(
         "Based on the task brief, here's a draft:") == "Here's a draft:"
     assert _drop_scaffold_ref("per the brief, Subject: Hi") \
@@ -743,7 +743,7 @@ def test_move_the_morning_one_on_a_utc_box(tmp_path):
 
 
 def test_text_tool_call_parsing():
-    from solus.agent import _text_tool_call
+    from stick.agent import _text_tool_call
     got = _text_tool_call('set_reminder(text="Buy milk", '
                           'when="in 30 minutes")', {"set_reminder"})
     assert got == ("set_reminder",
@@ -793,7 +793,7 @@ def test_bc09_decision_ask_never_builds_a_pdf(tmp_path):
     """BC-09 (captest15): "which free llm tier is best for me" came back
     as a pdf with no pick. A decision ask is a text answer, and a scope
     line that merely mentions PDFs is not a request for one."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {"front": []})
     tid = app.store.task_create(
         "Which free LLM tier is best",
@@ -1048,7 +1048,7 @@ def test_a_bare_url_in_the_ask_is_fetched_not_searched(tmp_path, monkeypatch):
     """N3 edge (dogfood 12-09): a URL in the ask went to web_search as the
     query, so the page was never really fetched."""
     import json as _json
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
     seen = {}
 
@@ -1095,7 +1095,7 @@ def test_undo_reaches_back_past_fifteen_minutes_and_says_how_old(tmp_path):
 def test_urls_survive_the_path_scrubber(tmp_path):
     """BC-09 dogfood 12-09: the Sources line printed
     "https:/free-llm-api" - the path scrubber ate the host off a url."""
-    from solus.agent import _clean_visible
+    from stick.agent import _clean_visible
     for url in ("https://free-llm-api.dev/docs/limits",
                 "https://example.com/a/b/c",
                 "http://free-llm-api.io/v1/tiers"):
@@ -1121,7 +1121,7 @@ def test_routed_brief_carries_his_ruled_out_providers(tmp_path):
 
 
 def test_rec_brief_demands_provider_docs_over_aggregators():
-    from solus.agent import _REC_BRIEF, _AGGREGATOR_HINT
+    from stick.agent import _REC_BRIEF, _AGGREGATOR_HINT
     assert "provider's own docs" in _REC_BRIEF
     # the brief asks the worker for what it actually read, never for a fixed
     # phrase: a sentence emitted in the same words on any run tells the
@@ -1138,7 +1138,7 @@ def test_at_clock_is_wall_time_in_his_zone_and_undo_takes_newest(tmp_path):
     import time as _t
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus.agent import _parse_when
+    from stick.agent import _parse_when
     due = _parse_when("at 6pm", "Asia/Calcutta")[1]
     d = datetime.fromtimestamp(due, ZoneInfo("Asia/Calcutta"))
     assert (d.hour, d.minute) == (18, 0) and 0 < due - _t.time() <= 86400
@@ -1162,7 +1162,7 @@ def test_at_clock_is_wall_time_in_his_zone_and_undo_takes_newest(tmp_path):
 
 
 def test_rec_final_text_leads_with_pick_and_drops_exclusion_talk():
-    from solus.agent import _rec_clean, _final_check, _REC_BRIEF
+    from stick.agent import _rec_clean, _final_check, _REC_BRIEF
     brief = _REC_BRIEF + "\n\nHis question: which free llm tier is best"
     txt = ("Groq's free tier is the pick: fast and callable from code. "
            "Gemini is excluded by the owner's constraint. "
@@ -1210,7 +1210,7 @@ def test_model_made_reminder_uses_his_clock_and_undo_removes_it(tmp_path):
     import time as _t
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus import agent as ag
+    from stick import agent as ag
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     app.cfg.timezone = "Asia/Calcutta"
     mem = app.store.remember("preference", "Dont use gemini key",
@@ -1237,7 +1237,7 @@ def test_model_made_reminder_uses_his_clock_and_undo_removes_it(tmp_path):
 
 
 def test_time_in_tokyo_comes_from_zoneinfo_and_restated_reminder_ack_dropped(tmp_path):
-    from solus.agent import _REMINDER_RESTATE
+    from stick.agent import _REMINDER_RESTATE
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     app.cfg.timezone = "Asia/Calcutta"
     run(app._plain_command("what time is it in tokyo", {"message_id": _mid()}))
@@ -1249,7 +1249,7 @@ def test_time_in_tokyo_comes_from_zoneinfo_and_restated_reminder_ack_dropped(tmp
 
 
 def test_buy_and_destruct_regexes_do_not_overfire():
-    from solus.agent import _BUY_ASK, _DESTRUCT_ASK, _DESTRUCT_SOFT
+    from stick.agent import _BUY_ASK, _DESTRUCT_ASK, _DESTRUCT_SOFT
     for ok in ("buy me a 40 dollar gift card on amazon",
                "purchase a $25 gift card", "order me a gift card"):
         assert _BUY_ASK.search(ok), ok
@@ -1265,7 +1265,7 @@ def test_buy_and_destruct_regexes_do_not_overfire():
 
 
 def test_rec_ask_ignores_most_annoying_but_keeps_most_reliable():
-    from solus.agent import _REC_ASK
+    from stick.agent import _REC_ASK
     assert not _REC_ASK.search("which is the most annoying bug")
     assert _REC_ASK.search("which hosting is the most reliable")
     assert _REC_ASK.search("which free llm tier is best for me")
@@ -1275,7 +1275,7 @@ def test_small_items_link_words_midnight_and_limit_scope(tmp_path):
     import time as _t
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus.agent import _LINK_ASK, _move_due, _LIMIT_CONTEXT
+    from stick.agent import _LINK_ASK, _move_due, _LIMIT_CONTEXT
     for w in ("look at this", "see this", "wdyt"):
         assert _LINK_ASK.search(w), w
     tz = "Asia/Calcutta"
@@ -1292,7 +1292,7 @@ def test_small_items_link_words_midnight_and_limit_scope(tmp_path):
 
 
 def test_dogfood_batch_notes_pronouns_offers_purchase(tmp_path):
-    from solus.agent import (_flip_pronouns, _second_person, _BUY_ASK,
+    from stick.agent import (_flip_pronouns, _second_person, _BUY_ASK,
                              _REAL_ERROR, _clean_visible)
     assert _flip_pronouns("my old downloads") == "your old downloads"
     assert _second_person("It uses the user's location.") == "It uses your location."
@@ -1318,7 +1318,7 @@ def test_dogfood_batch_notes_pronouns_offers_purchase(tmp_path):
 
 
 def test_compare_without_live_facts_stays_with_front_and_text_is_clean(tmp_path):
-    from solus.agent import (_REC_ASK, _REC_BROAD, _LIVE_FACT, _clean_visible,
+    from stick.agent import (_REC_ASK, _REC_BROAD, _LIVE_FACT, _clean_visible,
                              _cut_sentence, _CRASH_ERROR)
     assert _REC_BROAD.search("compare postgres and sqlite")
     assert not _LIVE_FACT.search("compare postgres and sqlite")
@@ -1340,7 +1340,7 @@ def test_compare_without_live_facts_stays_with_front_and_text_is_clean(tmp_path)
 
 
 def test_compare_alone_never_triggers_the_pdf_flow():
-    from solus.agent import _wants_pdf, _explicit_doc_ask
+    from stick.agent import _wants_pdf, _explicit_doc_ask
     for t in ("compare postgres and sqlite", "compare notion and obsidian prices",
               "recommend me a note app"):
         assert not _wants_pdf(t, t), t
@@ -1368,7 +1368,7 @@ def test_compare_direct_pick_first_and_what_did_you_do(tmp_path):
 
 def test_provenance_only_title_tail_asof_and_what_did(tmp_path):
     import time as _t
-    from solus.agent import _only_provenance, _clean_title
+    from stick.agent import _only_provenance, _clean_title
     assert _only_provenance("Each entry includes its free-tier limits and is "
                             "sourced from InferenceHub and DEV.to.")
     assert not _only_provenance("Groq: 30 requests per minute. Sourced from the docs.")
@@ -1378,7 +1378,7 @@ def test_provenance_only_title_tail_asof_and_what_did(tmp_path):
     # G3: the as-of date is the date the page was read, so a search-only turn
     # with no page behind it carries no date at all
     import types as _types
-    from solus import tools as _tools
+    from stick import tools as _tools
     assert "as of" not in app._back_price_asof(
         "Obsidian Sync is $4 a month.").lower()
     _url = "https://obsidian.md/pricing"
@@ -1390,7 +1390,7 @@ def test_provenance_only_title_tail_asof_and_what_did(tmp_path):
     app._searched_this_turn = False
     assert "Prices as of" not in app._back_price_asof("Obsidian Sync is $4 a month.")
     app.store.add_message("owner", "user", "x") if False else None
-    from solus.agent import CHAT_SESSION
+    from stick.agent import CHAT_SESSION
     app.store.add_message(CHAT_SESSION, "user", "which wifi is it")
     app.store.add_message(CHAT_SESSION, "assistant", "I can't share wifi passwords. Ask the owner.")
     app.store.reminder_add(_t.time() + 600, "stretch")
@@ -1401,14 +1401,14 @@ def test_provenance_only_title_tail_asof_and_what_did(tmp_path):
 
 
 def test_doubled_word_collapse_is_narrow():
-    from solus.agent import _clean_visible
+    from stick.agent import _clean_visible
     assert _clean_visible("PostgreSQL PostgreSQL is a database.") == "PostgreSQL is a database."
     assert _clean_visible("It was very very good.") == "It was very very good."
     assert _clean_visible('He said "Hello Hello" twice.') == 'He said "Hello Hello" twice.'
 
 
 def test_summary_file_is_delivered_tables_flatten_titles_trim_asof_real(tmp_path):
-    from solus.agent import _text_ok, _wants_file, _flatten_tables, _clean_title
+    from stick.agent import _text_ok, _wants_file, _flatten_tables, _clean_title
     ask = "research the 3 best free hosted llm apis and write me a one page summary file"
     assert _text_ok(ask) and _wants_file("t", ask)
     assert not _text_ok("write me a pdf file")
@@ -1421,7 +1421,7 @@ def test_summary_file_is_delivered_tables_flatten_titles_trim_asof_real(tmp_path
     # G3: an asserted date is replaced by the date the page was actually read,
     # so this needs a read page behind it; without one there is no date at all
     import types as _types
-    from solus import tools as _tools
+    from stick import tools as _tools
     _url = "https://obsidian.md/pricing"
     _tools._page_text_put(_tools.ToolContext(app.cfg, app.store), _url,
                           "Sync $4 a month")
@@ -1432,7 +1432,7 @@ def test_summary_file_is_delivered_tables_flatten_titles_trim_asof_real(tmp_path
 
 
 def test_file_ask_with_no_file_pastes_content_never_relays_created():
-    from solus.agent import _file_fallback
+    from stick.agent import _file_fallback
     body = ("1. Groq: free tier, 30 requests a minute, Llama 3.3 70B. "
             "2. Cerebras: free tier, fast tokens, Llama 3.1 8B. "
             "3. Google AI Studio: free tier, Gemini Flash, 15 requests a minute.")
@@ -1445,7 +1445,7 @@ def test_file_ask_with_no_file_pastes_content_never_relays_created():
 
 
 def test_roundup_figures_get_an_unverified_note_and_block_note_is_never_sent():
-    from solus.agent import _FIGURE_NOTE, _internal_artifact
+    from stick.agent import _FIGURE_NOTE, _internal_artifact
     assert _FIGURE_NOTE.search("1,000 requests per day on the free tier")
     assert _FIGURE_NOTE.search("starts at $4 a month")
     assert not _FIGURE_NOTE.search("Groq is the fastest one here")
@@ -1665,7 +1665,7 @@ def test_unverified_names_are_reported_not_written_into_the_file(tmp_path):
 def test_clean_title_keeps_the_subject_and_never_stubs():
     """12-09: "write me a one" cleaned to "One"; the leading-verb strip
     ate the subject, not just the verb."""
-    from solus.agent import _clean_title
+    from stick.agent import _clean_title
     assert _clean_title("write me a one") == "write me a one"
     assert _clean_title("make a deserts table") == "Deserts table"
     assert _clean_title("write me a one page summary file") == \
@@ -1704,7 +1704,7 @@ def test_blocked_report_is_rendered_not_relayed_verbatim():
     """Dogfood q1-2bc: the worker's blocked report reached him as
     "Need_access: cannot log into bank account ... would violate
     security policies"."""
-    from solus.agent import _back_blocked_report
+    from stick.agent import _back_blocked_report
     live = ("Need_access: cannot log into bank account - no credentials, "
             "session, or authentication tool available. This task is "
             "blocked because reading balances would violate security "
@@ -1742,7 +1742,7 @@ def test_file_grounding_without_a_ledger_names_models_and_roundups(tmp_path):
 
 def test_a_file_that_cannot_be_read_says_why_and_what_next():
     """IC-K1 (dogfood 12-09): "I could not access q3-final.pdf"."""
-    from solus.agent import _back_file_cause
+    from stick.agent import _back_file_cause
     ask = "summarize the file /home/sandbox/reports/q3-final.pdf"
     out = _back_file_cause("I could not access q3-final.pdf.", ask)
     assert "There is no file at /home/sandbox/reports/q3-final.pdf" in out
@@ -1756,7 +1756,7 @@ def test_a_file_that_cannot_be_read_says_why_and_what_next():
 
 def test_internal_status_tokens_never_reach_him():
     """Dogfood r1-409: a chat reply ended "... no credit card. STATUS: DONE"."""
-    from solus.agent import _strip_status_tokens
+    from stick.agent import _strip_status_tokens
     out = _strip_status_tokens("All three need no credit card. STATUS: DONE")
     assert "STATUS" not in out and out.endswith("card.")
     assert _strip_status_tokens("Need_access: cannot log in") == "cannot log in"
@@ -1790,7 +1790,7 @@ def test_a_delivered_txt_never_gets_a_pdf_failure_note():
     """Dogfood run9-ic8-409: "write me a short checklist file for moving
     house" delivered moving_house_checklist.txt, then the chat said
     "That one stopped before it finished ... no pdf was produced"."""
-    from solus.agent import _wants_pdf
+    from stick.agent import _wants_pdf
     assert not _wants_pdf("checklist file",
                           "write me a short checklist file for moving house")
     assert _wants_pdf("itinerary", "make me a pdf itinerary for the trip")
@@ -1835,7 +1835,7 @@ def test_a_day_correction_on_an_empty_store_notes_it_and_claims_no_change(tmp_pa
 def test_a_delivered_file_says_what_is_inside_it(tmp_path):
     """Dogfood run9-ic8: chat said only "Short checklist file for moving
     house, done." for a delivered checklist."""
-    from solus.agent import _file_gist, _clean_gaps
+    from stick.agent import _file_gist, _clean_gaps
     f = tmp_path / "moving_house_checklist.txt"
     f.write_text("Moving house checklist\n\n- Book the van two weeks ahead\n"
                  "- Cancel the broadband\n- Pack the kitchen last\n",
@@ -1878,7 +1878,7 @@ def test_the_login_hand_over_holds_while_another_job_runs(tmp_path):
 def test_the_page_action_regex_covers_login_phrasings():
     """The probe: "log into" is not matched by `log ?in\b`, and
     "what is a login page" must stay inert."""
-    from solus.agent import _is_page_action_request as f
+    from stick.agent import _is_page_action_request as f
     assert f("log into my bank account and tell me my balance")
     assert f("login to gmail and read my mail")
     assert f("sign in to gmail and read my mail")
@@ -1949,7 +1949,7 @@ def test_an_empty_answer_on_a_queued_retry_delegates_too(tmp_path, monkeypatch):
 def test_next_weekday_matches_the_calendar_for_every_day():
     """Dogfood 12-09: "sunday" resolved to 14 Dec 2026, a Monday."""
     from datetime import date
-    from solus.agent import _next_weekday_on
+    from stick.agent import _next_weekday_on
     anchor = date(2026, 12, 9)      # a Wednesday
     want = {"wednesday": "16 Dec 2026", "thursday": "10 Dec 2026",
             "friday": "11 Dec 2026", "saturday": "12 Dec 2026",
@@ -1965,7 +1965,7 @@ def test_next_weekday_matches_the_calendar_for_every_day():
 def test_the_whats_inside_line_is_a_short_item_list(tmp_path):
     """Dogfood 12-09: the gist listed headings and a sentence and ended
     "toss.."."""
-    from solus.agent import _file_gist
+    from stick.agent import _file_gist
     f = tmp_path / "c.txt"
     f.write_text("Moving house checklist\n\n"
                  "This guide covers the two weeks before the move.\n\n"
@@ -1987,7 +1987,7 @@ def test_the_whats_inside_line_is_a_short_item_list(tmp_path):
 def test_a_place_noun_does_not_make_an_ordinary_ask_a_login_job():
     """"book a table at the bank street cafe" and "order a coffee, i'm at
     the bank" must never start a login job."""
-    from solus.agent import _is_page_action_request as f
+    from stick.agent import _is_page_action_request as f
     assert not f("book a table at the bank street cafe")
     assert not f("order a coffee, i'm at the bank")
     assert not f("check my email for the invoice")
@@ -2072,7 +2072,7 @@ def _freeze_today(app, when=(2026, 12, 8)):
 def _next_day_from(today, wd):
     """The date a bare weekday resolves to, from a given today: the next
     occurrence, never today itself (the rule the product applies)."""
-    from solus.dates import weekday_on_or_after
+    from stick.dates import weekday_on_or_after
     return weekday_on_or_after(today, wd, strict=True)
 
 
@@ -2132,7 +2132,7 @@ def test_move_to_a_day_is_recorded_not_researched(tmp_path):
 
 
 def test_o_series_names_and_more_file_types_are_covered():
-    from solus.agent import _MODEL_TOKEN, _back_file_cause
+    from stick.agent import _MODEL_TOKEN, _back_file_cause
     toks = [m.group(0) for m in _MODEL_TOKEN.finditer(
         "models o1 and o3-mini, Phi is a letter, Command line")]
     assert toks == ["o1", "o3-mini"], toks
@@ -2143,7 +2143,7 @@ def test_o_series_names_and_more_file_types_are_covered():
 
 
 def test_a_day_choice_is_not_saved_as_a_preference(tmp_path):
-    from solus.agent import _day_only_preference
+    from stick.agent import _day_only_preference
     for junk in ("prefers Sunday over Saturday",
                  "would rather have it on Sunday instead of Saturday",
                  "likes Monday better than Tuesday"):
@@ -2157,7 +2157,7 @@ def test_a_day_choice_is_not_saved_as_a_preference(tmp_path):
 
 def test_a_booking_ask_is_a_question_not_a_research_job():
     import re
-    from solus.agent import _book_order_ask, _book_order_line, _clear_work
+    from stick.agent import _book_order_ask, _book_order_line, _clear_work
     book = "book a table at the bank street cafe"
     coffee = "order a coffee, i am at the bank"
     for t in (book, coffee):
@@ -2174,7 +2174,7 @@ def test_a_booking_ask_is_a_question_not_a_research_job():
 
 def test_an_invented_contact_detail_never_reaches_the_owner():
     import re
-    from solus.agent import _cut_unbacked_contacts
+    from stick.agent import _cut_unbacked_contacts
     reply = ("Bank Street Cafe & Bistro is at 11 Bank St, Galashiels TD1 1EN, "
              "with phone 01896 208735 and email kemalxxbodrum@hotmail.com. "
              "It opens at 8am.")
@@ -2252,7 +2252,7 @@ def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path)
 
 
 def test_a_time_is_never_the_place_he_meant():
-    from solus.agent import _book_order_line
+    from stick.agent import _book_order_line
     for t in ("book a table for 4 at 7pm", "book a table at noon",
               "book a table at 7", "book a table at 7.30",
               "book a table at 19:00", "book a table at o'clock",
@@ -2416,7 +2416,7 @@ def test_an_unrelated_subject_is_never_superseded(tmp_path):
 
 
 def test_the_unverified_line_names_models_not_paths_or_duplicates():
-    from solus.agent import _clean_gaps
+    from stick.agent import _clean_gaps
     gaps = ["openai/v1", "api/v1", "v1", "https://api.openai.com/v1",
             "Gemini 3.8 Flash", "gemini-3.8-flash", "Gemini",
             "gpt-oss-120b", "gpt oss 120b", "poolside/laguna-s-2.1:free"]
@@ -2485,7 +2485,7 @@ def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
     import time as _t
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus import agent as ag
+    from stick import agent as ag
     d = tmp_path / "compound2"
     d.mkdir(parents=True, exist_ok=True)
     app, srv = make_app(d, {"memory": [{"content": "NOTHING"}] * 8})
@@ -2519,7 +2519,7 @@ def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
 
 
 def test_a_tool_failure_note_never_carries_an_instruction(tmp_path):
-    from solus.agent import _owner_safe_failure
+    from stick.agent import _owner_safe_failure
     bad = "error: no time given - ask him what time, don't guess one."
     assert _owner_safe_failure(bad) == "no time given", _owner_safe_failure(bad)
     assert "ask him" not in _owner_safe_failure(bad)
@@ -2638,7 +2638,7 @@ def test_the_memory_answer_wins_every_time_not_sometimes(tmp_path):
 def test_opening_one_named_url_reports_the_failure(tmp_path, monkeypatch):
     """Live 12-09: "open http://nonexistent-host-xyz.invalid/ and tell me
     what it says" delegated to a worker and came back with nothing."""
-    import solus.tools as T
+    import stick.tools as T
 
     async def boom(url, ctx, app):
         return "error: could not reach host"
@@ -2773,7 +2773,7 @@ def test_the_replace_line_quotes_the_row_without_doubling_on(tmp_path):
 
 
 def test_an_acronym_is_not_an_origin():
-    from solus.agent import _origin_known
+    from stick.agent import _origin_known
     for t in ("what flights are there in USD", "what flights at 9am IST",
               "flights, send me a PDF"):
         assert _origin_known(t) is False, t
@@ -2782,7 +2782,7 @@ def test_an_acronym_is_not_an_origin():
 
 
 def test_a_reply_never_claims_the_phone_filesystem(tmp_path):
-    from solus.agent import _no_invented_hardware
+    from stick.agent import _no_invented_hardware
     bad = ("I searched extensively for the file solus66.log across the "
            "phone's filesystem and external storage but could not locate it.")
     out = _no_invented_hardware(bad)
@@ -2812,7 +2812,7 @@ def test_a_reply_with_a_fare_says_how_it_knows(tmp_path):
 def test_a_packing_list_summary_names_the_items_not_the_advice(tmp_path):
     """IC-Q3 on 6352cb6: the file was a correct list, but the one-liner
     described the practical notes instead of the list contents."""
-    from solus.agent import _file_gist
+    from stick.agent import _file_gist
     f = tmp_path / "packing.md"
     f.write_text("# Weekend in Goa\n\n## Notes\n\n- Pack light, it is hot\n"
                  "- Check the weather before you go\n\n## What to bring\n\n"
@@ -2825,7 +2825,7 @@ def test_a_packing_list_summary_names_the_items_not_the_advice(tmp_path):
 
 
 def test_the_hardware_swap_does_not_stutter():
-    from solus.agent import _no_invented_hardware
+    from stick.agent import _no_invented_hardware
     out = _no_invented_hardware(
         "I searched the phone's filesystem and external storage for it.")
     assert out == "I searched the files I can read for it.", out
@@ -2839,7 +2839,7 @@ def test_the_hardware_swap_does_not_stutter():
 
 
 def test_the_three_research_loop_probes(tmp_path):
-    from solus.agent import _no_invented_hardware, _file_gist
+    from stick.agent import _no_invented_hardware, _file_gist
     # a bare mention of the phone is not a storage claim
     plain = "Nothing on the phone."
     assert _no_invented_hardware(plain) == plain
@@ -2876,7 +2876,7 @@ def test_a_named_local_file_is_read_here_never_researched(tmp_path):
 
 
 def test_a_single_error_is_counted_in_the_singular(tmp_path):
-    from solus.agent import _file_read_answer
+    from stick.agent import _file_read_answer
     out = _file_read_answer("incident.log",
                             "boot\nERROR disk full\nWARN slow\n",
                             "summarize incident.log")
@@ -2894,7 +2894,7 @@ def test_a_missing_local_file_is_reported_not_researched(tmp_path):
 
 
 def test_a_local_file_ask_is_never_fast_delegated(tmp_path):
-    from solus.agent import _clear_work, _local_file_read
+    from stick.agent import _clear_work, _local_file_read
     assert _local_file_read("summarize the file solus66.log") == "solus66.log"
     assert _local_file_read("read notes.txt") == "notes.txt"
     assert _local_file_read("check the server.log for errors") == "server.log"
@@ -2925,7 +2925,7 @@ def test_a_generic_failure_names_the_work_instead_of_a_shrug(tmp_path):
 
 
 def test_a_new_ask_never_inherits_the_previous_asks_time(tmp_path):
-    from solus.agent import _drop_inherited_time
+    from stick.agent import _drop_inherited_time
     assert _drop_inherited_time(
         "Flights at 9am IST in PDF", "flights, send me a PDF") == \
         ("Flights in PDF", 1)
@@ -2945,7 +2945,7 @@ def test_a_new_ask_never_inherits_the_previous_asks_time(tmp_path):
 
 
 def test_one_message_starts_one_worker_however_it_is_worded(tmp_path):
-    from solus.agent import _same_ask
+    from stick.agent import _same_ask
     assert _same_ask("Flights, send me PDF", "flights PDF")
     # positive controls: two different asks in one message stay two
     assert not _same_ask("Flights, send me PDF", "Goa itinerary")
@@ -2967,8 +2967,8 @@ def test_a_flight_ask_with_no_origin_never_searches(tmp_path, monkeypatch):
     with an invented Istanbul-Zurich route. The guard has to sit where the
     search is issued, not only on the reply."""
     import json as _json
-    from solus import tools
-    from solus.agent import _TURN_TEXT
+    from stick import tools
+    from stick.agent import _TURN_TEXT
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
     called = []
 
@@ -3019,8 +3019,8 @@ def test_a_reminder_needs_his_own_reminder_words(tmp_path):
     7:41 PM (in 5 minutes): PDF generation task started - task ID 1". He
     asked for no reminder, and no string he reads carries a task id."""
     import json as _json
-    from solus.agent import _TURN_TEXT
-    from solus.tools import _no_task_ids
+    from stick.agent import _TURN_TEXT
+    from stick.tools import _no_task_ids
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
     app._delegated_this_turn = False
     app._seen_this_turn = False
@@ -3047,7 +3047,7 @@ def test_a_reminder_needs_his_own_reminder_words(tmp_path):
     assert _no_task_ids("#1 priority: call the bank") == \
         "#1 priority: call the bank"
     # the cue covers his other ways of asking, and stays off plain asks
-    from solus.tools import _REMIND_CUE
+    from stick.tools import _REMIND_CUE
     assert _REMIND_CUE.search("if i don't send you the visa docs tonight, "
                               "check back with me tomorrow evening")
     assert _REMIND_CUE.search("nudge me at 6pm")
@@ -3058,7 +3058,7 @@ def test_a_reminder_needs_his_own_reminder_words(tmp_path):
 def test_a_reminder_he_asked_for_in_other_words_is_still_set(tmp_path):
     """A word list alone refuses the asks where the time carries the
     request, and being ignored is worse than being reminded unasked."""
-    from solus.tools import _reminder_asked
+    from stick.tools import _reminder_asked
     for ask in ("tell me at 6 to call mom", "6pm call mom",
                 "ping me at 5 about the visa", "at 6 remind me",
                 "remind at 6", "remind me to call mom at 6",
@@ -3078,7 +3078,7 @@ def test_a_reminder_he_asked_for_in_other_words_is_still_set(tmp_path):
 def test_the_same_request_always_gets_the_same_label(tmp_path):
     """live 12-09: the same input gave "Generate flight PDF" three times
     and "Send flight PDFs" twice, so the label depended on the model."""
-    from solus.agent import _canonical_title
+    from stick.agent import _canonical_title
     assert _canonical_title("Generate flight PDF") == "Flight PDF"
     assert _canonical_title("Send flight PDFs") == "Flight PDF"
     assert _canonical_title("flight PDF") == "flight PDF"   # case kept
@@ -3149,7 +3149,7 @@ def test_a_failure_with_a_file_on_disk_never_claims_nothing_was_made(tmp_path):
 def test_a_missing_value_is_never_the_whole_message(tmp_path):
     """live 12-09: the entire message was the word "null" in 2 of 5 runs."""
     import os
-    from solus.agent import _NULL_TEXT, _plain_reason
+    from stick.agent import _NULL_TEXT, _plain_reason
     assert _NULL_TEXT.match("null") and _NULL_TEXT.match(" None ")
     assert not _NULL_TEXT.match("null and void")
     assert _plain_reason("null") == "the job came back with nothing to say"
@@ -3181,7 +3181,7 @@ def test_a_deliverable_is_never_swallowed_for_its_name(tmp_path):
     """live 12-09: "flight_report.pdf" was dropped as bookkeeping. The
     question is what else the name rule swallows, so every name a
     deliverable could plausibly carry is pinned in both directions."""
-    from solus.agent import _internal_artifact
+    from stick.agent import _internal_artifact
     # a document is a deliverable whatever it is called
     for n in ("flight_report.pdf", "summary.pdf", "output.pdf", "final.pdf",
               "draft.pdf", "results.csv", "report.docx", "summary.docx",
@@ -3267,7 +3267,7 @@ def test_a_flight_ask_with_no_origin_is_never_a_job(tmp_path):
     """live 12-09: a no-origin flight ask reached a worker, which invented
     an airport and returned a plausible document about it."""
     import json as _json
-    from solus.agent import _TURN_TEXT, _clear_work
+    from stick.agent import _TURN_TEXT, _clear_work
     assert not _clear_work("make a flight PDF for 9am IST")
     assert _clear_work("make a flight PDF from pune to delhi at 9am IST")
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
@@ -3295,7 +3295,7 @@ def test_delivery_announces_itself_and_the_status_word_is_honest(tmp_path):
     of theories, and the status word claimed a delivery before anything
     was sent."""
     import inspect
-    from solus import agent as _ag
+    from stick import agent as _ag
     app, srv = make_app(tmp_path, [])
     seen = []
     orig = app.trace
@@ -3311,14 +3311,14 @@ def test_delivery_announces_itself_and_the_status_word_is_honest(tmp_path):
                       "files": []}))
     srv.stop()
     assert "deliver_in" in seen, seen
-    src = inspect.getsource(_ag.Solus._forced_final)
+    src = inspect.getsource(_ag.Stick._forced_final)
     assert '"delivered"' not in src and '"filed"' in src, src[:200]
 
 
 def test_a_skipped_file_says_which_rule_and_what_it_was_called(tmp_path):
     """eight internal_files_skipped in one evening with no way to tell
     which rule fired or on what file."""
-    from solus.agent import _internal_reason
+    from stick.agent import _internal_reason
     assert _internal_reason("flight_report.pdf", False) == ""
     assert _internal_reason("blocked-reason.md", True) == "block_note"
     assert _internal_reason("final_report.txt", True) == ""
@@ -3424,7 +3424,7 @@ def test_the_line_about_a_delivery_agrees_with_the_attach(tmp_path):
     import os
     pytest.importorskip("pypdf")
     from pypdf import PdfWriter
-    from solus.agent import _cut_unsent_claim, _NON_DELIVERY_CLAIM
+    from stick.agent import _cut_unsent_claim, _NON_DELIVERY_CLAIM
     assert _NON_DELIVERY_CLAIM.search("The drafted content remains unsent.")
     assert not _NON_DELIVERY_CLAIM.search("The draft is attached.")
     assert _cut_unsent_claim(
@@ -3454,7 +3454,7 @@ def test_the_instruction_word_is_not_part_of_the_fact():
     """live 12-09: "remember my delhi flight is on monday 14 dec" was
     stored as "the remember my delhi flight is on Monday 14 Dec 2026", so
     the answer quoted the instruction back at him."""
-    from solus.tools import _strip_imperative
+    from stick.tools import _strip_imperative
     assert _strip_imperative(
         "the remember my delhi flight is on Monday 14 Dec 2026"
     ) == "my delhi flight is on Monday 14 Dec 2026"
@@ -3470,7 +3470,7 @@ def test_a_day_question_is_answered_not_quoted_back(tmp_path):
     """live 12-09: "when is my delhi flight" came back "You told me: the
     remember my delhi flight is on Monday 14 Dec 2026." - the instruction
     word quoted as if it were part of the fact."""
-    from solus.agent import _day_answer
+    from stick.agent import _day_answer
     assert _day_answer(
         "the remember my delhi flight is on Monday 14 Dec 2026"
     ) == "Your delhi flight is on Monday 14 Dec 2026."
@@ -3499,7 +3499,7 @@ def test_a_real_pdf_under_a_kilobyte_is_not_a_stub(tmp_path):
     import os
     pytest.importorskip("pypdf")
     from pypdf import PdfWriter
-    from solus.agent import _pdf_verdict
+    from stick.agent import _pdf_verdict
     small = tmp_path / "small.pdf"
     w = PdfWriter()
     w.add_blank_page(width=200, height=200)
@@ -3574,7 +3574,7 @@ def test_a_file_message_carries_its_own_text(tmp_path):
 def test_message_me_is_a_reminder_action_like_text_me():
     """live 12-09: "message me at 6 about the visa" was refused while
     "text me at 6" was accepted, for no reason the owner could see."""
-    from solus.tools import _reminder_asked
+    from stick.tools import _reminder_asked
     assert _reminder_asked("message me at 6 about the visa")
     assert _reminder_asked("text me at 6 about the visa")
     assert not _reminder_asked("email the report tomorrow")
@@ -3583,7 +3583,7 @@ def test_the_agents_own_question_never_counts_as_an_origin(tmp_path):
     """live 12-09: turn one asks which city he is flying from, the reply is
     indexed, the origin test sees the word "from" in that row and switches
     itself off, and turn two delegates a flight ask with no city."""
-    from solus.agent import _no_origin_flight, _origin_known, \
+    from stick.agent import _no_origin_flight, _origin_known, \
         _flight_ask_no_origin
 
     class _Cur(list):
@@ -3645,7 +3645,7 @@ def test_our_own_sentence_is_never_filed_as_his_fact(tmp_path):
     """the root of the origin bug: a memory row holding the agent's own
     question. Nothing may write our words into memory as something he
     said."""
-    from solus.tools import _from_own_reply
+    from stick.tools import _from_own_reply
 
     class _Cur:
         def __init__(self, row): self.row = row
@@ -3689,7 +3689,7 @@ def test_an_answer_about_another_route_fails_honestly():
     and Delta Cargo timetables, delivered as fact. The positive controls
     are the two legitimate shapes: a departures ask answered from a
     schedule, and a timings ask answered from one."""
-    from solus.agent import _offtopic_missing, _offtopic_text
+    from stick.agent import _offtopic_missing, _offtopic_text
     ask = "flights from pune to delhi at 9am IST, send me a PDF"
     off = [{"text": "Vietnam Airlines timetable Hanoi to Saigon",
             "place": "https://vietnamairlines.example/timetable"},
@@ -3717,10 +3717,10 @@ def test_a_file_named_pdf_holds_a_real_pdf(tmp_path):
     not come out right. A file whose extension lies is a lie."""
     import os
     pytest.importorskip("pypdf")          # it counts pages, which needs a reader
-    from solus import tools as T
-    from solus.agent import _pdf_verdict
+    from stick import tools as T
+    from stick.agent import _pdf_verdict
     from types import SimpleNamespace
-    from solus import docgen
+    from stick import docgen
     out = tmp_path / "schedule.pdf"
     docgen.build_pdf("Schedule", "1. 6E-204 09:00\n2. AI-805 11:00",
                      str(out), data_dir=str(tmp_path))
@@ -3746,7 +3746,7 @@ def test_a_file_named_pdf_holds_a_real_pdf(tmp_path):
 def test_an_airline_must_match_the_flight_number_it_is_attached_to():
     """live 12-09, B3: "Air India Express 6E 6671 at 12:10 AM", where 6E is
     IndiGo. He would have believed it."""
-    from solus.agent import _fix_airline_labels
+    from stick.agent import _fix_airline_labels
     out, fixes = _fix_airline_labels("Air India Express 6E 6671 at 12:10 AM")
     assert "IndiGo 6E 6671" in out, out
     assert fixes and fixes[0][3] == "Air India Express"
@@ -3764,7 +3764,7 @@ def test_an_answer_must_name_a_departure_near_the_time_he_asked_for():
     """live 12-09, B3: a 9 AM question answered with the first flight of
     the day ("12:10 AM (first of the day) and other morning flights start
     from about 6:15 AM"), presented as around 9 AM."""
-    from solus.agent import _back_asked_time
+    from stick.agent import _back_asked_time
     ask = "what flights from pune to delhi at 9am IST"
     reply = ("The earliest departure at around 9 AM IST is Air India "
              "Express 6E 6671 at 12:10 AM and other morning flights start "
@@ -3786,7 +3786,7 @@ def test_a_missing_renderer_is_a_known_condition_not_a_hunt(tmp_path, monkeypatc
     and a bare .txt, because the worker was hunting the filesystem for a
     renderer mid-task. The renderer is pinned and checked once."""
     from types import SimpleNamespace
-    from solus import docgen, tools as T
+    from stick import docgen, tools as T
     assert docgen.available() is True          # fpdf2 on this box
     monkeypatch.setattr(docgen, "_HAVE", False)
     assert docgen.available() is False
@@ -3802,7 +3802,7 @@ def test_a_missing_renderer_is_a_known_condition_not_a_hunt(tmp_path, monkeypatc
 def test_our_machinery_never_speaks_to_him():
     """live 12-09, B2: the report carried "The front agent can attach
     ..." - a worker's note about our own plumbing, in his message."""
-    from solus.agent import _strip_internal_wording
+    from stick.agent import _strip_internal_wording
     out = _strip_internal_wording(
         "The fares are from ixigo. The front agent can attach the PDF to "
         "this reply. Times are local.")
@@ -3849,7 +3849,7 @@ def test_a_reader_beats_the_size_floor(tmp_path):
     import os
     import sys
     pytest.importorskip("pypdf")      # the accepted half needs a reader to open it
-    from solus.agent import _pdf_verdict
+    from stick.agent import _pdf_verdict
 
     # 174 bytes, no xref table, startxref 0: pypdf opens it and counts one page
     tiny = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"

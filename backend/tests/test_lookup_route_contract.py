@@ -6,7 +6,7 @@ code that exists today and are pinned here: the nine fields `route_record`
 emits (the trace entry every number is computed from), and the shape of the
 decision the router returns.
 """
-from solus import lookup
+from stick import lookup
 
 
 def test_route_record_emits_exactly_the_nine_fields_the_contract_names():

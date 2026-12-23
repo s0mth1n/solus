@@ -14,7 +14,7 @@ import os
 import socket
 from types import SimpleNamespace
 
-from solus import egress
+from stick import egress
 
 
 def _cfg(tmp_path):

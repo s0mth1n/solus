@@ -1,6 +1,6 @@
 # The shell gate
 
-`solus/shellgate/` reads one shell command with the shell's own grammar and
+`stick/shellgate/` reads one shell command with the shell's own grammar and
 answers with the effect. `risk.classify_shell` calls it last, through
 `shellgate.raise_tier`, so every path that already asks the tier question gets
 it: the front turn, the task path and `start_command`.
@@ -94,7 +94,7 @@ can see what it would be trading.
 
 ## The corpus
 
-`solus/shellgate/corpus.json` - 165 commands, each with the verdict it must
+`stick/shellgate/corpus.json` - 165 commands, each with the verdict it must
 get, the rule that must fire, and the words its reason must contain. A change
 that loosens the gate breaks a named case.
 

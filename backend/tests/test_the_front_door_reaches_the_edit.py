@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import docread, slidewrite  # noqa: E402
+from stick import docread, slidewrite  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 

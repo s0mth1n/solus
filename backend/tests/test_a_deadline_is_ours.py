@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import tools, webread
+from stick import tools, webread
 from test_core import make_app, run
 
 

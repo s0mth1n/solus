@@ -10,7 +10,7 @@ their shape over our store.
 import asyncio
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 
 def test_a_held_ask_is_claimed_once(tmp_path):
@@ -53,7 +53,7 @@ def test_an_expired_lease_is_recovered(tmp_path):
 
 
 def test_the_offline_refusal_writes_a_pending_row(tmp_path):
-    from solus import offline
+    from stick import offline
     st = Store(str(tmp_path))
 
     class _App:

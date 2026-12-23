@@ -21,7 +21,7 @@ import pytest
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BACKEND)
 
-from solus import fixbatch, gitrun, vault, worktree  # noqa: E402
+from stick import fixbatch, gitrun, vault, worktree  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

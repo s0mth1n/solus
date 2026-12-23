@@ -17,8 +17,8 @@ import asyncio
 
 import pytest
 
-from solus import whatsapp as W
-from solus.store import Store
+from stick import whatsapp as W
+from stick.store import Store
 
 
 def _ch(tmp_path, response):

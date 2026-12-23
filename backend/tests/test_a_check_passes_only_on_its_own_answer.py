@@ -16,7 +16,7 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import installcheck      # noqa: E402
+from stick import installcheck      # noqa: E402
 
 
 class _Api:

@@ -22,8 +22,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus.config import Config  # noqa: E402
-from solus.llm import Provider  # noqa: E402
+from stick.config import Config  # noqa: E402
+from stick.llm import Provider  # noqa: E402
 import pytest
 
 

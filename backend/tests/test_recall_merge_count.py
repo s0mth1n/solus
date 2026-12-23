@@ -8,8 +8,8 @@ one by one" (recall with all=true) gives them back as separate lines.
 
 import tempfile
 
-from solus import tools
-from solus.store import Store
+from stick import tools
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 

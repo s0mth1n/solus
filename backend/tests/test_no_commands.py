@@ -33,11 +33,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_core import make_app, run  # noqa: E402
 
-from solus import telegram  # noqa: E402
-from solus.agent import Solus  # noqa: E402
+from stick import telegram  # noqa: E402
+from stick.agent import Stick  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-AGENT_PY = os.path.join(os.path.dirname(HERE), "solus", "agent.py")
+AGENT_PY = os.path.join(os.path.dirname(HERE), "stick", "agent.py")
 
 
 def _texts(app):
@@ -95,8 +95,8 @@ def test_the_app_has_no_commands(tmp_path):
     app, srv = _turn(tmp_path, "hello", [{"content": "Hi."}])
     try:
         assert app._commands() == {"commands": []}, app._commands()
-        assert [c[0] for c in Solus.COMMANDS] == ["/start", "/help"], (
-            Solus.COMMANDS)
+        assert [c[0] for c in Stick.COMMANDS] == ["/start", "/help"], (
+            Stick.COMMANDS)
     finally:
         srv.stop()
 
@@ -131,7 +131,7 @@ def test_a_slash_word_is_read_as_plain_text(tmp_path, monkeypatch):
         entered.append(str(text))
         return False
 
-    monkeypatch.setattr(Solus, "_command", spy)
+    monkeypatch.setattr(Stick, "_command", spy)
 
     script = [{"tool_calls": [("work_state", {"kind": "tasks"})]},
               {"content": "Nothing is running."}]
@@ -173,8 +173,8 @@ def test_start_keeps_its_slash(tmp_path):
     """
     app, srv = _turn(tmp_path, "/start", [{"content": "Hello."}])
     try:
-        assert [c[0] for c in Solus.COMMANDS] == ["/start", "/help"], (
-            Solus.COMMANDS)
+        assert [c[0] for c in Stick.COMMANDS] == ["/start", "/help"], (
+            Stick.COMMANDS)
         assert _said_to_the_model(srv) == "/start", (
             "the slash was stripped from /start: %r"
             % (_said_to_the_model(srv),))
@@ -252,7 +252,7 @@ def test_no_command_text_in_any_reply():
     source = open(AGENT_PY, encoding="utf-8").read()
     hints = _hints(source)
     assert not hints, "\n".join(
-        "solus/agent.py:%d: %r" % (line, text[:90]) for line, text in hints)
+        "stick/agent.py:%d: %r" % (line, text[:90]) for line, text in hints)
 
 
 def test_the_kept_dispatcher_has_no_caller_in_chat():

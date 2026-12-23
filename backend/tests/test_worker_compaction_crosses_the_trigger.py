@@ -19,7 +19,7 @@ import asyncio
 import json
 
 from test_core import make_app
-from solus import compact as C
+from stick import compact as C
 
 WINDOW = 12000
 SUMMARY = ("## Goal\nread the notes and write the pdf\n## Done\nread notes\n"

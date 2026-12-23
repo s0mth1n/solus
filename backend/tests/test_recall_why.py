@@ -10,12 +10,12 @@ lost on - and it never quotes a fact he has forgotten.
 import re
 import time
 
-from solus import provenance
-from solus.store import Store, render_recall_why
+from stick import provenance
+from stick.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 
-# Captured from solus/integ before this row touched store.py. Since
+# Captured from stick/integ before this row touched store.py. Since
 # solus/memory-age a decaying fact carries an age note in parentheses; the
 # lines below are the same lines with that note stripped, so this still pins
 # the ranking, the dates and the order exactly as they were.
@@ -200,7 +200,7 @@ def test_a_remembered_but_superseded_row_still_counts_not_quotes(tmp_path):
 
 
 def test_the_tool_answers_with_the_same_explanation(tmp_path):
-    from solus import tools
+    from stick import tools
 
     class Ctx:
         store = None

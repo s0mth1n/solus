@@ -9,7 +9,7 @@ import json
 import os
 import stat
 
-from solus import memfiles
+from stick import memfiles
 from test_appapi import make, req, run
 
 

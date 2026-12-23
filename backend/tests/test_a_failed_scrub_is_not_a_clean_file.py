@@ -14,7 +14,7 @@ import os
 
 import pytest
 
-from solus import redact
+from stick import redact
 
 
 def _log_with_a_card(tmp_path):
@@ -144,7 +144,7 @@ def test_the_boot_notice_carries_the_scrub_failure(tmp_path, monkeypatch):
     import asyncio
 
     from test_core import make_app, run
-    from solus.telegram import NullTG
+    from stick.telegram import NullTG
 
     class Recording(NullTG):
         def __init__(self):

@@ -12,7 +12,7 @@ before it asks anything, and it never shows a secret.
 import pytest
 
 from tests.test_fixes import make_app, run
-from solus import firstrun
+from stick import firstrun
 
 OWNER = 424242
 KEY = "sk-or-v1-abcdef0123456789"
@@ -139,7 +139,7 @@ def test_changing_the_provider_asks_for_its_key_again(tmp_path):
         assert "openrouter" not in text, text
         assert "gsk_0123456789abcdefghij" not in text
         assert "Setup updated: provider, key" in said[-1], said[-1]
-        from solus import providerenv
+        from stick import providerenv
         store = providerenv.ProviderEnv(app.cfg.data_dir)._load()
         assert store.get("GROQ_API_KEY") == "gsk_0123456789abcdefghij", store
     finally:

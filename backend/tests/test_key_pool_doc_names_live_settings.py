@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.config import Config  # noqa: E402
+from stick.config import Config  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1]
 DOC = BACKEND.parent / "docs" / "KEY-POOL.md"
@@ -26,7 +26,7 @@ def test_each_config_field_the_key_pool_doc_names_is_read():
     settings = sorted(named & fields)
     assert "key_setaside_after" in settings     # the doc still names one
     code = "\n".join(p.read_text("utf-8")
-                     for p in (BACKEND / "solus").glob("*.py")
+                     for p in (BACKEND / "stick").glob("*.py")
                      if p.name != "config.py")
     unread = [n for n in settings if not re.search(rf"\b{n}\b", code)]
     assert unread == [], f"KEY-POOL.md names settings nothing reads: {unread}"

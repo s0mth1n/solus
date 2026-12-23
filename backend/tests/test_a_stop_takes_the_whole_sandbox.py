@@ -24,7 +24,7 @@ import sys
 import time
 import uuid
 
-from solus import bgjob
+from stick import bgjob
 
 
 def _scan(token: str) -> list:

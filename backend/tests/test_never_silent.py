@@ -25,7 +25,7 @@ import asyncio
 import pytest
 
 from test_core import make_app, run
-from solus import telegram as T
+from stick import telegram as T
 
 ASK = "research the best llm apis and compare them"
 ACK = "Researching that now."
@@ -203,9 +203,9 @@ def test_a_worker_that_answers_with_nothing_still_tells_him(tmp_path):
 # ---------- 4. a restart between the ack and the result ----------
 
 def test_ack_and_result_survive_a_restart(tmp_path):
-    from solus.agent import Solus
-    from solus.llm import LLM
-    from solus.store import Store
+    from stick.agent import Stick
+    from stick.llm import LLM
+    from stick.store import Store
 
     script = {"front": _quiet_front(), "worker": []}
     app, srv = make_app(tmp_path, script)
@@ -222,7 +222,7 @@ def test_ack_and_result_survive_a_restart(tmp_path):
         assert _texts(app) == [ACK]
 
         # the next process on the same data directory
-        app2 = Solus(app.cfg, Store(app.cfg.data_dir), LLM(app.cfg), app.tg)
+        app2 = Stick(app.cfg, Store(app.cfg.data_dir), LLM(app.cfg), app.tg)
 
         async def second():
             await app2._boot_recovery()
@@ -275,7 +275,7 @@ def test_a_delegated_middle_of_a_thought_still_acks_and_answers(tmp_path):
 # ---------- 6. the ack itself ----------
 
 def test_the_ack_names_the_work_and_never_echoes_his_sentence():
-    from solus.agent import _ack_line
+    from stick.agent import _ack_line
 
     assert _ack_line(ASK) == ACK
     assert _ack_line("compare obsidian and notion, pdf please") == (
@@ -440,7 +440,7 @@ def test_a_cancelled_worker_still_ends_in_a_line(tmp_path):
 
 
 def test_the_ack_names_the_work_from_the_title_when_his_ask_does_not():
-    from solus.agent import _ack_line
+    from stick.agent import _ack_line
 
     # a follow-up names no action: the task's own title says what it is
     assert _ack_line("u know what to do", "Gist of the video") == (
@@ -542,7 +542,7 @@ def test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_pdf(tmp_path,
     # box that cannot reach them the call failed, the run ended partial on a
     # failed tool, and the milestone line was closed "- stopped." - a test of
     # the ack and the pdf edit measuring the host's network instead.
-    from solus import tools as _tools
+    from stick import tools as _tools
     monkeypatch.setitem(_tools._IMPLS, "web_search",
                         lambda a, c, ap: "1. Phone A - 20,000 - https://a.test")
     app, srv = make_app(tmp_path, script)

@@ -4,8 +4,8 @@ do not hold. These are the cases that bit us one lane at a time."""
 import json
 import subprocess
 
-from solus import docgen
-from solus import rows as R
+from stick import docgen
+from stick import rows as R
 
 
 def _pdf_text(path):
@@ -207,7 +207,7 @@ def test_a_reply_cannot_state_a_flight_the_rows_do_not_hold():
     import json
     import time
 
-    from solus.agent import Solus as Agent
+    from stick.agent import Stick as Agent
 
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -255,7 +255,7 @@ def test_a_reply_from_an_earlier_day_says_which_day_it_answers_from():
     import json
     import time
 
-    from solus.agent import Solus as Agent
+    from stick.agent import Stick as Agent
 
     rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
              "airline": "IndiGo", "fare": "Rs 6,965.50",
@@ -318,7 +318,7 @@ def test_a_table_in_the_body_is_never_read_back_as_rows():
     """The parser is not a row source: a markdown table carries no span and
     no URL, so nothing it produced could ever be traced (live 12-10, AO1:
     five rows, every span empty, five rows describing three flights)."""
-    from solus.tools import _doc_rows_state
+    from stick.tools import _doc_rows_state
 
     kv = _KV()
     body = ("| Departs | Arrives | Duration |\n| --- | --- | --- |\n"
@@ -333,7 +333,7 @@ def test_a_table_in_the_body_is_never_read_back_as_rows():
 def test_the_delivered_body_is_rendered_from_the_rows_the_worker_sent():
     """The document goes through the renderer, and the rows it renders are
     the worker's data - the body is not a row source at all."""
-    from solus.tools import _doc_rows_state
+    from stick.tools import _doc_rows_state
 
     kv = _KV()
     page = "6E 2375 IndiGo 07:25 09:35 6,965"
@@ -395,7 +395,7 @@ def test_the_worker_supplies_rows_with_their_span_and_the_document_comes_from_th
     """The row source is the worker's data, not its markdown. A row that
     carries its source text and the page it came from is rendered; a row that
     does not is refused."""
-    from solus.tools import _doc_rows_state
+    from stick.tools import _doc_rows_state
 
     kv = _KV()
     span = "6E 2375 IndiGo 07:25 09:35 6,965.50"
@@ -418,7 +418,7 @@ def test_the_worker_supplies_rows_with_their_span_and_the_document_comes_from_th
 def test_no_row_surviving_the_schema_builds_no_document():
     """Every row failing is a legitimate result and it says so in a
     sentence: no document, not a quiet prose one."""
-    from solus.tools import _doc_rows_state
+    from stick.tools import _doc_rows_state
 
     kv = _KV()
     out = _doc_rows_state(_ctx(kv), "", ["https://www.ixigo.com/flights"],
@@ -486,7 +486,7 @@ def test_the_window_marker_sits_in_the_departure_cell():
     """A marker in the last cell is read as a claim about whatever that cell
     holds: beside a fare it says the fare is outside the hour, which a fare
     cannot be (live 12-10, AM1/AO1)."""
-    from solus.agent import _rows_outside_window
+    from stick.agent import _rows_outside_window
 
     body = ("| Flight | Airline | Departs | Arrives | Fare |\n"
             "| --- | --- | --- | --- | --- |\n"
@@ -568,7 +568,7 @@ def test_the_rows_guard_reads_today_from_the_agents_own_clock():
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from solus.agent import Solus as Agent
+    from stick.agent import Stick as Agent
 
     owner_day = datetime(2026, 12, 17, 0, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
     rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",

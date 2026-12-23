@@ -13,9 +13,9 @@ import json
 import httpx
 import pytest
 
-from solus import research, tools, webread
-from solus.config import Config
-from solus.store import Store
+from stick import research, tools, webread
+from stick.config import Config
+from stick.store import Store
 
 
 def run(c):
@@ -67,7 +67,7 @@ def _mock_get(monkeypatch, table):
     """table: url-substring -> (status, body) | Exception
 
     The names in the table are invented, so the resolver is stubbed too: the
-    fetch path resolves once and pins the answer it judged (solus/egress.py),
+    fetch path resolves once and pins the answer it judged (stick/egress.py),
     and a name that does not resolve is refused before the mocked client is
     ever reached. A public address for every invented name keeps the test on
     the thing it is about - what the page is turned into.
@@ -148,7 +148,7 @@ def test_unreachable_host_is_named_as_unreachable(monkeypatch):
 
 
 def test_policy_blocked_url_is_never_fetched(monkeypatch):
-    from solus import netpolicy
+    from stick import netpolicy
     netpolicy.configure(deny=["blocked.test"])
     seen = _mock_get(monkeypatch, {"blocked.test": (200, ARTICLE)})
     try:
@@ -209,7 +209,7 @@ def test_research_reads_the_pages_and_cites_each_excerpt(monkeypatch):
     lines = ["- NIM limits: https://good.test/limits - the free tier page",
              "- NIM keys: https://good.test/keys - per key metering",
              "- Dead page: https://bad.test/404 - nothing here"]
-    monkeypatch.setattr("solus.search.chain_search",
+    monkeypatch.setattr("stick.search.chain_search",
                         _fake_search({"limits": lines}))
     _mock_get(monkeypatch, {"good.test/limits": (200, GOOD_A),
                             "good.test/keys": (200, GOOD_B),
@@ -237,7 +237,7 @@ def test_research_reads_the_pages_and_cites_each_excerpt(monkeypatch):
 def test_research_with_nothing_readable_answers_nothing(monkeypatch):
     lines = ["- Dead: https://bad.test/1 - x",
              "- Dead too: https://bad.test/2 - y"]
-    monkeypatch.setattr("solus.search.chain_search",
+    monkeypatch.setattr("stick.search.chain_search",
                         _fake_search({"nim": lines}))
     _mock_get(monkeypatch, {"bad.test": (404, BAD_BODY)})
     brief = run(research.research("nim limits", cfg(), queries=["nim limits"]))
@@ -248,9 +248,9 @@ def test_research_with_nothing_readable_answers_nothing(monkeypatch):
 
 
 def test_failed_search_is_a_note_not_an_empty_answer(monkeypatch):
-    from solus.search import SearchDown
+    from stick.search import SearchDown
 
-    monkeypatch.setattr("solus.search.chain_search",
+    monkeypatch.setattr("stick.search.chain_search",
                         _fake_search({"nim": SearchDown("all down")}))
     brief = run(research.research("nim limits", cfg(), queries=["nim limits"]))
     out = brief.render()
@@ -277,7 +277,7 @@ def test_web_research_tool_returns_untrusted_text_with_its_sources(
         monkeypatch, tmp_path):
     lines = ["- NIM limits: https://good.test/limits - x",
              "- Dead: https://bad.test/404 - y"]
-    monkeypatch.setattr("solus.search.chain_search",
+    monkeypatch.setattr("stick.search.chain_search",
                         _fake_search({"nim": lines}))
     _mock_get(monkeypatch, {"good.test": (200, GOOD_A),
                             "bad.test": (404, BAD_BODY)})
@@ -366,7 +366,7 @@ def test_off_topic_results_are_dropped_before_they_are_read(monkeypatch):
     """tools.rank_results says OFF-TOPIC when no result mentions the
     question's words; those pages are not opened and not quoted."""
     lines = ["- Wire drawing machines: https://machines.test/x - trafilatura"]
-    monkeypatch.setattr("solus.search.chain_search",
+    monkeypatch.setattr("stick.search.chain_search",
                         _fake_search({"zzz": lines}))
     seen = _mock_get(monkeypatch, {"machines.test": (200, GOOD_A)})
     brief = run(research.research(

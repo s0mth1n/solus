@@ -25,7 +25,7 @@ cosines are handed in the way _vec_recall hands them over.
 
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 

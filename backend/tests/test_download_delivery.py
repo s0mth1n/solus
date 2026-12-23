@@ -13,7 +13,7 @@ the subject and does not change.
 import asyncio
 import os
 
-from solus import shellrun, tools
+from stick import shellrun, tools
 from test_egress import _ctx
 
 

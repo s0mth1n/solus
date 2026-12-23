@@ -14,10 +14,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from solus import agent as agent_mod
-from solus import config, home, tools
-from solus.store import Store
-from solus.tools import ToolContext, filter_tools, run_tool, tool_allowed
+from stick import agent as agent_mod
+from stick import config, home, tools
+from stick.store import Store
+from stick.tools import ToolContext, filter_tools, run_tool, tool_allowed
 
 TOKEN_ENV = "SOLUS_TEST_HOME_TOKEN"
 BASE = "http://hub.test:8123"
@@ -220,9 +220,9 @@ def test_home_writes_are_consequential_and_reads_are_not(tmp_path):
     fake = SimpleNamespace(cfg=SimpleNamespace(data_dir=str(tmp_path)),
                            mcp=None, _CONSEQUENTIAL_PHONE=())
     for name in home.WRITE_TOOLS:
-        assert agent_mod.Solus._is_consequential(fake, name, {}), name
+        assert agent_mod.Stick._is_consequential(fake, name, {}), name
     for name in home.READ_TOOLS:
-        assert not agent_mod.Solus._is_consequential(fake, name, {}), name
+        assert not agent_mod.Stick._is_consequential(fake, name, {}), name
 
 
 # ---------- a down device is a sentence ----------
@@ -323,9 +323,9 @@ def test_a_device_not_in_the_configured_list_cannot_be_addressed(
 
 # ---------- the real turn ----------
 
-def _solus(tmp_path, script, **home_kw):
+def _stick(tmp_path, script, **home_kw):
     from test_core import (APPS, FakeTG, LLM, MockLLMServer, Provider,
-                           Solus, key_every_call_to_its_turn, make_cfg)
+                           Stick, key_every_call_to_its_turn, make_cfg)
     import os
     srv = MockLLMServer(script)
     os.environ["K1"] = "test"
@@ -333,7 +333,7 @@ def _solus(tmp_path, script, **home_kw):
                       model="m1")]
     cfg = make_cfg(tmp_path, provs, **home_kw)
     cfg.require_search = False
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     APPS.append(app)
     key_every_call_to_its_turn(app)
     return app, srv
@@ -351,10 +351,10 @@ def test_the_running_app_offers_nothing_by_default_and_the_tools_once_set(
         tmp_path, monkeypatch):
     # the app's own model-list probe would reach out to a real host; this
     # test contacts nothing but the loopback model mock and the fake hub
-    from solus import modelcaps
+    from stick import modelcaps
     monkeypatch.setattr(modelcaps, "stale", lambda store: False)
     hub = _install(monkeypatch, Hub())
-    off, srv_off = _solus(tmp_path / "off", {"front": [{"content": "ok"}]})
+    off, srv_off = _stick(tmp_path / "off", {"front": [{"content": "ok"}]})
     assert not any(t["function"]["name"] in HOME_NAMES
                    for t in off._extra_tools)
     run(asyncio.wait_for(off._front_turn("turn on the kitchen light", None,
@@ -362,7 +362,7 @@ def test_the_running_app_offers_nothing_by_default_and_the_tools_once_set(
     assert srv_off.requests, "the front turn never called the model"
     assert not _front_tool_names(srv_off) & HOME_NAMES
 
-    on, srv_on = _solus(
+    on, srv_on = _stick(
         tmp_path / "on",
         {"front": [{"tool_calls": [("home_turn_on",
                                     {"device": "Kitchen light"})]},

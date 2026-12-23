@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_core import make_app, turns_called  # noqa: E402
 
-from solus.agent import CHAT_SESSION  # noqa: E402
+from stick.agent import CHAT_SESSION  # noqa: E402
 
 LINK = "https://solus.example/s/AbCdEf1234567890"
 

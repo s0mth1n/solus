@@ -8,7 +8,7 @@ failed.
 """
 import os
 
-from solus import codecheck, tools
+from stick import codecheck, tools
 from test_core import make_app, run
 
 
@@ -153,7 +153,7 @@ def test_dependencies_are_named_and_stdlib_is_not(tmp_path):
 
 
 def test_a_non_script_is_refused_plainly(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     from types import SimpleNamespace
     cfg = SimpleNamespace(data_dir=str(tmp_path), timezone="UTC",
                           shell_timeout=20, shell_sandbox=True,

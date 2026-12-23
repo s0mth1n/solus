@@ -114,7 +114,7 @@ def test_the_marker_reds_when_every_mention_is_treated_as_a_request(tmp_path):
     """And the other direction: with the request gate stubbed open, the
     sentence that asks for nothing writes a row - which is the defect the gate
     was built for, reproduced by the marker."""
-    from solus import agent as ag
+    from stick import agent as ag
     real = ag._is_a_reminder_request
     ag._is_a_reminder_request = lambda turn: True
     app, srv = _app(tmp_path, _quiet())

@@ -28,12 +28,12 @@ import time
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import MockLLMServer, FakeTG, run  # noqa: E402
 
-from solus import agent as A  # noqa: E402
-from solus import config as configmod  # noqa: E402
-from solus import workerd  # noqa: E402
-from solus.agent import Solus  # noqa: E402
-from solus.llm import LLM  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import agent as A  # noqa: E402
+from stick import config as configmod  # noqa: E402
+from stick import workerd  # noqa: E402
+from stick.agent import Stick  # noqa: E402
+from stick.llm import LLM  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def _app(tmp_path, script, mem_mb=384, mode="on"):
@@ -62,7 +62,7 @@ def _app(tmp_path, script, mem_mb=384, mode="on"):
     os.environ["SOLUS_TG_TOKEN_TEST"] = "test"
     cfg = configmod.load(str(cfg_path))
     cfg.require_search = False
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     return app, srv
 
 
@@ -368,7 +368,7 @@ def test_the_doctor_says_which_ceilings_this_box_really_has(tmp_path):
     """A man reading config should not have to know his interpreter's virtual
     size (main 12-20). The doctor names the ceiling that is really there, so
     a limit that cannot be applied is never left looking applied."""
-    from solus import doctor
+    from stick import doctor
     from test_core import make_app
     app, srv = make_app(tmp_path, [])
     try:

@@ -16,7 +16,7 @@ import time
 os.environ.setdefault("OLLAMA", "local-test-key")
 
 from tests.test_fixes import make_app, run
-from solus import offline
+from stick import offline
 
 
 def _down(tmp_path, script=None):
@@ -144,7 +144,7 @@ def test_a_model_coming_back_lists_the_held_asks_once(tmp_path):
 
 
 def test_a_configured_local_model_is_tried_before_any_refusal(tmp_path):
-    from solus.config import Provider
+    from stick.config import Provider
     app, srv = _down(tmp_path, {"front": [{"content": "local answer"}],
                                 "worker": []})
     app.cfg.providers.append(Provider(

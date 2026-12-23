@@ -19,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pytest  # noqa: E402
 
 from clockpin import next_daily, pin_both, sides, when_str  # noqa: E402
-from solus import tools  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import tools  # noqa: E402
+from stick.store import Store  # noqa: E402
 from tests.test_cron_manage import bare_agent  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")

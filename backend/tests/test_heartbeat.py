@@ -2,8 +2,8 @@ import asyncio
 import os
 import time
 
-from solus import heartbeat as hb
-from solus.store import Store
+from stick import heartbeat as hb
+from stick.store import Store
 
 
 def run(c):

@@ -26,7 +26,7 @@ def _hold(app, *tids):
 
 
 def test_the_policy_is_chosen_on_purpose():
-    from solus.agent import PARENT_CLOSE_POLICY, PARENT_CLOSE_POLICIES
+    from stick.agent import PARENT_CLOSE_POLICY, PARENT_CLOSE_POLICIES
     assert PARENT_CLOSE_POLICY == "abandon"
     assert set(PARENT_CLOSE_POLICIES) == {"abandon", "terminate",
                                           "request_cancel"}

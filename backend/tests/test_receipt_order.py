@@ -10,8 +10,8 @@ import asyncio
 
 from test_core import make_app, run
 from test_whatsapp import creds
-from solus import whatsapp as wa
-from solus.telegram import Telegram
+from stick import whatsapp as wa
+from stick.telegram import Telegram
 
 RECEIPT = "Researching that now."
 NO_ANSWER = "I couldn't find a reliable answer"

@@ -11,8 +11,8 @@ import asyncio
 
 from test_core import make_app, run
 from test_whatsapp import FakeGraph, creds, OWNER
-from solus import whatsapp as wa
-from solus import mirror
+from stick import whatsapp as wa
+from stick import mirror
 import test_message_shape as shape
 
 ANSWER = (
@@ -140,7 +140,7 @@ def test_the_guard_it_was_covering_for_still_works():
     """The collapse was tidying the gap left by dropping a false secret
     refusal. That sentence is still dropped, and the answer keeps its
     shape while it happens."""
-    from solus.agent import _drop_false_secret_refusal
+    from stick.agent import _drop_false_secret_refusal
     reply = ("Keep PINs and codes out of chat. I won't save that. Got it.\n"
              "- teal\n- Meera")
     out = _drop_false_secret_refusal(reply, "my favourite colour is teal "

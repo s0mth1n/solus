@@ -4,8 +4,8 @@ TTS failure -> plain text."""
 import asyncio
 import types
 
-from solus import tts
-from solus.telegram import Telegram
+from stick import tts
+from stick.telegram import Telegram
 from test_core import make_app, run
 
 
@@ -316,7 +316,7 @@ def test_wav_bytes_is_a_real_wav():
 
 
 def test_speak_tool_only_when_his_message_asks(tmp_path, monkeypatch):
-    from solus import agent as ag, tools
+    from stick import agent as ag, tools
     app, srv, voices, synth = _voice_app(
         tmp_path, "Your flight is at six.", monkeypatch)
     ctx = types.SimpleNamespace(is_worker=False)

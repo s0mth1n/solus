@@ -1,4 +1,4 @@
-"""Write solus/BUILD with the current git short sha. Run before packaging
+"""Write stick/BUILD with the current git short sha. Run before packaging
 the Python into the app, so /v1/health can say which build is on the phone.
 No .git (a source archive): falls back to GITHUB_SHA or SOLUS_BUILD, and
 exits non-zero rather than writing nothing."""
@@ -19,6 +19,6 @@ if not sha:
            or "").strip()[:7]
 if not sha:
     sys.exit("stamp_build: no git sha and no GITHUB_SHA/SOLUS_BUILD")
-with open(os.path.join(root, "solus", "BUILD"), "w") as f:
+with open(os.path.join(root, "stick", "BUILD"), "w") as f:
     f.write(sha + "\n")
 print("stamped", sha)

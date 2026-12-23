@@ -16,7 +16,7 @@ def _app(tmp_path):
 
 
 def _ctx(app, depth):
-    from solus import tools
+    from stick import tools
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.depth = depth
     ctx.is_worker = True
@@ -61,7 +61,7 @@ def test_a_worker_at_the_ceiling_is_refused_and_starts_nothing(tmp_path):
 
 
 def test_the_parent_is_offered_the_tool_and_the_ceiling_is_not(tmp_path):
-    from solus import tools
+    from stick import tools
     app, srv = _app(tmp_path)
     try:
         low = _ctx(app, 1)
@@ -77,7 +77,7 @@ def test_the_parent_is_offered_the_tool_and_the_ceiling_is_not(tmp_path):
 
 
 def test_the_child_result_reaches_the_parent_as_a_note(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     parent = st.task_create("book mom's flight", "b", depth=1)
     child = st.task_create("check two sites", "b", depth=2,

@@ -10,8 +10,8 @@ import asyncio
 import datetime
 import time
 
-from solus import agent as ag
-from solus import brief, dates, people, tools
+from stick import agent as ag
+from stick import brief, dates, people, tools
 from test_core import make_app
 
 DAY = 86400.0
@@ -290,7 +290,7 @@ def test_the_front_door_stores_the_follow_up(tmp_path):
 def test_the_people_tools_live_in_a_group_not_on_the_front_block(tmp_path):
     """The record, the words to one person and the group tools are a toolset
     of their own: a pinned run that does not name them does not carry them."""
-    from solus import tools as T
+    from stick import tools as T
     assert T.TOOLSETS["people"] == {"person", "send_person", "group_digest",
                                     "group_memory", "group_state"}
     for name in ("person", "send_person", "group_digest", "group_memory",

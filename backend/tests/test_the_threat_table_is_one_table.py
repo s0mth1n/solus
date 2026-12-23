@@ -29,7 +29,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import curator, store, threatscan, tools  # noqa: E402
+from stick import curator, store, threatscan, tools  # noqa: E402
 
 
 # ---------- the positive cases ----------

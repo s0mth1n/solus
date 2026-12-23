@@ -9,7 +9,7 @@ the proactive branch was gated by reading, not by a test.
 import asyncio
 
 from test_core import make_app
-from solus.telegram import NullTG
+from stick.telegram import NullTG
 
 
 def _said(app):

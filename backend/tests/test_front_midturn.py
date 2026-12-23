@@ -30,9 +30,9 @@ def _turn(history=30, steps=24):
 
 
 def test_the_trim_keeps_the_ask():
-    from solus.agent import Solus
+    from stick.agent import Stick
     msgs, ask = _turn()
-    out = Solus._front_trim(msgs)
+    out = Stick._front_trim(msgs)
     assert out[0]["role"] == "system"
     assert any(ask in (m.get("content") or "") for m in out), \
         "the trim dropped the ask this turn is working on"
@@ -40,7 +40,7 @@ def test_the_trim_keeps_the_ask():
 
 
 def test_the_summary_replaces_the_middle_and_keeps_the_ask():
-    from solus import compact
+    from stick import compact
     msgs, ask = _turn()
 
     async def summarize(prompt):
@@ -57,7 +57,7 @@ def test_the_summary_replaces_the_middle_and_keeps_the_ask():
 def test_the_worker_split_is_not_used_for_a_front_turn():
     """The worker split protects the FIRST user message; on a front
     transcript that is old history, not the ask."""
-    from solus import compact
+    from stick import compact
     msgs, ask = _turn()
     head, _middle, _tail = compact.split(msgs, 8000)
     assert not any(ask in (m.get("content") or "") for m in head), \
@@ -73,7 +73,7 @@ def test_a_front_turn_that_hits_the_cap_keeps_the_ask(tmp_path):
     the ask sits before the halfway point by then, which is exactly the
     shape the old trim (`msgs[:1] + msgs[len(msgs) // 2:]`) dropped first."""
     from tests.test_core import make_app, run
-    from solus.llm import _ContextTooLong
+    from stick.llm import _ContextTooLong
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 6,
                                    "memory": [{"content": "NOTHING"}] * 6,
                                    "quick": [{"content": "ok"}] * 6})
@@ -94,7 +94,7 @@ def test_a_front_turn_that_hits_the_cap_keeps_the_ask(tmp_path):
                 raise _ContextTooLong("context too long")
             return {"role": "assistant", "content": "Booked.",
                     "tool_calls": []}
-        from solus import tools
+        from stick import tools
         app._front_ctx = tools.ToolContext(app.cfg, app.store)
         app.llm.chat = flaky
         # the summariser, on the real path: counted, and it answers properly
@@ -131,9 +131,9 @@ def test_the_trim_drops_on_the_cap_shape():
     """system, the ask, then tool exchanges: the ask is the FIRST non-system
     message, which is a front turn's normal shape and the shape where a trim
     built on the slice between head and ask drops nothing at all."""
-    from solus.agent import Solus
+    from stick.agent import Stick
     msgs, ask = _turn(history=0)
-    out = Solus._front_trim(msgs)
+    out = Stick._front_trim(msgs)
     assert len(out) < len(msgs), (
         f"the trim kept all {len(msgs)} messages: nothing was dropped")
     assert any(ask in (m.get("content") or "") for m in out)
@@ -143,7 +143,7 @@ def test_the_cap_path_summarises_rather_than_trusting_the_estimate():
     """The provider raising the cap IS the measurement: a local estimate that
     says the prompt fits must not skip the summary, or the middle is dropped
     instead of summarised and the retry loses what the turn had learned."""
-    from solus.agent import Solus
+    from stick.agent import Stick
     msgs, ask = _turn(history=0)
     calls = []
 
@@ -157,7 +157,7 @@ def test_the_cap_path_summarises_rather_than_trusting_the_estimate():
         def trace(self, *a, **k):
             pass
 
-    out = asyncio.run(Solus.compact_front_midturn(Self(), msgs, 8000))
+    out = asyncio.run(Stick.compact_front_midturn(Self(), msgs, 8000))
     assert calls, "the summariser never ran: the local estimate was trusted"
     assert any("summarised to fit the context" in (m.get("content") or "")
                for m in out)
@@ -169,7 +169,7 @@ def test_a_tail_bound_carves_a_middle_out_of_a_system_heavy_prompt():
     any window is larger than everything after the ask, the tail takes it all
     and the middle is empty. A bound on how many messages stay verbatim is
     what leaves something to summarise."""
-    from solus import compact
+    from stick import compact
     msgs, ask = _turn(history=0, steps=6)
     _h, middle, _t = compact.split_turn(msgs, 8000)
     assert middle == [], "this test is only meaningful if the budget takes it all"

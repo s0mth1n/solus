@@ -20,8 +20,8 @@ himself ("the gate code is 48291") is not a credential, and scrubbing it made
 the model blind to the one number the message was about.
 """
 
-from solus.redact import scrub_messages
-from solus.store import Store, render_recall_why
+from stick.redact import scrub_messages
+from stick.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 DAY = 86400.0
@@ -95,7 +95,7 @@ def test_the_conflict_path_does_not_carry_the_old_value_out(tmp_path):
 
 
 def test_a_group_turn_never_writes_the_secret_to_private_memory(tmp_path):
-    from solus import groups
+    from stick import groups
     st = Store(str(tmp_path))
     groups.enable(st, 7, title="family", triggers=["919000000001"])
     tok = groups.set_current(7, owner=True, from_id="919000000001",

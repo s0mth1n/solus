@@ -46,7 +46,7 @@
     {
       "script": "backend/scripts/dangling_names.py",
       "question": "is there a call to a name nothing defines",
-      "invoked_as": "python3 backend/scripts/dangling_names.py backend/solus",
+      "invoked_as": "python3 backend/scripts/dangling_names.py backend/stick",
       "outcomes": {"pass": 0, "failed": 1, "could_not_check": 2},
       "cannot_look": "there is no Python under the path it was given, so it walked nothing",
       "proved_by": "tests/test_every_check_says_when_it_could_not.py::test_a_path_with_no_python_is_not_a_clean_tree"
@@ -54,7 +54,7 @@
     {
       "script": "backend/scripts/no_caller.py",
       "question": "does every function and method in the package have a caller",
-      "invoked_as": "python3 backend/scripts/no_caller.py backend/solus",
+      "invoked_as": "python3 backend/scripts/no_caller.py backend/stick",
       "outcomes": {"pass": 0, "failed": 1, "could_not_check": 2},
       "cannot_look": "there is no Python under the path it was given, or the allowlist is malformed",
       "proved_by": "tests/test_every_check_says_when_it_could_not.py::test_a_tree_with_no_python_has_not_been_checked"
@@ -126,7 +126,7 @@
     {"script": "backend/scripts/scrub_secret_facts.py", "why": "a one-off scrub that rewrites rows in the store; it is a repair, not a check"},
     {"script": "backend/scripts/secrets_audit.py", "why": "an inventory of what is already stored: it opens a live database and prints counts, so it is not a question about the tree"},
     {"script": "backend/scripts/soak.py", "why": "a measurement: its own docstring says the exit code is 0 whatever the numbers are"},
-    {"script": "backend/scripts/stamp_build.py", "why": "writes solus/BUILD for a package; it is a build step, and it exits non-zero rather than writing nothing"},
+    {"script": "backend/scripts/stamp_build.py", "why": "writes stick/BUILD for a package; it is a build step, and it exits non-zero rather than writing nothing"},
     {"script": "backend/scripts/termux-setup.sh", "why": "installs the app on a phone: a setup step"},
     {"script": "backend/scripts/voice_roundtrip.py", "why": "a live round trip through the real service, run by hand"},
     {"script": "scripts/android-compile-check.sh", "why": "a build step: it compiles the Android core and prints the compiler's output"},

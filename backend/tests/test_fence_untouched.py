@@ -13,11 +13,11 @@ import asyncio
 
 import pytest
 
-from solus import msgshape
-from solus.agent import _clean_visible
-from solus.msgshape import for_plain, for_whatsapp, split
-from solus.style import clean_reply
-from solus.telegram import _plain
+from stick import msgshape
+from stick.agent import _clean_visible
+from stick.msgshape import for_plain, for_whatsapp, split
+from stick.style import clean_reply
+from stick.telegram import _plain
 
 CODE = (
     "Fixed it. **bold** prose still loses its markers.\n"

@@ -1,9 +1,9 @@
 """WhatsApp history import: parser, staging, batches, resume, API."""
 import asyncio, base64, io, json, time, zipfile
 import pytest
-from solus import waimport as W
-from solus.config import Config, Provider
-from solus.store import Store
+from stick import waimport as W
+from stick.config import Config, Provider
+from stick.store import Store
 
 ANDROID = """12/31/23, 9:41 PM - Messages and calls are end-to-end encrypted.
 12/31/23, 9:41 PM - Asha: my sister Meera lives in Goa
@@ -334,7 +334,7 @@ def test_provider_weather_waits_out_not_parks(tmp_path):
     backoff, a note on its card) and only a SUSTAINED outage parks it.
     The daily budget is not weather: it parks."""
     import json as _json
-    from solus.llm import AllProvidersDown, BudgetPaused
+    from stick.llm import AllProvidersDown, BudgetPaused
     st = Store(str(tmp_path))
     out = W.stage(st, ANDROID.encode())
     W.start(st, out["id"], "Tester", approve=True)
@@ -381,7 +381,7 @@ def test_provider_weather_waits_out_not_parks(tmp_path):
 
 
 def test_import_progress_is_a_registered_outbox_event():
-    from solus.appapi import EVENT_TYPES
+    from stick.appapi import EVENT_TYPES
     # drive emitted import_progress all along and AppAPI.emit dropped
     # every one as an unknown type: the dogfood outbox never showed one
     assert "import_progress" in EVENT_TYPES

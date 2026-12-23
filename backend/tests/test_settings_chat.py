@@ -32,7 +32,7 @@ def _boot(tmp_path, script):
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(CONFIG.format(data=tmp_path / "data"))
     (tmp_path / "data").mkdir(exist_ok=True)
-    from solus import config as config_mod
+    from stick import config as config_mod
     cfg = config_mod.load(str(cfg_path))
     app, srv = make_app(tmp_path, script)
     app.cfg = cfg                 # the file-backed config is the real one
@@ -60,10 +60,10 @@ class _App:
 def _turn(tmp_path, args, text, granted=True):
     """One tool call against a real config file on disk: the same path the
     front takes once the model has chosen the call."""
-    from solus import config as config_mod
-    from solus import settings as S
-    from solus import tools
-    from solus.store import Store
+    from stick import config as config_mod
+    from stick import settings as S
+    from stick import tools
+    from stick.store import Store
     cfg_path = tmp_path / "config.yaml"
     if not cfg_path.exists():
         cfg_path.write_text(CONFIG.format(data=tmp_path / "data"))
@@ -150,7 +150,7 @@ def test_a_refusal_names_the_real_bound(tmp_path):
 def test_undo_puts_the_file_back(tmp_path):
     """The change through the tool, the undo through the real front door:
     "undo that" is answered by the agent itself, not by the model."""
-    from solus import config as config_mod
+    from stick import config as config_mod
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(CONFIG.format(data=tmp_path / "data"))
     (tmp_path / "data").mkdir(exist_ok=True)
@@ -159,7 +159,7 @@ def test_undo_puts_the_file_back(tmp_path):
     app.cfg = cfg
     app.llm.cfg = cfg
     cfg.burst_debounce = cfg.chain_hold = cfg.burst_max_wait = 0
-    from solus import tools
+    from stick import tools
     ctx = tools.ToolContext(cfg, app.store)
     run(tools.run_tool("set_setting", {"action": "set", "key": "quiet_hours",
                                        "value": "22-06"}, ctx, app=_App()))
@@ -174,7 +174,7 @@ def test_undo_puts_the_file_back(tmp_path):
 
 
 def test_an_instance_with_no_config_file_refuses_instead_of_holding_it_in_memory(tmp_path):
-    from solus import settings as S
+    from stick import settings as S
     app, srv = make_app(tmp_path, [])
     app.cfg._loaded_from = ""            # nothing to write
     res = S.apply(app.cfg, app.store, "quiet_hours", "22-06")

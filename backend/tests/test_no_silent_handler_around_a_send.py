@@ -44,7 +44,7 @@ def _silent(handler) -> bool:
 
 def test_no_handler_swallows_a_failed_send():
     bad = []
-    for path in sorted(glob.glob("solus/*.py")):
+    for path in sorted(glob.glob("stick/*.py")):
         with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read())
         for node in ast.walk(tree):

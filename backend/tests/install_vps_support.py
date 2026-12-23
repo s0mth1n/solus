@@ -115,9 +115,17 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
           app_api: false
     """))
     if with_package:
-        pkg = src / "backend" / "solus"
+        pkg = src / "backend" / "stick"
         pkg.mkdir()
         (pkg / "__init__.py").write_text("")
+        # THE OLD NAME COMES TOO (12-22): the real tree keeps backend/solus as a
+        # name for stick, and the installer still runs `python -m solus` and
+        # `from solus import ...` so that an install of an older revision works
+        # with the same script. A fixture without it is not the tree.
+        import shutil as _sh
+        (src / "backend" / "solus").mkdir()
+        for _n in ("__init__.py", "__main__.py"):
+            _sh.copy(os.path.join(HERE, "solus", _n), src / "backend" / "solus" / _n)
         # AN UPDATE-PATH CASE NEEDS solus.releases AT THE FIRST COMMIT (main
         # 12-17). install.sh records the version being replaced BEFORE it checks
         # out the new revision, so a fixture that only adds that module in its
@@ -165,9 +173,9 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         # be a second copy of the order it reads things in.
         import shutil as _shutil
         for _name in ("buildinfo.py", "releases.py"):
-            _real = os.path.join(HERE, "solus", _name)
+            _real = os.path.join(HERE, "stick", _name)
             if os.path.exists(_real):
-                _shutil.copy(_real, src / "backend" / "solus" / _name)
+                _shutil.copy(_real, src / "backend" / "stick" / _name)
         # AN UPDATE-PATH CASE NEEDS releases AT THE FIRST COMMIT: install.sh
         # records the version being replaced before it moves the checkout, and
         # releases.info() reads VERSION from the repo root.

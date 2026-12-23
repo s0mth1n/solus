@@ -12,7 +12,7 @@ red rather than quietly reading "0h ago" again.
 
 import time
 
-from solus import bgjob, dates
+from stick import bgjob, dates
 
 
 def test_dur_never_prints_a_zero_count():
@@ -44,12 +44,12 @@ def test_the_apps_own_ago_reads_through_the_one_formatter():
     # THE GATE'S FIRST POINT: this hand-rolled its own division, so the app
     # said "48 hours ago" where the helper says "2d". One formatter or the
     # two disagree, and the disagreement is what he reads (main 12-16).
-    from solus.agent import Solus
+    from stick.agent import Stick
     now = time.time()
-    assert Solus._ago(now - 45) == "45s ago"
-    assert Solus._ago(now - 1800) == "30min ago"
-    assert Solus._ago(now - 5400) == "1h ago"
-    assert Solus._ago(now - 48 * 3600) == "2d ago"     # not "48 hours ago"
+    assert Stick._ago(now - 45) == "45s ago"
+    assert Stick._ago(now - 1800) == "30min ago"
+    assert Stick._ago(now - 5400) == "1h ago"
+    assert Stick._ago(now - 48 * 3600) == "2d ago"     # not "48 hours ago"
 
 
 def test_the_rendered_watches_list_never_says_every_0min(tmp_path):

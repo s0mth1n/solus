@@ -26,8 +26,8 @@ is not counted as lost - only an op that left no trace in the store is.
 """
 import json
 
-from solus import dream as dr
-from solus.store import Store
+from stick import dream as dr
+from stick.store import Store
 
 
 def _seeded(tmp_path):

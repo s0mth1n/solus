@@ -1172,7 +1172,7 @@ __________ test_the_whole_deploy_runs_on_a_box_that_has_never_had_it ___________
     def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         # the soak runs at a scale a test can afford (the CLI default is 120s);
         # the hang keeps its default, a poll that never answers at all, because
@@ -1230,7 +1230,7 @@ E         PASS  the start reached "solus up" (the process polled)
 E         PASS  the bot token was never printed (not in the install output)
 E         [2/7] what it put where
 E         PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
-E         PASS  the venv imports the package (/home/runner/work/solus/solus/backend/solus/__init__.py)
+E         PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
 E         PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
 E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
 E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)
@@ -1325,7 +1325,7 @@ PASS  the start reached "solus up" (the process polled)
 PASS  the bot token was never printed (not in the install output)
 [2/7] what it put where
 PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
-PASS  the venv imports the package (/home/runner/work/solus/solus/backend/solus/__init__.py)
+PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
 PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
 PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
 PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)
@@ -1371,7 +1371,7 @@ ____________________ test_pdf_sources_once_and_table_cells _____________________
 tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw1/test_pdf_sources_once_and_tabl0')
 
     def test_pdf_sources_once_and_table_cells(tmp_path):
-        from solus import docgen
+        from stick import docgen
         out = str(tmp_path / "t.pdf")
         body = ("## Table\n| Feature | Notion | Obsidian |\n|---|---|---|\n"
                 "| Pricing for students | Free plan with limits | Free for "
@@ -1576,7 +1576,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_unbalanced_e
         visible. Emphasis that does not pair cannot be rendered, so the words
         are printed without it."""
         import subprocess
-        from solus import docgen
+        from stick import docgen
         out = str(tmp_path / "d.pdf")
         docgen.build_pdf("T", "Fares from the page.\n\n"
                          "**Prices are subject to change and are not verified "
@@ -1780,7 +1780,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_a_document_t
         21:00, 21:35, 22:00, 22:50, 00:10, 00:35, 01:20, 01:50 and 05:10 and
         the reply never said so. A row that does not match the ask is labelled
         or absent, never shipped as if it were the answer."""
-        from solus import tools
+        from stick import tools
         app, srv = make_app(tmp_path, {})
         tid = app.store.task_create("Flights Pune to Delhi 9am IST",
                                     "flights from pune to delhi at 9am IST as a "
@@ -1998,7 +1998,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw1/test_pdf_inline_s
 
     def test_pdf_inline_sources_dropped_when_list_given(tmp_path):
         import subprocess
-        from solus import docgen
+        from stick import docgen
         out = str(tmp_path / "s.pdf")
         body = ("## Findings\n- Place A is great (Source: example.com/a)\n"
                 "- Place B is fine\nSource: example.com/b\n")
@@ -2204,8 +2204,8 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_an_invented_
         scope than the thing it governs stops governing. Refusal is for the
         first occurrence; after that the run repairs."""
         import subprocess
-        from solus import tools
-        from solus.agent import _drop_unknown_code_rows
+        from stick import tools
+        from stick.agent import _drop_unknown_code_rows
         body, gone = _drop_unknown_code_rows(
             "| QP1802 | 08:50 | 11:15 | 2h 25m |\n| 09:10 | AKJ1802 | Akasa "
             "Air |\nThe nearest is QP1802.")
@@ -2843,14 +2843,14 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_the_sources_
     def test_the_sources_block_is_derived_from_the_rows(tmp_path):
         """B-23: a build whose every row carried a URL printed no citation at
         all, because the renderer only ever read the document-level list."""
-        from solus import tools
+        from stick import tools
         app, srv = make_app(tmp_path, {})
         tid = app.store.task_create("Pune to Delhi flights",
                                     "flights from pune to delhi, as a pdf")
         ctx = tools.ToolContext(app.cfg, app.store)
         ctx.task_id = tid
         page = "AI2608 Air India 00:35 02:50 Rs 7,982"
-        import solus.tools as T
+        import stick.tools as T
         T._page_text_put(ctx, "https://x.test/p", page)
         out = tools._pdf({"kind": "table", "title": "Pune to Delhi flights",
                           "filename": "s.pdf", "body": "",
@@ -3068,7 +3068,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_a_page_with_
         The tool's own sentences are not claims to be checked, so the page now
         says what it saw - with the currency the page printed, and a sentence that
         starts with a capital after a full stop."""
-        from solus import tools, docgen
+        from stick import tools, docgen
         ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
         tid = ctx.store.task_create("Flights Pune to Delhi",
                                     "flights pune delhi at 08:00 as a pdf")
@@ -3279,7 +3279,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw1/test_markdown_tab
 
     def test_markdown_table_without_leading_pipes_renders(tmp_path):
         import subprocess
-        from solus import docgen
+        from stick import docgen
         out = str(tmp_path / "t.pdf")
         body = ("## Specs\nFeature | Nothing Phone (3) | Pixel 10\n"
                 "--- | --- | ---\nDisplay | 6.7\" AMOLED | 6.3\" OLED\n"
@@ -3523,7 +3523,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_a_figure_in_
         sentence from the artefact is not enough while a number inside it can
         still come from the model: a figure the tool cannot resolve takes its
         parenthetical with it, and a figure a row carries stays."""
-        from solus import tools
+        from stick import tools
         rows = [{"flight": "6E 2375", "dep": 445, "arr": 575, "fare": 696500}]
         got, dropped = tools._title_figures_backed(
             "Flights Pune to Delhi (6 of 96 flights read from the page)", rows)
@@ -3755,7 +3755,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_a_heading_ov
         heading for a table with no rows reads as a table that got lost, so it is
         not printed at all - while a heading that has content keeps its place."""
         import subprocess
-        from solus import docgen
+        from stick import docgen
         out = str(tmp_path / "d.pdf")
         body = ("## Flight Schedule:\n\n"
                 "## Fares\n\n"
@@ -3956,7 +3956,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw1/test_sources_once
 
     def test_sources_once_and_footer_not_in_body(tmp_path):
         import subprocess
-        from solus import docgen
+        from stick import docgen
         out = str(tmp_path / "s.pdf")
         body = ("## Specs\n- a\n\n**Sources**\n1. http://x.test\n\n"
                 "solus - 2026-12-06 - page 1\n\nSources:\n- http://y.test\n"
@@ -4158,7 +4158,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_a_worker_sta
     def test_a_worker_status_line_never_reaches_the_page(tmp_path):
         """AR21: "STATUS: DONE" was printed on a document he reads. What the
         worker says to the runtime is not part of the document."""
-        from solus import docgen
+        from stick import docgen
         out = str(tmp_path / "d.pdf")
         docgen.build_pdf("Flights", "Rows below.\n\nSTATUS: DONE\n", out,
                          kind="prose", log=lambda *a, **k: None)
@@ -4357,8 +4357,8 @@ ______________ test_carnatic_title_and_placeholder_and_citations _______________
 tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw1/test_carnatic_title_and_placeh0')
 
     def test_carnatic_title_and_placeholder_and_citations(tmp_path):
-        from solus.agent import _clean_title as c
-        from solus import tools
+        from stick.agent import _clean_title as c
+        from stick import tools
         t = c("make me a PDF containing the actual audio file of a Carnatic "
               "concert, the audio itself embedded")
         assert t == "Carnatic concert audio PDF"
@@ -4578,7 +4578,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw1/test_snippet_figu
 
     def test_snippet_figure_kept_after_two_bounces(tmp_path):
         import subprocess
-        from solus import tools
+        from stick import tools
         app, srv = make_app(tmp_path, [])
         app.cfg.require_search = True
         ctx = tools.ToolContext(app.cfg, app.store)
@@ -5477,7 +5477,7 @@ tests/test_git_global_options.py:178: AssertionError
 ______________ test_no_top_level_name_is_defined_twice[agent.py] _______________
 [gw0] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
-path = '/home/runner/work/solus/solus/backend/solus/agent.py'
+path = '/home/runner/work/solus/solus/backend/stick/agent.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -5932,28 +5932,28 @@ tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:73: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:85: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:98: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:109: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
@@ -5967,47 +5967,47 @@ tests/test_note_label.py:31
 tests/test_note_label.py:31
 tests/test_note_label.py:31
   /home/runner/work/solus/solus/backend/tests/test_note_label.py:31: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/store.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/store.py')
 
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
   /home/runner/work/solus/solus/backend/tests/test_prune_freshness.py:21: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
   /home/runner/work/solus/solus/backend/tests/test_unschedule_state.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py', 'solus/store.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py', 'stick/store.py')
 
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
   /home/runner/work/solus/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
   /home/runner/work/solus/solus/backend/tests/test_watches_label.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
-solus/shellresolve.py:1
+stick/shellresolve.py:1
 tests/test_module_constants_defined.py::test_no_constant_is_swallowed_by_a_docstring
 tests/test_module_constants_defined.py::test_every_constant_a_module_uses_is_bound_at_module_scope
 tests/test_module_hygiene.py::test_no_top_level_name_is_defined_twice[shellresolve.py]
-  /home/runner/work/solus/solus/backend/solus/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
+  /home/runner/work/solus/solus/backend/stick/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
     """Resolve a shell command to the binary each simple command actually runs.
 
 tests/test_core.py::test_pdf_comparison_requires_one_pick
 tests/test_access_manifest.py::test_stall_notice_names_the_work
 tests/test_diskfull.py::test_a_message_that_cannot_be_written_is_held_not_lost
-  /home/runner/work/solus/solus/backend/solus/store.py:1031: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/runner/work/solus/solus/backend/stick/store.py:1031: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     cur = self._raw.execute(sql, *args)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6029,7 +6029,7 @@ tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
     """Resolve a shell command to the binary each simple command actually runs.
 
 tests/test_a_store_that_cannot_write_is_visible.py::test_the_trace_is_written_at_the_edges_not_on_every_failure
-  /home/runner/work/solus/solus/backend/solus/agent.py:3725: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
+  /home/runner/work/solus/solus/backend/stick/agent.py:3725: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
     self.trace("store_line_unsaid", err=type(e).__name__)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6040,7 +6040,7 @@ tests/test_failure_paths.py::test_fast_blip_still_retries_in_place
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/test_dg3_fixes.py::test_overlapping_work_request_stays_serial
-  /home/runner/work/solus/solus/backend/solus/generations.py:39: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/runner/work/solus/solus/backend/stick/generations.py:39: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     values = {k: getattr(cfg, k, None) for k in _POLICY_KEYS}
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6196,7 +6196,7 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
   PASS  the bot token was never printed (not in the install output)
   [2/7] what it put where
   PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
-  PASS  the venv imports the package (/home/runner/work/solus/solus/backend/solus/__init__.py)
+  PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
   PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
   PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
   PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)

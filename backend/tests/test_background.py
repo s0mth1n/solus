@@ -7,7 +7,7 @@ how it is going (last lines, still running), and how it ended when stopped.
 import os
 import time
 
-from solus import bgjob, tools
+from stick import bgjob, tools
 from test_core import make_app, run
 
 

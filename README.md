@@ -99,7 +99,7 @@ sudo solus-ctl budget           # rows, disk, memory, CPU against their bounds
 sudo solus-ctl logs             # follow the log
 ```
 
-From a checkout instead, `cd backend` first and use `python -m solus
+From a checkout instead, `cd backend` first and use `python -m stick
 --version` or `--whats-new`: the package is imported from the working
 directory, so it has to be the one that holds `solus/`. On a box the
 `solus-ctl` forms above work from anywhere.

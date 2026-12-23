@@ -20,8 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import landlock, shellrun, tools
-from solus.tools import run_tool
+from stick import landlock, shellrun, tools
+from stick.tools import run_tool
 from test_core import run
 
 

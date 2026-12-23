@@ -8,8 +8,8 @@ wrong: it parks the task for the life of the process. Neither is a wait, and
 neither may reach the scheduler (main 12-16).
 """
 
-from solus.llm import _retry_after_secs
-from solus.agent import _retry_after
+from stick.llm import _retry_after_secs
+from stick.agent import _retry_after
 
 
 class _Resp:
@@ -44,7 +44,7 @@ def test_a_nan_quota_reset_header_is_skipped_not_returned():
 # ---- the second gate: the sleep boundary itself ----
 
 def test_the_boundary_turns_a_broken_wait_into_no_wait():
-    from solus.llm import finite_wait
+    from stick.llm import finite_wait
     assert finite_wait(float("nan")) == 0.0
     assert finite_wait(float("inf")) == 0.0
     assert finite_wait(float("-inf")) == 0.0
@@ -59,7 +59,7 @@ def test_a_nan_wait_creates_no_timer_at_all():
     sleep(0) yields without scheduling anything, sleep(nan) leaves a NaN
     handle in _scheduled that stops every other timer in the process."""
     import asyncio
-    from solus.llm import finite_wait
+    from stick.llm import finite_wait
 
     async def go():
         loop = asyncio.get_running_loop()
@@ -78,7 +78,7 @@ def test_a_clamped_wait_is_still_not_a_wait_when_the_clamp_meets_nan():
     comparison is false. So a wait that was clamped twice on the way in can
     still arrive at asyncio.sleep as a NaN - the clamp reads like a guard and
     is not one (main 12-16)."""
-    from solus.llm import finite_wait
+    from stick.llm import finite_wait
     clamped = min(max(float("nan"), 1.0), 8.0)
     assert clamped != clamped, "the clamps were expected to pass the NaN"
     assert finite_wait(clamped) == 0.0
@@ -93,7 +93,7 @@ def test_the_validator_itself_refuses_what_is_not_a_wait():
     the evidence blind - the file stops telling you the guard is still there.
     Redundancy is good for him and bad for the evidence, which is why this test
     exists alongside them rather than instead of them (main 12-16)."""
-    from solus.llm import _finite_secs
+    from stick.llm import _finite_secs
 
     for raw in (float("nan"), float("inf"), float("-inf"),
                 "nan", "inf", "-inf", "1e999"):

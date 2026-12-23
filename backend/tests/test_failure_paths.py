@@ -11,9 +11,9 @@ import pytest
 
 from clockpin import pin_clock
 
-import solus.llm as L
-from solus.config import Config, Provider
-from solus.llm import LLM, AllProvidersDown
+import stick.llm as L
+from stick.config import Config, Provider
+from stick.llm import LLM, AllProvidersDown
 
 
 @pytest.fixture(autouse=True)
@@ -476,10 +476,10 @@ def test_loop_freeze_during_drip_dumps_and_recovers(tmp_path, monkeypatch):
     llm._client = real_client
     cfg = llm.cfg
     cfg.front_timeout = 6
-    from solus.agent import Solus
-    from solus.store import Store
+    from stick.agent import Stick
+    from stick.store import Store
     from test_core import FakeTG
-    app = Solus(cfg, Store(cfg.data_dir), llm, FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), llm, FakeTG())
     app._loop_lag_limit = 0.5
     app._loop_hb = time.monotonic()
     wd = threading.Thread(target=app._loop_watchdog_thread, daemon=True)
@@ -578,7 +578,7 @@ def test_light_turn_disables_zai_thinking(tmp_path):
     """GLM-4.5's documented thinking switch goes out on light calls to
     z.ai-shaped providers; heavier calls leave the default alone."""
     import json as _json
-    from solus.llm import FRONT_REASONING
+    from stick.llm import FRONT_REASONING
     bodies = []
 
     def hcap(req):
@@ -589,7 +589,7 @@ def test_light_turn_disables_zai_thinking(tmp_path):
             "usage": {"total_tokens": 3}})
 
     os.environ["K_ZAIB"] = "k"
-    from solus.config import Config, Provider
+    from stick.config import Config, Provider
     cfg = Config(telegram_token_env="T", allowed_users=[1],
                  providers=[Provider(
                      name="zai", base_url="https://api.z.ai/api/paas/v4",

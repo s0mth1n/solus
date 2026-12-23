@@ -13,7 +13,7 @@ import types
 
 import pytest
 
-from solus import asr
+from stick import asr
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
 

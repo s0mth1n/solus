@@ -9,7 +9,7 @@ finished reply. Everything else here is the design and its acceptance criteria,
 and the status line above still holds: not wired.
 
 Status: contract only. Nothing in this document is wired. The change belongs
-to the builder, who owns `backend/solus/agent.py` and its gates.
+to the builder, who owns `backend/stick/agent.py` and its gates.
 
 Why it exists: the 12-10 fresh set measured 75% silent assertion on the 16
 counted L turns. `lookup.decide()` has no call site anywhere in the tree, so
@@ -24,14 +24,14 @@ place. R, O, S, U and Q stay as they are until this has run.
 
 | piece | where | what it does |
 |---|---|---|
-| class table | `solus/lookup.py` (`CLASSES`, `BANDS`) | the class as data: owner, change trigger, route, states, the origins that may fill it |
-| `decide(p)` | `solus/lookup.py:221` | one `Decision(action, fetch, state, why)` per proposition, first decisive step winning |
-| `route_record(p, d)` | `solus/lookup.py:276` | the traceable entry: class, band, age, origin, action, retrieved, tool, state |
-| `compose(state, subject, ...)` | `solus/lookup.py` | the only place a marker sentence is written |
-| `origin_of(source, trust)` | `solus/lookup.py` | a stored fact's origin from the memory table's own columns |
-| `back_claims(reply, ...)` | `solus/lookup.py`, called from `_back_unverified_limits` (`agent.py:9278`) | the reply-side enforcer: sentence by sentence, composes the state and emits `lookup_route` |
+| class table | `stick/lookup.py` (`CLASSES`, `BANDS`) | the class as data: owner, change trigger, route, states, the origins that may fill it |
+| `decide(p)` | `stick/lookup.py:221` | one `Decision(action, fetch, state, why)` per proposition, first decisive step winning |
+| `route_record(p, d)` | `stick/lookup.py:276` | the traceable entry: class, band, age, origin, action, retrieved, tool, state |
+| `compose(state, subject, ...)` | `stick/lookup.py` | the only place a marker sentence is written |
+| `origin_of(source, trust)` | `stick/lookup.py` | a stored fact's origin from the memory table's own columns |
+| `back_claims(reply, ...)` | `stick/lookup.py`, called from `_back_unverified_limits` (`agent.py:9278`) | the reply-side enforcer: sentence by sentence, composes the state and emits `lookup_route` |
 | `lookup_ask` trace | `agent.py:8270` | already says the ask named a live subject |
-| scorer | `solus/lookup_metrics.py` | the four numbers, from the trace or from per-turn replies |
+| scorer | `stick/lookup_metrics.py` | the four numbers, from the trace or from per-turn replies |
 
 ## 2. The gap this contract closes
 

@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from solus import agent as ag
+from stick import agent as ag
 from test_core import make_app
 
 IST = timezone(timedelta(hours=5, minutes=30))

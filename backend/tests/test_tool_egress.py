@@ -5,9 +5,9 @@ import asyncio
 
 import pytest
 
-from solus import egress, netpolicy, tools
-from solus.config import Config
-from solus.store import Store
+from stick import egress, netpolicy, tools
+from stick.config import Config
+from stick.store import Store
 
 CONN = "postgresql://app:S3cretPass@db.internal:5432/prod"
 HEADER = "Authorization: Bearer abcdef1234567890abcdef"

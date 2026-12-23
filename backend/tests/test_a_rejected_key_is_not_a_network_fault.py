@@ -22,8 +22,8 @@ from datetime import datetime, timezone
 
 from clockpin import pin_clock
 
-from solus.config import Config, Provider
-from solus.llm import (AllProvidersDown, LLM, _AuthError, _BadResponse,
+from stick.config import Config, Provider
+from stick.llm import (AllProvidersDown, LLM, _AuthError, _BadResponse,
                        _BillingError, _ContextTooLong, _RequestError,
                        _ServerError)
 

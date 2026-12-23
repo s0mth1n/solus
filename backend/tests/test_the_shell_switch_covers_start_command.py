@@ -15,7 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import tools  # noqa: E402
+from stick import tools  # noqa: E402
 
 
 def _ctx(shell_enabled: bool):

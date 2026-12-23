@@ -9,7 +9,7 @@ import os
 import stat
 import sys
 
-from solus import memfiles
+from stick import memfiles
 from test_core import make_app, run
 
 
@@ -54,7 +54,7 @@ def test_a_memory_file_is_private(tmp_path):
 
 
 def test_a_document_the_agent_builds_is_private(tmp_path):
-    from solus import docgen
+    from stick import docgen
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         out = os.path.join(str(app.cfg.data_dir), "out", "report.pdf")
@@ -94,7 +94,7 @@ def test_a_file_in_a_folder_the_agent_did_not_make_is_still_private(tmp_path):
     file with the test's own open() and pass only because constructing the
     app had set the whole process umask - the leak row 140 closes. The
     property is the agent's file, so the agent writes it."""
-    from solus import docgen
+    from stick import docgen
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     shared = tmp_path / "shared"
     shared.mkdir()
@@ -114,7 +114,7 @@ def test_a_private_file_still_reaches_him(tmp_path):
     """Privacy must not cost delivery: the file a send path picks up has to
     be readable by it and arrive. A 0600 file that nothing can send would be
     the worst trade available."""
-    from solus import docgen
+    from stick import docgen
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         out = os.path.join(str(app.cfg.data_dir), "out", "report.pdf")

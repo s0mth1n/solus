@@ -132,7 +132,7 @@ def test_the_guard_reads_the_verb_not_the_file():
     cannot reach today: "send it to Priya" never arrives here (a send naming a
     person is routed before this gate), so the send-to-somebody case is pinned
     at the helper and the PR says plainly that the path does not reach it."""
-    from solus.agent import _destructive_order
+    from stick.agent import _destructive_order
     for text in ("order the old draft", "buy the old draft",
                  "delete the old draft", "cancel the old draft",
                  "send it to Priya", "book the old draft"):
@@ -190,6 +190,6 @@ def test_a_correction_lands_on_the_task_the_reading_chose(tmp_path):
 
 
 def test_a_typo_heavy_order_is_not_stopped_by_the_gate():
-    from solus.agent import _missing_referent
+    from stick.agent import _missing_referent
     assert _missing_referent("remnd me tmrw at 9 to cal the dentst") is None, (
         "a misspelt order was read as a missing object")

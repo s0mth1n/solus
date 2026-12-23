@@ -17,7 +17,7 @@ pass the variable through when it is set - and this test reads the child's
 environment as it is handed to the spawn, so it asserts what the child is
 actually told rather than what the code meant to tell it.
 """
-import solus.agent as A
+import stick.agent as A
 from test_core import make_app, run
 
 

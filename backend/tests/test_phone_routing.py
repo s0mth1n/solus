@@ -5,8 +5,8 @@ import asyncio
 
 import pytest
 
-from solus import phone
-from solus.agent import _denies_capability, _is_phone_request
+from stick import phone
+from stick.agent import _denies_capability, _is_phone_request
 from test_core import make_app, run
 
 
@@ -167,12 +167,12 @@ def test_front_can_call_phone_tool(tmp_path):
     "send a text to Mom", "call Dad", "open Messages", "take a screenshot",
     "log in to my bank site", "open the camera app"])
 def test_tool_requests_are_never_simple_tier(t):
-    from solus.agent import _effort_tier
+    from stick.agent import _effort_tier
     assert _effort_tier(t) != "simple"
 
 
 def test_chat_is_still_simple():
-    from solus.agent import _effort_tier
+    from stick.agent import _effort_tier
     assert _effort_tier("hey") == "simple"
 
 

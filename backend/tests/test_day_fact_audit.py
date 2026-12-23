@@ -14,7 +14,7 @@ wrote nothing at all.
 """
 import asyncio
 
-from solus.store import Store
+from stick.store import Store
 from test_core import make_app, run
 
 

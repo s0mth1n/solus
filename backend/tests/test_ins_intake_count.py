@@ -8,8 +8,8 @@ owner hears back is not the number of turns waiting to be written.
 
 import tempfile
 
-from solus import heartbeat
-from solus.store import Store
+from stick import heartbeat
+from stick.store import Store
 
 
 def _failed_writes(st, n):

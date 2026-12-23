@@ -12,7 +12,7 @@ import json
 import struct
 import zlib
 
-from solus.phone import PhoneTools
+from stick.phone import PhoneTools
 
 
 def run(c):

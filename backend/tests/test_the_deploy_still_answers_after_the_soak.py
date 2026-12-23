@@ -18,7 +18,7 @@ import tempfile
 
 import pytest
 
-from solus import rehearsal, smoke
+from stick import rehearsal, smoke
 
 SOAK = 120
 

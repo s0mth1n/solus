@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_core import make_app  # noqa: E402
-from solus.agent import CHAT_SESSION  # noqa: E402
+from stick.agent import CHAT_SESSION  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NOW = datetime(2026, 12, 17, 23, 50, tzinfo=IST)
@@ -273,7 +273,7 @@ def test_a_stripped_ack_never_leaves_half_a_sentence():
     "And I offered to move it if you want a different time." as the answer: a
     clause with no subject, half a sentence, delivered as the whole of it.
     A remainder that cannot stand alone is dropped, not repaired."""
-    from solus.agent import _strip_reminder_ack as strip
+    from stick.agent import _strip_reminder_ack as strip
     compound = ("Reminder set for 12:30 every day. And I offered to move it "
                 "if you want a different time.")
     assert strip(compound) == "", strip(compound)
@@ -328,7 +328,7 @@ def test_the_strip_never_removes_the_only_sentence_that_says_it_was_set():
     the reply is left whole - and the guard reads the remainder's shape, not
     the words in it, because a question about a reminder says "reminder".
     """
-    from solus.agent import _strip_reminder_ack as strip
+    from stick.agent import _strip_reminder_ack as strip
     deployed = ("Reminder set for 60 minutes from now, you didn't give a time, "
                 "so that's the default. Want me to move it to a specific "
                 "time?")

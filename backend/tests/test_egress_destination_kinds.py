@@ -10,7 +10,7 @@ dropped kind is red rather than missing.
 
 import pytest
 
-from solus.egress import shell_destinations
+from stick.egress import shell_destinations
 
 CASES = [
     ("url", "curl -sS https://example.com/report"),

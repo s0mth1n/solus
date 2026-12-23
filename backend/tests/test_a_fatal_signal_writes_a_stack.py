@@ -74,7 +74,7 @@ def test_a_process_that_dies_of_a_fatal_signal_leaves_a_stack(tmp_path):
     data = tmp_path / "data"
     driver = (
         "import os, signal\n"
-        "from solus import crashdump\n"
+        "from stick import crashdump\n"
         "crashdump.arm(os.environ['SOLUS_TEST_DATA'], 'driver')\n"
         "os.kill(os.getpid(), signal.SIGBUS)\n"
     )
@@ -93,7 +93,7 @@ def test_a_process_that_dies_of_a_fatal_signal_leaves_a_stack(tmp_path):
 
 def test_the_app_arms_it_on_its_start_path(tmp_path):
     cfg, data = _config(tmp_path)
-    proc = subprocess.Popen([PY, "-m", "solus", str(cfg)], cwd=str(tmp_path),
+    proc = subprocess.Popen([PY, "-m", "stick", str(cfg)], cwd=str(tmp_path),
                             env=_env(), stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     try:
@@ -112,7 +112,7 @@ def test_the_app_arms_it_on_its_start_path(tmp_path):
 
 def test_the_worker_arms_it_itself(tmp_path):
     cfg, data = _config(tmp_path)
-    proc = subprocess.run([PY, "-m", "solus.workerd", "1"], cwd=str(tmp_path),
+    proc = subprocess.run([PY, "-m", "stick.workerd", "1"], cwd=str(tmp_path),
                           env=_env(SOLUS_WORKER_CONFIG=str(cfg)),
                           capture_output=True, text=True, timeout=120)
     text = _read(data / "crash.log")
@@ -125,7 +125,7 @@ def test_the_worker_arms_it_itself(tmp_path):
 
 def test_the_switch_turns_it_off(tmp_path):
     cfg, data = _config(tmp_path)
-    proc = subprocess.Popen([PY, "-m", "solus", str(cfg)], cwd=str(tmp_path),
+    proc = subprocess.Popen([PY, "-m", "stick", str(cfg)], cwd=str(tmp_path),
                             env=_env(SOLUS_FAULTHANDLER="0"),
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)

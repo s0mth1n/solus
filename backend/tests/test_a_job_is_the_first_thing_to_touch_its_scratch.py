@@ -35,7 +35,7 @@ import shutil
 
 import pytest
 
-from solus import bgjob, shellrun, tools
+from stick import bgjob, shellrun, tools
 from test_core import make_app
 
 SHELL_USER = "solus-shell"

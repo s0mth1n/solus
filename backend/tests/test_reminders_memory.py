@@ -6,8 +6,8 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from solus import tools
-from solus.store import Store
+from stick import tools
+from stick.store import Store
 from test_core import make_app, run
 
 @contextlib.contextmanager
@@ -246,7 +246,7 @@ def test_a_day_with_no_time_asks_and_never_picks_a_boundary(tmp_path):
     boundary, and he was told it was set. A day with no time asks for the
     time in one short line; it never invents one and never says it is
     set."""
-    import solus.agent as ag
+    import stick.agent as ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me on friday to call the plumber")
@@ -267,7 +267,7 @@ def test_a_time_he_never_gave_cannot_be_scheduled_whatever_shape_it_arrives(
     """The live fault's exact shape: the model hands back a boundary time
     ("friday 2:30am") for a day he named with no hour. A time he did not
     give is not schedulable, whatever shape it arrives in."""
-    import solus.agent as ag
+    import stick.agent as ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me on friday to call the plumber")
@@ -286,7 +286,7 @@ def test_a_time_he_never_gave_cannot_be_scheduled_whatever_shape_it_arrives(
 def test_a_part_of_day_uses_a_sensible_hour_and_says_which(tmp_path):
     """Owner ruling 12-11: "friday morning" uses a sensible hour, states
     which hour it picked, and lets him correct it."""
-    import solus.agent as ag
+    import stick.agent as ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me friday morning to call the plumber")
@@ -317,7 +317,7 @@ def test_no_time_reminder_gets_no_row_and_not_a_borrowed_time(tmp_path):
     chose - so the tool writes nothing for an untimed ask and asks. What the
     old assertion protected against (a borrowed time) is still protected: no
     row at all."""
-    import solus.agent as ag
+    import stick.agent as ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     now = time.time()
@@ -603,7 +603,7 @@ def test_the_tool_itself_writes_no_row_for_an_untimed_ask(tmp_path):
     no-time default wrote a row an hour out for "remind me to check the box"
     even after the reply path stopped doing it. Driven directly, with his turn
     text in place, the tool must write nothing and ask for the time."""
-    from solus import agent as _ag
+    from stick import agent as _ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = _ag._TURN_TEXT.set("remind me to check the box")
@@ -630,7 +630,7 @@ def test_a_relative_time_said_in_words_is_a_time_he_gave(tmp_path):
     against the ways people say times, not against the ways the code already
     parses them.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     # the minutes are what the model supplies for the phrase; what is under
     # test is that the guard does not REFUSE the ask before it gets there
     for ask, obj, mins in (
@@ -665,7 +665,7 @@ def test_a_relative_offset_is_read_from_his_words_not_the_model(tmp_path):
     sixty minutes, because the minutes came from the model - he asks for
     ninety, gets sixty, and the confirmation names the time. The offset is
     arithmetic in his own words, so the row is built from it."""
-    from solus import agent as ag
+    from stick import agent as ag
     cases = (("remind me in an hour and a half to call the bank",
               "call the bank", 90),
              ("remind me in an hour to call the bank", "call the bank", 60),
@@ -695,7 +695,7 @@ def test_an_offset_and_a_clock_time_that_disagree_ask_instead_of_picking(tmp_pat
     1 day at 9am" carries both: the offset reads 1440 minutes from now, the
     clock names 9am tomorrow. Picking the offset is how he asks for 9am and
     gets the hour he happened to send the message."""
-    from solus import agent as ag
+    from stick import agent as ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me in 1 day at 9am to call the bank")
@@ -716,7 +716,7 @@ def test_the_sentence_says_the_offset_the_row_keeps(tmp_path):
     built from his words now; nothing asserted that the line he reads says the
     same number, so a change that made the reply say "an hour" over a
     ninety-minute row would have gone unnoticed."""
-    from solus import agent as ag
+    from stick import agent as ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me in an hour and a half to call the bank")
@@ -746,7 +746,7 @@ def test_the_guard_reads_the_clock_the_way_the_setter_does(tmp_path):
     what it resolves. These are the cases the gate named, driven through the
     tool: each must refuse and name both readings, with no row written.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     for ask in ("remind me in 1 day at noon to call the bank",
                 "remind me in 1 day 9:30 to call the bank",
                 "remind me in 1 day at 9am to call the bank"):
@@ -791,7 +791,7 @@ def test_midnight_is_a_clock_the_resolver_reads(tmp_path):
     with no offset becomes a one-off SCHEDULE, and its quiet-hours rule would
     move a midnight fire whatever the clock said.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo as _ZI
     tz = "Asia/Calcutta"
@@ -831,7 +831,7 @@ def test_the_resolver_reads_a_clock_said_in_words(tmp_path):
     Every word form is a refusal case against a disagreeing offset, so this
     file can never again be green while a word form sets silently.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     forms = {
         "remind me in 1 day at nine to call the bank": "09:00",
         "remind me in 1 day at nine pm to call the bank": "21:00",
@@ -895,7 +895,7 @@ def test_the_offset_is_the_sum_he_said(tmp_path):
     actually use are read. The tool case pins the thing that matters: the model
     offers sixty, he said ninety, and the row is ninety.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     cases = {
         "remind me in an hour and a half to stretch": 90,
         "remind me in half an hour to stretch": 30,
@@ -938,7 +938,7 @@ def test_the_longest_clock_window_wins(tmp_path):
     So this is the case that holds the rule: the offset lands on 09:00, the
     sentence says nine thirty, and the guard must refuse and name 09:30.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     import math
     from datetime import timedelta
     app, srv = make_app(tmp_path / "nine-thirty", [])
@@ -975,7 +975,7 @@ def test_a_polite_ask_is_a_request_and_the_time_question_is_asked_of_the_resolve
     list, one sentence away from the next miss. It is now put to the resolver:
     an offset by _relative_minutes, a clock by _clock_candidates.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     for ask in ("remind me at 6 to call mom",
                 "can you remind me at 6 to call mom",
                 "could you remind me tomorrow at 9 to call the bank",
@@ -1011,7 +1011,7 @@ def test_a_time_he_said_reaches_the_tool_without_the_model(tmp_path):
     one-off pm-if-ahead rule (tomorrow 6 -> 18:00, and the ack names it);
     and the tool resolves his phrase itself, the way the schedule path does.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     for i, (ask, want) in enumerate((
             ("remind me tomorrow at 6 to call mom", "18:00"),
             ("remind me tomorrow at 18:00 to call mom", "18:00"),
@@ -1059,7 +1059,7 @@ def test_a_cadence_is_his_or_it_is_not_set(tmp_path):
 
     A cadence in his own words is the only thing that makes a cadence his.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     # EVERY CADENCE CASE ASSERTS THE RESOLVED TIME, not just that no error
     # came back: a cadence that fires at the wrong hour is the same harm as
     # one that fires on the wrong days, and a test that only checks "no
@@ -1106,7 +1106,7 @@ def test_a_reminder_he_set_at_midnight_fires_at_midnight(tmp_path):
     00:00 with the result naming 00:00, and a proactive line at 03:00 is still
     held.
     """
-    from solus import agent as ag
+    from stick import agent as ag
     app, srv = make_app(tmp_path / "mid", [])
     ctx = tools.ToolContext(app.cfg, app.store)
     tok = ag._TURN_TEXT.set("remind me at midnight to check the box")
@@ -1136,7 +1136,7 @@ def test_a_reminder_he_set_at_midnight_fires_at_midnight(tmp_path):
     # the reminder lane has no quiet-hours gate at all (the gate is in the
     # SCHEDULES loop), so a reminder row due at 00:00 fires at 00:00
     import inspect
-    assert "quiet" not in inspect.getsource(ag.Solus._fire_reminder).lower()
+    assert "quiet" not in inspect.getsource(ag.Stick._fire_reminder).lower()
     # BOTH HALVES: a proactive line in the same quiet window is still held
     app2, srv2 = make_app(tmp_path / "pro", [{"content": "all quiet"}])
     app2.cfg.heartbeat_minutes = 1

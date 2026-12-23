@@ -16,9 +16,9 @@ import socket
 
 import pytest
 
-from solus import landlock, shellrun, tools
-from solus.config import Config
-from solus.store import Store
+from stick import landlock, shellrun, tools
+from stick.config import Config
+from stick.store import Store
 
 
 def _app(tmp_path, monkeypatch):

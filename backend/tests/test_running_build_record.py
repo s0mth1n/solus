@@ -8,7 +8,7 @@ just a number that exists.
 """
 import os
 
-from solus import buildinfo, runningbuild
+from stick import buildinfo, runningbuild
 
 
 def _a_pid_that_cannot_exist():

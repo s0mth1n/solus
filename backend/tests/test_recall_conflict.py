@@ -8,7 +8,7 @@ different subjects are never collapsed into a conflict.
 
 import time
 
-from solus.store import Store, render_recall_why
+from stick.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 

@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from solus import mcp, tools
+from stick import mcp, tools
 from test_appapi import make, req
 from test_core import make_app, run
 
@@ -530,7 +530,7 @@ def test_unset_env_var_and_plain_http_reported(tmp_path):
 
 
 def test_protected_files(tmp_path):
-    from solus import protect
+    from stick import protect
     for n in ("mcp.json", "data/.env", "config.json", "arc_token", "x.db", "notes_token"):
         assert protect.is_protected_path(n), n
     assert not protect.is_protected_path("out/report.md")

@@ -6,7 +6,7 @@ events arrive on the same webhook path (webhook_mcp_events.py). Neither was
 here: every delivery became its own task, so a provider that retries a push
 five times in a second woke the agent five times.
 
-These drive the real wiring - solus/hooks.py building solus/hook.HookServer
+These drive the real wiring - stick/hooks.py building stick/hook.HookServer
 over a socket - because the thing being tested is where the coalescing sits:
 after the signature, before the turn.
 """
@@ -19,8 +19,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import hooks  # noqa: E402
-from solus.hook import sign_body  # noqa: E402
+from stick import hooks  # noqa: E402
+from stick.hook import sign_body  # noqa: E402
 
 SECRET = "test-secret"
 

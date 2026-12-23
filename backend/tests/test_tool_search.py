@@ -15,7 +15,7 @@ import types
 
 import pytest
 
-from solus import tools, toolsearch
+from stick import tools, toolsearch
 
 CTX = types.SimpleNamespace(cfg=None, is_worker=False, task_id=None, store=None)
 
@@ -120,7 +120,7 @@ def test_the_stemmer_is_not_imported_until_a_search_runs():
     # written in, so the test was green for its author and red everywhere else.
     root = str(pathlib.Path(__file__).resolve().parents[1])
     code = ("import sys; sys.path.insert(0, %r);"
-            "from solus import toolsearch;"
+            "from stick import toolsearch;"
             "print('snowballstemmer' in sys.modules);"
             "toolsearch._tokenize('list the tools');"
             "print('snowballstemmer' in sys.modules)"

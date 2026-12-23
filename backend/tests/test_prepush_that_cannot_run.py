@@ -12,7 +12,7 @@ import subprocess
 
 import pytest
 
-from solus import prepush
+from stick import prepush
 
 
 #: One ref line as git hands it to a pre-push hook: a commit being pushed.

@@ -19,7 +19,7 @@ import subprocess
 
 import pytest
 
-from solus import doctor
+from stick import doctor
 
 
 def test_no_sentence_in_the_doctor_interpolates_a_type_name():

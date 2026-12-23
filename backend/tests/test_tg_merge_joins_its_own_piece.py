@@ -18,9 +18,9 @@ import asyncio
 
 import pytest
 
-from solus import telegram as tgmod
-from solus.store import Store
-from solus.telegram import Telegram
+from stick import telegram as tgmod
+from stick.store import Store
+from stick.telegram import Telegram
 
 FOLLOW_UP = "That is the one I meant."
 

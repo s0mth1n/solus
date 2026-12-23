@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from solus import cron as cronmod
+from stick import cron as cronmod
 
 Z = "Asia/Kolkata"
 BASE = datetime.datetime(2026, 12, 16, 14, 3, tzinfo=ZoneInfo(Z)).timestamp()
@@ -75,7 +75,7 @@ def test_a_schedule_typed_in_chat_accepts_an_alias():
     """The chat's own parse: an alias is a schedule now, not a sentence it
     cannot read."""
     pytest.importorskip("croniter")
-    from solus.agent import _parse_when
+    from stick.agent import _parse_when
     when, expr = _parse_when("@daily", "Asia/Kolkata", now=BASE)[1:]
     assert expr == "@daily", expr
     assert fmt(when) == "2026-12-17 00:00", fmt(when)

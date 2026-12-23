@@ -7,8 +7,8 @@ time. A value he gives replaces the old one as a correction.
 
 import time
 
-from solus import refresh
-from solus.store import Store
+from stick import refresh
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 DAY = 86400.0
@@ -105,7 +105,7 @@ def test_a_missing_fact_is_refused(tmp_path):
 
 
 def test_the_tool_takes_a_value_and_declines(tmp_path):
-    from solus import tools
+    from stick import tools
     st = Store(str(tmp_path))
     i = _add(st, "the gym membership costs 1500 rupees a month", 195)
 

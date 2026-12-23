@@ -17,7 +17,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 
-from solus import embedding as embed          # noqa: E402
+from stick import embedding as embed          # noqa: E402
 
 FLOOR = 0.40          # mirrors the literal in Store._vec_recall; not a knob
 

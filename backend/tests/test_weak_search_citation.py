@@ -13,7 +13,7 @@ name it, and when a hit's page was actually read, what the page says decides.
 """
 import types
 
-from solus.agent import _answer_cites_results
+from stick.agent import _answer_cites_results
 
 
 def _ctx(hits, tried, pages=None):
@@ -24,7 +24,7 @@ def _ctx(hits, tried, pages=None):
 
 
 def _patch_pages(monkeypatch, pages):
-    from solus import tools
+    from stick import tools
 
     def fake_get(ctx, url):
         return ("sha-" + url, pages.get(url, ""))

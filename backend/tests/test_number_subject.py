@@ -14,8 +14,8 @@ import tempfile
 
 import pytest
 
-from solus import store as S
-from solus.store import Store
+from stick import store as S
+from stick.store import Store
 
 
 def _write(first, second):

@@ -5,7 +5,7 @@ name was still being pasted into something a person reads: a watch's audit
 reason, a provider-state line, a shellrun verdict, a health result, a backup's
 "it will not open (...)", a page's reason, a search note, and the tool results
 in tools.py that the model relays (main 12-16). Each says what the exception
-said instead, through the one solus/words.py helper.
+said instead, through the one stick/words.py helper.
 
 WHAT THIS HOLDS, exactly:
 
@@ -33,7 +33,7 @@ import pathlib
 
 import pytest
 
-from solus import words as words_mod
+from stick import words as words_mod
 
 MODULES = ("research", "webread", "watch", "secrets", "shellrun", "health",
            "store", "tools")
@@ -45,7 +45,7 @@ ALLOWED_COUNT = 2
 
 
 def _src(module: str) -> str:
-    return (pathlib.Path(__file__).parent.parent / "solus"
+    return (pathlib.Path(__file__).parent.parent / "stick"
             / f"{module}.py").read_text(encoding="utf-8")
 
 
@@ -130,7 +130,7 @@ def test_a_failed_access_record_says_what_the_store_said():
     the useful part; the class name is machinery."""
     import asyncio
 
-    from solus import tools
+    from stick import tools
 
     class _Store:
         def access_missing(self, *a, **k):
@@ -150,7 +150,7 @@ def test_a_failed_access_record_is_traced_as_well_as_said():
     relays: without it the failure leaves no record anywhere."""
     import asyncio
 
-    from solus import tools
+    from stick import tools
 
     class _Store:
         def access_missing(self, *a, **k):

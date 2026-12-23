@@ -13,8 +13,8 @@ wrong answer.
 import os
 import time
 
-from solus import photocache
-from solus.store import Store
+from stick import photocache
+from stick.store import Store
 from test_core import make_app, run
 
 

@@ -5,9 +5,9 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from solus import tools
-from solus.agent import Solus
-from solus.store import Store
+from stick import tools
+from stick.agent import Stick
+from stick.store import Store
 
 
 def run(c):
@@ -15,7 +15,7 @@ def run(c):
 
 
 def mk(tmp_path):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.cfg = SimpleNamespace(providers=[SimpleNamespace(name="p1")])
     a._current_msg_id = 42

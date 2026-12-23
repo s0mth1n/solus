@@ -74,7 +74,7 @@ def _words(s) -> set:
     """The words that make a question a question: over two letters, minus the
     words that make everything match - recall's own stop list plus the
     question words every sentence has."""
-    from solus.store import Store
+    from stick.store import Store
     stop = set(Store._QUERY_STOP) | _EXTRA_STOP
     return {w for w in re.findall(r"\w+", str(s or "").lower())
             if len(w) > 2 and w not in stop}
@@ -85,7 +85,7 @@ def build_store(spec: dict):
     around. Ages are relative, so the same run tomorrow is the same run."""
     import pathlib
 
-    from solus.store import Store
+    from stick.store import Store
     from test_core import make_cfg
 
     cfg = make_cfg(pathlib.Path(tempfile.mkdtemp(prefix="solus-recall-")), [])

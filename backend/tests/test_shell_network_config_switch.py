@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import agent, shellrun, tools
-from solus.store import Store
+from stick import agent, shellrun, tools
+from stick.store import Store
 
 CURL = "curl -s --max-time 2 https://api.github.com/zen"
 

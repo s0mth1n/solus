@@ -3,7 +3,7 @@
 # Memory pressure
 
 This goes on a 512 MB box with no swap, where an out-of-memory kill is not a
-slowdown: the agent disappears mid-turn. `solus/mempressure.py` watches the
+slowdown: the agent disappears mid-turn. `stick/mempressure.py` watches the
 process's own resident memory against the limit the box actually imposes and
 holds new work back before that limit is reached.
 

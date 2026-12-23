@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import egress, tools
+from stick import egress, tools
 from test_core import make_app, run
 
 SENTENCE = ("I did not connect: watched.example resolves to 10.1.2.3, a "

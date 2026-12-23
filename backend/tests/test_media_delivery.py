@@ -13,9 +13,9 @@ import pytest
 
 from test_core import make_app, run
 from test_whatsapp import FakeGraph, creds, OWNER
-from solus import asr as A
-from solus import telegram as T
-from solus import whatsapp as W
+from stick import asr as A
+from stick import telegram as T
+from stick import whatsapp as W
 
 OGG = b"OggS" + b"\x00" * 100
 

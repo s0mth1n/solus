@@ -16,8 +16,8 @@ The correction now goes through store.supersede() and the answer reads the
 record back, so each of those says what it is instead of claiming a
 replacement that did not happen.
 """
-from solus import refresh
-from solus.store import Store
+from stick import refresh
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 DAY = 86400.0

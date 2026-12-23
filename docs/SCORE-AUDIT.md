@@ -37,7 +37,7 @@ When the audited number and the published number disagree, that is a finding and
 
 | Row | Feature | W | Was | Is | Why |
 |---|---|---|---|---|---|
-| 99 | Doctor / health checks | 2 | Tie | not in integ | solus/doctor.py: anchor CHANGED - expected 'def repair(app, cfg_path: str = \\"\\", dry_run: bool = False) -> list[dict]:', found 'def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:'; the symbol is still there, so re-point the marker rather than call the thing gone |
+| 99 | Doctor / health checks | 2 | Tie | not in integ | stick/doctor.py: anchor CHANGED - expected 'def repair(app, cfg_path: str = \\"\\", dry_run: bool = False) -> list[dict]:', found 'def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:'; the symbol is still there, so re-point the marker rather than call the thing gone |
 | 131 | Confinement when the sandbox cannot prove itself | 3 | Tie | not in integ | sitecustomize.py is not in the tree (token absent, not capability absent) |
 
 ## What each row's named test actually proves
@@ -56,9 +56,9 @@ This pass did not run the proofs (`--no-prove`). The arithmetic above was comput
 
 | Row | W | Gap, as a checkable token |
 |---|---|---|
-| 142 | 1 | `solus/agent.py::cache_ttl_compact` - Compact an idle chat before the provider's prompt cache ex |
-| 143 | 2 | `solus/agent.py::"/rewind"` - Edit an earlier message and resend from there |
-| 144 | 2 | `solus/tools.py::def save_standing_approval(` - An approval he can save for any tool, not only shell comma |
+| 142 | 1 | `stick/agent.py::cache_ttl_compact` - Compact an idle chat before the provider's prompt cache ex |
+| 143 | 2 | `stick/agent.py::"/rewind"` - Edit an earlier message and resend from there |
+| 144 | 2 | `stick/tools.py::def save_standing_approval(` - An approval he can save for any tool, not only shell comma |
 
 ## Rows whose gap has closed and needs a re-score
 

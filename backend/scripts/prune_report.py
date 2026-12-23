@@ -1,7 +1,7 @@
 """Print the last retention report. Operator-only, read-only.
 
 The report is what the store's own retention pass wrote when it last ran
-(solus/store.py, kv key "last_prune_report"): how many messages, archive
+(stick/store.py, kv key "last_prune_report"): how many messages, archive
 rows, seen marks, audit rows, schedule runs and session-trash rows it
 removed, what it kept back and why, and the retention settings it used.
 

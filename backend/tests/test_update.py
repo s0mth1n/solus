@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-from solus import update
+from stick import update
 
 
 def _fake_sudo(tmp_path, monkeypatch, allow=True):
@@ -221,7 +221,7 @@ def test_the_real_installer_refuses_a_non_root_upgrade(tmp_path):
 
 
 # ------------------------------------------------------------ the operator
-def test_solus_ctl_hands_the_config_along_and_it_is_not_a_subcommand():
+def test_stick_ctl_hands_the_config_along_and_it_is_not_a_subcommand():
     """solus-ctl passes the config path to every mode; --update must not read
     it as a subcommand and print usage instead of the report."""
     import io
@@ -239,7 +239,7 @@ def test_the_report_line_says_whether_the_box_can_update_itself(tmp_path,
                                                                 monkeypatch):
     monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
     monkeypatch.setenv("SOLUS_PREFIX", str(tmp_path / "nothing"))
-    from solus import boxreport
+    from stick import boxreport
     cfg = tmp_path / "config.yaml"
     (tmp_path / "data").mkdir()
     cfg.write_text(f"deployment: x\nservices:\n  app_api: true\n"

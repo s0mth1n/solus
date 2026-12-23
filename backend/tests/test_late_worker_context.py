@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from test_core import make_app
-from solus.agent import _late_brief_label
+from stick.agent import _late_brief_label
 
 
 def test_late_brief_label_uses_short_first_clause_and_word_boundary():

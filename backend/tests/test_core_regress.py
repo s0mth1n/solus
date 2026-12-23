@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from solus import reacts  # noqa: F401
+from stick import reacts  # noqa: F401
 from tests.test_core import make_app, run, ordered_workers  # noqa: F401
 
 
@@ -342,7 +342,7 @@ def _watch(app, monkeypatch):
       approval held the command back.
     - it does not tap a key it has not read from the live dict.
     """
-    from solus import shellrun
+    from stick import shellrun
     events = []
     orig_run = shellrun.run
 

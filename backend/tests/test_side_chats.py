@@ -7,8 +7,8 @@ import time
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app, run  # noqa: E402
 from test_appapi import req  # noqa: E402
-from solus.appapi import AppAPI  # noqa: E402
-from solus.store import Store, StoreOrphaned  # noqa: E402
+from stick.appapi import AppAPI  # noqa: E402
+from stick.store import Store, StoreOrphaned  # noqa: E402
 
 
 def _fake(app, text="side reply"):
@@ -164,7 +164,7 @@ def _two(tmp_path):
 
 
 def test_model_config_fallback_context_subagents_apply(tmp_path):
-    from solus import llm as L
+    from stick import llm as L
     app, srv = _two(tmp_path)
     r = app._app_model_config("get")
     assert r["fallback"] == ["p1", "p2"] and r["subagents"]["model"] is None
@@ -201,7 +201,7 @@ def test_model_config_fallback_context_subagents_apply(tmp_path):
 
 
 def test_worker_reasoning_effort_reaches_the_request(tmp_path):
-    from solus import llm as L
+    from stick import llm as L
     app, srv = _two(tmp_path)
     body = {}
     L.WORKER_LEVEL.set("high")
@@ -219,7 +219,7 @@ def test_model_routes_over_http(tmp_path):
     app, srv = _two(tmp_path)
 
     async def go():
-        from solus.appapi import register
+        from stick.appapi import register
         app.app_models, app.app_provider = app._app_models, app._app_provider
         api = register(app)            # the real wiring, as in production
         api.token, api.port = "tok", 0
@@ -257,7 +257,7 @@ def test_model_routes_over_http(tmp_path):
 
 def test_production_wiring_has_side_and_model_routes(tmp_path):
     import asyncio
-    from solus.appapi import register
+    from stick.appapi import register
     app, srv = _two(tmp_path)
     _fake(app, "wired")
 
@@ -281,7 +281,7 @@ def test_production_wiring_has_side_and_model_routes(tmp_path):
 
 def test_key_providers_models_and_pin(tmp_path, monkeypatch):
     import asyncio
-    from solus.appapi import register
+    from stick.appapi import register
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-1234567890")
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     app, srv = _two(tmp_path)
@@ -347,7 +347,7 @@ def test_key_providers_models_and_pin(tmp_path, monkeypatch):
 # ---- titles and event timestamps ----
 
 def test_derived_title_strips_refs_and_footers():
-    from solus.store import Store
+    from stick.store import Store
     d = Store.derive_title
     assert d("@notes/plan.md what should I cook tonight?") == "what should I cook tonight?"
     assert d("fix the login bug\n[Attached file: a.txt]\nsecret body") == "fix the login bug"
@@ -459,7 +459,7 @@ def test_derived_title_is_set_even_when_the_model_fails(tmp_path):
 
 def test_many_side_chats_paging_search_bulk_delete_cleanup(tmp_path):
     import asyncio
-    from solus.appapi import register
+    from stick.appapi import register
     app, srv = make_app(tmp_path, [{"content": "x"}])
     st = app.store
     ids = []
@@ -530,7 +530,7 @@ def test_side_chat_cap(tmp_path):
 
 
 def test_provider_labels(monkeypatch):
-    from solus.providerenv import label_for as lf
+    from stick.providerenv import label_for as lf
     assert lf("nim-main", "NVIDIA_API_KEY") == "NVIDIA NIM \u00b7 main"
     assert lf("nim-skills", "NVIDIA_API_KEY_2") == "NVIDIA NIM \u00b7 skills"
     assert lf("zai-45-flash", "ZAI_API_KEY") == "Z.AI \u00b7 45 flash"
@@ -541,8 +541,8 @@ def test_provider_labels(monkeypatch):
 
 def test_subagent_provider_and_model_id(tmp_path):
     import asyncio
-    from solus import llm as L
-    from solus.appapi import register
+    from stick import llm as L
+    from stick.appapi import register
     app, srv = _two(tmp_path)
     app.app_models, app.app_provider = app._app_models, app._app_provider
 
@@ -591,7 +591,7 @@ def test_subagent_provider_and_model_id(tmp_path):
 
 def test_fallback_items_keep_model_in_list(tmp_path):
     import asyncio
-    from solus.appapi import register
+    from stick.appapi import register
     app, srv = _two(tmp_path)
     app.app_models, app.app_provider = app._app_models, app._app_provider
 
@@ -635,7 +635,7 @@ def test_fallback_items_keep_model_in_list(tmp_path):
 
 
 def test_fit_messages_long_chat_and_giant_turn():
-    from solus.llm import _fit_messages, _msg_tokens
+    from stick.llm import _fit_messages, _msg_tokens
     import time
     m = [{"role": "system", "content": "s"}]
     for i in range(3000):
@@ -659,7 +659,7 @@ def test_fit_messages_long_chat_and_giant_turn():
 
 
 def test_side_paging_total_matches_what_pages_return(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path / "s.db"))
     ids = [st.side_create(f"t{i}")["id"] for i in range(51)]
     for i, sid in enumerate(ids[:40]):       # 40 with messages, 11 empty
@@ -684,8 +684,8 @@ def test_side_paging_total_matches_what_pages_return(tmp_path):
 
 def test_auxiliary_settings_and_runner(tmp_path):
     import asyncio
-    from solus import llm as L
-    from solus.appapi import register
+    from stick import llm as L
+    from stick.appapi import register
     app, srv = _two(tmp_path)
     app.app_models, app.app_provider = app._app_models, app._app_provider
 
@@ -727,8 +727,8 @@ def test_auxiliary_settings_and_runner(tmp_path):
 
 
 def test_device_status_tool_and_clip(tmp_path):
-    from solus import tools
-    from solus.agent import _clip
+    from stick import tools
+    from stick.agent import _clip
     app, srv = _two(tmp_path)
     assert any(t["function"]["name"] == "device_status" for t in tools.FRONT_TOOLS)
     out = tools._IMPLS["device_status"]({}, None, app)
@@ -740,15 +740,15 @@ def test_device_status_tool_and_clip(tmp_path):
 
 
 def test_worker_has_device_status_even_when_pinned():
-    from solus import tools
+    from stick import tools
     assert any(t["function"]["name"] == "device_status" for t in tools.WORKER_TOOLS)
     assert "device_status" in tools.UNGROUPED_OK
 
 
 def test_device_push_feeds_device_status(tmp_path, monkeypatch):
     import asyncio
-    from solus import tools
-    from solus.appapi import register
+    from stick import tools
+    from stick.appapi import register
     app, srv = _two(tmp_path)
     app.app_models, app.app_provider = app._app_models, app._app_provider
 
@@ -789,9 +789,9 @@ def test_device_push_feeds_device_status(tmp_path, monkeypatch):
 def test_all_files_access_flag_is_stored_and_reported(tmp_path,
                                                        monkeypatch):
     import asyncio
-    from solus import tools
-    from solus.appapi import register
-    from solus.agent import _storage_access, _apply_list_count
+    from stick import tools
+    from stick.appapi import register
+    from stick.agent import _storage_access, _apply_list_count
     app, srv = _two(tmp_path)
     app.app_models, app.app_provider = app._app_models, app._app_provider
     monkeypatch.setattr(tools, "_battery", lambda: "")

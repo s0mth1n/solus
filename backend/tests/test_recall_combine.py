@@ -6,7 +6,7 @@ brings the other facts about a person the question reached, and the join
 puts them in one line.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _st(tmp_path):

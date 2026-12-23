@@ -22,7 +22,7 @@ stop that lands between the tool call and the subprocess registering.
 """
 import asyncio
 
-from solus import shellrun
+from stick import shellrun
 from test_core import make_app, run
 
 

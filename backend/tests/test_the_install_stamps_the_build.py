@@ -8,7 +8,7 @@ no-op rule then could never match, so every deploy restarted - the safe
 direction, and the no-op path was dead in production.
 
 The installer knows which commit it put on the box, so it writes that where the
-package reads it first: solus/BUILD, ahead of git. These cases run the real
+package reads it first: stick/BUILD, ahead of git. These cases run the real
 install.sh and then ask for the build the way the process asks, with git made to
 fail the way it fails on the box.
 """
@@ -60,7 +60,7 @@ def _build_the_process_would_report(tmp_path, prefix_backend):
     r = subprocess.run(
         ["python3", "-c",
          "import sys; sys.path.insert(0, sys.argv[1]);"
-         "from solus import buildinfo; print(buildinfo.sha())",
+         "from stick import buildinfo; print(buildinfo.sha())",
          str(prefix_backend)],
         cwd=str(prefix_backend), env=env, capture_output=True, text=True,
         timeout=60)
@@ -72,7 +72,7 @@ def test_the_install_stamps_the_build_it_checked_out(tmp_path):
     code, out = _install(env)
     assert code == 0, out
     prefix_backend = tmp_path / "root/opt/solus/backend"
-    stamp = (prefix_backend / "solus/BUILD").read_text().strip()
+    stamp = (prefix_backend / "stick/BUILD").read_text().strip()
     assert stamp and _head(repo).startswith(stamp), (stamp, _head(repo))
     assert "build stamp:" in out, out
 
@@ -89,7 +89,7 @@ def test_a_box_that_cannot_be_stamped_reports_unknown(tmp_path):
     code, out = _install(env)
     assert code == 0, out
     prefix_backend = tmp_path / "root/opt/solus/backend"
-    (prefix_backend / "solus/BUILD").unlink()
+    (prefix_backend / "stick/BUILD").unlink()
     said, _err = _build_the_process_would_report(tmp_path, prefix_backend)
     assert said == "unknown", said
 
@@ -108,14 +108,14 @@ def test_the_stamp_is_written_on_the_already_current_path_too(tmp_path):
     code, out = _install(env)
     assert code == 0, out
     prefix_backend = tmp_path / "root/opt/solus/backend"
-    first = (prefix_backend / "solus/BUILD").read_text().strip()
+    first = (prefix_backend / "stick/BUILD").read_text().strip()
     assert first and _head(repo).startswith(first), (first, _head(repo))
 
     code, out = _install(env)
     assert code == 0, out
     assert "already current" in out, out
     assert "build stamp:" in out, out
-    second = (prefix_backend / "solus/BUILD").read_text().strip()
+    second = (prefix_backend / "stick/BUILD").read_text().strip()
     assert second == first, (first, second)
     said, err = _build_the_process_would_report(tmp_path, prefix_backend)
     assert said == first, (said, err)
@@ -134,7 +134,7 @@ def test_the_stamp_names_the_new_revision_after_an_update(tmp_path):
     code, out = _install(env)
     assert code == 0, out
     prefix_backend = tmp_path / "root/opt/solus/backend"
-    old_stamp = (prefix_backend / "solus/BUILD").read_text().strip()
+    old_stamp = (prefix_backend / "stick/BUILD").read_text().strip()
     old_head = _head(repo)
     assert old_head.startswith(old_stamp), (old_stamp, old_head)
 
@@ -152,7 +152,7 @@ def test_the_stamp_names_the_new_revision_after_an_update(tmp_path):
     code, out = _install(env)
     assert code == 0, out
     assert "updating the existing checkout" in out, out   # the update path, not a no-op
-    stamp = (prefix_backend / "solus/BUILD").read_text().strip()
+    stamp = (prefix_backend / "stick/BUILD").read_text().strip()
     assert new_head.startswith(stamp), (stamp, new_head)
     assert stamp != old_stamp, (old_stamp, stamp)
     said, err = _build_the_process_would_report(tmp_path, prefix_backend)

@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from solus import boxreport, shellrun
+from stick import boxreport, shellrun
 
 
 def test_a_missing_shell_user_is_named_in_the_identity(monkeypatch):

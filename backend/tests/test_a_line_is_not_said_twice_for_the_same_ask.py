@@ -12,7 +12,7 @@ makes the retry ladder believe a line went that never did. One line delivered
 twice for ONE request is what this is for, so the request is in the key, and
 both directions are pinned here.
 """
-from solus import agent as A
+from stick import agent as A
 from test_core import make_app, run
 
 

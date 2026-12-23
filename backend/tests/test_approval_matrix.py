@@ -9,7 +9,7 @@ import re
 
 import pytest
 
-from solus.phone import PhoneTools
+from stick.phone import PhoneTools
 from tests.test_core import make_app, run
 
 
@@ -230,7 +230,7 @@ def _worker_browser(tmp_path, name, args):
     app._ask_approval = deny
     app._phone_approve = deny
     app.approve = deny
-    from solus import tools as T
+    from stick import tools as T
     ctx = T.ToolContext(app.cfg, app.store)
     call = {"id": "c1", "function": {"name": name,
                                      "arguments": json.dumps(args)}}
@@ -290,6 +290,6 @@ def test_browser_reading_and_navigation_never_asks(tmp_path, name, args):
     "pm uninstall com.foo", "cmd package uninstall com.foo",
 ])
 def test_shell_commands_that_install_send_or_change_settings_are_risky(cmd):
-    from solus.agent import is_risky_shell
-    from solus import agent
+    from stick.agent import is_risky_shell
+    from stick import agent
     assert is_risky_shell(cmd) or agent._INSTALL_CMD.search(cmd), cmd

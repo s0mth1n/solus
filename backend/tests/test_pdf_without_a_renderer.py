@@ -43,7 +43,7 @@ def no_renderer(monkeypatch):
       1. `_pkg.docgen = _had_attr` in a `finally` - the hand restore.
       2. `monkeypatch.setattr(_pkg, "docgen", ...)` with the default
          `raising=True`, which raised before the body in any fresh worker where
-         `solus.docgen` was not yet bound on the package.
+         `stick.docgen` was not yet bound on the package.
       3. `raising=False` on the same line, which stopped the raise and left the
          fake bound on the package, because `import_module` binds it *after*
          the setattr recorded what was there.
@@ -60,7 +60,7 @@ def no_renderer(monkeypatch):
     below, which is the only place it can be measured without contaminating
     this process.
     """
-    from solus import docgen
+    from stick import docgen
     reason = ("ImportError: dlopen failed: empty/missing DT_HASH in "
               "libfreetype.so")
     monkeypatch.setattr(docgen, "available", lambda: False)
@@ -78,7 +78,7 @@ def test_the_app_still_imports_and_the_renderer_reports_absent(no_renderer):
 
 
 def test_the_pdf_tool_answers_plainly_instead_of_failing(no_renderer, monkeypatch):
-    from solus import tools
+    from stick import tools
 
     traces = []
 
@@ -109,7 +109,7 @@ def test_the_fake_renderer_does_not_outlive_its_test():
     proves nothing is worse than none, because it is read as one.
     """
     pytest.importorskip("fpdf")
-    from solus import docgen
+    from stick import docgen
     assert docgen.available() is True, docgen.why_unavailable()
 
 
@@ -131,7 +131,7 @@ def test_a_broken_fpdf_import_leaves_the_renderer_unavailable(tmp_path):
         "            raise ImportError('dlopen failed: empty/missing DT_HASH')\n"
         "        return None\n"
         "sys.meta_path.insert(0, _NoFpdf())\n"
-        "from solus import docgen\n"
+        "from stick import docgen\n"
         "assert docgen.available() is False, 'available() said True'\n"
         "assert 'DT_HASH' in docgen.why_unavailable(), docgen.why_unavailable()\n"
         "print('ok')\n",

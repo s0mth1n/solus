@@ -18,8 +18,8 @@ import time
 
 import httpx
 
-from solus import doctor
-from solus.telegram import Telegram
+from stick import doctor
+from stick.telegram import Telegram
 from test_core import make_app
 
 
@@ -130,7 +130,7 @@ def test_up_again_after_the_network_comes_back(tmp_path, monkeypatch):
 def test_the_client_says_whether_its_last_poll_was_answered(monkeypatch):
     """The unit under the loop: a failed round-trip is visible on the client,
     and one answered poll clears it."""
-    from solus import telegram
+    from stick import telegram
 
     async def nap(s):
         pass

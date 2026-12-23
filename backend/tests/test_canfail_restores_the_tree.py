@@ -19,7 +19,7 @@ import pytest
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # backend/
 ROOT = os.path.dirname(HERE)
 SCRIPT = os.path.join(HERE, "scripts", "canfail.py")
-TARGET = os.path.join(HERE, "solus", "agent.py")
+TARGET = os.path.join(HERE, "stick", "agent.py")
 ONE = "the first line loses its hard cap"          # a fast entry, one line
 
 

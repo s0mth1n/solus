@@ -10,7 +10,7 @@ import asyncio
 import json
 import time
 
-from solus import telemetry
+from stick import telemetry
 from test_core import make_app
 
 
@@ -139,7 +139,7 @@ def test_the_payload_is_otlp_json(tmp_path):
     assert attrs["n"] == {"doubleValue": 3.0}
     assert attrs["ok"] == {"boolValue": True}
     assert doc["resourceSpans"][0]["scopeSpans"][0]["scope"]["name"] \
-        == "solus.trace"
+        == "stick.trace"
 
 
 def test_a_dead_collector_costs_him_nothing_and_keeps_the_spans(tmp_path):

@@ -14,8 +14,8 @@ import time
 
 import pytest
 
-from solus import backonline
-from solus.store import Store
+from stick import backonline
+from stick.store import Store
 from test_core import make_app, run
 
 

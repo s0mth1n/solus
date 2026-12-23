@@ -123,11 +123,11 @@ Telegram and the model, and needs no root, no systemd and no network beyond
 loopback ([REHEARSAL.md](REHEARSAL.md)). From `backend/`:
 
 ```sh
-python3 -c 'from solus import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
+python3 -c 'from stick import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
 ```
 
-or the same as `python3 -m solus --rehearse --fast-venv --soak 20`. The module
-is `solus.rehearsal`; `from tests import rehearsal` is an ImportError.
+or the same as `python3 -m stick --rehearse --fast-venv --soak 20`. The module
+is `stick.rehearsal`; `from tests import rehearsal` is an ImportError.
 
 - Healthy is a last line `rehearsal passed: N/M checks` and exit 0. The count
   is printed, not fixed (32 on 12-19): compare a run with its own last line.

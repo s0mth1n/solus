@@ -12,7 +12,7 @@ here rewrites words a person will act on, and the number is the part of a voice
 note that becomes a wrong reminder, a wrong payment or a wrong call. So the
 rule is a test on the functions that exist, not a note about one that does not.
 """
-from solus import asr, translit, tts
+from stick import asr, translit, tts
 
 # the sentence the hazard was measured on: a time, an amount and a name
 REPLY = "Remind me at 7.40 to call Suresh about the 4,850 rupee invoice."

@@ -3,9 +3,9 @@
 import asyncio
 import time
 
-from solus import goals as goals_mod
-from solus.goals import Goals
-from solus.store import Store
+from stick import goals as goals_mod
+from stick.goals import Goals
+from stick.store import Store
 
 
 def run(coro):
@@ -353,7 +353,7 @@ def test_goal_pass_bounds_reach_the_worker(tmp_path):
     import asyncio as aio
     import time as _t
     from test_core import make_app
-    from solus import tools as _tools
+    from stick import tools as _tools
 
     script = [
         {"tool_calls": [("web_search", {"query": "x"})]},
@@ -424,7 +424,7 @@ def test_q19_goal_pass_marked_reduced_unless_full_tools(tmp_path):
     from test_core import make_app
     app, srv = make_app(tmp_path, [{"content": "Progress: one step"},
                                    {"content": "Progress: two steps"}])
-    from solus import goals as gmod
+    from stick import goals as gmod
     # the mark lives while the pass runs; completion drops it, so spy
     marks = []
     orig = app._reduced_set
@@ -470,7 +470,7 @@ def test_q19_existing_db_gains_full_tools(tmp_path):
         "INSERT INTO goals(text, status, created, updated, steps_left,"
         " secs_left) VALUES ('legacy goal','active',1,1,5,60);")
     app.store.db.commit()
-    from solus import goals as gmod
+    from stick import goals as gmod
     gmod.register(app)
     g = app.goals.list()["goals"][0]
     assert g["text"] == "legacy goal" and g["full_tools"] is False
@@ -481,7 +481,7 @@ def test_q33_q34_refused_delegate_leaves_goal_unstarted_and_strict_flag(
         tmp_path):
     from test_core import make_app
     app, srv = make_app(tmp_path, [{"content": "Progress: x done"}])
-    from solus import goals as gmod
+    from stick import goals as gmod
     gmod.register(app)
     app.goals.quiet_start = app.goals.quiet_end = 0
     # Q-33: only a real True turns full tools on
@@ -509,8 +509,8 @@ def test_q33_q34_refused_delegate_leaves_goal_unstarted_and_strict_flag(
 
 
 def test_sg1_sg3_reduced_write_scope_and_strict_steps(tmp_path):
-    from solus import tools as T
-    from solus import goals as gmod
+    from stick import tools as T
+    from stick import goals as gmod
     import os
 
     class Cfg:
@@ -544,7 +544,7 @@ def test_sg1_sg3_reduced_write_scope_and_strict_steps(tmp_path):
 
 
 def test_sg3_sg5_sa3_strict_id_watch_retry_and_build_files(tmp_path):
-    from solus import tools as T, protect
+    from stick import tools as T, protect
     assert T._strict_id("12") == 12 and T._strict_id("1_0") is None
     assert T._strict_id(" 3") is None and T._strict_id("+3") is None
     assert T._strict_id("\u0663") is None and T._strict_id(True) is None
@@ -564,7 +564,7 @@ def test_a_goal_line_inside_quiet_hours_is_held_then_sent(tmp_path):
     flow test above going red at night."""
     import asyncio as aio
     from test_core import make_app
-    from solus import quiet as quiet_mod
+    from stick import quiet as quiet_mod
 
     script = [{"content": "Progress: chapter 1 of the book is fully mapped"}]
     app, srv = make_app(tmp_path, script)
@@ -657,7 +657,7 @@ def test_a_goal_wrapping_up_in_his_night_is_held_not_sent(tmp_path):
     The delivery window is the app's, for every line a goal speaks."""
     import asyncio as aio
     from test_core import make_app
-    from solus import quiet as quiet_mod
+    from stick import quiet as quiet_mod
 
     app, srv = make_app(tmp_path, {   # no front lane: this test drives the goals window,
                                   "worker": [{"content": "done"}] * 2})
@@ -696,8 +696,8 @@ def test_a_goals_window_with_no_clock_does_not_read_the_boxs(tmp_path, monkeypat
     import pytest
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo as _ZI
-    from solus import goals as goals_mod
-    from solus.store import Store
+    from stick import goals as goals_mod
+    from stick.store import Store
 
     class Cfg:
         quiet_start, quiet_end = 23, 7
@@ -749,7 +749,7 @@ def test_a_hook_file_cannot_be_written_in_a_repo_where_hooks_fire(hooks_live):
     import os
     import subprocess
 
-    from solus import tools as T
+    from stick import tools as T
 
     root = str(hooks_live)
 

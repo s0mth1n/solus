@@ -14,11 +14,11 @@ import pytest
 from tests.test_core import make_app, run
 
 
-pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 def _app(tmp_path, monkeypatch, prefix, token=True, sudo=True):
     """An app whose /update looks at a fake install rather than this checkout."""
-    import solus.update as update_mod
+    import stick.update as update_mod
     monkeypatch.setenv("SOLUS_PREFIX", prefix)
     if token:
         tok = tmp_path / "git-token"

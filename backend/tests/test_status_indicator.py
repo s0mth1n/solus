@@ -14,8 +14,8 @@ replaces it.
 """
 import asyncio
 
-from solus import telegram
-from solus.agent import Solus
+from stick import telegram
+from stick.agent import Stick
 from test_core import make_app
 
 

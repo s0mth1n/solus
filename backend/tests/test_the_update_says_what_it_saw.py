@@ -12,7 +12,7 @@ the second one, and the sentence is built from the comparison.
 """
 import os
 
-from solus import update
+from stick import update
 
 from test_update import _checkout, _fake_sudo
 

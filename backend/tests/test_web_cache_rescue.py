@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import search, tools
-from solus.config import Config
+from stick import search, tools
+from stick.config import Config
 
 
 @pytest.fixture(autouse=True)
@@ -16,7 +16,7 @@ def _fresh_run():
     """A store-less context gets its own run state (12-20), so a neighbour's
     fetches and searches cannot count here; the pops stay as a belt for the
     pre-12-20 key that a stale process might still hold."""
-    from solus import runstate
+    from stick import runstate
     runstate._SHARED.pop(("addr", id(None)), None)
     yield
     runstate._SHARED.pop(("addr", id(None)), None)
@@ -115,7 +115,7 @@ class _EResp:
 
 def _engines(monkeypatch, answers, calls):
     """One fake HTML engine whose 'page' is the query; parse looks it up."""
-    from solus import egress
+    from stick import egress
 
     async def fake_guarded_get(url, **kw):
         q = url.split("q=", 1)[1]
@@ -328,7 +328,7 @@ def test_a_long_page_keeps_the_passage_the_question_is_about(monkeypatch,
         _ctx(c), SimpleNamespace(cfg=c)))
     assert ans in out
     assert len(out) < 6000 + 1500
-    from solus import elide
+    from stick import elide
     assert elide.MARKER_PREFIX in out          # the cut is still marked
 
 
@@ -357,7 +357,7 @@ def test_focus_that_matches_nothing_keeps_head_and_tail(monkeypatch,
 def test_focus_found_only_in_the_head_keeps_the_plain_cut(tmp_path):
     """A focus word that sits only in what the head keeps anyway must not
     shrink the cut to a fifth of the page."""
-    from solus import elide
+    from stick import elide
     text = "ZX9 manual\n" + "\n".join(f"filler line {i} " * 6
                                        for i in range(2000))
     app = SimpleNamespace(cfg=cfg(data_dir=str(tmp_path)))
@@ -396,7 +396,7 @@ def test_a_script_built_page_is_read_from_its_structured_data(monkeypatch,
 
 
 def test_structured_data_inside_a_graph_list_is_found():
-    from solus import webread
+    from stick import webread
     html = _shell(ld={"@context": "https://schema.org", "@graph": [
         {"@type": "WebPage"}, {"@type": "Article", "articleBody": _ARTICLE}]})
     text, kind = webread.structured_text(html)
@@ -416,7 +416,7 @@ def test_research_reader_falls_back_to_structured_data_too(monkeypatch):
     """trafilatura reads JSON-LD itself; the stdlib path (a box without the
     package, which webread promises to serve) did not."""
     import sys
-    from solus import webread
+    from stick import webread
     monkeypatch.setitem(sys.modules, "trafilatura", None)
     title, text, how = webread.extract_readable(
         _shell(ld={"@type": "NewsArticle", "articleBody": _ARTICLE}),

@@ -12,7 +12,7 @@ hold the two places a person reads as a summary.
 
 from pathlib import Path
 
-from solus import boxreport
+from stick import boxreport
 
 ROOT = Path(boxreport.__file__).resolve().parents[2]
 

@@ -9,7 +9,7 @@ sends none of them still answers "ok" instead of inventing a wake.
 import asyncio
 import json
 
-from solus.phone import PhoneTools
+from stick.phone import PhoneTools
 
 
 def run(c):

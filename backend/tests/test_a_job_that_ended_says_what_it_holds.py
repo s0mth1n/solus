@@ -27,7 +27,7 @@ import time
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app  # noqa: E402
 
-from solus import bgjob, procs  # noqa: E402
+from stick import bgjob, procs  # noqa: E402
 
 
 def _run(tmp_path, command: str, wait: float = 20.0) -> dict:

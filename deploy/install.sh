@@ -1413,12 +1413,16 @@ printf '  code: %s\n' "${_head_now:0:12}"
 # looks at). The no-op rule compares the process's answer with the commit on
 # disk; the stamp is written from that same commit, so the two agree by
 # construction, and "unknown" now means only "this code predates the stamp".
-if [ -d "$PREFIX/backend/solus" ] && [ -n "$_head_now" ]; then
+# The package directory is backend/stick since the rename (12-22) and
+# backend/solus before it; the stamp goes where that checkout's code reads it.
+_pkgdir="$PREFIX/backend/solus"
+[ -d "$PREFIX/backend/stick" ] && _pkgdir="$PREFIX/backend/stick"
+if [ -d "$_pkgdir" ] && [ -n "$_head_now" ]; then
   if [ "$DRY" = "1" ]; then
     printf '  would stamp the build: %s\n' "${_head_now:0:12}"
   else
-    printf '%s\n' "${_head_now:0:12}" > "$PREFIX/backend/solus/BUILD" \
-      || die "the build stamp could not be written to $PREFIX/backend/solus/BUILD, so the box could not say which build it is running. Nothing was started."
+    printf '%s\n' "${_head_now:0:12}" > "$_pkgdir/BUILD" \
+      || die "the build stamp could not be written to $_pkgdir/BUILD, so the box could not say which build it is running. Nothing was started."
     printf '  build stamp: %s\n' "${_head_now:0:12}"
   fi
 fi

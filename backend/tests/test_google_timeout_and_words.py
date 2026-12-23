@@ -16,9 +16,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gauth, secrets, tools
-from solus.store import Store
-from solus.tools import ToolContext, run_tool
+from stick import gauth, secrets, tools
+from stick.store import Store
+from stick.tools import ToolContext, run_tool
 
 
 def run(c):

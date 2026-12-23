@@ -10,7 +10,7 @@ E-Cell facts into one line headed "Cell: ...", a person nobody has.
 A real name still expands and still merges: those paths are pinned in
 test_recall_padding.py, and the last test here pins the merge itself.
 """
-from solus.store import Store
+from stick.store import Store
 from test_core import make_cfg
 
 

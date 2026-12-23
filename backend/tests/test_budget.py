@@ -13,8 +13,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import budget as B
-from solus.store import Store
+from stick import budget as B
+from stick.store import Store
 
 DAY = 86400.0
 

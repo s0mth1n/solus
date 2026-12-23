@@ -1,6 +1,6 @@
 # Voice notes read on the box (the offline engine)
 
-`solus/asr.py` has two ways to turn a voice note into text, and the difference
+`stick/asr.py` has two ways to turn a voice note into text, and the difference
 is where the audio goes.
 
 - **The free endpoint (the default).** With a Groq key configured, a note is

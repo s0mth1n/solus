@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import search, tools
-from solus.config import Config
-from solus.search import SearchDown, chain_providers, chain_search
-from solus.store import Store
+from stick import search, tools
+from stick.config import Config
+from stick.search import SearchDown, chain_providers, chain_search
+from stick.store import Store
 
 
 def cfg(**kw):
@@ -136,7 +136,7 @@ def test_fetch_extract_budget(tmp_path, monkeypatch):
     # behaviour is unchanged - 15,000 chars kept, the rest elided, the full
     # text on disk - so the assertion follows the marker rather than the
     # budget.
-    from solus import elide
+    from stick import elide
     assert elide.MARKER_PREFIX in out
     assert "full text saved to" in out
     assert "Page title: Doc" in out

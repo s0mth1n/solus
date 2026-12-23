@@ -12,15 +12,15 @@ row behind it leaves nothing to enforce, so the answer must stand.
 """
 import asyncio
 
-from solus.agent import Solus
-from solus.store import Store
-from solus.llm import LLM
+from stick.agent import Stick
+from stick.store import Store
+from stick.llm import LLM
 from test_core import FakeTG, make_cfg
 
 
 def _app(tmp_path):
     cfg = make_cfg(tmp_path, [])
-    return Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    return Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
 
 
 def _pre(tmp_path, text):

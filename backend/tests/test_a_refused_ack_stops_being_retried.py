@@ -16,7 +16,7 @@ rather than delivered.
 """
 import asyncio
 
-from solus import agent as A
+from stick import agent as A
 from test_core import make_app
 
 

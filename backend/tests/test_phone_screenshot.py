@@ -15,8 +15,8 @@ import random
 import struct
 import zlib
 
-from solus import vision
-from solus.phone import PhoneTools
+from stick import vision
+from stick.phone import PhoneTools
 
 
 def run(c):
@@ -146,7 +146,7 @@ class FakeAgent:
 def registered(app, port):
     """A PhoneTools built the way the agent builds it, on the fake socket."""
     import os as _os
-    from solus import phone as phonemod
+    from stick import phone as phonemod
     old = _os.environ.get("SOLUS_APP_PORT")
     _os.environ["SOLUS_APP_PORT"] = str(port)
     try:
@@ -210,7 +210,7 @@ def _private_fallback(tmp_path, monkeypatch):
     """Point the temp dir at tmp_path and forget any dir this process made,
     so the fallback is created fresh where the test can see it."""
     import tempfile
-    from solus import phone
+    from stick import phone
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     monkeypatch.setattr(phone, "_PRIVATE_SHOTS", None)
 

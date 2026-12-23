@@ -18,7 +18,7 @@ The class is still decided by the recipient slot: "Sent from my phone" and
 "Sent at 12:19" name no third party and stay chat references, which is why the
 one fix is the lead and not a wider set of verbs.
 """
-from solus import verify
+from stick import verify
 from tests.test_fixes import make_app, run
 
 CLAIM = "Sent it to Suresh on WhatsApp."
@@ -190,7 +190,7 @@ def test_a_queued_whatsapp_send_is_not_called_sent():
     rather than handing the caller a value it will read as sent."""
     import asyncio
     from types import SimpleNamespace
-    from solus import outbound
+    from stick import outbound
 
     async def queued(text, reply_to=None, buttons=None):
         return None
@@ -209,7 +209,7 @@ def test_a_queued_whatsapp_send_is_not_called_sent():
 def test_send_to_reports_an_id_and_no_id_as_different_facts(tmp_path):
     """The transport itself: one value for two facts was the defect."""
     import asyncio
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
 
     tg = Telegram(token="t", allowed_users=[1], store=None)
 
@@ -229,5 +229,5 @@ def test_send_to_reports_an_id_and_no_id_as_different_facts(tmp_path):
 
 
 def people_facts(app, pid, kind):
-    return [f for f in __import__("solus.people", fromlist=["facts"]).facts(
+    return [f for f in __import__("stick.people", fromlist=["facts"]).facts(
         app.store, pid) if f["kind"] == kind]

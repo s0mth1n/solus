@@ -11,7 +11,7 @@ import time
 import pytest
 
 from test_core import make_app, run
-from solus.store import Store
+from stick.store import Store
 
 
 def live(st):
@@ -229,7 +229,7 @@ def test_the_history_question_reaches_the_model_with_the_old_value(tmp_path):
 
 
 def test_a_flight_search_with_no_city_still_asks_for_it(tmp_path):
-    from solus.agent import _flight_ask_no_origin
+    from stick.agent import _flight_ask_no_origin
     st = Store(str(tmp_path))
     st.remember("fact", "mom's flight is at 6pm", source="chat", trust="owner")
     # a search still gets the guard: nothing he told us answers it

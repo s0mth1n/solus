@@ -15,7 +15,7 @@ direction, so these tests exercise the REAL detector, not a stub of it.
 
 import os
 
-from solus import shellrun
+from stick import shellrun
 
 
 def _no_android_markers(monkeypatch):

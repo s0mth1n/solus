@@ -32,7 +32,7 @@ def _texts(app):
 
 
 def test_a_card_open_at_the_restart_says_it_is_gone(tmp_path):
-    from solus import appapi
+    from stick import appapi
     words = "message Priya to say I'll be 10 minutes late"
     app1, srv1 = make_app(tmp_path, [])
     appapi.register(app1).emit(
@@ -71,7 +71,7 @@ def test_a_numbered_question_does_not_survive_the_restart(tmp_path):
     """The numbering was handed out over the cards that are now closed, so
     the restart clears it: a number that arrives after the restart has
     nothing to answer, and must not be spent as the word that re-runs."""
-    from solus import appapi
+    from stick import appapi
     app1, srv1 = make_app(tmp_path, [])
     appapi.register(app1).emit(
         "approval", approval={"id": "ap-1000000012",

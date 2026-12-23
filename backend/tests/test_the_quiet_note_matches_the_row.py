@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus import tools  # noqa: E402
+from stick import tools  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -76,7 +76,7 @@ def test_a_moved_job_gets_no_deferral_note_whatever_its_words(tmp_path):
         app.schedule_from_text("every day at 08:30", "call the bank")
         ctx = tools.ToolContext(app.cfg, app.store)
         row = app.store.schedule_get(app.store.schedules()[0]["id"])
-        from solus.agent import _TURN_TEXT
+        from stick.agent import _TURN_TEXT
         token = _TURN_TEXT.set("move it to 23:30")
         try:
             out = tools._schedule_move({"when": "23:30"}, ctx,
@@ -97,7 +97,7 @@ def test_a_moved_job_is_his_time_and_keeps_no_deferral_note(tmp_path):
         app.schedule_from_text("every day at 08:30", "check the tank")
         ctx = tools.ToolContext(app.cfg, app.store)
         row = app.store.schedule_get(app.store.schedules()[0]["id"])
-        from solus.agent import _TURN_TEXT
+        from stick.agent import _TURN_TEXT
         token = _TURN_TEXT.set("move it to 23:30")
         try:
             out = tools._schedule_move({"when": "23:30"}, ctx,

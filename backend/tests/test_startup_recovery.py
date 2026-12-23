@@ -1,7 +1,7 @@
 """Crash-free startup: a damaged database is set aside, not a crash loop."""
 import os
 
-from solus.store import Store
+from stick.store import Store
 
 
 def test_garbage_db_is_set_aside_and_store_starts_clean(tmp_path):

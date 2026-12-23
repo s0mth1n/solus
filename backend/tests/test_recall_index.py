@@ -13,8 +13,8 @@ import time
 
 import pytest
 
-from solus import index
-from solus.store import Store
+from stick import index
+from stick.store import Store
 from test_core import make_cfg
 
 
@@ -35,7 +35,7 @@ def _seed(st):
                          origin_msg=1)
     st.todo_add("renew the passport")
     st.db.execute("INSERT INTO projects(name, created) VALUES (?,?)",
-                  ("solus", time.time()))
+                  ("stick", time.time()))
     st.reminder_add(time.time() + 3600, "call Suresh about the tooth")
     st.db.execute(
         "INSERT INTO schedules(every_seconds, next_due, text) VALUES "

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gcal, gauth, secrets
+from stick import gcal, gauth, secrets
 
 
 def run(c):
@@ -343,7 +343,7 @@ def test_an_unknown_action_is_refused():
 
 
 def test_status_names_the_secrets_when_none_are_stored(tmp_path):
-    from solus import secrets
+    from stick import secrets
     secrets.configure(str(tmp_path))
     assert "GOOGLE_CLIENT_ID" in run(gcal.status())
 

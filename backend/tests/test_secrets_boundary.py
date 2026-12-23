@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
-from solus import redact  # noqa: E402
+from stick import redact  # noqa: E402
 
 CANARY = "c4n4ry-9f2e-77aa-bb01-secretvalue"
 
@@ -46,8 +46,8 @@ def test_canary_in_model_reply_never_reaches_chat(tmp_path):
 
 
 def _real_tg(tmp_path):
-    from solus.store import Store
-    from solus.telegram import Telegram
+    from stick.store import Store
+    from stick.telegram import Telegram
     tg = Telegram("tok", [42], Store(str(tmp_path / "s")))
     captured = []
 

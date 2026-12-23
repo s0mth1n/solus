@@ -7,13 +7,13 @@ iterates what the module declares instead of naming one language per test, so
 a name added later is covered by the existing test and a name dropped or
 misspelled reds here.
 
-PINNED AGAINST solus/risk-masking, where the table first exists.
+PINNED AGAINST stick/risk-masking, where the table first exists.
 """
 import re
 
 import pytest
 
-from solus import risk
+from stick import risk
 
 
 def _declared():

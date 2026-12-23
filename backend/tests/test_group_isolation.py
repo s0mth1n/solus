@@ -5,7 +5,7 @@ import asyncio
 import re
 import time
 
-from solus import groups, tools
+from stick import groups, tools
 from test_core import make_app
 
 OWNER, RAHUL = 42, 77

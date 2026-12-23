@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import whatsapp as wa
-from solus.store import Store
+from stick import whatsapp as wa
+from stick.store import Store
 
 SECRET = "app-secret-for-tests"
 TOKEN = "EAAG-test-token-never-real"
@@ -439,7 +439,7 @@ def test_no_allowlist_means_no_channel(tmp_path, monkeypatch, capsys):
 def test_credentials_come_from_the_secret_store(tmp_path, monkeypatch):
     """The env file wins; with none, the Messaging page's write-only entry is
     read. config.yaml never holds them."""
-    from solus import messaging as ms
+    from stick import messaging as ms
     for k in wa.ENV_KEYS.values():
         monkeypatch.delenv(k, raising=False)
     monkeypatch.delenv("SOLUS_WA_ALLOWED_NUMBERS", raising=False)
@@ -491,7 +491,7 @@ def test_a_webhook_that_cannot_bind_says_so_once(tmp_path, capsys):
 
 
 def test_config_turns_the_channel_on_and_keeps_it_on_loopback(tmp_path):
-    from solus import config as C
+    from stick import config as C
     p = tmp_path / "config.yaml"
     p.write_text(
         "paths:\n  data: %s\n"

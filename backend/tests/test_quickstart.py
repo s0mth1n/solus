@@ -101,8 +101,8 @@ def test_the_commands_the_readme_shows_exist_on_a_box():
             f"solus-ctl has no {mode} mode"
 
 
-def test_solus_ctl_changes_into_the_directory_the_package_is_in():
-    """Every mode goes through `python -m solus`, and the package is not
+def test_stick_ctl_changes_into_the_directory_the_package_is_in():
+    """Every mode goes through `python -m stick`, and the package is not
     installed into the venv, so from any other directory the command dies
     with "No module named solus". That is what the README tells him to run,
     so the ctl script must change into the backend before it starts python.

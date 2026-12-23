@@ -4,7 +4,7 @@ import asyncio
 import json
 import urllib.request
 
-from solus import appapi
+from stick import appapi
 from tests.test_core import make_app
 
 

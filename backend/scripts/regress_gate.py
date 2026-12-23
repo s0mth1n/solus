@@ -114,7 +114,7 @@ def _sandbox_argv() -> list:
     try:
         if BACKEND not in sys.path:
             sys.path.insert(0, BACKEND)
-        from solus import shellrun
+        from stick import shellrun
         return shellrun.bwrap_argv("true", BACKEND, "/bin/sh", net=False)
     except Exception:
         return ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--",

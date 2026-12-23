@@ -8,7 +8,7 @@ The tag is our own bookkeeping for a merged burst, and the escalate line builds
 its title from the turn text, so the tag reached the user. The same line also
 cut mid-word on the case 2 exchange ("explain the history of river").
 """
-from solus.agent import _clean_title, _title_from
+from stick.agent import _clean_title, _title_from
 
 MERGED = ("[4 messages, one thought]\ni need a plan for\nthe weekend in pune\n"
           "with two friends\nand a budget of 5000")

@@ -37,7 +37,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import egress, netpolicy, tools  # noqa: E402
+from stick import egress, netpolicy, tools  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

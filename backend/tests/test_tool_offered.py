@@ -12,7 +12,7 @@ is refused before it can reach the model as an error string.
 import asyncio
 import json
 
-from solus import tools
+from stick import tools
 
 
 def _ctx(offered):

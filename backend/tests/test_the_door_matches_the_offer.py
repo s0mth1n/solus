@@ -19,8 +19,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import tools
-from solus.tools import run_tool
+from stick import tools
+from stick.tools import run_tool
 from test_core import make_app, run
 
 #: The names the rules must still hide on the front turn: the admin gate,
@@ -316,7 +316,7 @@ def test_a_front_fetch_still_runs(tmp_path, monkeypatch):
 def _dispatcher():
     """The front's dispatcher, from the source: the function whose branches
     decide what a model's call for a name does."""
-    path = os.path.join(os.path.dirname(__file__), os.pardir, "solus",
+    path = os.path.join(os.path.dirname(__file__), os.pardir, "stick",
                         "agent.py")
     with open(path, encoding="utf-8") as f:
         src = f.read()
@@ -406,7 +406,7 @@ def test_every_declared_schema_has_something_behind_it():
     is left uncovered here is a front or worker schema with no branch at all -
     the door test catches that only on a turn that offers it.
     """
-    import solus.tools as T
+    import stick.tools as T
 
     by_name = {n: getattr(T, n) for n in dir(T)
                if n.endswith("_TOOLS") and isinstance(getattr(T, n), list)

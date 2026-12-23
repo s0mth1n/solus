@@ -66,7 +66,7 @@ not the control:
   those was the pre-existing failure; the guard was pinned by exactly one test.
   On main, with the guard disabled, `test_egress` 13, `test_shell_network_gate`
   6 and `test_sandbox_requirement` 2 were all green - the guard was unpinned
-  until `solus/egress-order-2` d1d2695f added the approved-on-an-unprovable-box
+  until `stick/egress-order-2` d1d2695f added the approved-on-an-unprovable-box
   case. Count the delta against the baseline, never the total.
 - **A tree in a merge window is a tree, not main.** At 61fdc5ca `migrations.py`
   had `CURRENT = 4` and no `_begin`: `memory-chat-provenance` merged at 20:34:43
@@ -143,7 +143,7 @@ work before it. Conflict markers are git's problem. A call to a name nothing
 defines is ours, and `compileall` does not see it, because the call sits in a
 branch no test reaches.
 
-`python3 scripts/dangling_names.py backend/solus` is the check. It resolves
+`python3 scripts/dangling_names.py backend/stick` is the check. It resolves
 `mod.attr` for this package's own modules, per file, and exits non-zero when
 the attribute is a module-level name of neither that module nor the tree. On
 the head that carried tonight's break it names the line and the missing

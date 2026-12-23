@@ -21,7 +21,7 @@ import sys
 import tempfile
 import time
 
-from solus import rehearsal, smoke
+from stick import rehearsal, smoke
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -54,7 +54,7 @@ def test_a_hung_poll_does_not_keep_the_process_alive():
     code = (
         "import sys, threading, time, urllib.request\n"
         "sys.path.insert(0, %r)\n"
-        "from solus import smoke\n"
+        "from stick import smoke\n"
         "tg = smoke.TelegramStub(initial=False)\n"
         "tg.hang_next(0.0)\n"
         "def hang():\n"
@@ -116,7 +116,7 @@ def _run_two_turns():
                 "SOLUS_TG_API": tg.url, "SOLUS_SMOKE_KEY": "smoke-key",
                 "PYTHONUNBUFFERED": "1", "PYTHONPATH": HERE})
     out = []
-    proc = subprocess.Popen([sys.executable, "-m", "solus", cfg], cwd=HERE,
+    proc = subprocess.Popen([sys.executable, "-m", "stick", cfg], cwd=HERE,
                             env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     threading.Thread(target=smoke._drain, args=(proc.stdout, out),

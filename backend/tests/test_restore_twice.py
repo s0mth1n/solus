@@ -14,7 +14,7 @@ def _seed_archive(st):
 
 def test_resume_session_twice_is_idempotent(tmp_path):
     sys.path.insert(0, os.path.dirname(__file__))
-    from solus.store import Store
+    from stick.store import Store
 
     st = Store(str(tmp_path))
     source_ids = _seed_archive(st)
@@ -67,7 +67,7 @@ def test_restore_command_records_honest_ack_without_duplicate_restore(tmp_path):
 
 def test_restore_does_not_duplicate_when_archive_copy_still_exists(tmp_path):
     sys.path.insert(0, os.path.dirname(__file__))
-    from solus.store import Store
+    from stick.store import Store
 
     st = Store(str(tmp_path))
     source_ids = _seed_archive(st)

@@ -16,7 +16,7 @@ import asyncio
 import os
 import time
 
-from solus import shellrun
+from stick import shellrun
 
 
 def run(coro):

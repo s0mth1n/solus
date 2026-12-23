@@ -33,10 +33,10 @@ import os
 import pytest
 
 from test_core import FakeTG, make_app, run
-from solus import agent as agent_mod
-from solus.agent import Solus
-from solus.store import Store
-from solus.llm import LLM
+from stick import agent as agent_mod
+from stick.agent import Stick
+from stick.store import Store
+from stick.llm import LLM
 
 
 def _texts(app):
@@ -166,7 +166,7 @@ def test_a_description_is_a_missing_referent_and_a_name_is_not():
     """The rule in one place: a determiner, descriptors and a word for the
     kind of thing name nothing; a filename, a path or a distinguishing word
     names something."""
-    from solus.agent import _missing_referent
+    from stick.agent import _missing_referent
     for ask in ("Delete the old draft.",
                 "delete that file",
                 "remove the last one",

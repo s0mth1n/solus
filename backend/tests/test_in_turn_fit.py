@@ -19,9 +19,9 @@ survives by code, not the quality of a model's summary.
 """
 import asyncio
 
-from solus import compact as C
-from solus import llm as L
-from solus.dream import fold_steps
+from stick import compact as C
+from stick import llm as L
+from stick.dream import fold_steps
 
 NOTE = ("also, when the fare is above Rs 9,000 do not book it, "
         "ask me first")

@@ -12,7 +12,7 @@ import email.message
 
 import pytest
 
-from solus import mail
+from stick import mail
 
 
 class _FakeIMAP:
@@ -213,8 +213,8 @@ def _cfg(host="imap.example.com", secret="MAILBOX_APP_PASSWORD"):
 def test_the_three_tools_are_dispatchable_by_name():
     """A schema with no branch is a tool the model can be offered and cannot
     run; the registry is what makes that impossible, so the mailbox names must
-    resolve to real functions in solus/mail.py."""
-    from solus import tools
+    resolve to real functions in stick/mail.py."""
+    from stick import tools
     names = {t["function"]["name"] for t in tools.mailbox_tools()}
     assert names == {"mailbox_search", "mailbox_read", "mailbox_send"}, names
     for name in names:
@@ -226,8 +226,8 @@ def test_the_three_tools_are_dispatchable_by_name():
 
 
 def test_the_credential_comes_from_the_vault_not_the_config(monkeypatch):
-    from solus import secrets as secrets_mod
-    from solus import mail as mail_mod
+    from stick import secrets as secrets_mod
+    from stick import mail as mail_mod
 
     monkeypatch.setattr(secrets_mod, "_load",
                         lambda: {"MAILBOX_APP_PASSWORD":
@@ -238,8 +238,8 @@ def test_the_credential_comes_from_the_vault_not_the_config(monkeypatch):
 
 
 def test_a_missing_vault_item_is_a_sentence_naming_the_item(monkeypatch):
-    from solus import secrets as secrets_mod
-    from solus import mail as mail_mod
+    from stick import secrets as secrets_mod
+    from stick import mail as mail_mod
 
     monkeypatch.setattr(secrets_mod, "_load", lambda: {})
     with pytest.raises(mail_mod.MailError) as exc:
@@ -248,7 +248,7 @@ def test_a_missing_vault_item_is_a_sentence_naming_the_item(monkeypatch):
 
 
 def test_an_unconfigured_mailbox_says_what_to_add():
-    from solus import mail as mail_mod
+    from stick import mail as mail_mod
     with pytest.raises(mail_mod.MailError) as exc:
         mail_mod.account_for(_cfg(host=""))
     assert "mailbox:" in str(exc.value), str(exc.value)
@@ -259,8 +259,8 @@ def test_the_send_tool_refuses_without_the_card_and_goes_once_approved(
     """The gate is in agent.py; the tool must be unable to send without it, and
     must clear the yes as it uses it so a second send needs its own card."""
     import asyncio
-    from solus import secrets as secrets_mod
-    from solus import mail as mail_mod
+    from stick import secrets as secrets_mod
+    from stick import mail as mail_mod
 
     monkeypatch.setattr(secrets_mod, "_load",
                         lambda: {"MAILBOX_APP_PASSWORD":

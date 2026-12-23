@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.store import Store
+from stick.store import Store
 
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -91,7 +91,7 @@ def test_an_inspection_of_a_store_held_by_another_process_is_allowed(tmp_path):
         out = subprocess.run(
             [sys.executable, "-c",
              "import sys; sys.path.insert(0, %r)\n" % _HERE
-             + "from solus.store import Store\n"
+             + "from stick.store import Store\n"
                "ro = Store(%r, read_only=True)\n" % data
              + "print('READ', bool(ro.recall('live store')))\n"
                "ro.close()\n"],

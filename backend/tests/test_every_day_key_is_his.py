@@ -15,8 +15,8 @@ import time
 
 import pytest
 
-from solus import dates, dream, llm, timeline, vault
-from solus.store import Store
+from stick import dates, dream, llm, timeline, vault
+from stick.store import Store
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +98,7 @@ def test_a_stored_fact_keeps_his_yesterday_not_the_boxes(tmp_path, monkeypatch):
     "yesterday" was stored as TWO days back, which is the one thing a stored
     date must not do.
     """
-    from solus import usage
+    from stick import usage
     usage.configure(None)            # a writer that never booted the app
     ts = _ist(2026, 12, 21, 1, 0)    # 19:30 UTC on the 20th
     monkeypatch.setattr(time, "time", lambda: ts)

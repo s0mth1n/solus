@@ -9,8 +9,8 @@ further along.
 import json
 import os
 
-from solus import providerenv, redact
-from solus import config as cfgmod
+from stick import providerenv, redact
+from stick import config as cfgmod
 
 
 def test_a_custom_providers_env_name_is_registered(tmp_path, monkeypatch):

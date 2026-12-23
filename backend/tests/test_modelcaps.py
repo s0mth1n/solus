@@ -5,10 +5,10 @@ import time
 
 import pytest
 
-from solus import modelcaps
-from solus.config import Config, Provider
-from solus.llm import LLM
-from solus.store import Store
+from stick import modelcaps
+from stick.config import Config, Provider
+from stick.llm import LLM
+from stick.store import Store
 
 LISTING = {"data": [
     {"id": "stealth/tinsel-alpha",

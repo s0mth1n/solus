@@ -15,8 +15,8 @@ import time
 import httpx
 import pytest
 
-from solus.config import Config, Provider
-from solus.llm import AllProvidersDown, LLM
+from stick.config import Config, Provider
+from stick.llm import AllProvidersDown, LLM
 
 
 def _pool(tmp_path, monkeypatch, n=1):

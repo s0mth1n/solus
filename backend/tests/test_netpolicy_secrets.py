@@ -1,9 +1,9 @@
 import json
 import pytest
 
-from solus import netpolicy, secrets
-from solus import browser as B
-from solus.redact import redact
+from stick import netpolicy, secrets
+from stick import browser as B
+from stick.redact import redact
 
 
 @pytest.fixture(autouse=True)

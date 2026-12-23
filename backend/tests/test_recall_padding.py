@@ -16,7 +16,7 @@ matches.
 import re
 import time
 
-from solus.store import Store
+from stick.store import Store
 from test_core import make_cfg
 
 

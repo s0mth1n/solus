@@ -14,7 +14,7 @@ The transport is a fake with one switch: `ok` False raises the same
 import asyncio
 import time
 
-from solus import doctor
+from stick import doctor
 from test_core import make_app
 
 

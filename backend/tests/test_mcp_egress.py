@@ -1,6 +1,6 @@
 import asyncio
-from solus import mcp
-from solus.redact import scrub_obj
+from stick import mcp
+from stick.redact import scrub_obj
 
 KEY = "sk-or-v1-" + "0123456789abcdef" * 4
 

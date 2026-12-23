@@ -4,7 +4,7 @@ usage fields for the skills screen, same secret checks as skill_save."""
 import json
 import os
 
-from solus import curator, tools
+from stick import curator, tools
 from test_appapi import make, req, run
 from test_core import make_app
 

@@ -11,7 +11,7 @@ rule the button would.
 
 import json
 
-from solus import agent as agent_mod, mcp, tools
+from stick import agent as agent_mod, mcp, tools
 from test_core import make_app, run
 from test_mcp import _call, _gate_app
 

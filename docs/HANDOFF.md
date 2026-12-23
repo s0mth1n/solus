@@ -65,7 +65,7 @@ These get a comment saying why, and no work:
 - Anything outside the repo: servers, deploys, /opt/solus, /var/lib/solus on
   a live box, secrets or real credentials.
 - Changes to the delivery sweep, receipts or task ledger in
-  backend/solus/agent.py while other work holds that area.
+  backend/stick/agent.py while other work holds that area.
 - An ask that contradicts the board or another open issue, until the owner
   says which one wins.
 

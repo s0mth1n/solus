@@ -15,7 +15,7 @@ healthy.
 """
 import subprocess
 
-from solus import bgjob, sandbox, shellrun
+from stick import bgjob, sandbox, shellrun
 
 
 IDENT = {"user": "solus-shell", "uid": 997, "gid": 989, "set": True,
@@ -150,7 +150,7 @@ def test_stop_signals_the_group_as_the_shell_user(monkeypatch, tmp_path):
     the shell user's own uid, and the group is the target because a job
     spawns children."""
     import signal as _signal
-    from solus import bgjob
+    from stick import bgjob
 
     monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
     monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: dict(IDENT))
@@ -184,7 +184,7 @@ def test_stop_signals_the_group_as_the_shell_user(monkeypatch, tmp_path):
 def test_stop_does_not_invent_a_shell_user_when_there_is_none(monkeypatch):
     """A box with no shell user keeps the plain signal path: the prefix would
     change nothing and pretending otherwise would hide the failure."""
-    from solus import bgjob
+    from stick import bgjob
     monkeypatch.setattr(shellrun, "shell_identity",
                         lambda *a, **k: dict(IDENT, can_drop=False))
     monkeypatch.setattr(shellrun, "drops", lambda ident: False)

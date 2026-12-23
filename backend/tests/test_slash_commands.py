@@ -16,8 +16,8 @@ import asyncio
 
 import pytest
 
-from solus import compact
-from solus.agent import CHAT_SESSION
+from stick import compact
+from stick.agent import CHAT_SESSION
 from test_core import make_app, run
 
 SUMMARY = (

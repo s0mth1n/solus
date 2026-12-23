@@ -12,7 +12,7 @@ import re
 from datetime import date
 
 from test_core import make_app, run
-from solus.agent import _next_weekday_on
+from stick.agent import _next_weekday_on
 
 FRONTED = [
     ("friday I'm at the dentist", "dentist", "friday"),

@@ -6,7 +6,7 @@ a group and no card goes into one.
 """
 import asyncio
 
-from solus import groups, tools
+from stick import groups, tools
 from test_core import make_app
 
 OWNER = 42
@@ -175,7 +175,7 @@ def test_a_card_in_a_group_is_answered_only_by_him(tmp_path):
 
 def test_an_autonomous_message_never_lands_in_a_group(tmp_path):
     """The DM target must not move when he writes in a group."""
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
 
     sent = []
     updates = [{"update_id": 1, "message": {

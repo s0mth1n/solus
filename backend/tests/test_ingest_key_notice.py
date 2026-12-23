@@ -15,7 +15,7 @@ import asyncio
 
 import pytest
 
-from solus import redact
+from stick import redact
 
 KEYS = [
     ("hugging face", "hf_AbCdEfGhIjKlMnOpQrStUvWx12"),

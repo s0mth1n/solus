@@ -25,8 +25,8 @@ import pytest
 
 from clockpin import IST, pin_both
 from test_core import FakeTG, make_app, run
-from solus import agent as agent_mod
-from solus.agent import Solus
+from stick import agent as agent_mod
+from stick.agent import Stick
 
 
 def _texts(app):
@@ -58,7 +58,7 @@ def test_a_worker_process_does_not_park_the_task_it_runs(tmp_path):
     app.store.db.execute("UPDATE tasks SET status='running' WHERE id=?",
                          (tid,))
     app.store.db.commit()
-    Solus(app.cfg, app.store, app.llm, FakeTG(), worker_child=True)
+    Stick(app.cfg, app.store, app.llm, FakeTG(), worker_child=True)
     assert app.store.task_get(tid)["status"] == "running"
     srv.stop()
 
@@ -69,7 +69,7 @@ def test_the_app_still_sweeps_stale_running_tasks(tmp_path):
     app.store.db.execute("UPDATE tasks SET status='running' WHERE id=?",
                          (tid,))
     app.store.db.commit()
-    Solus(app.cfg, app.store, app.llm, FakeTG())
+    Stick(app.cfg, app.store, app.llm, FakeTG())
     assert app.store.task_get(tid)["status"] == "interrupted"
     srv.stop()
 
@@ -98,7 +98,7 @@ def test_an_interrupted_task_with_a_checkpoint_is_picked_up_again(tmp_path):
     # the checkpoint as the worker writes it: a structure with fields. A bare
     # tree is refused now - see test_resume_refuses_bad_checkpoint.py - so a
     # sweep test that wants a resume has to hand over a real one.
-    from solus import checkpoint as _ckpt
+    from stick import checkpoint as _ckpt
     app.store.kv_set(f"task_ckpt_{tid}",
                      json.dumps(_ckpt.build(tid, [{"role": "user",
                                                    "content": "x"}])))
@@ -314,7 +314,7 @@ def test_the_line_between_a_name_and_a_placeholder():
     Fails both ways: widening the placeholder set to a kind word turns the
     named sentences into questions ("which shoot?"), and dropping the check
     turns "the evening thing" back into a row under a name he never gave."""
-    from solus.agent import _day_subject_names_nothing
+    from stick.agent import _day_subject_names_nothing
     for subj in NAMED_SUBJECTS:
         assert _day_subject_names_nothing(subj) is False, subj
     for subj in PLACEHOLDER_SUBJECTS:
@@ -379,7 +379,7 @@ def test_a_placeholder_clause_does_not_swallow_the_clause_beside_it(
 
 
 def test_a_named_object_is_not_a_missing_referent():
-    from solus.agent import _missing_referent
+    from stick.agent import _missing_referent
     for ask in ("move the flight report to tomorrow",
                 "delete the build folder to free up space",
                 "scan my home folder for any notes.txt files",
@@ -398,7 +398,7 @@ def test_a_named_object_anywhere_beats_the_vague_word():
     """The vague word is the referent only when the ask names nothing else
     besides the verb and a time word. A noun anywhere in it is what the ask
     is about, so it searches rather than asking (live 12-10, B-51)."""
-    from solus.agent import _missing_referent
+    from stick.agent import _missing_referent
     for ask in ("find the solus agent android thing",
                 "find my stuff in the garage",
                 "order the usual coffee beans",
@@ -432,7 +432,7 @@ def test_a_worker_started_on_a_vague_ask_asks_instead_of_scanning(tmp_path):
     still asks, and never reaches a tool."""
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     ran = []
-    from solus import tools as T
+    from stick import tools as T
     saved = dict(T._IMPLS)
 
     def spy(name, *a, **k):
@@ -532,7 +532,7 @@ def test_a_report_with_a_traced_flight_is_never_called_no_answer(tmp_path):
 
 
 def test_the_question_names_the_ask_it_belongs_to():
-    from solus.agent import _referent_question
+    from stick.agent import _referent_question
     assert _referent_question("order the usual").startswith("What's the usual")
     assert "moved to tomorrow" in _referent_question("move my thing to tomorrow")
     assert "tidy" in _referent_question("tidy things up")
@@ -630,7 +630,7 @@ def test_r5_a_polite_prefix_does_not_defeat_the_referent_guard(text):
 
     Fails when _REFERENT_EMPTY loses the modal words: _names_something_else
     reads "can"/"could"/"would" as the object."""
-    from solus.agent import _missing_referent
+    from stick.agent import _missing_referent
     assert _missing_referent(text), text
 
 
@@ -827,7 +827,7 @@ def test_a_long_ack_is_not_an_answer(tmp_path):
     same nothing written out at length - a promise to do the work - reads as
     an answer and is not one: the row is done and the answer is still owed
     (REG-177)."""
-    from solus.agent import _is_ack_only
+    from stick.agent import _is_ack_only
     assert _is_ack_only(
         "Sure - I'll dig into the folder sizes and get back to you with "
         "the numbers.")

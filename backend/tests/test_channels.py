@@ -12,8 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from solus import channels
-from solus.messaging import Messaging, MessagingError
+from stick import channels
+from stick.messaging import Messaging, MessagingError
 
 
 def _server(reply_status=200, body=None):
@@ -117,7 +117,7 @@ def test_an_unreachable_channel_fails_instead_of_hanging(tmp_path):
 
 
 def test_a_channel_with_no_outbound_path_is_not_claimed():
-    from solus import messaging
+    from stick import messaging
     for pid in ("matrix", "teams"):
         assert pid in messaging.PLATFORMS, pid
     with pytest.raises(MessagingError) as e:

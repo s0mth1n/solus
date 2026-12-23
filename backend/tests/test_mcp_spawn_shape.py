@@ -20,7 +20,7 @@ import sys
 
 import pytest
 
-from solus import mcp
+from stick import mcp
 from test_mcp import SERVER
 
 

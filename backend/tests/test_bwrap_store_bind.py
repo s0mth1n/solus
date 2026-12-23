@@ -33,9 +33,9 @@ import os
 
 import pytest
 
-from solus import landlock, shellrun, tools
-from solus.config import Config
-from solus.store import Store
+from stick import landlock, shellrun, tools
+from stick.config import Config
+from stick.store import Store
 
 # a state that says bwrap proved itself, so the bwrap branch is the one taken
 PROVEN = {"state": "passed", "reason": "", "launcher": "/bin/bwrap",
@@ -130,7 +130,7 @@ def test_a_background_job_is_refused_the_same_way(tmp_path, monkeypatch):
     """A job has no card and outlives the turn, so a bind that would put the
     store in its namespace is refused before anything is started, not raised
     into the tool as an unhandled error."""
-    from solus import bgjob
+    from stick import bgjob
 
     cfg, ctx, data = _app(tmp_path, monkeypatch, workspace_root=tmp_path
                           / "data")

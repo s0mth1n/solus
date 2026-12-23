@@ -9,7 +9,7 @@ import json
 import os
 import subprocess
 
-from solus import tools, worktree
+from stick import tools, worktree
 from test_core import make_app, run
 
 

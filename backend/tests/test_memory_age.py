@@ -7,8 +7,8 @@ refresh it, identity is never aged, and nothing in the store changes.
 
 import time
 
-from solus import decay
-from solus.store import Store, render_recall_why
+from stick import decay
+from stick.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 
@@ -106,7 +106,7 @@ def test_ageing_changes_the_answer_not_the_store(tmp_path):
 
 
 def test_the_tool_prints_the_classification():
-    from solus import tools
+    from stick import tools
     out = tools._memory_age({}, None, None)
     assert "holds 30 days" in out and "never aged" in out
     assert "memory_age" in tools.TOOLSETS["memory"]

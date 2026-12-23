@@ -19,7 +19,7 @@ HEALTH_PADDING = 8_000_000
 
 def _install_with_stdout_closed_at_health(tmp_path, health):
     repo = _repo(tmp_path, with_package=True)
-    stub = repo / "backend" / "solus" / "__main__.py"
+    stub = repo / "backend" / "stick" / "__main__.py"
     stub.write_text(
         "import sys\n"
         "if '--check' in sys.argv:\n"

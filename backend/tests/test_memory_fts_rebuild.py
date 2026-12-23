@@ -15,7 +15,7 @@ the document index already uses (rebuild_document_fts / document_fts_intact
 on solus/document-index).
 """
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _drift(st):

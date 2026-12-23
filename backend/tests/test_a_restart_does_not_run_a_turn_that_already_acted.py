@@ -122,7 +122,7 @@ def test_the_boot_line_about_a_turn_that_asked_is_not_before_i_started(tmp_path)
     """A turn that put a card up had started. The card notice is its own
     line; this one must not call the turn unstarted, and must not offer to
     start it again."""
-    from solus import appapi
+    from stick import appapi
     ask = "message Priya to say I'll be 10 minutes late"
     app1, srv1 = make_app(tmp_path, [])
     app1._pending("add", 1, ask)

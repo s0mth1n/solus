@@ -11,10 +11,10 @@ import textwrap
 
 import pytest
 
-from solus import silence
+from stick import silence
 from test_core import make_app, run
 
-ROOT = "solus"
+ROOT = "stick"
 
 
 def test_the_walk_finds_the_end_signals_it_is_meant_to():

@@ -14,8 +14,8 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import appapi, installcheck      # noqa: E402
-from solus.store import Store               # noqa: E402
+from stick import appapi, installcheck      # noqa: E402
+from stick.store import Store               # noqa: E402
 
 
 def _cfg(tmp_path) -> str:
@@ -55,7 +55,7 @@ def _run(tmp_path, answer=True, timeout=10, earlier=None, token_on_disk=None):
     """The app on its own loop in its own thread, the check on the main one.
 
     IN PRODUCTION THEY ARE TWO PROCESSES (12-17): the check is a separate
-    `python -m solus --install-check` talking to a running agent over
+    `python -m stick --install-check` talking to a running agent over
     loopback. Run on one loop in one thread, the check's blocking HTTP waits
     for a server that cannot accept until it returns - a deadlock that says
     nothing about the product. So the test keeps the same two-party shape.

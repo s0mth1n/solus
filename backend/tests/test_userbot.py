@@ -12,11 +12,11 @@ import os
 import pytest
 import yaml
 
-from solus import userbot
-from solus.agent import Solus
-from solus.config import Config, Provider, load
-from solus.llm import LLM
-from solus.store import Store
+from stick import userbot
+from stick.agent import Stick
+from stick.config import Config, Provider, load
+from stick.llm import LLM
+from stick.store import Store
 from test_core import APPS, FakeTG, make_cfg, make_unimportable, run
 
 
@@ -72,7 +72,7 @@ def _provs():
 
 def _app(tmp_path, **kw):
     cfg = make_cfg(tmp_path, _provs(), **kw)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     APPS.append(app)
     return app
 
@@ -117,14 +117,14 @@ def test_with_no_session_nothing_loads_and_no_client_is_built(tmp_path,
     # and the agent never even imports the module unless the flag and the
     # session are both set: with it unimportable, a flag-off agent builds
     # and nothing tried to load it
-    make_unimportable(monkeypatch, "solus.userbot")
+    make_unimportable(monkeypatch, "stick.userbot")
     events = []
-    real = Solus.trace
+    real = Stick.trace
 
     def rec(self, event, **kw):
         events.append(event)
         return real(self, event, **kw)
-    monkeypatch.setattr(Solus, "trace", rec)
+    monkeypatch.setattr(Stick, "trace", rec)
     for sub, kw in (("c", {}), ("d", {"userbot_session": "u.session"}),
                     ("e", {"userbot_on": True})):
         app = _app(tmp_path / sub, **kw)

@@ -1,4 +1,4 @@
-from solus.config import expand_provider_keys
+from stick.config import expand_provider_keys
 
 
 def test_one_entry_per_key_with_own_account():

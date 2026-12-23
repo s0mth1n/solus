@@ -21,7 +21,7 @@ the words says which ones it does not.
 #187 is the reason the words are matched at all: his own phrasing has to find
 the row it is about, so the tests below keep those three queries working.
 """
-from solus import tools as T
+from stick import tools as T
 from test_core import make_app, run
 
 PLUMBER = ("the plumber quoted 1800 for the kitchen tap and he comes "
@@ -152,7 +152,7 @@ def test_a_turn_that_calls_it_three_times_ends_on_a_miss(tmp_path):
 def test_the_exclusion_is_the_row_not_the_words(tmp_path):
     """Two rows with the same words, one of them the ask: only the ask goes.
     A text match would hide the older copy too."""
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     first = st.add_message("chat", "user", "the boat is called Zanzibar")
     second = st.add_message("chat", "user", "the boat is called Zanzibar")

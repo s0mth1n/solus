@@ -1,6 +1,6 @@
 import pytest
 
-from solus.redact import redact
+from stick.redact import redact
 
 
 @pytest.mark.parametrize("text,secret", [
@@ -51,7 +51,7 @@ def test_a_four_digit_code_survives_egress_but_a_key_does_not():
     [redacted]": scrub_messages ran the broad prose patterns, so a gate code
     or an OTP the owner sends was invisible to the model.  Credentials still
     go, and so does a registered secret."""
-    from solus.redact import scrub_messages, register_secret
+    from stick.redact import scrub_messages, register_secret
     msgs = [{"role": "user",
              "content": "the gate code is 4417, save it"},
             {"role": "user", "content": "key gsk_" + "A" * 24 + " here"},
@@ -71,7 +71,7 @@ def test_egress_keeps_the_code_and_still_strips_every_credential_shape():
     """One payload, both invariants.  What the model must be able to use
     survives verbatim; what is actually a credential does not leave the
     device, whatever its shape."""
-    from solus.redact import scrub_messages
+    from stick.redact import scrub_messages
     payload = (
         "the gate code is 4417 and the OTP was 903112. "
         "card 4111 1111 1111 1111 exp 12/28, ssn 123-45-6789, "
@@ -88,7 +88,7 @@ def test_egress_keeps_the_code_and_still_strips_every_credential_shape():
 
 
 def test_a_private_key_block_never_leaves_the_device():
-    from solus.redact import scrub_messages
+    from stick.redact import scrub_messages
     pem = ("-----BEGIN OPENSSH PRIVATE KEY-----\\n"
            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\\n"
            "-----END OPENSSH PRIVATE KEY-----")
@@ -103,8 +103,8 @@ def test_a_secret_saved_the_ordinary_way_is_masked_on_the_egress_path(tmp_path):
     A normal vault save stored the value and registered nothing, so a secret
     was masked where the scrub runs and in clear where it does not - at any
     length, and at 8 too until something happened to register it."""
-    from solus import redact as _r
-    from solus import secrets
+    from stick import redact as _r
+    from stick import secrets
 
     secrets.configure(str(tmp_path))
     val = "zq7xk2mnp"           # above the registration floor: length is not the excuse
@@ -116,8 +116,8 @@ def test_a_secret_saved_the_ordinary_way_is_masked_on_the_egress_path(tmp_path):
 def test_a_stored_secret_is_registered_again_at_boot(tmp_path):
     """The literal set is per process. A restart that did not re-register the
     store would reopen the same window on the egress path until the next save."""
-    from solus import redact as _r
-    from solus import secrets
+    from stick import redact as _r
+    from stick import secrets
 
     secrets.configure(str(tmp_path))
     val = "zq7xk2mnp"
@@ -138,8 +138,8 @@ def test_a_value_straddling_a_trace_cut_does_not_leak_a_fragment(tmp_path):
     and every trace site goes through it. Hermes' redaction/exact_stream.py
     names the same shape; its stream half is not ported because we have no
     streaming cut site."""
-    from solus import redact as _r
-    from solus import secrets
+    from stick import redact as _r
+    from stick import secrets
 
     secrets.configure(str(tmp_path))
     val = "zq7xk2mnpq"

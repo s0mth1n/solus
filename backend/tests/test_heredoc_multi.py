@@ -10,7 +10,7 @@ Severity, honestly: this fails closed. The command is carded when it need not
 be, so it costs approvals rather than safety. It is still wrong, and it is in
 the function the whole heredoc port is about.
 """
-from solus import shellshape
+from stick import shellshape
 
 
 def test_two_heredocs_on_one_line_are_both_masked():

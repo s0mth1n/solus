@@ -16,7 +16,7 @@ own version checks can read.
 import os
 import subprocess
 
-from solus import rehearsal
+from stick import rehearsal
 
 #: The tag the repository must carry, as a fact about the repository rather
 #: than about the module: written here so a red on a tree that has no
@@ -70,14 +70,14 @@ def test_the_module_names_the_tag_the_repo_carries():
 
 def test_the_pin_carries_what_the_rehearsal_reads(tmp_path):
     """A pin that resolves but predates VERSION and releases.py cannot pass:
-    the rehearsal reads the installed build's version with `python -m solus
+    the rehearsal reads the installed build's version with `python -m stick
     --version` and the rollback prints what it went back to. The commit that
     first added deploy/install.sh (ae55dda2, 12-16 09:57) has neither, so it
     resolves and still fails the rehearsal - measured 12-21."""
     src, branch, head, dirty = rehearsal._source()
     rev = rehearsal.old_rev(src)
     assert rev, f"{rehearsal.OLD_REV_REF} does not resolve in {src}"
-    for path in ("VERSION", "backend/solus/releases.py", "deploy/install.sh"):
+    for path in ("VERSION", "backend/stick/releases.py", "deploy/install.sh"):
         assert _git(src, "cat-file", "-e", f"{rev}:{path}").returncode == 0, (
             f"the pinned revision {rev} has no {path}: the rehearsal's version"
             " checks would fail on it")

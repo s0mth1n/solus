@@ -17,8 +17,8 @@ out/ and refuses rm, so the real shell is used only where it can run here.
 import json
 import os
 
-from solus import checkpoints, tools
-from solus.tools import run_tool
+from stick import checkpoints, tools
+from stick.tools import run_tool
 from test_core import make_app, run
 
 

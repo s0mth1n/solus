@@ -10,7 +10,7 @@ The three reasons sandbox_kind() already distinguishes are kept apart, because
 "it did not run in a sandbox" sends someone hunting for a package that is
 installed, and "the sandbox could not start" sends them somewhere else again.
 """
-from solus import bgjob, shellrun
+from stick import bgjob, shellrun
 
 FINISHED = {"found": True, "status": "finished", "exit_code": 0,
             "tail": ["inside", "ok"]}
@@ -102,7 +102,7 @@ def _no_ladder(monkeypatch):
     firejail all unavailable, so "this box cannot confine a job" is the fact
     these tests are about. Without this, a box where landlock proves confines
     the job and the refusal is rightly not the answer."""
-    from solus import confinement, landlock, sandbox as sb
+    from stick import confinement, landlock, sandbox as sb
     monkeypatch.setattr(landlock, "probe",
                         lambda: {"available": False, "abi": 0, "why": ""})
     monkeypatch.setattr(confinement, "_run_landlock_probe",

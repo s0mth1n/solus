@@ -10,7 +10,7 @@ newest first inside a band, and a trailing !high / !low / !med sets it in the
 same breath as the words.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 
 def test_high_comes_first_and_med_is_the_default(tmp_path):
@@ -29,12 +29,12 @@ def test_an_unknown_priority_is_med_not_an_error(tmp_path):
 
 
 def test_the_chat_tag_sets_it_and_leaves_the_words_alone():
-    from solus.agent import Solus
-    assert Solus._todo_priority("call the bank !high") == ("call the bank", "high")
-    assert Solus._todo_priority("call the bank") == ("call the bank", "med")
-    assert Solus._todo_priority("fix boiler !medium") == ("fix boiler", "med")
+    from stick.agent import Stick
+    assert Stick._todo_priority("call the bank !high") == ("call the bank", "high")
+    assert Stick._todo_priority("call the bank") == ("call the bank", "med")
+    assert Stick._todo_priority("fix boiler !medium") == ("fix boiler", "med")
     # a bang inside the sentence is not a tag
-    assert Solus._todo_priority("email him! high priority") == \
+    assert Stick._todo_priority("email him! high priority") == \
         ("email him! high priority", "med")
 
 

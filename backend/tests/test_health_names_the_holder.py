@@ -17,8 +17,8 @@ import re
 import subprocess
 import sys
 
-from solus import health as H
-from solus.store import Store
+from stick import health as H
+from stick.store import Store
 
 CONFIG = """\
 deployment: "test"

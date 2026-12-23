@@ -6,15 +6,15 @@ left exactly one copy on disk, nothing to restore from. A guard on one door
 while the other is open is the shape of the funnel bypasses, so the copy is
 taken at the one point every tool call passes through.
 
-The store itself is main's solus/checkpoints.py (content-addressed blobs and
+The store itself is main's stick/checkpoints.py (content-addressed blobs and
 an index). This adds the two things it did not have: the trigger point on the
 shell and the restore_file tool.
 """
 import os
 import re
 
-from solus import checkpoints, tools
-from solus.tools import run_tool
+from stick import checkpoints, tools
+from stick.tools import run_tool
 from test_core import make_app, run
 
 

@@ -1,5 +1,5 @@
 """Chat-bot-only defaults (owner 12-09): no app API, no phone control."""
-from solus.config import Config
+from stick.config import Config
 
 
 def test_app_api_and_phone_are_off_by_default():
@@ -9,7 +9,7 @@ def test_app_api_and_phone_are_off_by_default():
 
 
 def test_deploy_check_reports_missing_token_and_keys(tmp_path, monkeypatch, capsys):
-    from solus import __main__ as m
+    from stick import __main__ as m
     cfgp = tmp_path / "c.yaml"
     cfgp.write_text(open("config.example.yaml").read().replace(
         "data_dir:", "data_dir: " + str(tmp_path / "d") + " #", 1))
@@ -36,7 +36,7 @@ def test_deploy_check_parses_a_comma_separated_allowlist_and_reports_it(
     """Two Telegram ids, one per account (owner 12-16). The deploy path must
     take a comma-separated list and the preflight must say how many it
     parsed, so a deploy cannot silently end up with one reachable id."""
-    from solus import __main__ as m
+    from stick import __main__ as m
     cfgp = tmp_path / "c.yaml"
     cfgp.write_text(open("config.example.yaml").read().replace(
         "data_dir:", "data_dir: " + str(tmp_path / "d") + " #", 1))

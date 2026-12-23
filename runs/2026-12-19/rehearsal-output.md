@@ -9,7 +9,7 @@ ImportError: cannot import name 'rehearsal' from 'tests' (unknown location)
 EXIT=1
 ```
 
-### Run 2: solus.rehearsal, python3 = a venv with requirements-dev.txt (system python3 had none of the runtime packages)
+### Run 2: stick.rehearsal, python3 = a venv with requirements-dev.txt (system python3 had none of the runtime packages)
 ```
 source: /home/claude/solus
         ref main, head bd49a23
@@ -19,18 +19,18 @@ root:   /tmp/solus-rehearsal-lc34a0fe/root
 [1/7] install from nothing
         install.sh exit 1
         install output, last 15 lines:
-        | /tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+        | /tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
         |   The quoting is read the way the shell reads it, in both directions: ``r\m``
         | Traceback (most recent call last):
         |   File "<frozen runpy>", line 203, in _run_module_as_main
         |   File "<frozen runpy>", line 88, in _run_code
-        |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+        |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
         |     from .agent import Solus
-        |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+        |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         |     ...<2 lines>...
         |                    rows as rowsmod, sources, summ, tools, vision)
-        |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+        |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/tools.py", line 25, in <module>
         |     import httpx
         | ModuleNotFoundError: No module named 'httpx'
         | install: the preflight failed (above). Nothing was started.
@@ -69,13 +69,13 @@ root:   /tmp/solus-rehearsal-lc34a0fe/root
         The quoting is read the way the shell reads it, in both directions: ``r\m``
         File "<frozen runpy>", line 203, in _run_module_as_main
         File "<frozen runpy>", line 88, in _run_code
-        File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+        File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
         from .agent import Solus
-        File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+        File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         ...<2 lines>...
         rows as rowsmod, sources, summ, tools, vision)
-        File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+        File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/tools.py", line 25, in <module>
         import httpx
 FAIL  install.sh finished clean (exit 1)
 FAIL  the start reached "solus up" (no poll in the install output)
@@ -91,13 +91,13 @@ PASS  log rotation installed
 [3/7] preflight, start, health (what systemd runs)
 FAIL  health says the process is up (as_main
   File "<frozen runpy>", line 88, in _run_code
-  File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+  File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
     from .agent import Solus
-  File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+  File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/agent.py", line 49, in <module>
     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
     ...<2 lines>...
                    rows as rowsmod, sources, summ, tools, vision)
-  File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+  File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/tools.py", line 25, in <module>
     import httpx
 ModuleNotFoundError: No module named 'httpx'
 )
@@ -144,9 +144,9 @@ sys	0m0.394s
 EXIT=0
 ```
 
-### Run 3: solus.rehearsal, after installing backend/requirements.txt into the system python3
+### Run 3: stick.rehearsal, after installing backend/requirements.txt into the system python3
 ```
-$ python3 -c 'from solus import rehearsal; print(rehearsal.main(fast_venv=True, soak=20))'
+$ python3 -c 'from stick import rehearsal; print(rehearsal.main(fast_venv=True, soak=20))'
 source: /home/claude/solus
         ref main, head bd49a23
 root:   /tmp/solus-rehearsal-zei83rf_/root
@@ -198,7 +198,7 @@ PASS  the start reached "solus up" (the process polled)
 PASS  the bot token was never printed (not in the install output)
 [2/7] what it put where
 PASS  code in the prefix (/tmp/solus-rehearsal-zei83rf_/root/opt/solus)
-PASS  the venv imports the package (/home/claude/solus/backend/solus/__init__.py)
+PASS  the venv imports the package (/home/claude/solus/backend/stick/__init__.py)
 PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-zei83rf_/root/etc/solus/config.yaml)
 PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-zei83rf_/root/etc/solus/solus.env)
 PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-zei83rf_/root/etc/systemd/system/solus.service)

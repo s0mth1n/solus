@@ -3,8 +3,8 @@
 import os
 import stat
 
-from solus import export
-from solus.store import Store
+from stick import export
+from stick.store import Store
 
 
 def _corpus(tmp_path):
@@ -118,7 +118,7 @@ def test_the_reply_is_counts_and_a_path_not_a_wall(tmp_path):
 
 
 def test_the_tool_writes_the_file_and_answers_with_it(tmp_path):
-    from solus import tools
+    from stick import tools
     st, now = _corpus(tmp_path)
 
     class Ctx:

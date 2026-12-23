@@ -19,7 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app, run  # noqa: E402
 
-from solus.pairing import ALPHABET, CODE_LEN, Pairing, scrub_codes  # noqa: E402
+from stick.pairing import ALPHABET, CODE_LEN, Pairing, scrub_codes  # noqa: E402
 
 # a whole token of exactly CODE_LEN characters from the alphabet
 CODE = ALPHABET[:CODE_LEN]

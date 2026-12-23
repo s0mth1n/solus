@@ -14,7 +14,7 @@ import os
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PKG = os.path.join(os.path.dirname(HERE), "solus")
+PKG = os.path.join(os.path.dirname(HERE), "stick")
 
 
 def _duplicates(path: str) -> dict:

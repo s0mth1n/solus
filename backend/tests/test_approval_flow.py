@@ -5,8 +5,8 @@ import asyncio
 import time as _time
 from datetime import datetime
 
-from solus import agent as ag
-from solus import brief
+from stick import agent as ag
+from stick import brief
 from test_core import make_app, turns_called
 
 TZ = None

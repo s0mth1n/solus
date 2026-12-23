@@ -9,8 +9,8 @@ turns it off everywhere. The text is never changed, only its shape.
 import asyncio
 import os
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 SYSTEM = "You are Solus, his agent. " * 20
 TOOLS = [
@@ -148,7 +148,7 @@ def _config_file(tmp_path, **extra):
 
 
 def test_the_switch_is_read_from_his_config_and_defaults_on(tmp_path):
-    from solus.config import load
+    from stick.config import load
     assert load(_config_file(tmp_path)).prompt_cache is True
     assert load(_config_file(tmp_path, prompt_cache=False)).prompt_cache \
         is False

@@ -26,7 +26,7 @@ import time
 
 import pytest
 
-from solus import bgjob, confinement, shellrun
+from stick import bgjob, confinement, shellrun
 
 
 def _scratch(ws, task):
@@ -116,7 +116,7 @@ def test_under_the_landlock_wall_two_jobs_share_no_writable_folder(
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
     monkeypatch.setattr(shellrun, "_STATE", {}, raising=False)
-    if not __import__("solus.landlock", fromlist=["probe"]).probe()["available"]:
+    if not __import__("stick.landlock", fromlist=["probe"]).probe()["available"]:
         pytest.skip("no landlock on this box: neither situation can be "
                     "measured here")
     pick, one, two, log1, log2 = _drive(tmp_path, monkeypatch)
@@ -129,7 +129,7 @@ def test_with_nothing_confining_the_test_says_so_instead_of_passing(
     """THE THIRD SITUATION, which is not a pass: on a box with no confinement
     the two folders are separated by nothing, so this says which rung it was
     and skips rather than reporting isolation that was never measured."""
-    from solus import landlock, sandbox
+    from stick import landlock, sandbox
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})

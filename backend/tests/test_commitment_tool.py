@@ -2,8 +2,8 @@
 import time
 from types import SimpleNamespace
 
-from solus import dream, tools
-from solus.store import Store
+from stick import dream, tools
+from stick.store import Store
 
 
 def ctx(tmp_path, worker=False):

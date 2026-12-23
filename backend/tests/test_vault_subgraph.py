@@ -8,7 +8,7 @@ maximum depth. This is that traversal over our pages instead of a second
 edges table - one owner, one store, no new backend.
 """
 
-from solus import vault
+from stick import vault
 
 
 def _chain(tmp_path):

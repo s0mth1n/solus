@@ -19,7 +19,7 @@ What a row's Solus cell can name, and how each is checked:
 
   some_file.py            the file exists somewhere in the repo
   module.symbol           solus/<module>.py defines that name
-  --flag / field=value    solus/config.py declares the field (and default)
+  --flag / field=value    stick/config.py declares the field (and default)
   /v1/route               appapi.py answers that path
   tests/test_x.py::name   the test exists, and running its file passes
 
@@ -47,7 +47,7 @@ DOC = os.path.join(REPO, "docs", "COMPARISON.md")
 COLS = 9
 # the matrix on this tree: row | feature | solus | peers | comparable |
 # verdict | fit | note | tag
-FEATURE, SOLUS, PEERS, COMPARABILITY, VERDICT, FIT, NOTE, LEFT, TAG = (
+FEATURE, STICK, PEERS, COMPARABILITY, VERDICT, FIT, NOTE, LEFT, TAG = (
     1, 2, 3, 4, 5, 6, 7, 8, 8)
 
 _STOP_FILES = {"README.md", "DESIGN.md", "COMPARISON.md", "config.yaml"}
@@ -201,7 +201,7 @@ def _ours(f: str) -> bool:
     """Whether a file token names a file of this tree, by path or by basename.
 
     A bare name does not resolve through _repo_path, and most cells name files
-    that way: phone.py and threatscan.py are backend/solus files written without
+    that way: phone.py and threatscan.py are backend/stick files written without
     their folder. A token whose basename is in this tree is ours, so a sentence
     that mentions a peer beside it cannot make it theirs.
     """
@@ -225,7 +225,7 @@ def _peer_sentence(cell: str, f: str) -> bool:
     base.py is bare: no prefix separates it from a file of ours, and the
     sentence it sits in says "Hermes gateway/platforms/base.py". A bare name
     whose sentence names a peer is not a claim about this tree - unless the
-    file is ours: threatscan.py exists under backend/solus, so a sentence that
+    file is ours: threatscan.py exists under backend/stick, so a sentence that
     mentions Hermes beside it does not make it theirs."""
     if _ours(f):
         return False
@@ -235,13 +235,13 @@ def _peer_sentence(cell: str, f: str) -> bool:
     return False
 
 
-def named_in(solus_cell: str) -> dict:
+def named_in(stick_cell: str) -> dict:
     """Every artefact a Solus cell points at, by kind.
 
     A token inside a peer's sentence is not a claim about this tree: see
     _peer_path and _peer_sentence. This is the reading fix for 12-18.
     """
-    cell = solus_cell or ""
+    cell = stick_cell or ""
     files = sorted({f for f in _FILE_RE.findall(cell)
                     if f not in _STOP_FILES
                     and not _peer_path(f) and not _peer_sentence(cell, f)})
@@ -271,27 +271,27 @@ def find_file(name: str):
 
 def has_symbol(module: str, name: str):
     """(found, why). Imports solus/<module>.py and looks for the name."""
-    path = os.path.join(BACKEND, "solus", f"{module}.py")
+    path = os.path.join(BACKEND, "stick", f"{module}.py")
     if not os.path.exists(path):
-        return False, f"no solus/{module}.py"
+        return False, f"no stick/{module}.py"
     sys.path.insert(0, BACKEND)
     try:
-        mod = importlib.import_module(f"solus.{module}")
+        mod = importlib.import_module(f"stick.{module}")
     except Exception as e:
-        return False, f"solus/{module}.py does not import ({type(e).__name__})"
+        return False, f"stick/{module}.py does not import ({type(e).__name__})"
     if hasattr(mod, name):
         return True, ""
     try:
         src = open(path, encoding="utf-8", errors="replace").read()
     except OSError:
-        return False, f"solus/{module}.py unreadable"
+        return False, f"stick/{module}.py unreadable"
     if re.search(r"\b%s\b" % re.escape(name), src):
         return True, ""
-    return False, f"solus/{module}.py has no {name}"
+    return False, f"stick/{module}.py has no {name}"
 
 
 def has_route(route: str):
-    path = os.path.join(BACKEND, "solus", "appapi.py")
+    path = os.path.join(BACKEND, "stick", "appapi.py")
     if not os.path.exists(path):
         return False, "no appapi.py"
     src = open(path, encoding="utf-8", errors="replace").read()
@@ -302,7 +302,7 @@ def has_route(route: str):
 
 
 def has_config(field: str, default: str):
-    path = os.path.join(BACKEND, "solus", "config.py")
+    path = os.path.join(BACKEND, "stick", "config.py")
     if not os.path.exists(path):
         return False, "no config.py"
     src = open(path, encoding="utf-8", errors="replace").read()
@@ -520,7 +520,7 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
 
 # NO MARKER MAY BE DROPPED BY A CHARACTER CLASS (gate 3, 12-17): the
 # body used to stop at the first ">", so a marker naming a Python
-# signature with a return annotation - code=solus/agent.py::def f() -> str
+# signature with a return annotation - code=stick/agent.py::def f() -> str
 # - parsed as no marker at all and the row reported "names no mechanism".
 _MARK = re.compile(r"<!--\s*claim:\s*([^\n]*?)-->", re.S)
 _KV = re.compile(r"([a-z_]+)\s*=\s*([^|]+)")
@@ -1328,7 +1328,7 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
     return rec
 
 
-def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
+def audit_row(stick_cell: str, test_cache: dict, run_tests: bool,
               line: str = "") -> dict:
     """Does this row's claim stand on this tree?
 
@@ -1342,7 +1342,7 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
     _PENDING = ("pending", "at a gate", "gate queue", "on a branch",
                 "not counted", "not in main", "being built", "in the gate")
     claim_text = " ".join(
-        part for part in solus_cell.split(". ")
+        part for part in stick_cell.split(". ")
         if not any(word in part.lower() for word in _PENDING))
     named = named_in(claim_text)
     missing = []
@@ -1424,11 +1424,11 @@ def doubts(rows: list) -> list:
     for r in rows:
         if r[VERDICT] not in ("Solus ahead", "Tie"):
             continue
-        m = _ABSENCE.search(r[SOLUS] or "")
+        m = _ABSENCE.search(r[STICK] or "")
         if m:
             out.append({"row": r[0], "verdict": r[VERDICT],
                         "said": m.group(0),
-                        "cell": (r[SOLUS] or "")[:160]})
+                        "cell": (r[STICK] or "")[:160]})
     return out
 
 
@@ -1635,160 +1635,160 @@ GAP_INFO = {
  # not there - plus the sentence he would get the day it is.
  # ROWS 141-143, FROM THE 12-19 PEER CURRENCY CHECK: what Hermes 1.0 and
  # nanobot 0.5 shipped after the board's reads, each absent here.
- "141": {"size": "S", "files": ["solus/update.py"],
+ "141": {"size": "S", "files": ["stick/update.py"],
          "proof": "an update that waits: the row closes when update.run holds "
                   "the upgrade while a task or turn is running and a test shows "
                   "a running task is not cut off; until then the marker fails "
                   "the day wait_for_quiet appears",
          "split": "", "pairs": ""},
- "142": {"size": "M", "files": ["solus/agent.py"],
+ "142": {"size": "M", "files": ["stick/agent.py"],
          "proof": "idle compaction against a cache TTL: the row closes when an "
                   "idle chat is compacted before the provider's cache expires, "
                   "with a test on a fake clock",
          "split": "", "pairs": ""},
- "143": {"size": "M", "files": ["solus/agent.py", "solus/store.py"],
+ "143": {"size": "M", "files": ["stick/agent.py", "stick/store.py"],
          "proof": "/undo and /rewind: the row closes when /rewind N archives "
                   "the exchanges after N and the next turn no longer sees them, "
                   "with a test that drives the command",
          "split": "", "pairs": ""},
- "144": {"size": "M", "files": ["solus/tools.py", "solus/store.py"],
+ "144": {"size": "M", "files": ["stick/tools.py", "stick/store.py"],
          "proof": "a saved approval: the row closes when an approval card can "
                   "save 'always allow' for one tool, a later call to it skips "
                   "the card, and a send, payment, delete or device tool refuses "
                   "to be saved, each with a test",
          "split": "", "pairs": ""},
- "64": {"size": "M", "files": ["solus/appapi.py"],
-        "proof": "an MCP server: the row closes when solus/appapi.py defines "
+ "64": {"size": "M", "files": ["stick/appapi.py"],
+        "proof": "an MCP server: the row closes when stick/appapi.py defines "
                  "mcp_server and a test lists one tool over the protocol; "
                  "until then the marker fails the day that name appears",
         "split": "", "pairs": ""},
- "75": {"size": "M", "files": ["solus/tools.py"],
+ "75": {"size": "M", "files": ["stick/tools.py"],
         "proof": "a plugin system would register third-party code: the row "
-                 "closes when solus/tools.py has a register_plugin and a test "
+                 "closes when stick/tools.py has a register_plugin and a test "
                  "loads a plugin from outside the tree; until then the marker "
                  "fails the day that name appears",
         "split": "", "pairs": ""},
- "79": {"size": "M", "files": ["solus/appapi.py"],
+ "79": {"size": "M", "files": ["stick/appapi.py"],
         "proof": "A2A/ACP routes in the API: the row closes when /a2a exists "
                  "and a test drives one exchange; until then the marker fails "
                  "the day the route appears",
         "split": "", "pairs": ""},
- "81": {"size": "M", "files": ["solus/tools.py"],
+ "81": {"size": "M", "files": ["stick/tools.py"],
         "proof": "smart-home tools: the row closes when a home_assistant tool "
                  "is registered and a test calls it against a fake device; "
                  "until then the marker fails the day that name appears",
         "split": "", "pairs": ""},
- "110": {"size": "M", "files": ["solus/appapi.py"],
+ "110": {"size": "M", "files": ["stick/appapi.py"],
         "proof": "a web dashboard: the row closes when /dashboard serves a "
                  "page and a test loads it; the row is a design choice today, "
                  "and the marker fails the day the route appears",
         "split": "", "pairs": ""},
- "126": {"size": "M", "files": ["solus/agent.py"],
+ "126": {"size": "M", "files": ["stick/agent.py"],
         "proof": "an opt-in userbot: the row closes when userbot exists and a "
                  "test drives one send from the owner's own account; until "
                  "then the marker fails the day that name appears",
         "split": "", "pairs": ""},
- "2":  {"size": "M", "files": ["solus/compact.py", "solus/agent.py"],
+ "2":  {"size": "M", "files": ["stick/compact.py", "stick/agent.py"],
         "proof": "a worker loop that hits the context cap summarises mid-turn "
                  "and still finishes; test asserts the run completes",
         "split": "", "pairs": ""},
- "15": {"size": "M", "files": ["solus/store.py"],
+ "15": {"size": "M", "files": ["stick/store.py"],
         "proof": "two reworded facts ('expires 22nd dec' / 'expires on 22nd "
                  "december') resolve to one row; a store test",
         "split": "", "pairs": ""},
- "89": {"size": "M", "files": ["solus/providerenv.py", "solus/llm.py",
-                               "solus/config.py"],
+ "89": {"size": "M", "files": ["stick/providerenv.py", "stick/llm.py",
+                               "stick/config.py"],
         "proof": "two keys for one provider, a 429 on the first, the next "
                  "call uses the second; a test with a fake provider",
         "split": "", "pairs": ""},
- "62": {"size": "L", "files": ["solus/tools.py"],
+ "62": {"size": "L", "files": ["stick/tools.py"],
         "proof": "each added tool has its own test; the row moves when the "
                  "named tools exist",
         "split": "several tools: image generation, a few Google writes and "
                  "messaging-app tools. Closing one of them does not close the "
                  "row - split it before working on it", "pairs": ""},
- "92": {"size": "L", "files": ["solus/whatsapp.py", "solus/agent.py",
-                               "solus/config.py"],
+ "92": {"size": "L", "files": ["stick/whatsapp.py", "stick/agent.py",
+                               "stick/config.py"],
         "proof": "a signature-verified webhook test, a media message and a "
                  "reply-to round trip",
         "split": "webhook, media and reply-to are one adapter, not three rows",
         "pairs": "125 - the same adapter puts both channels in one agent, so "
                  "one change moves two rows"},
- "125": {"size": "L", "files": ["solus/whatsapp.py", "solus/agent.py"],
+ "125": {"size": "L", "files": ["stick/whatsapp.py", "stick/agent.py"],
         "proof": "the same adapter test as 92, plus a message on each channel "
                  "reaching the same conversation",
         "split": "", "pairs": "92 - same adapter; do not schedule this twice"},
- "17": {"size": "M", "files": ["solus/agent.py", "solus/store.py"],
+ "17": {"size": "M", "files": ["stick/agent.py", "stick/store.py"],
         "proof": "the message \"mom's flight lands 6pm sunday\" is remembered "
                  "and recalled; a chat test",
         "split": "", "pairs": ""},
- "18": {"size": "M", "files": ["solus/store.py"],
+ "18": {"size": "M", "files": ["stick/store.py"],
         "proof": "recall returns a fused ranking; a test with two lanes and a "
                  "known best answer",
         "split": "", "pairs": ""},
- "52": {"size": "S", "files": ["solus/redact.py"],
+ "52": {"size": "S", "files": ["stick/redact.py"],
         "proof": "new patterns caught in a redaction test, none of the old "
                  "ones lost",
         "split": "", "pairs": ""},
- "58": {"size": "S", "files": ["solus/deny.py", "solus/shellrun.py"],
+ "58": {"size": "S", "files": ["stick/deny.py", "stick/shellrun.py"],
         "proof": "a shell command touching ~/.ssh or data/*.db is refused; a "
                  "deny test",
         "split": "", "pairs": ""},
- "72": {"size": "M", "files": ["solus/tools.py", "solus/llm.py"],
+ "72": {"size": "M", "files": ["stick/tools.py", "stick/llm.py"],
         "proof": "an image_generate tool returning a real file on a free "
                  "provider; a tool test",
         "split": "", "pairs": ""},
- "95": {"size": "M", "files": ["solus/delivery.py", "solus/agent.py"],
+ "95": {"size": "M", "files": ["solus/delivery.py", "stick/agent.py"],
         "proof": "a send that fails is retried on the same row and a "
                  "confirmed one is not sent twice",
         "split": "", "pairs": ""},
  "107": {"size": "M", "files": ["backend/evals/", "backend/scripts/"],
          "proof": "the PARITY checks run as scenarios and print a pass count",
          "split": "", "pairs": ""},
- "8":  {"size": "S", "files": ["solus/agent.py", "solus/appapi.py"],
+ "8":  {"size": "S", "files": ["stick/agent.py", "stick/appapi.py"],
         "proof": "each added command answered in chat; a command test",
         "split": "five commands: /branch, /retry, /usage, /compress, /goal. "
                  "Each is small; they are five pieces of work, not one",
         "pairs": ""},
- "11": {"size": "S", "files": ["solus/llm.py"],
+ "11": {"size": "S", "files": ["stick/llm.py"],
         "proof": "cache_control fields sent where the provider prices them; a "
                  "request-shape test",
         "split": "", "pairs": ""},
- "60": {"size": "L", "files": ["solus/providerenv.py", "deploy/"],
+ "60": {"size": "L", "files": ["stick/providerenv.py", "deploy/"],
         "proof": "a key that never enters the agent process; a test asserting "
                  "the env has no key",
         "split": "", "pairs": ""},
- "63": {"size": "M", "files": ["solus/mcp.py"],
+ "63": {"size": "M", "files": ["stick/mcp.py"],
         "proof": "an OAuth MCP server connects; an elicitation request is "
                  "handled; an mcp test",
         "split": "", "pairs": ""},
- "68": {"size": "M", "files": ["solus/store.py", "solus/tools.py"],
+ "68": {"size": "M", "files": ["stick/store.py", "stick/tools.py"],
         "proof": "a skill run writes a usage row and the row is readable; a "
                  "store test",
         "split": "", "pairs": ""},
- "77": {"size": "M", "files": ["solus/appapi.py", "solus/agent.py"],
+ "77": {"size": "M", "files": ["stick/appapi.py", "stick/agent.py"],
         "proof": "a board view over the task rows; an app API test",
         "split": "", "pairs": ""},
- "78": {"size": "M", "files": ["solus/index.py", "solus/search.py"],
+ "78": {"size": "M", "files": ["stick/index.py", "stick/search.py"],
         "proof": "a query finds a passage in a chunked file and cites the "
                  "page; an index test",
         "split": "", "pairs": ""},
- "87": {"size": "L", "files": ["solus/llm.py"],
+ "87": {"size": "L", "files": ["stick/llm.py"],
         "proof": "one native adapter (Anthropic or Gemini) answers a turn; a "
                  "provider test",
         "split": "", "pairs": ""},
- "101": {"size": "S", "files": ["solus/agent.py", "deploy/"],
+ "101": {"size": "S", "files": ["stick/agent.py", "deploy/"],
          "proof": "an /update behind an approval card that pulls and "
                   "restarts; a card test",
          "split": "", "pairs": ""},
- "102": {"size": "S", "files": ["solus/agent.py"],
+ "102": {"size": "S", "files": ["stick/agent.py"],
          "proof": "a trace exported over OTLP; a config-gated test",
          "split": "", "pairs": ""},
- "108": {"size": "S", "files": ["solus/agent.py", "solus/prompts.py"],
+ "108": {"size": "S", "files": ["stick/agent.py", "stick/prompts.py"],
          "proof": "a reply in his language to a message in that language; a "
                   "prompt test",
          "split": "", "pairs": ""},
- "112": {"size": "M", "files": ["solus/store.py", "solus/agent.py"],
+ "112": {"size": "M", "files": ["stick/store.py", "stick/agent.py"],
          "proof": "a person fact with a last-contact date surfaced when it is "
                   "due; a store test",
          "split": "", "pairs": ""},
@@ -1921,7 +1921,7 @@ def _stacked_on(repo, branch, refs=None, heads=None) -> str:
 
 
 def _marker_relpath(file_part: str, repo: str) -> str:
-    """`solus/x.py` is `backend/solus/x.py` in git; `docs/y.md` is as it is."""
+    """`solus/x.py` is `backend/stick/x.py` in git; `docs/y.md` is as it is."""
     name = file_part.lstrip("/")
     for prefix in ("backend/", ""):
         if os.path.exists(os.path.join(repo, prefix + name)):
@@ -2108,7 +2108,7 @@ def row_mentions(gaps: list, repo=None) -> dict:
     """row -> the line in the file the gap names that says it is that row.
 
     The tree sometimes says the work is there and the marker says it is not:
-    `solus/redact.py` carries "wider set (comparison row 52)" while the gap
+    `stick/redact.py` carries "wider set (comparison row 52)" while the gap
     list was still advertising row 52 as work. A file that names the row is
     not proof - but it is the cheapest reason to look before starting, and
     the list has to say so or an agent starts from zero.
@@ -2398,7 +2398,7 @@ def main() -> int:
         # over each other. The reservation the app writes carries this
         # process's own pid, so a child started that way proceeds.
         sys.path.insert(0, BACKEND)
-        from solus import scoreboard as _scoreboard
+        from stick import scoreboard as _scoreboard
         lock_dir = os.path.dirname(os.path.abspath(a.resolve))
         held, why = _scoreboard.take_lock(lock_dir)
         if not held:
@@ -2412,7 +2412,7 @@ def main() -> int:
     write_targets = [t for t in (a.write, a.gaps) if t]
     if write_targets:
         sys.path.insert(0, BACKEND)
-        from solus import scoreboard as _scoreboard2
+        from stick import scoreboard as _scoreboard2
         _taken = []
         for _t in write_targets:
             _ok, _why = _scoreboard2.take_write_lock(_t)
@@ -2452,7 +2452,7 @@ def main() -> int:
         # belongs to which row pinned one row's failure on another
         # ("turn", "store", "guard" bound rows to tests that were never
         # theirs), and a wrong downgrade is worse than no downgrade
-        audited[r[0]] = audit_row(r[SOLUS], cache, not a.no_tests,
+        audited[r[0]] = audit_row(r[STICK], cache, not a.no_tests,
                                   lines_by_row.get(r[0], ""))
     if saved_resolve:
         audited = saved_resolve["audited"]
@@ -2538,7 +2538,7 @@ def main() -> int:
         if v["state"] != "unverified":
             continue
         row = [r for r in rows if r[0] == k][0]
-        cell = (row[SOLUS] or "").strip()
+        cell = (row[STICK] or "").strip()
         absent = bool(re.match(r"(?i)(none|nothing|not implemented|no\b)",
                                cell)) or cell == ""
         unverified.append({

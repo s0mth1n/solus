@@ -36,7 +36,7 @@ grammar rather than by loosening the test.
 """
 import asyncio
 
-from solus.store import Store
+from stick.store import Store
 from test_core import make_app
 
 

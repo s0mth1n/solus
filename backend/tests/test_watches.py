@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from solus import egress, tools
+from stick import egress, tools
 from search_fake import install_fake_search
 from test_core import make_app, run
 

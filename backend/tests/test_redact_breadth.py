@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from solus import tools
-from solus.config import Config
-from solus.redact import redact, redact_credentials
-from solus.store import Store
+from stick import tools
+from stick.config import Config
+from stick.redact import redact, redact_credentials
+from stick.store import Store
 
 CONN = "postgresql://app:S3cretPass@db.internal:5432/prod"
 DB_URL = "redis://default:mypassword@cache:6379/0"
@@ -126,7 +126,7 @@ def test_a_placeholder_is_not_a_secret_and_survives():
 
 def test_a_registered_secret_is_hidden_whatever_its_shape(tmp_path):
     """A value the app saved is scrubbed by exact value, on both paths."""
-    from solus import redact as R
+    from stick import redact as R
     R.register_secret("plainword-nolabel-1")
     try:
         assert "plainword-nolabel-1" not in redact("it was plainword-nolabel-1")

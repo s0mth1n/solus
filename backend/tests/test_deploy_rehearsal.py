@@ -45,7 +45,7 @@ def _have_git():
 def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal
+    from stick import rehearsal
 
     # the soak runs at a scale a test can afford (the CLI default is 120s);
     # the hang keeps its default, a poll that never answers at all, because
@@ -73,7 +73,7 @@ def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
 def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     """The planted failure: no bot token, so the preflight must refuse."""
     pytest.importorskip("yaml")
-    from solus import rehearsal
+    from stick import rehearsal
 
     # THE REF COMES FROM ONE PLACE (12-19). This test resolved its own branch
     # with the same `rev-parse --abbrev-ref HEAD` that rehearsal._source()
@@ -153,7 +153,7 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     honest; the held lock is the only lie in that picture."""
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal, smoke
+    from stick import rehearsal, smoke
 
     tg = smoke.TelegramStub(initial=False)
     src, branch, _head, _dirty = rehearsal._source()
@@ -244,7 +244,7 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
     """
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal, smoke
+    from stick import rehearsal, smoke
 
     tg = smoke.TelegramStub(initial=False)
     src, branch, _head, _dirty = rehearsal._source()

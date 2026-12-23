@@ -17,7 +17,7 @@ import io
 import pytest
 from PIL import Image
 
-from solus import vision
+from stick import vision
 
 
 def _jpeg(path, w, h, quality=90):

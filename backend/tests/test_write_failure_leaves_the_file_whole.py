@@ -104,8 +104,8 @@ def test_a_strip_never_runs_so_it_can_never_truncate_his_file(tmp_path,
     nothing to damage: the file is byte for byte what it was, and the delivery
     carries the warning instead.
     """
-    from solus import agent as A
-    import solus.atomicwrite as AW
+    from stick import agent as A
+    import stick.atomicwrite as AW
     app, srv = make_app(tmp_path, {"worker": [], "front": []})
     try:
         path = tmp_path / "out" / "w1" / "summary.md"
@@ -132,7 +132,7 @@ def test_a_fabricated_contact_is_not_withheld_it_is_delivered_with_a_warning(
         tmp_path, monkeypatch):
     """No withholding: the file is delivered as written and the delivery says
     what was found, naming the field. He decides whether it goes out."""
-    from solus import agent as A
+    from stick import agent as A
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         path = tmp_path / "out" / "w1" / "summary.md"
@@ -160,7 +160,7 @@ def test_two_writes_to_one_file_do_not_share_a_temp(tmp_path, monkeypatch):
     other's temp. The name is unique per write now.
     """
     import threading
-    from solus.atomicwrite import atomic_write_bytes
+    from stick.atomicwrite import atomic_write_bytes
 
     target = tmp_path / "shared.md"
     target.write_text("start")

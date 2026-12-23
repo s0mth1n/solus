@@ -13,7 +13,7 @@ import os
 import signal
 import time
 
-from solus import bgjob, tools
+from stick import bgjob, tools
 from test_core import make_app, run
 
 

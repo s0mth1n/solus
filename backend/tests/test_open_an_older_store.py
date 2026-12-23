@@ -22,8 +22,8 @@ import sqlite3
 
 import pytest
 
-from solus import migrations
-from solus.store import Store
+from stick import migrations
+from stick.store import Store
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "store-before-depth.db"
 

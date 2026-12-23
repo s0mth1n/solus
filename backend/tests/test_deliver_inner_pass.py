@@ -255,7 +255,7 @@ def test_a_report_kept_beside_its_shrug_survives_being_flattened():
     report in the text the delivery path actually has: _back_out_claim rejoins
     it as one line, so a line-based rule threw the report away with the shrug
     and the question replaced it - the live bug the helper was written for."""
-    from solus import agent as _agent
+    from stick import agent as _agent
     flat = " ".join(REPORT.split())
     kept = _agent._report_without_the_shrug(flat)
     assert kept and "migration step" in kept, kept[:120]

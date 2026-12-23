@@ -12,8 +12,8 @@ Two properties pull against each other here, so this file pins both:
 The row belongs to the group, which satisfies both: the line is accounted for
 where the conversation happened, and his private log stays his.
 """
-from solus import groups
-from solus.agent import CHAT_SESSION
+from stick import groups
+from stick.agent import CHAT_SESSION
 from test_groups import CHAT, FRIEND, STRANGER, _app, _said, _texts
 
 LINE = ("I only take instructions from my owner in this group. Nothing was "

@@ -1,6 +1,6 @@
 """The worker is family, not a second writer (main 12-19).
 
-solus/workerd.py is the subprocess the agent spawns for every background task,
+stick/workerd.py is the subprocess the agent spawns for every background task,
 and it opens its own Store. With the directory claim in place, a child that
 took a second claim would be refused - every job failing at start, and the
 process most likely to be writing while the agent writes is exactly the one
@@ -13,15 +13,15 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import dirlock
-from solus.store import Store
+from stick import dirlock
+from stick.store import Store
 
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 CHILD = """\
 import sys
 sys.path.insert(0, %r)
-from solus.store import Store
+from stick.store import Store
 st = Store(%r)
 st.remember('fact', 'written by the worker')
 print('WORKER OK', bool(st.recall('worker')))
@@ -58,7 +58,7 @@ def test_a_child_without_the_inherited_claim_is_still_refused(tmp_path):
         out = subprocess.run(
             [sys.executable, "-c",
              "import sys; sys.path.insert(0, %r)\n" % _HERE
-             + "from solus.store import Store\n"
+             + "from stick.store import Store\n"
              + "Store(%r)\n" % data
              + "print('OPENED')\n"],
             capture_output=True, text=True, timeout=60,
@@ -79,7 +79,7 @@ def test_an_inherited_claim_is_never_unlocked_by_the_child(tmp_path):
         fd = dirlock.fd_for(data)
         code = ("import sys\n"
                 "sys.path.insert(0, %r)\n"
-                "from solus import dirlock\n"
+                "from stick import dirlock\n"
                 "tok = dirlock.claim(%r, exclusive=True)\n"
                 "print('ADOPTED', tok.get('inherited'), tok.get('fd') == %d)\n"
                 "dirlock.release(tok)\n"

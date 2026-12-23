@@ -1,6 +1,6 @@
 """The journal mode is a switch, and the safety checks follow it.
 
-Main 12-19: WAL maps the wal-index from solus.db-shm, and a write to a mapped
+Main 12-19: WAL maps the wal-index from stick.db-shm, and a write to a mapped
 page the filesystem cannot back is a SIGBUS rather than an error - five of those
 killed the agent. A rollback journal has no wal-index and nothing mapped. It is
 off by default; these tests prove the switch works at every site that sets the
@@ -13,8 +13,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import consent, store as store_mod
-from solus.store import Store, wanted_journal_mode
+from stick import consent, store as store_mod
+from stick.store import Store, wanted_journal_mode
 
 
 def test_the_default_is_still_wal(tmp_path, monkeypatch):

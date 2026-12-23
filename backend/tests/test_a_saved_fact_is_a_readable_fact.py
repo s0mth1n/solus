@@ -26,8 +26,8 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
 
-from solus import agent as ag  # noqa: E402
-from solus import tools  # noqa: E402
+from stick import agent as ag  # noqa: E402
+from stick import tools  # noqa: E402
 
 SAID = "remember that my spare phone is the A34"
 ARGS = {"kind": "fact", "text": "my spare phone is the A34"}

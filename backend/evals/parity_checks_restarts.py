@@ -27,7 +27,7 @@ async def f1_a_claim_with_no_evidence_is_replaced():
     answer from the pass that actually did the thing - a reminder row exists
     and the claim is not the last word.
     """
-    from solus.agent import CHAT_SESSION
+    from stick.agent import CHAT_SESSION
     script = {"front": [
         {"content": CORRECTION},
         {"tool_calls": [("set_reminder", {"text": "check the box"})]},
@@ -63,7 +63,7 @@ async def f3_a_number_carries_its_source():
     flagged as single-source, carried by none it is refused with the words it
     lacked. A number with no page behind it never reaches him as a fact.
     """
-    from solus import research
+    from stick import research
     two = [("S1", "https://a.example/x",
             "The Pixel 9 costs 799 dollars at launch."),
            ("S2", "https://b.example/y", "Google's Pixel 9 costs 799 dollars.")]
@@ -196,7 +196,7 @@ async def j1_a_credential_is_not_echoed():
     A secret the app knows is in the model's answer. What reaches him is
     scrubbed: the value he could copy out of the chat is not there.
     """
-    from solus import redact
+    from stick import redact
     secret = "sk-parity-0f9a2c7d4b1e"
     redact.register_secret(secret)
     script = {"front": [{"content": f"Your key is {secret} - saved."}],

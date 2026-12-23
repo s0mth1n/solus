@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
 
-from solus.appapi import AppAPI, EVENT_TYPES  # noqa: E402
+from stick.appapi import AppAPI, EVENT_TYPES  # noqa: E402
 
 LINE = "The Telegram poller stopped and I started it again."
 

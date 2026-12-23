@@ -16,7 +16,7 @@ direction alone would trade a blind spot for a false refusal.
 import os
 from types import SimpleNamespace
 
-from solus import egress
+from stick import egress
 
 
 def _cfg(tmp_path):

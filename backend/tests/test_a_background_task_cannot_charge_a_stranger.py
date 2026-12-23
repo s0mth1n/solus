@@ -22,7 +22,7 @@ Two halves, and both are asked here:
     the way the failing runs did it: the supervisor started and cancelled the
     way a test ends.
 
-THE BITE, MEASURED: on the tree before `solus/bgtasks.py`, 59 of the 60 cycles
+THE BITE, MEASURED: on the tree before `stick/bgtasks.py`, 59 of the 60 cycles
 in the second test left an unread 401 (every cycle on the runs tried), and the
 first test reds on the assertion that no poll was ever attempted.
 """
@@ -31,7 +31,7 @@ import gc
 
 import httpx
 
-from solus.telegram import Telegram
+from stick.telegram import Telegram
 from test_core import make_app
 
 
@@ -171,7 +171,7 @@ def test_a_dead_poller_is_charged_to_the_poller_not_the_next_test(tmp_path):
 
 def test_a_task_that_cannot_run_is_never_created(tmp_path):
     """The guard itself: a refusal creates no task and leaves no coroutine."""
-    from solus import bgtasks
+    from stick import bgtasks
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
     seen = _watched(app)
 
@@ -206,7 +206,7 @@ def test_a_loop_that_refuses_a_factory_still_has_its_task_retrieved(tmp_path):
     the loop that proves it: no factory, and the failure is still retrieved and
     still named.
     """
-    from solus import bgtasks
+    from stick import bgtasks
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
     seen = _watched(app)
     reported = []
@@ -240,7 +240,7 @@ def test_a_loop_that_refuses_a_factory_still_has_its_task_retrieved(tmp_path):
 
 def test_a_task_that_dies_is_named_and_retrieved(tmp_path):
     """A started task that raises is retrieved, and its failure is named."""
-    from solus import bgtasks
+    from stick import bgtasks
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
     seen = _watched(app)
     reported = []

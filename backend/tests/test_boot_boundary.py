@@ -66,7 +66,7 @@ def test_approval_ids_survive_restart(tmp_path):
 
 
 def test_boot_closes_orphaned_approval_cards(tmp_path):
-    from solus import appapi
+    from stick import appapi
     app, srv = make_app(tmp_path, [])
     api = appapi.register(app)
     api.emit("approval", approval={"id": "ap-1000000007", "summary": "old"})
@@ -88,7 +88,7 @@ def test_the_boot_says_what_it_is_doing_before_it_does_it():
     """A boot that wrote nothing for three minutes could not be told apart
     from a hang. Every step announces itself before the work, and the poll is
     announced before the channel's optional setup."""
-    src = open(os.path.join(HERE, "..", "solus", "__main__.py")).read()
+    src = open(os.path.join(HERE, "..", "stick", "__main__.py")).read()
     boot = [ln for ln in src.splitlines() if '"[boot]' in ln]
     assert len(boot) >= 4, boot
     body = src.split("async def amain", 1)[1]

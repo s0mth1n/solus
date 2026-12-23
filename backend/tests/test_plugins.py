@@ -1,7 +1,7 @@
 """Owner-installed plugins and lifecycle hooks (row 75).
 
 Every plugin here is a file written into the test's own tmp_path, under
-<data>/plugins, and loaded by a real Solus or by solus.plugins itself. Nothing
+<data>/plugins, and loaded by a real Solus or by stick.plugins itself. Nothing
 outside the temp dir is read or written. What these pin:
 
 - nothing loads with the default config, even with plugin files on disk;
@@ -22,12 +22,12 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import config as config_mod  # noqa: E402
-from solus import plugins  # noqa: E402
-from solus import tools  # noqa: E402
-from solus.agent import Solus  # noqa: E402
-from solus.llm import LLM  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import config as config_mod  # noqa: E402
+from stick import plugins  # noqa: E402
+from stick import tools  # noqa: E402
+from stick.agent import Stick  # noqa: E402
+from stick.llm import LLM  # noqa: E402
+from stick.store import Store  # noqa: E402
 from test_core import (APPS, FakeTG, MockLLMServer, Provider,  # noqa: E402
                        make_cfg, run)
 
@@ -95,7 +95,7 @@ def _app(tmp_path, script=None, **kw):
     cfg = make_cfg(tmp_path, [Provider(name="p1", base_url=srv.url,
                                        api_key_env="K1", model="m1")], **kw)
     cfg.require_search = False
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     APPS.append(app)
     return app, srv
 
@@ -294,7 +294,7 @@ def test_a_plugin_cannot_take_a_name_that_is_already_a_tool():
 
 
 def test_the_front_and_a_group_guest_cannot_reach_a_plugin_tool(tmp_path):
-    from solus import groups
+    from stick import groups
     _write(tmp_path, "tooler", _TOOLER)
     app, srv = _app(tmp_path, plugins_enabled=["tooler"])
     ran = os.path.join(str(tmp_path), "plugins", "ran")

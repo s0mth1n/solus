@@ -19,8 +19,8 @@ import re
 
 import pytest
 
-from solus import docanswer, docindex, figures
-from solus.store import Store
+from stick import docanswer, docindex, figures
+from stick.store import Store
 
 PAGE = "The boiler service record. The fee is $100."
 

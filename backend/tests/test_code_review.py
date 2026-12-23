@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from solus import review
+from stick import review
 
 
 BAD = '''import os
@@ -272,7 +272,7 @@ def test_the_review_module_cannot_write_or_run_anything():
 
 
 def test_the_tool_is_registered_and_read_only():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"review_code": _review_code' in src
     body = src.split("async def _review_code", 1)[1].split("\nasync def ",

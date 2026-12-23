@@ -22,10 +22,10 @@ import re
 
 from test_core import make_app, run
 from test_whatsapp import FakeGraph, creds, OWNER
-from solus import whatsapp as wa
-from solus.msgshape import split as shape_split, for_whatsapp
-from solus.telegram import Telegram, _split, _rendered, TG_LIMIT
-from solus import mirror
+from stick import whatsapp as wa
+from stick.msgshape import split as shape_split, for_whatsapp
+from stick.telegram import Telegram, _split, _rendered, TG_LIMIT
+from stick import mirror
 
 URL = "https://example.com/reports/2026/iceland-population-review?utm_source=chat"
 BARE = "https://example.com/raw/iceland-population-2026.csv"
@@ -193,7 +193,7 @@ def test_a_long_answer_reads_right_on_every_door(tmp_path, monkeypatch):
         assert body.startswith("Here is what I found"), body[:120]
         assert URL in r["text"] and BARE in r["text"]
     # the app and Telegram are given the same words
-    from solus.msgshape import for_plain
+    from stick.msgshape import for_plain
     def flat(t):
         return " ".join(for_plain(t).split())
     # the same words on both: same opening, same closing, same URLs

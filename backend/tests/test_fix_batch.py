@@ -3,8 +3,8 @@ import subprocess
 
 import pytest
 
-from solus import fixbatch as fb
-from solus import hygiene
+from stick import fixbatch as fb
+from stick import hygiene
 
 
 def _git(root, *args, check=True):
@@ -214,7 +214,7 @@ def _run(coro):
 
 
 def test_the_tool_builds_the_branch(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _three(tmp_path)
     out = _run(tools._fix_batch({"branch": "fixes", "limit": 5,
                                  "test": "python3 -c 'pass'"}, _Ctx(root),
@@ -224,12 +224,12 @@ def test_the_tool_builds_the_branch(tmp_path):
     assert len(_git(root, "log", "--oneline", "master..fixes").splitlines()) == 2
     # and the version each fix overwrote was kept, which is what the cfg is
     # read for: the store is under the app's data dir, not inside the repo
-    from solus import checkpoints
+    from stick import checkpoints
     assert checkpoints.versions(str(tmp_path), "a.py"), "nothing was kept"
     assert not os.path.exists(os.path.join(root, "checkpoints"))
 
 
 def test_the_tool_is_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"fix_batch": _fix_batch' in src

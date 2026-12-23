@@ -2,8 +2,8 @@ import asyncio
 import json
 import time
 
-from solus import dream as dr
-from solus.store import Store
+from stick import dream as dr
+from stick.store import Store
 
 
 def run(c):

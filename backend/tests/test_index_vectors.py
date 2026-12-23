@@ -14,9 +14,9 @@ import os
 
 import pytest
 
-from solus import docindex, index
+from stick import docindex, index
 from test_core import make_cfg
-from solus.store import Store
+from stick.store import Store
 
 PAGE = ("The deposit is refunded within fourteen days of the inspection. "
         "Nothing is withheld for normal wear.")

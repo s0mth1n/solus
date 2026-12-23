@@ -5,7 +5,7 @@ The weekly job takes a snapshot, integrity-checks it, keeps four, and
 A backup that has never been opened is a hope, not a backup.
 
 ```sh
-sudo solus-ctl backups                       # or: python -m solus --backup-check <config>
+sudo solus-ctl backups                       # or: python -m stick --backup-check <config>
 ```
 
 It copies the newest snapshot into a temp directory, opens it with a real

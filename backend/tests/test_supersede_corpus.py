@@ -34,8 +34,8 @@ import pathlib
 
 import pytest
 
-from solus import store
-from solus.store import Store
+from stick import store
+from stick.store import Store
 
 #: (the newer fact, the older fact it retires)
 DECISIONS = [

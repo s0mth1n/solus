@@ -12,8 +12,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import config as config_mod  # noqa: E402
-from solus import hooks  # noqa: E402
+from stick import config as config_mod  # noqa: E402
+from stick import hooks  # noqa: E402
 
 
 def _free_port() -> int:

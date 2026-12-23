@@ -21,16 +21,16 @@ import json
 import time
 from urllib.parse import urlsplit
 
-from solus import consent, secondfactor as sf
-from solus.appapi import AppAPI
-from solus.store import Store
+from stick import consent, secondfactor as sf
+from stick.appapi import AppAPI
+from stick.store import Store
 
 PUBLIC = "https://solus.test"
 
 
 async def _req(api, method, path, body=b"", headers=None):
     r, w = await asyncio.open_connection("127.0.0.1", api.port)
-    h = {"Host": "solus.test", "Content-Length": str(len(body))}
+    h = {"Host": "stick.test", "Content-Length": str(len(body))}
     h.update(headers or {})
     w.write((f"{method} {path} HTTP/1.1\r\n"
              + "".join(f"{k}: {v}\r\n" for k, v in h.items())

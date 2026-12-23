@@ -41,15 +41,15 @@ except ImportError:
 else:
     raise SystemExit("the blocker did not block")
 
-from solus import translit
+from stick import translit
 assert translit.AVAILABLE is False, "translit still reports the library present"
 assert translit.MISSING, "translit knows it is missing but says nothing about why"
 assert translit.to_latin("\\u0915\\u0932") == "\\u0915\\u0932", (
     "with no library the text has to come back unchanged, not lost")
 # the modules a turn touches: if any of them imported the library at module
 # scope, this is the import that fails on the phone
-import solus.agent  # noqa: F401
-import solus.doctor  # noqa: F401
+import stick.agent  # noqa: F401
+import stick.doctor  # noqa: F401
 print("ok")
 '''
 
@@ -68,7 +68,7 @@ def test_the_app_imports_and_the_text_passes_through_with_no_transliterator(
 
 
 def _check(app, monkeypatch, available):
-    from solus import doctor, translit
+    from stick import doctor, translit
     monkeypatch.setattr(translit, "AVAILABLE", available)
     monkeypatch.setattr(translit, "MISSING",
                         "" if available else "ModuleNotFoundError: no module")

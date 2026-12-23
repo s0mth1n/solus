@@ -1,7 +1,7 @@
 """The ported approval-display sanitiser (Hermes
 agent/redact_approval_display.py at f5d5b38): the card must show the bytes
 that will run."""
-from solus.carddisplay import sanitize_command_for_display as show
+from stick.carddisplay import sanitize_command_for_display as show
 
 
 def test_a_bidi_override_becomes_visible():
@@ -42,8 +42,8 @@ def test_a_cut_summary_says_how_much_is_not_shown(tmp_path):
     which is the same lie in a smaller window."""
     from types import SimpleNamespace
 
-    from solus.agent import Solus
+    from stick.agent import Stick
     cmd = "echo " + "x" * 200
-    out = Solus._card_summary(cmd, 80)
+    out = Stick._card_summary(cmd, 80)
     assert out.endswith("\u27e8+125 characters not shown\u27e9"), out[-40:]
-    assert Solus._card_summary("echo hi", 80) == "echo hi"
+    assert Stick._card_summary("echo hi", 80) == "echo hi"

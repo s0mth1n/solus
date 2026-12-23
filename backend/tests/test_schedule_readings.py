@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus.agent import _parse_when, _WhenError  # noqa: E402
+from stick.agent import _parse_when, _WhenError  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -131,7 +131,7 @@ def test_a_complaint_about_reminders_writes_nothing(tmp_path):
     """"reminders at 12:30 every day annoy me" is a complaint, not an ask."""
     app, srv = _app(tmp_path)
     try:
-        from solus import agent as _agent
+        from stick import agent as _agent
         gate = getattr(_agent, "_is_a_reminder_request", None)
         if gate is not None:
             assert not gate("reminders at 12:30 every day annoy me")

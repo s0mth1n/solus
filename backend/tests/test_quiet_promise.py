@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus import tools  # noqa: E402
+from stick import tools  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -64,7 +64,7 @@ def test_a_move_into_quiet_hours_makes_the_time_his(tmp_path):
     try:
         app.schedule_from_text("every day at 07:30", "check the tank")
         ctx = tools.ToolContext(app.cfg, app.store)
-        from solus.agent import _TURN_TEXT
+        from stick.agent import _TURN_TEXT
         token = _TURN_TEXT.set("move it to 23:45")
         try:
             out = tools._schedule_move({"when": "23:45"},

@@ -11,7 +11,7 @@ same shape sank out of the answer.
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 DAY = 86400.0

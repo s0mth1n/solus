@@ -1,7 +1,7 @@
 """A relative day is anchored on when the message arrived (12-17).
 
 Main's C9 row taught the composer to read "next monday", "tomorrow" and the
-rest by handing the phrase to solus/dates.py. That resolver is right; the
+rest by handing the phrase to stick/dates.py. That resolver is right; the
 question this row answers is *which day it is asked about*. The composer
 asked it for `self._local_now()`, the clock at the moment the row is built,
 so a message sent at 23:59 and processed at 00:01 wrote the wrong day - the

@@ -18,7 +18,7 @@ import os
 import time
 import types
 
-from solus import bgjob, tools
+from stick import bgjob, tools
 from test_core import make_app, run
 
 

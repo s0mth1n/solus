@@ -15,7 +15,7 @@ the other file stay, as the readability check.
 import os
 import subprocess
 
-from solus import prepush as pp
+from stick import prepush as pp
 
 CLEAN = "def work(fn):\n    return fn()\n"
 SWALLOW = ("def work(fn):\n    try:\n        return fn()\n"

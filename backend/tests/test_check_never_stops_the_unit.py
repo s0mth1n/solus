@@ -19,8 +19,8 @@ import types
 
 import pytest
 
-from solus import __main__ as entry
-from solus import shellrun
+from stick import __main__ as entry
+from stick import shellrun
 
 
 class _Cfg(types.SimpleNamespace):

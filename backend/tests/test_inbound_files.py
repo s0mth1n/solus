@@ -135,7 +135,7 @@ def test_a_scanned_pdf_is_said_plainly(tmp_path):
 def test_a_short_real_document_is_not_called_unreadable():
     """The reader's own markers decide, not the shape of the text: a short
     document that opens with a bracket is content."""
-    from solus import docread
+    from stick import docread
     for content in ("(draft) notes for the trip", "(1) buy milk",
                     "see (appendix B)", "x"):
         assert docread.unreadable_reason(content) == "", content
@@ -281,7 +281,7 @@ def test_a_file_over_the_size_limit_is_said_plainly(tmp_path):
 def test_no_refusal_note_is_ever_read_as_content():
     """The seam, on its own: whatever the reader refused, its note is a
     refusal and never a document."""
-    from solus import docread
+    from stick import docread
     for note in ("(refused: part.xyz is a malformed archive and I could not "
                  "read its index. Nothing was opened.)",
                  "(refused: whatever the reader says next)",
@@ -314,7 +314,7 @@ def test_the_read_document_tool_says_it_could_not_read_the_file(tmp_path):
     read nothing answered as though it had."""
     import pathlib
 
-    from solus import tools as T
+    from stick import tools as T
     app, srv = make_app(tmp_path, [{"content": "x"}])
     try:
         data = pathlib.Path(app.cfg.data_dir)

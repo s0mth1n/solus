@@ -3,7 +3,7 @@ single-writer CAS, path safety."""
 import os
 import pytest
 
-from solus import vault
+from stick import vault
 
 
 def test_render_and_parse_roundtrip(tmp_path):
@@ -87,7 +87,7 @@ def test_revision_changes_on_rewrite(tmp_path):
 
 
 def test_index_roundtrip_and_people_sync(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.people_upsert("Asha", "sister", "lives in Pune; likes dosa",
                      trust="owner", source="chat")
@@ -109,7 +109,7 @@ def test_index_roundtrip_and_people_sync(tmp_path):
 # ---- live wiring: remember/supersede/forget/recall <-> pages ---------
 
 def test_remember_dual_writes_to_pages(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.people_upsert("Asha", "sister", trust="owner", source="chat")
     st.remember("fact", "Asha moved to Pune", source="chat",
@@ -133,7 +133,7 @@ def test_remember_dual_writes_to_pages(tmp_path):
 
 
 def test_supersede_archives_the_old_bullet(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     old = st.remember("fact", "works at Fleetline", source="chat")
     new = st.remember("fact", "works at Crux", source="chat")
@@ -147,7 +147,7 @@ def test_supersede_archives_the_old_bullet(tmp_path):
 
 
 def test_forget_scrubs_pages(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.remember("fact", "his bike reg is KA05MJ1234", source="chat")
     st.remember("fact", "he likes dosa", source="chat")
@@ -162,7 +162,7 @@ def test_forget_scrubs_pages(tmp_path):
 
 
 def test_recall_falls_back_to_named_page(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.people_upsert("Asha", "sister", "lives in Pune",
                      trust="owner", source="chat")
@@ -175,7 +175,7 @@ def test_recall_falls_back_to_named_page(tmp_path):
 # ---- step 4: git versioning, /memory-log, /memory-restore ------------
 
 def test_git_commit_log_and_restore(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     import shutil
     if not shutil.which("git"):
         import pytest
@@ -218,7 +218,7 @@ def test_git_commit_no_repo_no_git_never_raises(tmp_path):
 # ---- memory rebuild step 5: derived FTS index + search ----
 
 def test_vault_fts_indexes_facts_and_rebuilds(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     mid = st.remember("preference", "Asha prefers filter coffee",
                       source="chat")
@@ -239,7 +239,7 @@ def test_vault_fts_indexes_facts_and_rebuilds(tmp_path):
 
 
 def test_vault_fts_tracks_forget_and_messages(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     mid = st.remember("fact", "the gate code is 4417", source="chat")
     assert st.vault_fts_search("gate")
@@ -252,7 +252,7 @@ def test_vault_fts_tracks_forget_and_messages(tmp_path):
 
 
 def test_search_name_match_bm25_and_one_hop(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     w = vault.write(str(tmp_path), "people", "asha", "asha", "Asha",
                     ["sister, likes [[chalk-point]] hikes"])
@@ -277,7 +277,7 @@ def test_search_name_match_bm25_and_one_hop(tmp_path):
 
 
 def test_search_caps_output(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     facts = [f"fact number {i} " + "x" * 200 for i in range(30)]
     w = vault.write(str(tmp_path), "projects", "big", "big", "Big", facts)

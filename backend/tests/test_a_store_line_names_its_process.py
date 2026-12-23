@@ -15,7 +15,7 @@ import subprocess
 import sys
 import threading
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _lines(data_dir, event):
@@ -39,7 +39,7 @@ def test_two_processes_are_told_apart_by_pid(tmp_path):
     st = Store(str(tmp_path))
     st._log_line("probe_line", n=1)
     code = ("import sys; sys.path.insert(0, %r);"
-            "from solus.store import Store;"
+            "from stick.store import Store;"
             "s = Store(%r, read_only=True);"
             "s._log_line('probe_line', n=2)"
             % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

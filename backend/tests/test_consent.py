@@ -19,8 +19,8 @@ import time
 
 import pytest
 
-from solus import consent, secrets
-from solus import redact as R
+from stick import consent, secrets
+from stick import redact as R
 
 CANARY = "c4n4ry-7f3b-9d21-8e44-vaultvalue"
 CANARY2 = "s3cond-c4n4ry-11ab-22cd-33ef"
@@ -437,7 +437,7 @@ def test_the_card_carries_the_link_when_an_origin_is_set(tmp_path):
 
 def test_request_secret_tool_asks_by_name_only(tmp_path):
     from test_core import make_app, run
-    from solus import tools as T
+    from stick import tools as T
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     app.cfg.public_base_url = "https://solus.test"
     consent.configure(app.cfg.data_dir, "https://solus.test", 900)

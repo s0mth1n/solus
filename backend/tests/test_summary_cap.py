@@ -119,7 +119,7 @@ def test_the_digest_path_is_capped_too(tmp_path):
 
 
 def test_a_guard_line_longer_than_the_cap_says_it_was_cut(tmp_path):
-    from solus.agent import GUARD_CUT_MARK, _keep_guard_line
+    from stick.agent import GUARD_CUT_MARK, _keep_guard_line
     guard = "Kept exactly: " + ", ".join(f"QX{i:04d}" for i in range(60))
     out = _keep_guard_line(guard, 200)
     assert len(out) <= 200, len(out)
@@ -127,14 +127,14 @@ def test_a_guard_line_longer_than_the_cap_says_it_was_cut(tmp_path):
 
 
 def test_the_guard_marker_has_a_space_before_it(tmp_path):
-    from solus.agent import GUARD_CUT_MARK, _keep_guard_line
+    from stick.agent import GUARD_CUT_MARK, _keep_guard_line
     guard = "Kept exactly: " + ", ".join(f"QX{i:04d}" for i in range(60))
     out = _keep_guard_line(guard, 200)
     assert out.endswith(" " + GUARD_CUT_MARK), repr(out[-50:])
 
 
 def test_the_digest_head_does_not_open_mid_word(tmp_path):
-    from solus.agent import _digest_rows
+    from stick.agent import _digest_rows
     prev = ("alpha bravo charlie delta echo foxtrot golf hotel india juliet "
             "kilo lima mike november oscar papa quebec")
     rows = [{"id": 1, "role": "user", "content": "one of his lines"}]
@@ -151,7 +151,7 @@ def test_a_head_whose_first_space_is_past_half_way_is_left_whole(tmp_path):
     that boundary is inside the first half. On a head that is one very long
     token, trimming would gut it, so it is left as it is and may still open
     mid-word - the guard against a worse outcome, not an oversight."""
-    from solus.agent import _digest_rows
+    from stick.agent import _digest_rows
     prev = "a" * 40 + " tail word here"      # first space is past half way
     rows = [{"id": 1, "role": "user", "content": "his line"}]
     out = _digest_rows(prev, rows, cap=60)

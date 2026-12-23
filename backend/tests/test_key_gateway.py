@@ -33,8 +33,8 @@ import time
 import httpx
 import pytest
 
-from solus.config import Config, Provider
-from solus.gateway import Busy, Gateway, KeyGateway, UnknownModel
+from stick.config import Config, Provider
+from stick.gateway import Busy, Gateway, KeyGateway, UnknownModel
 
 SECRET = "nvapi-TESTSECRET-never-print-me"
 

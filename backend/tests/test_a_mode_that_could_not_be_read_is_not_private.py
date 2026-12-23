@@ -12,7 +12,7 @@ adding an "ok" line about a check that did not happen.
 """
 import os
 
-from solus import doctor
+from stick import doctor
 from test_core import make_app
 
 

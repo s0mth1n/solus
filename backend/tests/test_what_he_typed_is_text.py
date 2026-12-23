@@ -13,8 +13,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import ftsquery
-from solus.store import Store
+from stick import ftsquery
+from stick.store import Store
 
 
 def test_a_hyphenated_code_is_a_word_not_an_operator():

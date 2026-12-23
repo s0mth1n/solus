@@ -10,7 +10,7 @@ send path asks (12-16).
 import asyncio
 
 from test_core import make_app
-from solus import telegram as T
+from stick import telegram as T
 
 
 def _tg(tmp_path, monkeypatch, error, calls):
@@ -287,7 +287,7 @@ def test_the_deliveries_list_shows_the_dead_row_under_the_head(tmp_path,
         srv.stop()
 
 
-# ---------- the record itself (solus/deadmark.py) ----------
+# ---------- the record itself (stick/deadmark.py) ----------
 
 def test_a_mark_with_no_address_is_never_written(tmp_path):
     """A mark with no address would silence every number.
@@ -297,8 +297,8 @@ def test_a_mark_with_no_address_is_never_written(tmp_path):
     record refuses it, and the failure mode if that regressed is silent: every
     send would be treated as dead. So it is a test, not a comment.
     """
-    from solus import deadmark as dm
-    from solus.store import Store
+    from stick import deadmark as dm
+    from stick.store import Store
     store = Store(str(tmp_path))
     for who in ("", None):
         assert dm.mark(store, "k", who, "403 chat not found") is False
@@ -309,8 +309,8 @@ def test_a_mark_with_no_address_is_never_written(tmp_path):
 
 
 def test_the_record_writes_once_and_keeps_the_first_reason(tmp_path):
-    from solus import deadmark as dm
-    from solus.store import Store
+    from stick import deadmark as dm
+    from stick.store import Store
     store = Store(str(tmp_path))
     assert dm.mark(store, "k", "+911234567890", "first reason") is True
     first = dm.info(store, "k", "+911234567890")
@@ -335,8 +335,8 @@ def test_two_addresses_on_one_door_keep_their_own_mark(tmp_path):
     record, and whichever wrote last was the only one /deliveries could see -
     the "timestamp moves on every send" defect, one level out.
     """
-    from solus import deadmark as dm
-    from solus.store import Store
+    from stick import deadmark as dm
+    from stick.store import Store
     store = Store(str(tmp_path))
     assert dm.mark(store, "tg_dead_target", "chat-1", "403 chat not found")
     first = dm.info(store, "tg_dead_target", "chat-1")
@@ -358,8 +358,8 @@ def test_a_mark_written_before_the_key_carried_its_address_is_still_read(
         tmp_path):
     """An upgrade must not silently un-mark an address that is still dead."""
     import json
-    from solus import deadmark as dm
-    from solus.store import Store
+    from stick import deadmark as dm
+    from stick.store import Store
     store = Store(str(tmp_path))
     store.kv_set("tg_dead_target", json.dumps(
         {"chat_id": "chat-1", "ts": 1700000000.0, "why": "old mark"}))

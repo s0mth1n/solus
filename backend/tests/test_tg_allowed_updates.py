@@ -13,7 +13,7 @@ poll would see.
 """
 import asyncio
 
-from solus.telegram import Telegram
+from stick.telegram import Telegram
 
 OWNER, STRANGER = 42, 99
 CHAT = -1005555

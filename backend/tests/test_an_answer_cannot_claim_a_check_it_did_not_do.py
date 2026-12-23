@@ -12,7 +12,7 @@ the run's own record, or it is replaced by what actually happened. It is not
 about one report, and it is not satisfied by softening the sentence - the
 claim is dropped and the truth is said in its place.
 """
-from solus import verify
+from stick import verify
 
 
 def test_a_verification_claim_with_no_read_is_replaced():

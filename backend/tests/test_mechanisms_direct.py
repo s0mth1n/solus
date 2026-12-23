@@ -11,7 +11,7 @@ wrong reason.
 Everything in this file calls the mechanism itself. These are the only tests
 in the suite that fail when it dies, and that is the whole point of them.
 """
-from solus import agent, store
+from stick import agent, store
 
 
 def test_the_key_of_two_notes_that_differ_by_a_label_is_two_keys():

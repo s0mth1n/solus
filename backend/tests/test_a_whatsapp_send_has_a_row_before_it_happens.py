@@ -15,7 +15,7 @@ import asyncio
 
 from test_core import make_app
 from test_whatsapp import creds
-from solus import whatsapp as W
+from stick import whatsapp as W
 
 OWNER = "919000000001"
 

@@ -5,8 +5,8 @@ he is missing rather than that something failed, and it stays listed until
 he acknowledges it (12-16).
 """
 
-from solus.agent import _gap_lines
-from solus.store import Store
+from stick.agent import _gap_lines
+from stick.store import Store
 
 
 def test_status_lists_what_never_arrived_with_its_first_line(tmp_path):

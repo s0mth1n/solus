@@ -7,8 +7,8 @@ last-resort branch is a different branch and had none."""
 import asyncio
 import types
 
-from solus import tts
-from solus.agent import _EMPTY_ANSWER_LINE
+from stick import tts
+from stick.agent import _EMPTY_ANSWER_LINE
 from test_core import make_app
 
 ASK = "what time is the match? say it out loud"

@@ -7,8 +7,8 @@ import time
 import os
 import re
 
-from solus import tools
-from solus.agent import Solus, CHAT_SESSION, _unique_files
+from stick import tools
+from stick.agent import Stick, CHAT_SESSION, _unique_files
 from test_core import FakeTG, MockLLMServer, make_app, make_cfg, run
 
 # ---- round 27: a declined offer is consumed ----
@@ -62,7 +62,7 @@ def test_no_without_offer_unchanged(tmp_path):
 
 # ---- fix 2: one deliverable per task ----
 
-from solus.agent import _one_per_kind
+from stick.agent import _one_per_kind
 
 
 def test_one_per_kind_keeps_newest(tmp_path):
@@ -163,7 +163,7 @@ def test_shell_output_and_exit_code(tmp_path):
     # The exit code and the body are asserted exactly as before; only where
     # they sit changed.
     head, _, rest = out.partition("\n")
-    from solus import shellrun
+    from stick import shellrun
     if shellrun.sandbox_state().get("state") == "passed":
         assert head == "exit 3 (no network)"      # sandbox note, 5e77cf2
     else:

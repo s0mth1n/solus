@@ -1,8 +1,8 @@
 """No test puts the package directory itself on sys.path (#266).
 
-`backend/solus` on `sys.path` makes every module in the package importable as a
+`backend/stick` on `sys.path` makes every module in the package importable as a
 top-level module, for the rest of the session and in every xdist worker:
-`solus/secrets.py` answers `import secrets`, `solus/mcp.py` answers `import mcp`.
+`stick/secrets.py` answers `import secrets`, `stick/mcp.py` answers `import mcp`.
 That is how twelve worker children died at start with "its process died
 mid-run" - a child doing `import secrets` got the project file and an
 ImportError about a relative import with no known parent - and how
@@ -26,7 +26,7 @@ import pathlib
 
 TESTS = pathlib.Path(__file__).parent
 BACKEND = TESTS.parent
-PKG_DIR = BACKEND / "solus"
+PKG_DIR = BACKEND / "stick"
 
 #: Expressions this guard cannot fold, allowed by name and with a reason. A
 #: line here is a decision, not a mute: the message a failure prints asks for
@@ -127,7 +127,7 @@ def _fold(node, file_dir, consts=None, depth=0):
 def _is_package_dir(node, file_dir, consts=None):
     """(verdict, folded) where verdict is True/False/None.
 
-    True  - this names backend/solus itself
+    True  - this names backend/stick itself
     False - this names something else, and the guard can say what
     None  - the guard cannot tell, so the caller must fail closed
     """
@@ -294,22 +294,22 @@ def _hits(source):
 def test_the_check_catches_every_spelling_of_the_same_path():
     """The canfail, and the reason this guard resolves instead of matching.
 
-    Each line below names `backend/solus` by a different spelling. The first
+    Each line below names `backend/stick` by a different spelling. The first
     version of this guard saw only the first two.
     """
     lines = [
-        'sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "solus"))',
-        'sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "solus"))',
-        'sys.path.insert(0, os.path.join(BACKEND, "solus"))',
-        'sys.path.insert(0, f"{BACKEND}/solus")',
-        'sys.path.insert(0, os.path.dirname(__file__) + "/../solus")',
-        'sys.path.insert(0, str(Path(__file__).parent.parent / "solus"))',
+        'sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "stick"))',
+        'sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "stick"))',
+        'sys.path.insert(0, os.path.join(BACKEND, "stick"))',
+        'sys.path.insert(0, f"{BACKEND}/stick")',
+        'sys.path.insert(0, os.path.dirname(__file__) + "/../stick")',
+        'sys.path.insert(0, str(Path(__file__).parent.parent / "stick"))',
         # the same path by other constructs: the guard reads the mutation, not
         # the spelling
-        'sys.path.append(os.path.join(BACKEND, "solus"))',
-        'sys.path.extend(["/tmp", os.path.join(BACKEND, "solus")])',
-        'sys.path[0:0] = [os.path.join(BACKEND, "solus")]',
-        'sys.path = [os.path.join(BACKEND, "solus")] + sys.path',
+        'sys.path.append(os.path.join(BACKEND, "stick"))',
+        'sys.path.extend(["/tmp", os.path.join(BACKEND, "stick")])',
+        'sys.path[0:0] = [os.path.join(BACKEND, "stick")]',
+        'sys.path = [os.path.join(BACKEND, "stick")] + sys.path',
     ]
     prelude = ('import os, sys\nfrom pathlib import Path\n'
                'BACKEND = Path(__file__).resolve().parents[1]\n')
@@ -318,7 +318,7 @@ def test_the_check_catches_every_spelling_of_the_same_path():
 
 
 def test_the_check_lets_the_package_root_through():
-    """backend, not backend/solus, is what `from solus import ...` needs."""
+    """backend, not backend/stick, is what `from stick import ...` needs."""
     ok = [
         'sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))',
         'sys.path.insert(0, str(Path(__file__).resolve().parents[1]))',
@@ -339,16 +339,16 @@ def test_the_fold_joins_every_path_argument_and_refuses_what_it_cannot_read():
     """Unit-level canfail on `_fold` itself, not on a spelling of it.
 
     `Path(a, b)` joins its arguments like `os.path.join`; reading only the
-    first folded `Path(BACKEND, "solus")` to `backend`, which made the verdict
+    first folded `Path(BACKEND, "stick")` to `backend`, which made the verdict
     False rather than True and never reached the fail-closed branch. That is
     the case this pins.
     """
     consts = {"BACKEND": ast.parse('Path(__file__).resolve().parents[1]')
               .body[0].value}
-    for src in ('Path(BACKEND, "solus")',
-                'os.path.join(BACKEND, "solus")',
-                'Path(BACKEND) / "solus"',
-                'f"{BACKEND}/solus"'):
+    for src in ('Path(BACKEND, "stick")',
+                'os.path.join(BACKEND, "stick")',
+                'Path(BACKEND) / "stick"',
+                'f"{BACKEND}/stick"'):
         node = ast.parse(src).body[0].value
         folded = _fold(node, TESTS, consts)
         assert folded is not None, src

@@ -18,8 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_core import make_app  # noqa: E402
-from solus import bgjob, tools  # noqa: E402
-from solus.redact import redact_credentials  # noqa: E402
+from stick import bgjob, tools  # noqa: E402
+from stick.redact import redact_credentials  # noqa: E402
 
 
 def test_no_id_the_product_makes_can_be_read_as_a_card():

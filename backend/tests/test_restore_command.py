@@ -15,7 +15,7 @@ import os
 import sqlite3
 import time
 
-from solus import migrations
+from stick import migrations
 from test_core import make_app, run, tool_text, tool_texts
 
 
@@ -143,7 +143,7 @@ def test_twelve_copies_are_all_listed_and_the_older_ones_say_why(
         # where that copy's name was. That is the scrubber's business (its own
         # tests own it); what this test pins is that the listing names every
         # copy, so it reads the listing before that layer.
-        from solus import tools as _tools
+        from stick import tools as _tools
         text = run(_tools.his_things("backups", app=app))
     finally:
         srv.stop()

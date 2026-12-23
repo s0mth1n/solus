@@ -20,8 +20,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from test_core import make_app, run
-from solus import agent as agent_mod
-from solus.llm import AllProvidersDown
+from stick import agent as agent_mod
+from stick.llm import AllProvidersDown
 
 
 def _said(app):
@@ -132,7 +132,7 @@ def test_no_line_to_him_interpolates_a_type_name():
     """
     import pathlib
 
-    src = pathlib.Path("solus/agent.py").read_text(encoding="utf-8")
+    src = pathlib.Path("stick/agent.py").read_text(encoding="utf-8")
     bad = [c.splitlines()[0][:90] for c in _speaking_calls(src)
            if "type(e).__name__" in c or "type(exc).__name__" in c]
     assert not bad, bad
@@ -177,7 +177,7 @@ def test_the_skills_list_does_not_show_him_a_type_name(tmp_path, monkeypatch):
     async def boom(*a, **k):
         raise TypeError("'NoneType' object is not subscriptable")
 
-    from solus import tools as tools_mod
+    from stick import tools as tools_mod
     monkeypatch.setattr(tools_mod, "_skills_admin", boom)
     try:
         # the kept handler: the subject is the reply text it builds around a
@@ -218,7 +218,7 @@ def test_status_does_not_read_a_type_name_back_to_him(tmp_path):
     stored = str(app.store.kv_get("poll_last_error") or "")
     assert "the socket went away" in stored, stored
     assert "RuntimeError" not in stored, stored
-    from solus import doctor as doctor_mod
+    from stick import doctor as doctor_mod
     line = doctor_mod.poller_line(doctor_mod.poller_state(app))
     assert "RuntimeError" not in line, line
     assert "the socket went away" in line, line
@@ -227,7 +227,7 @@ def test_status_does_not_read_a_type_name_back_to_him(tmp_path):
 def test_a_backup_that_will_not_open_is_not_told_a_type_name(tmp_path):
     """Same route again, one module over: the error is stored in the verdict
     dict and pasted into the line he reads at boot and in /status."""
-    from solus import backupcheck
+    from stick import backupcheck
 
     bdir = tmp_path / "backups"
     bdir.mkdir()

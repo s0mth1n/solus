@@ -5,8 +5,8 @@ import struct
 import sys
 import types
 
-from solus import embedding as embed
-from solus.store import Store
+from stick import embedding as embed
+from stick.store import Store
 
 
 def setup_function(_):

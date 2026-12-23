@@ -86,7 +86,7 @@ def test_a_correction_that_changes_nothing_says_so(tmp_path, capsys, monkeypatch
     """The class the live cut belongs to: the guard judged a claim, the
     replacement changed nothing, and the trace reported the claim as though
     it had been dealt with. A replace that no-ops must be traced as such."""
-    from solus import agent as agentmod
+    from stick import agent as agentmod
     app, srv = _app(tmp_path)
     try:
         monkeypatch.setattr(agentmod, "_correct_claims",

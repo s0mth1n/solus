@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
-from solus.agent import CHAT_SESSION  # noqa: E402
+from stick.agent import CHAT_SESSION  # noqa: E402
 
 
 def _rows(app, text):

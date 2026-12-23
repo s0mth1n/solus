@@ -15,7 +15,7 @@ that labels an item stays in the subject, so two invoices stay two.
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _write(first, second):
@@ -72,7 +72,7 @@ def test_a_month_with_no_day_is_not_turned_into_a_value():
     # the guard on the rule: a month only counts when a number anchors it.
     # Whatever the store does with these two, it must not be the new date
     # rule doing it - _date_values must return no month for a dateless row
-    from solus.store import _date_values
+    from stick.store import _date_values
     assert _date_values(["trip", "goa", "december"]) == set()
     assert _date_values(["expires", "22", "december"]) == {"22", "december"}
 

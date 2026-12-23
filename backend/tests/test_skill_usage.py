@@ -7,7 +7,7 @@ the store is the durable record, and it is what the usage view reads.
 import asyncio
 import os
 
-from solus import tools
+from stick import tools
 from test_core import make_app
 
 SKILL = ("---\nname: pdf-fill\ndescription: Fill a PDF form step by step\n"

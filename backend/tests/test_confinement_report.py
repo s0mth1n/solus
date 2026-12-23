@@ -6,7 +6,7 @@ fact: a probe that could not run is a red, never a pass.
 """
 import os
 
-from solus import doctor, sandbox as sb
+from stick import doctor, sandbox as sb
 
 
 def _launcher_ok(monkeypatch, path="/usr/bin/bwrap"):
@@ -136,7 +136,7 @@ def test_a_user_the_shell_runs_as_that_is_not_on_the_box_is_unknown(
 
 def test_measured_as_the_user_the_shell_runs_as_is_named(monkeypatch):
     import pwd
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     me = pwd.getpwuid(doctor.os.geteuid()).pw_name
     # every fact is stubbed, the launcher too: a box with no bubblewrap must
     # not answer for the launcher before the user is ever named
@@ -167,7 +167,7 @@ def test_the_user_named_is_the_service_user_not_whoever_ran_the_check(
         monkeypatch, tmp_path):
     """Run as root, the sentence must still name the user the service runs as
     - a security line that overstates is the one people stop believing."""
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
     monkeypatch.setattr(doctor, "_unit_user", lambda: ("solus", "the unit"))
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: ("unreadable", ""))
@@ -181,7 +181,7 @@ def test_the_user_named_is_the_service_user_not_whoever_ran_the_check(
 
 def test_with_nothing_to_name_it_says_the_user_the_service_runs_as(
         monkeypatch):
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
     monkeypatch.setattr(doctor, "_unit_user", lambda: ("", ""))
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: ("unreadable", ""))
@@ -213,7 +213,7 @@ def test_a_check_that_raised_is_unknown_and_never_confined(monkeypatch):
     env-file check raising, the report came back confined with the sentence
     "There is no env file on this box to read" - false, the file was there and
     the check failed. A check nobody could take is a red."""
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     # "the other facts true" includes the launcher, or a box with no
     # bubblewrap answers launcher_missing and never reaches the env check
     _launcher_ok(monkeypatch)
@@ -233,7 +233,7 @@ def test_a_check_that_raised_is_unknown_and_never_confined(monkeypatch):
 def test_absent_is_only_said_when_the_filesystem_said_so(monkeypatch):
     """Absent and unknown are different answers, and only one of them is
     established by os.path.exists()."""
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     _launcher_ok(monkeypatch)
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
     monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
@@ -251,7 +251,7 @@ def test_a_canary_left_by_a_killed_probe_is_swept_and_a_live_one_is_not(
     would break a box rather than litter it: a probe running right now must
     keep its canary."""
     import time
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     stale = time.time() - 7200
     old = tmp_path / "solus-probe-outside-4242"
     old.write_text("unchanged", encoding="utf-8")
@@ -268,7 +268,7 @@ def test_a_canary_left_by_a_killed_probe_is_swept_and_a_live_one_is_not(
 
 
 def test_the_sweep_runs_once_per_process_unless_forced(tmp_path):
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     sb._SWEPT.clear()
     assert sb.sweep_leftovers(str(tmp_path)) == []
     # the second call is a no-op: it sits on the probe's own path
@@ -287,7 +287,7 @@ def test_every_probe_reason_has_words_in_the_doctor():
     probe can actually return, so the next label someone adds cannot go
     unworded."""
     import re
-    from solus import sandbox
+    from stick import sandbox
 
     src = open(sandbox.__file__, encoding="utf-8").read()
     labels = set(re.findall(r'"(probe_[a-z_]+)"', src))
@@ -301,7 +301,7 @@ def test_every_probe_reason_has_words_in_the_doctor():
 
 def test_no_report_line_ever_carries_a_raw_probe_token(monkeypatch):
     """Every failure the probe can report reads as a sentence."""
-    from solus import sandbox as sb
+    from stick import sandbox as sb
     for label in sorted(doctor._REASON_WORDS):
         if not label.startswith("probe_"):
             continue

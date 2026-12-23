@@ -15,8 +15,8 @@ import sqlite3
 
 import pytest
 
-from solus.goals import Goals
-from solus.store import Store
+from stick.goals import Goals
+from stick.store import Store
 
 # the goals table as a store written before full_tools existed has it
 OLD_GOALS = """CREATE TABLE goals (

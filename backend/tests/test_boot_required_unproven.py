@@ -9,7 +9,7 @@ Required-and-unproven means: start, refuse every shell command, and say why.
 Never "do not start".
 """
 
-from solus import __main__ as entry
+from stick import __main__ as entry
 
 
 def test_required_and_unproven_starts_with_a_note():

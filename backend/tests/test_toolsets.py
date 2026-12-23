@@ -4,9 +4,9 @@ switchable mid-run, enforced both in the catalog and in run_tool."""
 import asyncio
 from types import SimpleNamespace
 
-from solus import tools
-from solus.store import Store
-from solus.tools import (ToolContext, run_tool, filter_tools, tool_allowed,
+from stick import tools
+from stick.store import Store
+from stick.tools import (ToolContext, run_tool, filter_tools, tool_allowed,
                          validate_toolsets)
 
 
@@ -99,13 +99,13 @@ def test_delegate_pin_is_a_ceiling(tmp_path):
 
 
 def test_delegate_pin_persists_in_the_store(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     assert a._toolsets_get(5) is None
     a._toolsets_set(5, ["web", "files"])
     assert a._toolsets_get(5) == ["files", "web"]      # sorted, round-trips
-    a2 = object.__new__(Solus)                          # survives "restart"
+    a2 = object.__new__(Stick)                          # survives "restart"
     a2.store = Store(str(tmp_path))
     assert a2._toolsets_get(5) == ["files", "web"]
     a2._toolsets_set(5, None)
@@ -135,16 +135,16 @@ def test_empty_enable_means_nothing_never_everything(tmp_path):
 
 
 def test_empty_pin_round_trips_as_empty(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a._toolsets_set(5, [])
     assert a._toolsets_get(5) == []             # an empty pin, not no pin
 
 
 def test_mid_run_changes_persist_and_clear(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     c = mkctx(tmp_path)
     c.task_id = 5
@@ -154,7 +154,7 @@ def test_mid_run_changes_persist_and_clear(tmp_path):
     run(run_tool("use_toolsets", {"disable": ["web"]}, c, app=a))
     en, dis = a._toolsets_rt_get(5)
     assert dis == {"web"}
-    a2 = object.__new__(Solus)                  # survives "restart"
+    a2 = object.__new__(Stick)                  # survives "restart"
     a2.store = Store(str(tmp_path))
     assert a2._toolsets_rt_get(5) == ({"web"}, {"web"})
     a2._toolsets_rt_clear(5)
@@ -162,8 +162,8 @@ def test_mid_run_changes_persist_and_clear(tmp_path):
 
 
 def test_deduped_delegate_keeps_the_existing_task_pin(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a._cancelled_msgs = set()
     a._origin_task = {}
@@ -193,8 +193,8 @@ def test_deduped_delegate_keeps_the_existing_task_pin(tmp_path):
 
 
 def test_worker_gate_blocks_pinned_tools_before_approval(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.cfg = SimpleNamespace(data_dir=str(tmp_path), approval_mode="on")
     a.browser_run = lambda *args, **kw: None
@@ -231,14 +231,14 @@ def test_reduced_scheduled_task_with_a_web_pin_sees_only_web_tools(tmp_path):
 
 def test_worker_loop_builds_its_catalog_with_both_filters():
     import inspect
-    from solus import agent
-    src = inspect.getsource(agent.Solus._worker_run)
+    from stick import agent
+    src = inspect.getsource(agent.Stick._worker_run)
     assert "tools.filter_tools(" in src and "tools.worker_catalog(" in src
 
 
 def test_failed_task_keeps_its_limits_for_retry_done_drops_them(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.trace = lambda *args, **kw: None
     failed = a.store.task_create("failed one", "b")

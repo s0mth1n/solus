@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app, run          # noqa: E402
-from solus import tools, curator, skillimport   # noqa: E402
+from stick import tools, curator, skillimport   # noqa: E402
 
 HEAD = """---
 name: pdf-fill

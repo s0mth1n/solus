@@ -10,8 +10,8 @@ Two faults, both pinned here: the haystack is every row the turn can still
 read the value from, and a clipped quote says it was clipped instead of
 reading as the whole of what he wrote.
 """
-import solus.agent as A
-from solus import store as S
+import stick.agent as A
+from stick import store as S
 from test_core import make_app
 
 

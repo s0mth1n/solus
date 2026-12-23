@@ -15,8 +15,8 @@ import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import agent as agent_mod
-from solus import health
+from stick import agent as agent_mod
+from stick import health
 
 
 class _FakeStore:
@@ -65,7 +65,7 @@ def _orphan(data_dir, name, size=1355512, sidecar=False):
 
 def _run(fake):
     return asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
-        agent_mod.Solus._orphan_dir_check(fake))
+        agent_mod.Stick._orphan_dir_check(fake))
 
 
 def test_a_kept_wal_with_no_record_is_said_once(tmp_path):
@@ -117,7 +117,7 @@ def test_an_empty_directory_says_nothing(tmp_path):
 def test_the_pulse_actually_asks():
     """The check is worth nothing if the loop that runs every 20 s does not
     call it. Red by removal: take the call out of _alive_loop and this fails."""
-    src = inspect.getsource(agent_mod.Solus._alive_loop)
+    src = inspect.getsource(agent_mod.Stick._alive_loop)
     assert "_orphan_dir_check" in src, (
         "the alive loop does not ask about kept WALs, so an orphan is silent "
         "until somebody happens to run health")

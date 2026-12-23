@@ -19,9 +19,9 @@ import time
 
 import pytest
 
-from solus import secondfactor as sf
-from solus import consent, risk, tools
-from solus.store import Store
+from stick import secondfactor as sf
+from stick import consent, risk, tools
+from stick.store import Store
 
 from test_core import make_app
 
@@ -283,7 +283,7 @@ def test_the_approval_page_asks_for_the_code_only_when_it_is_needed(
         tmp_path, monkeypatch):
     """The form is where the code is asked for, so the form is where a missing
     check would show: a gated gate gets the field, an ordinary one does not."""
-    from solus.appapi import AppAPI
+    from stick.appapi import AppAPI
     store, _seed = _enrolled(tmp_path, monkeypatch)
     consent.configure(str(tmp_path / "data"))
     api = AppAPI(store, str(tmp_path / "data"), on_message=lambda i: None)
@@ -305,7 +305,7 @@ def test_a_gated_delete_that_also_wants_the_network_is_ONE_card(
     """
     import json
     from test_core import make_app
-    from solus import shellrun
+    from stick import shellrun
     app, srv = make_app(tmp_path, [])
     monkeypatch.setattr(sf, "_PATH",
                         [str(app.cfg.data_dir) + "/second_factor.seed"])

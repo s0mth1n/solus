@@ -12,7 +12,7 @@ is "unknown", which every caller already treats as not evidence of up.
 import errno
 import fcntl
 
-from solus import health
+from stick import health
 
 
 def _lock_file(tmp_path):

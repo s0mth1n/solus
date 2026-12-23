@@ -6,8 +6,8 @@ import asyncio
 import re
 import time
 
-from solus import groups, tools
-from solus.store import Store
+from stick import groups, tools
+from stick.store import Store
 from test_core import make_app
 
 OWNER, RAHUL, STRANGER = 42, 77, 99
@@ -214,7 +214,7 @@ def test_leaving_a_group_and_saying_yes_forgets_it(tmp_path):
 
 
 def test_a_strangers_message_still_creates_no_memory(tmp_path):
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
     app, srv = _app(tmp_path)
     before = (app.store.db.execute(
         "SELECT COUNT(*) FROM group_memory").fetchone()[0],

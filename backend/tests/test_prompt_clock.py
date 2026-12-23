@@ -5,12 +5,12 @@ person but replies speak to him as 'you'."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from solus import prompts
-from solus.agent import Solus
+from stick import prompts
+from stick.agent import Stick
 
 
 def _app(tz="UTC"):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.cfg = SimpleNamespace(timezone=tz)
     return a
 
@@ -70,7 +70,7 @@ def test_the_front_prompt_carries_the_instant_not_only_the_date():
     characters. The guarantee is the same one: the message carries the
     instant, beside the date and the zone, and a rule says what to do with
     it. Both halves are checked here - the rule, and the value."""
-    from solus import prompts
+    from stick import prompts
     lines = [ln for ln in prompts.FRONT.splitlines()
              if "what time is it" in ln.lower()]
     assert lines, "no rule says what to do with the instant"
@@ -89,7 +89,7 @@ def test_the_front_prompt_carries_the_instant_not_only_the_date():
     # and one builder renders it for every lane: _system_parts is the only
     # place a system message is built, so a lane cannot lose the clock
     import inspect
-    from solus import agent as ag
+    from stick import agent as ag
     code = inspect.getsource(ag)
     assert code.count("prompts.now_block(") == 1, code.count(
         "prompts.now_block(")
@@ -102,8 +102,8 @@ def test_a_time_in_another_zone_is_computed_not_recalled(tmp_path):
     conversion is arithmetic and has to come back computed, with the zone it
     converted into named, and with no offset baked in at build time."""
     import re
-    from solus import tools
-    from solus.store import Store
+    from stick import tools
+    from stick.store import Store
     from test_core import make_cfg, run
 
     class _App:
@@ -148,7 +148,7 @@ def test_the_now_block_is_classified_fixed_so_it_is_never_dropped():
     time is given, not recalled, silently stops holding. This asserts the
     property the block depends on, so that rewording it fails here.
     """
-    from solus import prompts, sysprompt
+    from stick import prompts, sysprompt
     block = prompts.now_block("Tuesday 2026-12-08", "UTC", "06:35",
                               "2026-12-08 01:05", "abc123def456")
     assert "Now, for this turn" in block, block

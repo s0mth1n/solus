@@ -2,8 +2,8 @@ import asyncio
 import json
 import os
 
-from solus import onboarding as ob
-from solus.config import load
+from stick import onboarding as ob
+from stick.config import load
 from tests.test_approval_fields import make_api, req as areq
 
 TOKEN = "123456789:" + "A" * 35

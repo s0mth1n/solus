@@ -31,9 +31,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app  # noqa: E402
 from test_prompt_cache import FakeClient, _marked  # noqa: E402
 
-from solus import tools  # noqa: E402
-from solus.config import Config, Provider  # noqa: E402
-from solus.llm import LLM  # noqa: E402
+from stick import tools  # noqa: E402
+from stick.config import Config, Provider  # noqa: E402
+from stick.llm import LLM  # noqa: E402
 
 VOICE_HEAD = "\nVoice (from SOUL.md):\n"
 

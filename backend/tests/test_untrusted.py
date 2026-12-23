@@ -5,7 +5,7 @@ import zipfile
 
 import pytest
 
-from solus import docread, untrusted
+from stick import docread, untrusted
 
 
 def _zip(path, members, ratio_hint=None):

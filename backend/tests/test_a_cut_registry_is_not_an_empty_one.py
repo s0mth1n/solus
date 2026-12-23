@@ -14,7 +14,7 @@ import json
 import os
 import time
 
-from solus import bgjob
+from stick import bgjob
 
 
 TRUNCATED = '{"job-1": {"pid": 123, "status": "run'

@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import receipts  # noqa: E402
+from stick import receipts  # noqa: E402
 
 
 def test_todays_record_shows_the_time_and_nothing_extra():

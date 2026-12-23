@@ -6,11 +6,11 @@ workers could take. Today the live count is 1 code writer plus the phone
 retest agent.
 
 ## Ownership (one file or dir each, no overlap)
-- A: solus/browser.py + tests/test_browser.py  (AI, headless Chromium over CDP)
+- A: stick/browser.py + tests/test_browser.py  (AI, headless Chromium over CDP)
 - B: solus/skills.py + skills/  (I done, AB distillation)
 - C: solus/gate.py  (M confirm gate, AG tool risk tiers)
-- D: solus/heartbeat.py + data HEARTBEAT.md  (L)
-- E: solus/dream.py  (N nightly pass, AE step fold, AF post-compaction recovery)
+- D: stick/heartbeat.py + data HEARTBEAT.md  (L)
+- E: stick/dream.py  (N nightly pass, AE step fold, AF post-compaction recovery)
 - F: solus/persona.py + SOUL.md loader  (K)
 - G: tests/golden/  (AH prompt hash plus golden test)
 

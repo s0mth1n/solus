@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from solus.store import StoreOrphaned
+from stick.store import StoreOrphaned
 from test_core import make_app, run
 
 REPORT = "The archive is offline.\nneed_access: the archive login\nSTATUS: BLOCKED"

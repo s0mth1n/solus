@@ -49,7 +49,7 @@ def test_the_turn_loop_names_are_handled_without_an_impl():
 
 def test_the_real_tree_has_nothing_unhandled():
     ct = _load()
-    from solus import phone, tools
+    from stick import phone, tools
     front = ct._names(tools.FRONT_TOOLS) + ct._names(phone.tools())
     worker = ct._names(tools.WORKER_TOOLS) + ct._names(tools.GOOGLE_TOOLS)
     distinct = sorted(set(front) | set(worker))
@@ -69,7 +69,7 @@ def test_a_front_tool_exempted_as_turn_loop_still_needs_an_impl():
     The exemption is about the worker's dispatch. A name the FRONT is also
     offered has to be runnable from the front's path, and that path is
     run_tool."""
-    from solus import tools
+    from stick import tools
     # the precise shape: WORKER_ONLY says the tool is the worker's, and being
     # in FRONT_TOOLS as well means the front can be handed it. The front's
     # path is run_tool, so it needs an impl; the turn-loop exemption is about
@@ -90,7 +90,7 @@ def test_a_turn_loop_name_whose_handler_is_gone_is_unhandled(tmp_path):
     source, and the name has to come back unhandled."""
     ct = _load()
     from pathlib import Path
-    src = (Path(ct.__file__).resolve().parents[1] / "solus" / "agent.py")
+    src = (Path(ct.__file__).resolve().parents[1] / "stick" / "agent.py")
     real = ct._turn_loop_dispatch_names(src)
     # a front-offered-only name: no _IMPLS entry, answered by the turn loop
     victim = "note_task"

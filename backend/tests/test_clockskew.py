@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import clockskew as C
+from stick import clockskew as C
 
 
 class Store:
@@ -91,7 +91,7 @@ def test_a_good_clock_again_clears_the_state():
 
 
 def test_the_watch_carries_the_clock_state():
-    from solus import watch as W
+    from stick import watch as W
 
     class Cfg:
         data_dir = "/tmp"

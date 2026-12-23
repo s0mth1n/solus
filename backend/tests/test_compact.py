@@ -1,6 +1,6 @@
 import asyncio
 
-from solus import compact
+from stick import compact
 
 
 def _log(n, big=800):
@@ -107,7 +107,7 @@ def test_a_worker_read_of_the_data_dir_is_denied_and_says_so(tmp_path):
     failing quietly. Pinned here so the guard cannot go silent later and
     leave a test measuring it by accident."""
     from types import SimpleNamespace
-    from solus import tools
+    from stick import tools
     (tmp_path / "out" / "w1").mkdir(parents=True)
     (tmp_path / "secrets.json").write_text("{}")
     ctx = SimpleNamespace(cfg=SimpleNamespace(data_dir=str(tmp_path)),
@@ -118,7 +118,7 @@ def test_a_worker_read_of_the_data_dir_is_denied_and_says_so(tmp_path):
     # that refused the owner's own files too: a worker told to read list.txt
     # from the data folder was refused, the step never ran, and its report
     # said "I verified the contents" over a step that had been refused. The
-    # rule is now solus/deny.py's list - the secrets store and its key, the
+    # rule is now stick/deny.py's list - the secrets store and its key, the
     # config, the log, the mcp list, the pairing file, the stop flag - so this
     # test asks about the secrets store, which is the file the 12-11 incident
     # was about, rather than about any file that happens to sit in the folder.

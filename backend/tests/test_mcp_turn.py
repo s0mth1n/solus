@@ -13,7 +13,7 @@ request the model gets.
 import asyncio
 import json
 
-from solus import mcp
+from stick import mcp
 from test_core import make_app, run
 from test_mcp import _stdio, _write_cfg
 

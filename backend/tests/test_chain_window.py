@@ -13,8 +13,8 @@ small one, and his pin is his choice even when the pinned entry is too small.
 import os
 import tempfile
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 
 def _llm(providers, pin=None):

@@ -15,7 +15,7 @@ instructions that are not in force.
 import tempfile
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _store():

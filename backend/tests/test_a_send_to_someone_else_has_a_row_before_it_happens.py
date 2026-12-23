@@ -14,7 +14,7 @@ resend cannot be blind.
 import asyncio
 
 from test_core import make_app, run
-from solus import telegram as T
+from stick import telegram as T
 
 
 def _tg(tmp_path):

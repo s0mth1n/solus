@@ -7,11 +7,11 @@ target is the same lie the card's command pass exists to prevent.
 """
 import pytest
 
-from solus.agent import Solus
+from stick.agent import Stick
 
 
 def _sentence(**kw):
-    return Solus._card_sentence(**kw)
+    return Stick._card_sentence(**kw)
 
 
 @pytest.mark.parametrize("field,value", [
@@ -43,7 +43,7 @@ def test_each_extra_field_the_app_shows_is_escaped(field):
     """Driven through the helper, so a mutation that puts the raw value back
     fails here - the escaping used to be inline in _ask_approval, where
     nothing could see it."""
-    out = Solus._card_extra({field: "/etc/a\u202eb", "other": "/etc/a\u202eb"})
+    out = Stick._card_extra({field: "/etc/a\u202eb", "other": "/etc/a\u202eb"})
     assert field in out, out
     assert "\u202e" not in out[field], out
     assert "\\u202e" in out[field], out
@@ -53,7 +53,7 @@ def test_each_extra_field_the_app_shows_is_escaped(field):
 def test_the_payload_label_is_the_escaped_copy():
     """The head sentence escaped the label and the payload did not, so the
     approval event carried the raw one."""
-    out = Solus._card_label("task\u202e name")
+    out = Stick._card_label("task\u202e name")
     assert "\u202e" not in out, out
     assert "\\u202e" in out, out
-    assert Solus._card_label("Write to रिपोर्ट") == "Write to रिपोर्ट"
+    assert Stick._card_label("Write to रिपोर्ट") == "Write to रिपोर्ट"

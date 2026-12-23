@@ -11,8 +11,8 @@ Both directions are here on purpose: a guard that stopped capitalising
 altogether would pass the link cases and leave every reply lower-case.
 """
 
-from solus.agent import _answer_reply, _drop_scaffold_ref, _report_reply
-from solus.style import case_lead, clean_reply
+from stick.agent import _answer_reply, _drop_scaffold_ref, _report_reply
+from stick.style import case_lead, clean_reply
 
 
 LINKS = [

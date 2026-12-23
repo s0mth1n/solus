@@ -21,7 +21,7 @@ import types
 
 import pytest
 
-from solus import asr, tts
+from stick import asr, tts
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
 RECORDED = json.load(open(os.path.join(FIX, "recorded.json"), encoding="utf-8"))

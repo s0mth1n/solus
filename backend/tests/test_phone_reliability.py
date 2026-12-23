@@ -4,7 +4,7 @@ results and bad arguments all come back as explicit "error: ..." strings."""
 import asyncio
 import json
 
-from solus.phone import PhoneTools
+from stick.phone import PhoneTools
 
 
 def run(c):

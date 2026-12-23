@@ -20,8 +20,8 @@ from PIL import Image, ImageDraw
 
 from test_core import make_app, run, wait_for_text
 
-from solus import photo_doc
-from solus.telegram import Telegram
+from stick import photo_doc
+from stick.telegram import Telegram
 
 PAGE = {
     "title": "Corner Cafe - Supplier Bill",

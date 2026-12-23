@@ -12,7 +12,7 @@ edit that drops an element is red rather than silent.
 
 import pytest
 
-from solus.gmail import html_to_text
+from stick.gmail import html_to_text
 
 
 @pytest.mark.parametrize("markup,expected", [
@@ -59,7 +59,7 @@ def test_every_block_element_breaks_the_line(tag):
 
 def test_the_block_set_still_carries_upstreams_elements():
     """Named one by one so a dropped element is a red, not a quiet glue."""
-    from solus.gmail import _BlockText
+    from stick.gmail import _BlockText
     upstream = {
         "address", "article", "aside", "blockquote", "center", "dd", "div",
         "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",

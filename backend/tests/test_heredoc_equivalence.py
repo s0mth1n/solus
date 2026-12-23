@@ -17,8 +17,8 @@ import re
 
 import pytest
 
-from solus import risk, shellshape
-from solus.agent import RISKY_SHELL
+from stick import risk, shellshape
+from stick.agent import RISKY_SHELL
 
 
 # ---------------------------------------------------------- the old version

@@ -23,7 +23,7 @@ between facts that both stand, so the case here is a pair that both stand:
 where the router is, said once by a page and once by him.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 

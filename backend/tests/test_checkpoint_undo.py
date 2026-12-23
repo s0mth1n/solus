@@ -10,7 +10,7 @@ the cases below are theirs, and the storage is ours.
 """
 import os
 
-from solus import checkpoints, codepatch
+from stick import checkpoints, codepatch
 
 
 def test_a_worker_overwriting_a_file_loses_it_without_a_kept_version(tmp_path):

@@ -11,7 +11,7 @@ never sent, so a stale claim is ignored rather than honoured.
 """
 import asyncio
 
-from solus import agent as A
+from stick import agent as A
 from test_core import make_app, run
 
 

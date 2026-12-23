@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import httpx
 
-from solus.agent import Solus, CHAT_SESSION
-from solus.config import Provider
-from solus.llm import LLM, FRONT_REASONING
-from solus.store import Store
+from stick.agent import Stick, CHAT_SESSION
+from stick.config import Provider
+from stick.llm import LLM, FRONT_REASONING
+from stick.store import Store
 
 
 def run(c):
@@ -46,7 +46,7 @@ def mk_llm(provs):
 
 
 def mk_agent(tmp_path, provs):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.llm = mk_llm(provs)
     a.trace = lambda *x, **k: None
@@ -81,7 +81,7 @@ def test_default_model_pins_persists_and_reapplies(tmp_path):
     assert out["reasoning_levels"] == ["low", "high"]
     assert a._app_models("set", {"default": "nope"}) is None
     # restart: a fresh agent on the same store re-applies it
-    b = object.__new__(Solus)
+    b = object.__new__(Stick)
     b.store, b.llm = a.store, mk_llm(PROVS)
     b._apply_chat_settings()
     assert b.llm.pinned() == "deep"
@@ -96,7 +96,7 @@ def test_stale_pin_dropped_when_the_entry_left_the_config(tmp_path):
     settings save (dogfood: renamed front entry, old pin persisted)."""
     a = mk_agent(tmp_path, PROVS)
     a._app_models("set", {"default": "deep"})
-    b = object.__new__(Solus)
+    b = object.__new__(Stick)
     b.store, b.llm = a.store, mk_llm([p for p in PROVS
                                       if p.name != "deep"])
     b._apply_chat_settings()
@@ -170,7 +170,7 @@ def test_streamed_reasoning_reaches_the_callback_and_request():
 
 
 def test_reasoning_event_type_is_registered():
-    from solus.appapi import EVENT_TYPES, HISTORY_TYPES
+    from stick.appapi import EVENT_TYPES, HISTORY_TYPES
     assert "reasoning" in EVENT_TYPES and "reasoning" not in HISTORY_TYPES
 
 
@@ -184,8 +184,8 @@ def test_the_catalog_is_telegrams_two_and_the_app_shows_none(tmp_path):
     menu, and _commands() is what the app reads.
     """
     a = mk_agent(tmp_path, PROVS)
-    assert [c[0] for c in Solus.COMMANDS] == ["/start", "/help"], (
-        Solus.COMMANDS)
+    assert [c[0] for c in Stick.COMMANDS] == ["/start", "/help"], (
+        Stick.COMMANDS)
     assert a._commands() == {"commands": []}, a._commands()
 
 
@@ -284,7 +284,7 @@ def test_worker_call_gets_no_reasoning_callback_or_level():
 
 
 def test_reasoning_batches_and_redacts():
-    from solus.agent import _ReasoningBatch
+    from stick.agent import _ReasoningBatch
 
     async def go():
         out = []
@@ -304,7 +304,7 @@ def test_reasoning_batches_and_redacts():
 
 def test_reasoning_events_have_their_own_ring(tmp_path):
     from tests.test_appapi import make
-    from solus import appapi
+    from stick import appapi
     api, _ = make(tmp_path)
     first = api.emit("approval", id="a1", text="run?") \
         if "approval" in appapi.EVENT_TYPES else api.emit("reply", text="hi")
@@ -352,10 +352,10 @@ def test_the_app_palette_is_empty_and_telegrams_menu_is_safe(tmp_path):
     and the Telegram menu holds /start and /help in the form the Bot API
     takes.
     """
-    from solus import telegram as _tg
+    from stick import telegram as _tg
     a = mk_agent(tmp_path, PROVS)
     assert a._commands() == {"commands": []}, a._commands()
-    menu = _tg.bot_commands(Solus.COMMANDS)
+    menu = _tg.bot_commands(Stick.COMMANDS)
     assert [c["command"] for c in menu] == ["start", "help"], menu
 
 
@@ -379,7 +379,7 @@ def test_fast_mode_light_and_no_reasoning_level(tmp_path):
         FRONT_REASONING.reset(tok)
     # persisted and re-applied at boot
     a._app_models("set", {"fast": True})
-    b = object.__new__(Solus)
+    b = object.__new__(Stick)
     b.store, b.llm = a.store, mk_llm(PROVS)
     b._apply_chat_settings()
     assert b.llm.fast is True
@@ -453,7 +453,7 @@ def test_unknown_slash_text_falls_through_to_chat(tmp_path):
 def test_secret_split_across_timer_flush_is_redacted():
     """HC-8: the timer holds back the tail, so a key cut in two by a flush
     still goes out whole and redacted."""
-    from solus.agent import _ReasoningBatch
+    from stick.agent import _ReasoningBatch
 
     async def go():
         out = []
@@ -471,7 +471,7 @@ def test_secret_split_across_timer_flush_is_redacted():
 
 
 def test_short_text_held_until_turn_end():
-    from solus.agent import _ReasoningBatch
+    from stick.agent import _ReasoningBatch
 
     async def go():
         out = []
@@ -574,13 +574,13 @@ def test_summary_failure_is_logged(tmp_path):
     async def boom(*x, **k):
         raise RuntimeError("down")
     a.llm.chat = boom
-    run(Solus._summarize_session(a, [{"role": "user", "content": "hello"}]))
+    run(Stick._summarize_session(a, [{"role": "user", "content": "hello"}]))
     assert "session_summary_failed" in logged
 
 
 def test_open_key_block_is_held_across_timer_flush():
     """HC-8 residual: a BEGIN without its END stays buffered."""
-    from solus.agent import _ReasoningBatch
+    from stick.agent import _ReasoningBatch
 
     async def go():
         out = []
@@ -600,7 +600,7 @@ def test_redact_pem_linear_and_complete():
     """Many BEGIN lines and no END must stay fast; a truncated block is
     redacted from its header; PGP blocks match."""
     import time as _t
-    from solus.redact import redact, PEM_CAP
+    from stick.redact import redact, PEM_CAP
     big = "-----BEGIN RSA PRIVATE KEY-----\n" * 20000
     t0 = _t.perf_counter()
     out = redact(big)
@@ -631,7 +631,7 @@ def test_redact_pem_linear_and_complete():
 def test_straggler_cannot_write_into_the_new_session(tmp_path):
     """A turn that ignores cancellation past the wait writes nothing into
     the new chat (session generation check)."""
-    from solus.store import TURN_GEN
+    from stick.store import TURN_GEN
     a = _bare_session_agent(tmp_path)
     for i in range(4):
         a.store.add_message(CHAT_SESSION, "user", f"m{i}")
@@ -653,7 +653,7 @@ def test_straggler_cannot_write_into_the_new_session(tmp_path):
             TURN_GEN.reset(tok)
         t = asyncio.create_task(stubborn())
         await started.wait()
-        import solus.agent as ag
+        import stick.agent as ag
         orig = asyncio.wait
 
         async def quick(ts, timeout=None):
@@ -710,7 +710,7 @@ def test_assistant_only_chat_is_archived_not_lost(tmp_path):
 
 
 def test_redact_keeps_pagination_oauth_and_ssh_user():
-    from solus.redact import redact
+    from stick.redact import redact
     keep = ["https://app.com/cb?code=4%2F0AX&state=1",
             "https://x.com/t?sid=42&auth=1&sig=ok&session=7",
             "git clone ssh://git@github.com/org/repo.git"]
@@ -753,7 +753,7 @@ def test_the_host_provider_keys_are_not_in_any_tests_world(tmp_path, monkeypatch
     the extra provider really is created, so the fixture is what stops it
     rather than the feature being dead."""
     import os
-    from solus import providerenv as pe
+    from stick import providerenv as pe
     leaked = [k for k in pe.ENDPOINTS if os.environ.get(k)]
     assert not leaked, "the host's provider keys reached a test: " + str(leaked)
 

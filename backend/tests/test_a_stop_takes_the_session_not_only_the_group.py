@@ -21,7 +21,7 @@ import signal
 import subprocess
 import time
 
-from solus import shellrun
+from stick import shellrun
 
 
 def _tree(tmp_path, scope):

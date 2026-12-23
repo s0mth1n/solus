@@ -98,7 +98,7 @@ on the public web.
   in the source, not in the port. They are the next useful additions, not
   guesses about what he needs.
 - **A call that never answers**: one Google call is cut off at 12 seconds and
-  a download at 30 (`solus/gauth.py`), so a stalled Google ends the turn in
+  a download at 30 (`stick/gauth.py`), so a stalled Google ends the turn in
   words - a read says nothing was read, a send says it cannot tell whether the
   mail went out and to check Sent - instead of leaving him looking at a
   reaction with nothing behind it (live 12-16). A missing credential is one

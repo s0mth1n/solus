@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gauth, gdocs, secrets
+from stick import gauth, gdocs, secrets
 
 
 def run(c):

@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus import agent as A  # noqa: E402
+from stick import agent as A  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 ACK = ("Working on this in the background: sleep now. I'll send you the "

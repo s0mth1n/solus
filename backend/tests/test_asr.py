@@ -10,8 +10,8 @@ import types
 
 import pytest
 
-from solus import asr
-import solus.agent as A
+from stick import asr
+import stick.agent as A
 
 
 class P:
@@ -203,7 +203,7 @@ class _Tg:
         return self.blob
 
 
-class _Voice(A.Solus):
+class _Voice(A.Stick):
     """Only the attributes _voice touches; no store, no model, no Telegram."""
 
     def __init__(self, config, tg, transcript="", reason=None):

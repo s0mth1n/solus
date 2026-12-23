@@ -1,6 +1,6 @@
 import asyncio, sys, time, os, shutil
 sys.path.insert(0, os.path.expanduser("~/solus"))
-from solus import browser as B
+from stick import browser as B
 R = []
 def rec(n, ok, note=""):
     R.append((n, ok, note)); print(("PASS " if ok else "FAIL ") + n, note[:150], flush=True)

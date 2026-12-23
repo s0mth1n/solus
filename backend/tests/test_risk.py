@@ -2,8 +2,8 @@ import re
 
 import pytest
 
-from solus import risk, shellrun
-from solus.agent import RISKY_SHELL
+from stick import risk, shellrun
+from stick.agent import RISKY_SHELL
 
 
 def tier(cmd, data="/home/u/data"):
@@ -86,7 +86,7 @@ def test_worker_refuses_block_without_asking(tmp_path):
         asked.append(a)
         return True
     app._ask_approval = ask
-    from solus import tools as T
+    from stick import tools as T
     ctx = T.ToolContext(app.cfg, app.store)
     call = {"id": "1", "function": {"name": "shell",
                                     "arguments": '{"command": "rm -rf ~"}'}}
@@ -114,7 +114,7 @@ def test_smart_mode_asks_for_high_and_runs_medium(tmp_path):
         asked.append((cmd, tier))
         return False
     app._ask_approval = ask
-    from solus import tools as T
+    from stick import tools as T
     ctx = T.ToolContext(app.cfg, app.store)
 
     def call(cmd):
@@ -161,8 +161,8 @@ def test_same_second_phone_approvals_do_not_collide(tmp_path):
 
 
 def test_rm_recursive_any_spelling_is_high_unless_scratch():
-    from solus import risk
-    from solus.agent import RISKY_SHELL
+    from stick import risk
+    from stick.agent import RISKY_SHELL
     d = "/home/u/data"
     for c in ("rm -rf ~/Documents/route", "rm -r /sdcard/DCIM/about",
               "rm -rf ~/Documents; echo out", "rm -R ~/Documents",
@@ -179,8 +179,8 @@ def test_read_only_allowlist_is_read_only():
     asking him to approve `find / -name x -exec rm -rf {} +` is the product
     offering him a catastrophe and calling it a choice. Everything narrower
     still cards, which the last loop keeps honest."""
-    from solus import risk
-    from solus.agent import RISKY_SHELL
+    from stick import risk
+    from stick.agent import RISKY_SHELL
     d = "/home/u/data"
     for c in ("find ~ -delete", "find / -name x -exec rm -rf {} +",
               "env sh -c 'rm -rf ~/Documents'", "rm -rf /", "rm -rf ~"):
@@ -212,8 +212,8 @@ def test_phone_tasks_never_route_to_the_web_version(tmp_path):
 
 
 def test_rm_root_variants_are_blocked():
-    from solus import risk
-    from solus.agent import RISKY_SHELL
+    from stick import risk
+    from stick.agent import RISKY_SHELL
     d = "/home/u/data"
     for c in ("rm --recursive --force /", "rm -rf -- /",
               "rm --no-preserve-root -rf /", "rm -rf //", "rm -rf /./",
@@ -224,8 +224,8 @@ def test_rm_root_variants_are_blocked():
 
 
 def test_read_only_verbs_need_scratch_paths():
-    from solus import risk
-    from solus.agent import RISKY_SHELL
+    from stick import risk
+    from stick.agent import RISKY_SHELL
     d = "/home/u/data"
     for c in ("git remote", "git log --output=/etc/x", "ls -R /",
               "grep -r x /etc", "du -sh ~", "cat ../x"):
@@ -238,7 +238,7 @@ def test_read_only_verbs_need_scratch_paths():
 
 
 def test_git_push_key_names_the_target():
-    from solus.agent import shell_action_key as k
+    from stick.agent import shell_action_key as k
     assert k("git push origin main") != k("git push origin dev")
     assert k("git push origin main") == k("git push origin main")
     assert k("git push --force origin main") == ""
@@ -246,7 +246,7 @@ def test_git_push_key_names_the_target():
 
 
 def test_browser_click_by_number_is_judged_on_its_label():
-    from solus import risk
+    from stick import risk
     rows = {"3": '[3] button "Place order"', "4": '[4] link "Home"',
             "5": '[5] button "Submit"', "6": '[6] button "Easy Apply"'}
     f = risk.browser_outward
@@ -261,7 +261,7 @@ def test_browser_click_by_number_is_judged_on_its_label():
 
 
 def test_browser_press_enter_upload_and_note():
-    from solus import risk
+    from stick import risk
     rows = {"1": '[1] input "Email"', "2": '[2] button "Send message"'}
     assert risk.browser_outward("browser_press", {"key": "Enter"}, rows)
     assert risk.browser_outward(
@@ -286,7 +286,7 @@ def test_agent_remembers_state_rows_and_keeps_them_after_a_click(tmp_path):
 
 
 def test_click_with_text_and_id_is_judged_on_every_target():
-    from solus import risk
+    from stick import risk
     rows = {"3": '[3] button "Place order"', "4": '[4] link "Home"'}
     f = risk.browser_outward
     # harmless text, outward element behind the number
@@ -297,7 +297,7 @@ def test_click_with_text_and_id_is_judged_on_every_target():
 
 
 def test_enter_fails_closed_without_page_rows_and_normalises_the_key():
-    from solus import risk
+    from stick import risk
     f = risk.browser_outward
     for k in ("Enter", " ENTER ", "return", "NumpadEnter"):
         assert f("browser_press", {"key": k}, {}), k
@@ -330,14 +330,14 @@ def test_rows_survive_a_click_and_front_browser_calls_are_gated(tmp_path):
 
 def test_rss_mb_defined_once():
     import inspect
-    from solus import agent
+    from stick import agent
     src = inspect.getsource(agent)
     assert src.count("\ndef _rss_mb(") == 1
     assert agent._rss_mb() != 0.0
 
 
 def test_enter_after_navigation_is_outward_and_host_follows_the_url():
-    from solus import risk
+    from stick import risk
     rows = {"1": "[1] link 'Home'", "2": "[2] button 'Next'"}
     assert risk.browser_outward("browser_press", {"key": "Enter"}, rows,
                                 "a.com", True) == ""
@@ -360,7 +360,7 @@ def test_note_browser_tracks_page_freshness_and_host(tmp_path):
 
 def test_click_then_type_then_enter_is_gated_on_the_new_page(tmp_path):
     from tests.test_fixes import make_app
-    from solus import risk
+    from stick import risk
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     srv.stop()
     app._note_browser("browser_state", "url: https://a.com/\n[1] link 'Checkout'\n[2] input 'Search'")
@@ -446,7 +446,7 @@ def test_a_heredoc_inside_a_substitution_stays_visible():
 def test_the_projection_decodes_and_masks_where_it_is_provable():
     """The module's own contract, kept beside the tier tests so a change to it
     is visible even when a tier happens to stay the same."""
-    from solus import shellshape
+    from stick import shellshape
     assert shellshape.decode_ansi_c(r"$'\x72\x6d' -rf /x") == "'rm' -rf /x"
     # inside double quotes $' is a literal and is left alone
     assert shellshape.decode_ansi_c("echo \"$'x'\"") == "echo \"$'x'\""
@@ -543,7 +543,7 @@ def test_text_that_only_prints_is_not_refused():
 
 
 def test_a_literal_substitution_resolves_to_what_it_prints():
-    from solus import shellshape
+    from stick import shellshape
     assert shellshape.resolve_literal_substitutions(
         "$(printf '\\x72\\x6d -rf ~')") == "rm -rf ~"
     assert shellshape.resolve_literal_substitutions(
@@ -580,7 +580,7 @@ def _front_shell(tmp_path, command, grant=None, runner=(0, "")):
     # these tests would be measuring the factor's absence rather than the tier
     # gate they are about; the no-enrolment refusal has its own test in
     # tests/test_second_factor.py.
-    from solus import secondfactor as _sf
+    from stick import secondfactor as _sf
     _sf.configure(str(app.cfg.data_dir))
     _sf.enrol()
     # AND A PAGE TO ENTER THE CODE ON (12-17). A gated card with no gate
@@ -589,7 +589,7 @@ def _front_shell(tmp_path, command, grant=None, runner=(0, "")):
     # thing for this test to measure, since the gate it is about is the tier
     # card. The refusal for a box with no page has its own test in
     # tests/test_second_factor.py.
-    from solus import consent as _cns
+    from stick import consent as _cns
     _cns.configure(str(app.cfg.data_dir), "https://solus.test", 900)
     seen, asks = [], []
     real_run = shellrun.run

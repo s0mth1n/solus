@@ -9,7 +9,7 @@ environment.
 The two layers are tested separately on purpose. A path or a network library
 the snippet NAMES is refused before anything runs, in words the model can act
 on. A path or an import it builds at runtime cannot be seen, so that case has
-to be held by the sandbox itself (solus/sandbox.py through shellrun.run).
+to be held by the sandbox itself (stick/sandbox.py through shellrun.run).
 """
 import json
 import os
@@ -18,8 +18,8 @@ import time
 
 import pytest
 
-from solus import codeexec, shellrun, tools
-from solus.store import Store
+from stick import codeexec, shellrun, tools
+from stick.store import Store
 
 
 def _ws(tmp_path):

@@ -12,7 +12,7 @@ for _p in (_ROOT, os.path.join(_ROOT, "tests")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from solus import appapi, mirror  # noqa: E402
+from stick import appapi, mirror  # noqa: E402
 from test_appapi import req  # noqa: E402
 from test_core import make_app  # noqa: E402
 
@@ -44,7 +44,7 @@ class Env:
     def phone(self, labels, pace_gap=0):
         """Switch the phone tools on like production does (approval gate
         wired to the app) and put a fake device behind them."""
-        from solus import phone as phone_mod
+        from stick import phone as phone_mod
         self.app.approve = self.app._phone_approve
         pt = phone_mod.register(self.app)
         pt.pace_gap = pace_gap
@@ -54,7 +54,7 @@ class Env:
     async def worker_tool(self, name, args, task_id=1):
         """Run one tool through the real worker dispatch (the same path a
         model's tool call takes), returning its text."""
-        from solus import tools as T
+        from stick import tools as T
         ctx = getattr(self, "_ctx", None)
         if ctx is None:
             ctx = self._ctx = T.ToolContext(self.app.cfg, self.app.store)

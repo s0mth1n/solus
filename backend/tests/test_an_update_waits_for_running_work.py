@@ -11,7 +11,7 @@ the words he is given, not the clock.
 """
 import pytest
 
-from solus import agent as agent_mod
+from stick import agent as agent_mod
 from tests.test_core import run
 from tests.test_update_card import _app, _install
 
@@ -161,7 +161,7 @@ def test_a_second_update_during_the_wait_does_not_start_a_second_run(
     """
     import asyncio as _asyncio
 
-    from solus import update as update_mod
+    from stick import update as update_mod
 
     marker = tmp_path / "ran.txt"
     prefix = _install(tmp_path, marker)

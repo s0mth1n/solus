@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus.agent import _parse_when  # noqa: E402
+from stick.agent import _parse_when  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -189,7 +189,7 @@ def test_the_half_past_midnight_job_runs_at_the_time_he_named(
 def test_a_bare_twelve_tomorrow_is_a_question_not_noon():
     """"tomorrow 12" is midnight or noon. The second parser read it as
     noon without asking, and it also had only the pm rule."""
-    from solus.agent import _WhenError
+    from stick.agent import _WhenError
     import pytest
     with pytest.raises(_WhenError) as e:
         _parse_when("tomorrow 12", "Asia/Calcutta", now=NOW.timestamp())

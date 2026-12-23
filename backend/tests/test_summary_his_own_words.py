@@ -58,7 +58,7 @@ def test_the_summariser_is_given_his_words_uncut(tmp_path):
 
 
 def test_the_section_is_newest_first_and_says_it_overrides_the_summary():
-    from solus import summ
+    from stick import summ
     rows = [{"role": "user", "content": "the older ask"},
             {"role": "assistant", "content": "ok"},
             {"role": "user", "content": "the newer ask"}]
@@ -71,7 +71,7 @@ def test_the_section_is_newest_first_and_says_it_overrides_the_summary():
 def test_the_apps_own_rows_are_not_quoted_as_his(tmp_path):
     """A batch label and an injected context marker are rows with role
     "user"; quoting them would put the app's voice in his mouth."""
-    from solus import summ
+    from stick import summ
     rows = [{"role": "user", "content": "[3 messages, handle each]\nbook it"},
             {"role": "user", "content": "[System: context restored]"},
             {"role": "user", "content": "   "},
@@ -83,7 +83,7 @@ def test_the_apps_own_rows_are_not_quoted_as_his(tmp_path):
 
 
 def test_the_budget_keeps_the_newest_and_says_what_it_cut():
-    from solus import summ
+    from stick import summ
     rows = [{"role": "user", "content": "old " + ("x" * 400)},
             {"role": "user", "content": "new " + ("y" * 400)}]
     out = summ.verbatim_user_section(rows, budget=200, one=200)
@@ -93,7 +93,7 @@ def test_the_budget_keeps_the_newest_and_says_what_it_cut():
 
 
 def test_a_region_with_no_real_user_message_adds_nothing():
-    from solus import summ
+    from stick import summ
     assert summ.verbatim_user_section([]) == ""
     assert summ.verbatim_user_section(
         [{"role": "assistant", "content": "hello"}]) == ""

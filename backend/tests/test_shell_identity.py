@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
 
-from solus import boxreport, shellrun
+from stick import boxreport, shellrun
 
 
 def _box(tmp_path):
@@ -162,7 +162,7 @@ def test_a_sandboxed_command_drops_first_then_clears_caps(monkeypatch):
     the prefix is on a box that can drop and has not been seen to fail at it,
     so it says that here instead of inheriting whichever one ran before it.
     """
-    from solus import sandbox
+    from stick import sandbox
     monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
     monkeypatch.setattr(sandbox, "_DROP_WHY", "", raising=False)
     prefix = shellrun._exec_prefix({"can_drop": True, "uid": 997, "gid": 997})
@@ -180,7 +180,7 @@ def test_a_sandboxed_command_drops_first_then_clears_caps(monkeypatch):
 def test_the_probe_runs_the_same_argv_a_command_gets(monkeypatch, tmp_path):
     """A probe without the prefix measured a process bwrap never sees, which
     is how a box with the caps and a dead sandbox read as PASS."""
-    from solus import sandbox
+    from stick import sandbox
     seen = {}
 
     def fake(argv, cwd, canary, inside, timeout):
@@ -226,7 +226,7 @@ def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
     scrubbed. Doctor reports the count in its normal output and never the
     names: this output can be captured or forwarded and the name of a secret
     is itself information (main 12-16)."""
-    from solus import doctor, secrets
+    from stick import doctor, secrets
     secrets.configure(str(tmp_path))
     # 8 is the length at which redaction is reliable in every process: 4-7
     # are masked only by a process that opened the store, 1-3 never (main

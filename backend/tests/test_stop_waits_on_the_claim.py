@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.store import Store
+from stick.store import Store
 
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -41,7 +41,7 @@ def _cfg(tmp_path):
 
 def _stop(cfg, secs):
     return subprocess.run(
-        [sys.executable, "-m", "solus", "--stop", cfg, "--timeout", str(secs)],
+        [sys.executable, "-m", "stick", "--stop", cfg, "--timeout", str(secs)],
         cwd=_HERE, capture_output=True, text=True, timeout=60,
         env=dict(os.environ, PYTHONPATH=_HERE, STOP_TEST_KEY="sk-test"))
 

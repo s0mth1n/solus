@@ -1,6 +1,6 @@
 import asyncio, json, time
-from solus import dream
-from solus.store import Store
+from stick import dream
+from stick.store import Store
 from test_appapi import make, req, run
 
 

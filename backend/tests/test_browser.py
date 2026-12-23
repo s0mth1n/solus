@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
 
-from solus import browser as B
+from stick import browser as B
 
 
 # ---------- fake Chromium: HTTP /json + CDP websocket ----------
@@ -338,7 +338,7 @@ def test_goto_sets_a_normal_user_agent():
 
 
 def test_challenge_pages_seen_on_the_phone_are_blocked():
-    from solus.browser import blocked_reason as br
+    from stick.browser import blocked_reason as br
     assert br("DuckDuckGo", "https://duckduckgo.com/html/?q=x",
               "Unfortunately, bots use DuckDuckGo too. Please complete the "
               "following challenge")
@@ -544,7 +544,7 @@ def test_register_uses_bridge_from_config():
 
 
 def test_bare_url_query_is_a_page_read_not_a_search():
-    from solus import tools
+    from stick import tools
     assert tools.bare_url("https://example.com") == "https://example.com"
     assert tools.bare_url("open example.com") == "https://example.com"
     assert tools.bare_url("example.com/a?b=1") == "https://example.com/a?b=1"
@@ -553,7 +553,7 @@ def test_bare_url_query_is_a_page_read_not_a_search():
 
 
 def test_web_search_with_url_opens_the_page_via_browser_tool():
-    from solus import tools
+    from stick import tools
 
     class App:
         class cfg:
@@ -574,7 +574,7 @@ def test_web_search_with_url_opens_the_page_via_browser_tool():
 
 
 def test_web_search_with_url_falls_back_to_web_fetch(monkeypatch):
-    from solus import tools
+    from stick import tools
 
     async def fake_fetch(args, ctx, app):
         return "Page title: Example Domain"
@@ -619,7 +619,7 @@ def test_prefetch_uses_the_webview_and_its_js_title(tmp_path):
 
 
 def test_prefetch_falls_back_to_fetch_and_says_why(tmp_path, monkeypatch):
-    from solus import tools
+    from stick import tools
 
     async def fake_fetch(args, ctx, app):
         return "Page title: Static"
@@ -681,7 +681,7 @@ def test_app_backend_downgrade_to_http_is_refused():
 
 def test_prefetch_logs_fallback_when_page_fails_to_load(tmp_path,
                                                         monkeypatch):
-    from solus import tools
+    from stick import tools
 
     async def fake_fetch(args, ctx, app):
         return "Page title: Quotes to Scrape"

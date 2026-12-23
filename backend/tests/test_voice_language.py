@@ -6,7 +6,7 @@ front door made (language, voice, text), not on a scripted reply.
 import asyncio
 import types
 
-from solus import tts
+from stick import tts
 from test_core import make_app, run
 
 
@@ -118,8 +118,8 @@ def test_a_spoken_summary_keeps_the_number(tmp_path, monkeypatch):
 def test_the_speak_tool_uses_the_voice_he_asked_for(tmp_path, monkeypatch):
     """The tool spoke in the default voice whatever he said, because only
     the text reply path read the ask (12-17)."""
-    from solus import agent as AG
-    from solus import tools as T
+    from stick import agent as AG
+    from stick import tools as T
     app, srv, calls, voices = _app(tmp_path, "Your flight is at six.",
                                    monkeypatch)
     app._voice_lang = "en"
@@ -137,8 +137,8 @@ def test_the_speak_tool_uses_the_voice_he_asked_for(tmp_path, monkeypatch):
 
 def test_a_voice_ask_with_no_named_voice_invents_none(tmp_path, monkeypatch):
     """He asked for a note, not for a particular voice: the default stands."""
-    from solus import agent as AG
-    from solus import tools as T
+    from stick import agent as AG
+    from stick import tools as T
     app, srv, calls, voices = _app(tmp_path, "Your flight is at six.",
                                    monkeypatch, engines=("local", "edge"))
     app._voice_lang = "en"

@@ -8,8 +8,8 @@ it was sent while nothing left the box.
 """
 import asyncio
 
-from solus.store import Store
-from solus.telegram import Telegram
+from stick.store import Store
+from stick.telegram import Telegram
 
 
 def _tg(tmp_path, ids):

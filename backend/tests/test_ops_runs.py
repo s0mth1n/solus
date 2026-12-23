@@ -12,8 +12,8 @@ import time
 
 from tests.test_cron_manage import bare_agent, ctx_for
 from tests.test_fixes import run
-from solus import backonline, tools
-from solus.store import Store
+from stick import backonline, tools
+from stick.store import Store
 
 
 def _agent(tmp_path, every=3600, due=None, precheck="", outcome="ok",
@@ -182,7 +182,7 @@ def test_a_fire_that_overlaps_the_previous_run_is_recorded_once(tmp_path):
 def test_a_slot_missed_beyond_the_window_is_recorded_as_missed(tmp_path):
     # a day and an hour late on an hourly job: past the catch-up window, so
     # it is given up on, and the row says why
-    from solus import backonline
+    from stick import backonline
     late = backonline.CATCHUP_WINDOW_S + 3600
     a, st, sid = _agent(tmp_path, every=3600, due=time.time() - late)
     _spin(a, st, sid, want=lambda runs: bool(runs), ticks=60)
@@ -196,7 +196,7 @@ def test_a_fire_blocked_by_the_daily_cap_is_recorded(tmp_path):
     # THE SEED IS THE KEY THE CODE USES (main 12-16): the cap keys his day now,
     # so a seed built from the box's calendar stops matching and the test goes
     # green for the wrong reason - it read as a fire that was not capped.
-    from solus import dates
+    from stick import dates
     day = dates.day_in(getattr(a.cfg, "timezone", "") or "",
                        time.time())
     st.db.execute("UPDATE schedules SET fires_today=?, fires_day=?"

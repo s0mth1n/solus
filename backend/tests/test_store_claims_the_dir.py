@@ -17,8 +17,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import dirlock
-from solus.store import Store
+from stick import dirlock
+from stick.store import Store
 
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -57,7 +57,7 @@ def test_a_second_process_is_refused_and_the_refusal_names_the_holder(tmp_path):
     holder = Store(str(tmp_path))
     try:
         out = _child(
-            "from solus.store import Store\n"
+            "from stick.store import Store\n"
             "Store(%r)\n"
             "print('OPENED')\n" % str(tmp_path))
         assert out.returncode != 0, out.stdout
@@ -82,7 +82,7 @@ def test_a_reader_in_that_second_process_still_succeeds(tmp_path):
         db = os.path.join(str(tmp_path), "solus.db")
         out = _child(
             "import sqlite3\n"
-            "from solus import dirlock\n"
+            "from stick import dirlock\n"
             "tok = dirlock.claim(%r, exclusive=False)\n"
             "con = sqlite3.connect('file:%s?mode=ro', uri=True)\n"
             "print('ROWS', con.execute('SELECT count(*) FROM memory')"
@@ -103,7 +103,7 @@ def test_a_killed_holder_does_not_leave_a_store_nobody_can_open(tmp_path):
         [sys.executable, "-c",
          "import sys; sys.path.insert(0, %r)\n" % _HERE
          + "import time\n"
-           "from solus.store import Store\n"
+           "from stick.store import Store\n"
            "st = Store(%r)\n" % str(tmp_path)
          + "print('READY', flush=True)\n"
            "time.sleep(60)\n"],

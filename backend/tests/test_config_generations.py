@@ -9,7 +9,7 @@ These tests drive the module directly and then the real turn path, so the
 claim is not only that the model behaves but that a turn in flight cannot have
 its model or approval mode changed under it.
 
-WHY THE BITE IS A MUTATION AND NOT A REVERT. solus/generations.py is imported
+WHY THE BITE IS A MUTATION AND NOT A REVERT. stick/generations.py is imported
 at module import, so deleting the file fails collection rather than a test -
 a reader who reverts it learns nothing about behaviour, only that an import
 broke. The guard that actually bites is
@@ -20,8 +20,8 @@ why the two-turn case is the pinned one.
 """
 import asyncio
 
-from solus import generations as G
-from solus.config import Provider
+from stick import generations as G
+from stick.config import Provider
 from tests.test_fixes import make_app, run
 import pytest
 

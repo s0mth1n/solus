@@ -10,7 +10,7 @@ any tool that prints it.
 import json
 import os
 
-from solus import providerenv, redact
+from stick import providerenv, redact
 
 NAME = "XAI_API_KEY"
 OLD = "xai-old-0000000001"

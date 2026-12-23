@@ -4,7 +4,7 @@
     python3 backend/scripts/soak.py --turns 2000 --every 200
 
 It boots the app the way the tests do (fake Telegram, mock model), drives the
-mixed turns in solus/soak.py, and prints what grew. Nothing here talks to the
+mixed turns in stick/soak.py, and prints what grew. Nothing here talks to the
 network or to a real chat: it is the same harness the suite uses.
 
 The exit code is 0 whatever the numbers are. A soak is a measurement; the
@@ -23,7 +23,7 @@ BACKEND = os.path.dirname(HERE)
 sys.path.insert(0, BACKEND)
 sys.path.insert(0, os.path.join(BACKEND, "tests"))
 
-from solus import soak  # noqa: E402
+from stick import soak  # noqa: E402
 
 
 def main(argv=None) -> int:

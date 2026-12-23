@@ -13,7 +13,7 @@ import re
 from datetime import date
 
 from test_core import make_app, run
-from solus.agent import _next_weekday_on
+from stick.agent import _next_weekday_on
 
 BAD = [
     "email my landlord that I'll pay the rent on friday",
@@ -191,10 +191,10 @@ def test_a_hedge_is_left_to_the_hedge_branch_and_a_negation_is_refused():
     row and is never stored; a hedge is his uncertainty and belongs to C5
     (day-fact-hedge), which stores it tentative. If a hedge word creeps back
     into _SUBJECT_NO, C5's rows can never be written and this goes red."""
-    from solus.agent import Solus
+    from stick.agent import Stick
     for sub in ("the Sam isn't coming", "the shoot is not going ahead",
                 "the shoot never happens", "the shoot isn't until"):
-        assert Solus._subject_refuses(sub) is True, sub
+        assert Stick._subject_refuses(sub) is True, sub
     for sub in ("maybe the shoot", "perhaps the shoot",
                 "probably the shoot", "possibly the shoot", "the shoot"):
-        assert Solus._subject_refuses(sub) is False, sub
+        assert Stick._subject_refuses(sub) is False, sub

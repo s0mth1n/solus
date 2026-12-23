@@ -6,8 +6,8 @@ import os
 import sqlite3
 import time
 
-from solus import doctor
-from solus.store import Store
+from stick import doctor
+from stick.store import Store
 from test_core import FakeTG
 
 
@@ -17,8 +17,8 @@ def run(c):
 
 def _agent(store, tmp_path, tg=None):
     from types import SimpleNamespace
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.store = store
     a.cfg = SimpleNamespace(data_dir=str(tmp_path))
     a.trace = lambda *x, **k: None
@@ -71,7 +71,7 @@ def test_backup_snapshot_goes_to_the_owner_off_host(tmp_path):
 def test_backup_failing_integrity_is_deleted_and_announced(tmp_path, monkeypatch):
     """Survey 12.2: a snapshot that fails its integrity check is no
     backup - it is deleted and the owner hears it plainly."""
-    import solus.agent as agent_mod
+    import stick.agent as agent_mod
     st = Store(str(tmp_path))
     tg = FakeTG()
     a = _agent(st, tmp_path, tg)
@@ -91,7 +91,7 @@ def test_backup_failing_integrity_is_deleted_and_announced(tmp_path, monkeypatch
 
 def test_integrity_check_helper_reads_real_files(tmp_path):
     """The check itself: a real snapshot passes, a garbage file fails."""
-    from solus.agent import _integrity_ok
+    from stick.agent import _integrity_ok
     st = Store(str(tmp_path))
     st.remember("fact", "x")
     good = _snapshot(st, tmp_path, "20261201-030000")
@@ -212,7 +212,7 @@ def test_a_corrupt_db_restores_from_a_copy_taken_before_a_migration(
     """A data migration's own pre-flight copy is a restore point, and
     restoring it has to work: the schema under it is older than this build,
     so the app has to bring it forward and his facts have to come back."""
-    from solus import migrations
+    from stick import migrations
     st = Store(str(tmp_path))
     st.remember("fact", "the good fact")
     st.close()
@@ -241,7 +241,7 @@ def test_a_corrupt_db_restores_from_a_copy_taken_before_a_migration(
 def test_a_broken_copy_from_before_a_migration_is_not_offered(tmp_path):
     """Listed but not offered: a copy that will not open is skipped, and the
     boot is the clean start it would have been without it."""
-    from solus import migrations
+    from stick import migrations
     st = Store(str(tmp_path))
     st.remember("fact", "doomed")
     st.close()
@@ -300,7 +300,7 @@ def test_a_snapshot_it_could_not_check_is_kept_and_says_so(tmp_path,
     had one (main 12-17). Deleting it throws away the one copy taken while the
     store was readable, and "failed its integrity check" is a claim nothing
     established."""
-    import solus.agent as agent_mod
+    import stick.agent as agent_mod
     st = Store(str(tmp_path))
     tg = FakeTG()
     a = _agent(st, tmp_path, tg)
@@ -321,7 +321,7 @@ def test_the_verdict_tells_a_bad_snapshot_from_one_it_could_not_open(tmp_path):
     """The three states, on real files: a good snapshot, a file that opens and
     is not a database (the check ran and said no), and a file this process
     cannot open at all (no check happened)."""
-    from solus.agent import _integrity_verdict
+    from stick.agent import _integrity_verdict
     st = Store(str(tmp_path))
     st.remember("fact", "x")
     good = _snapshot(st, tmp_path, "20261201-030000")
@@ -362,7 +362,7 @@ def _events(a):
 
 
 def test_the_unchecked_backup_is_traced_with_its_error(tmp_path, monkeypatch):
-    import solus.agent as agent_mod
+    import stick.agent as agent_mod
     st = Store(str(tmp_path))
     tg = FakeTG()
     a = _real_trace_agent(st, tmp_path, tg)
@@ -376,7 +376,7 @@ def test_the_unchecked_backup_is_traced_with_its_error(tmp_path, monkeypatch):
 
 
 def test_the_failed_backup_is_traced(tmp_path, monkeypatch):
-    import solus.agent as agent_mod
+    import stick.agent as agent_mod
     st = Store(str(tmp_path))
     tg = FakeTG()
     a = _real_trace_agent(st, tmp_path, tg)

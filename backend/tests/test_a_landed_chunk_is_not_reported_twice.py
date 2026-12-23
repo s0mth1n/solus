@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import solus.telegram as telegram  # noqa: E402
+import stick.telegram as telegram  # noqa: E402
 
 
 class _FakeStore:

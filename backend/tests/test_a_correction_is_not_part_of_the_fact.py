@@ -22,7 +22,7 @@ not a cue. Only the forms that are instructions are matched - "update that",
 "actually" - so a sentence that merely starts with the same word ("update the
 plumber is coming monday") is left alone.
 """
-from solus.store import Store, strip_imperative
+from stick.store import Store, strip_imperative
 
 
 def test_the_correction_cue_is_not_the_fact():

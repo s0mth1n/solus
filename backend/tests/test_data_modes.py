@@ -9,7 +9,7 @@ folder under the data folder, 0600 for every file, asserted at boot and by
 """
 import os
 
-from solus import modes
+from stick import modes
 
 
 def _loose(path, mode):
@@ -113,7 +113,7 @@ def test_the_warning_says_what_is_true_about_reachability(tmp_path):
     other user could reach them. The warning says the mode is open and the
     folder is what keeps it private - not "other users can read it", which the
     measurement contradicts."""
-    from solus import doctor
+    from stick import doctor
     from test_core import make_app
 
     app, srv = make_app(tmp_path, [])

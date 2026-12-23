@@ -20,8 +20,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import agent as A  # noqa: E402
-from solus import tools  # noqa: E402
+from stick import agent as A  # noqa: E402
+from stick import tools  # noqa: E402
 
 #: The front tools whose own work can outrun the per-call cap. Each one has to
 #: be exempt, because the cap would otherwise cut real work off mid-flight and

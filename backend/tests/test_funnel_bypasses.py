@@ -12,7 +12,7 @@ ledger in the same commit.
 
 import asyncio
 
-from solus import tools
+from stick import tools
 from test_core import make_app
 
 
@@ -70,8 +70,8 @@ def test_a_goal_speaking_is_recorded_like_every_other_send(tmp_path):
     here instead: inside the window nothing is sent and nothing is recorded,
     outside it the line is sent and recorded like every other send, which is
     the funnel pin this file exists for."""
-    from solus import goals as _goals
-    from solus import quiet as quiet_mod
+    from stick import goals as _goals
+    from stick import quiet as quiet_mod
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     app.cfg.quiet_start, app.cfg.quiet_end = 23, 7
     real = quiet_mod.local_hour
@@ -100,7 +100,7 @@ def test_a_goal_speaking_is_recorded_like_every_other_send(tmp_path):
 def test_a_watch_firing_is_recorded_like_every_other_send(tmp_path):
     """The watcher builds the same kind of closure, with the same hole: a
     watch that fired reached him with no row behind it."""
-    from solus import watch as _watch
+    from stick import watch as _watch
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
         _watch.register(app)
@@ -120,7 +120,7 @@ def test_the_voice_note_goes_through_the_voice_funnel(tmp_path, monkeypatch):
     today, so nothing visible changes - what changes is that the only way in
     is the funnel, so a caption added there later is guarded and a second
     door cannot appear unnoticed."""
-    from solus import agent as _ag, tts as _tts
+    from stick import agent as _ag, tts as _tts
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
         monkeypatch.setattr(_tts, "engine", lambda cfg: "piper")

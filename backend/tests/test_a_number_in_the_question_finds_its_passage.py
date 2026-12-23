@@ -26,8 +26,8 @@ ranking, not this, decides what comes first.
 """
 import os
 
-from solus import docanswer, docindex
-from solus.store import Store
+from stick import docanswer, docindex
+from stick.store import Store
 
 
 def _file(tmp_path, name, text):

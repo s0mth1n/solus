@@ -8,7 +8,7 @@ did. A missing call is invisible to every check we had: the module imports,
 `compileall` passes, and no test reaches a function nobody calls, because a
 test that reached it would be the caller.
 
-    python3 scripts/no_caller.py backend/solus
+    python3 scripts/no_caller.py backend/stick
 
 Exit 0 when every function and method has a caller, 1 when one does not, 2
 when there is no Python under the path to read or the allowlist itself is
@@ -166,7 +166,7 @@ def load_allowlist(path: str = None) -> dict:
 
 
 def main(argv: list) -> int:
-    root = argv[0] if argv else "backend/solus"
+    root = argv[0] if argv else "backend/stick"
     allow_path = argv[1] if len(argv) > 1 else None
     # A CHECK THAT WALKED NOTHING IS NOT A CLEAN TREE (12-20). The definitions
     # come only from files under `root`, so a path that is not there yields no

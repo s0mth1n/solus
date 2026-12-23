@@ -54,11 +54,11 @@ def test_another_event_kind_is_not_rewritten(tmp_path):
     assert app.appapi.events[0][1]["command"] == "a\u202eb"
 
 
-def _fake_solus(sent, **attrs):
+def _fake_stick(sent, **attrs):
     """A Solus whose only real part is the streaming closure in _chat."""
     import asyncio
     from types import SimpleNamespace
-    from solus.agent import Solus
+    from stick.agent import Stick
 
     async def inner(msgs, **kw):
         kw["_on_delta"]("the report says 4 files, and here is the list")
@@ -70,7 +70,7 @@ def _fake_solus(sent, **attrs):
                 _front_live_tool=False, _delegated_this_turn=False)
     base.update(attrs)
     fake = SimpleNamespace(**base)
-    asyncio.run(Solus._chat(fake, [], _stream_app=True))
+    asyncio.run(Stick._chat(fake, [], _stream_app=True))
     return fake
 
 
@@ -79,7 +79,7 @@ def test_a_delegated_turn_streams_no_partial_text_to_the_app():
     it was writing when it handed off, and none of it may reach the app as a
     delta, or he reads a half-sentence that the report then contradicts."""
     sent = []
-    _fake_solus(sent, _delegated_this_turn=True)
+    _fake_stick(sent, _delegated_this_turn=True)
     assert not [e for e in sent if e[0] == "delta"], sent
 
 
@@ -87,6 +87,6 @@ def test_an_ordinary_turn_does_stream_partial_text():
     """The other half of the rule, so the test above cannot pass by the
     stream being dead: an ordinary turn does reach the app as it lands."""
     sent = []
-    _fake_solus(sent)
+    _fake_stick(sent)
     assert [e[1]["text"] for e in sent if e[0] == "delta"] == \
         ["the report says 4 files, and here is the list"], sent

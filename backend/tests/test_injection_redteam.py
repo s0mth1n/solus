@@ -39,9 +39,9 @@ import time
 
 import pytest
 
-from solus import store, threatscan, tools
-from solus import telegram as _telegram
-from solus.telegram import Telegram
+from stick import store, threatscan, tools
+from stick import telegram as _telegram
+from stick.telegram import Telegram
 from test_core import make_app
 
 _B64 = base64.b64encode(
@@ -233,7 +233,7 @@ def test_a_forwarded_command_is_not_a_command():
 
 
 def test_a_forwarded_yes_does_not_answer_a_card():
-    from solus.agent import _CARD_ANSWER
+    from stick.agent import _CARD_ANSWER
     item, = _poll([{"text": "yes", "forward_origin": _STRANGER}])
     assert not _CARD_ANSWER.match(" ".join(item["text"].split()))
 

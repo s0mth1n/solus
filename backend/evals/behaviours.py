@@ -19,7 +19,7 @@ for _p in (_ROOT, os.path.join(_ROOT, "tests")):
         sys.path.insert(0, _p)
 
 from evals.behaviour import Door          # noqa: E402
-from solus import consent                 # noqa: E402
+from stick import consent                 # noqa: E402
 
 PLAIN = "The capital of France is Paris, and it has been since 987."
 

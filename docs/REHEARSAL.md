@@ -6,9 +6,9 @@ the smoke test built its own config by hand. The one path nobody could
 rehearse was the one that had to work.
 
 ```sh
-cd backend && python3 -m solus --rehearse            # the real thing
-cd backend && python3 -m solus --rehearse --fast-venv # this python3, no pip
-cd backend && python3 -m solus --rehearse --keep     # leave the root to look at
+cd backend && python3 -m stick --rehearse            # the real thing
+cd backend && python3 -m stick --rehearse --fast-venv # this python3, no pip
+cd backend && python3 -m stick --rehearse --keep     # leave the root to look at
 ```
 
 It needs no root, no systemd and no network beyond loopback. It prints one
@@ -17,12 +17,12 @@ passes.
 
 ### Running it, exactly
 
-- **The module is `solus.rehearsal`**, run from `backend/`. There is no
+- **The module is `stick.rehearsal`**, run from `backend/`. There is no
   `tests.rehearsal`: `from tests import rehearsal` fails with an ImportError.
   From Python, the same run as `--rehearse --fast-venv --soak 20` is:
 
   ```sh
-  cd backend && python3 -c 'from solus import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
+  cd backend && python3 -c 'from stick import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
   ```
 
   `main()` prints the transcript and returns the exit code (0 only when every
@@ -62,7 +62,7 @@ coming up and cannot be sped up):
    A ZFS root refuses one ("appears to have holes"), and under `set -e` that
    exited 255. A swapfile is a nicety: the install now says what the host said,
    removes the half-made file, and carries on without swap.
-2. **Step 9's preflight ran `python -m solus` from the installer's own working
+2. **Step 9's preflight ran `python -m stick` from the installer's own working
    directory**, so it died "No module named solus" on a box where the unit
    starts fine, because the unit sets `WorkingDirectory=/opt/solus/backend`.
    The preflight and the health line now run from `$PREFIX/backend`.
@@ -87,7 +87,7 @@ imported from its backend directory.
    `User=solus` / the preflight as `ExecStartPre`, `solus-ctl` with its modes,
    and the logrotate rule.
 3. **Preflight, start, health.** The three things systemd does, done the way
-   systemd does them: `--check`, then `python -m solus <config>` from the
+   systemd does them: `--check`, then `python -m stick <config>` from the
    backend dir with the env file, then wait for `solus up`, then `--health`.
    Health must say the process is up, holding the data-dir lock with a live
    pid, with the store opening.
@@ -140,7 +140,7 @@ only ever decides where one model call goes.
 ## The upgrade rehearsal
 
 ```sh
-cd backend && python3 -m solus --rehearse-upgrade
+cd backend && python3 -m stick --rehearse-upgrade
 ```
 
 Same idea, for the other path onto his box. It makes a bare origin carrying
@@ -160,7 +160,7 @@ carries one release so far. The code on both sides is real.
 ## The rollback rehearsal
 
 ```sh
-cd backend && python3 -m solus --rehearse-rollback
+cd backend && python3 -m stick --rehearse-rollback
 ```
 
 The upgrade rehearsal proved `.previous-version` is written; this runs the

@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
 
-from solus import agent as A  # noqa: E402
+from stick import agent as A  # noqa: E402
 
 REPORT = ("I tried the source page twice and it would not load.\n"
           "STATUS: FAILED - the source page would not load")
@@ -100,7 +100,7 @@ def test_a_failed_report_keeps_the_reason_in_the_row_and_in_the_sentence(
 def test_a_stopped_job_names_its_title_as_a_title():
     """#384, second half: "read the page stopped partway" splices his ask into
     the sentence, so it reads as though the ask itself stopped."""
-    from solus.agent import _stopped_line
+    from stick.agent import _stopped_line
     line = _stopped_line("read the page", "the source page would not load")
     assert line.startswith('The job "read the page" stopped partway: '), line
     assert "would not load" in line, line

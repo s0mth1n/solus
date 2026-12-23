@@ -27,7 +27,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.tools import looks_secret  # noqa: E402
+from stick.tools import looks_secret  # noqa: E402
 
 
 def main() -> int:
@@ -63,7 +63,7 @@ def main() -> int:
         db.executemany("DELETE FROM memory WHERE id=?",
                        [(r[0],) for r in hits])
     if msgs:
-        from solus import redact as _r
+        from stick import redact as _r
         for mid, role, content in msgs:
             clean = _r.redact(content)
             db.execute("UPDATE messages SET content=? WHERE id=?", (clean, mid))

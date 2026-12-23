@@ -16,8 +16,8 @@ import json
 import pytest
 
 from test_core import make_app
-from solus import receipt, tools
-from solus.config import Config
+from stick import receipt, tools
+from stick.config import Config
 
 CLEAN = {
     "vendor": "Saffron Kitchen", "date": "14/12/2026", "currency": "INR",

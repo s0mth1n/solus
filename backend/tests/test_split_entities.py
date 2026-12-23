@@ -18,8 +18,8 @@ The test is parametrised the way theirs is: every delimiter unit, at every
 offset that moves the boundary through it.
 """
 
-from solus import msgshape
-from solus.telegram import _md_to_html, _rendered
+from stick import msgshape
+from stick.telegram import _md_to_html, _rendered
 
 LIMIT = 4000
 

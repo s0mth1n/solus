@@ -25,7 +25,7 @@ import time
 import pytest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from solus import egress, webread
+from stick import egress, webread
 
 TICK_S = 0.02
 SLOW_S = 0.5          # one blocking resolution

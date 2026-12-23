@@ -1,6 +1,6 @@
 """The corpus is the contract, and the gate may only raise a tier.
 
-Two halves. The corpus half runs every case through solus.shellgate and
+Two halves. The corpus half runs every case through stick.shellgate and
 asserts the verdict, the rule and the words the reason must contain - a
 change that loosens the gate breaks a named case. The integration half drives
 risk.classify_shell, the function the shell tool, the front turn and the
@@ -16,10 +16,10 @@ import os
 
 import pytest
 
-from solus import risk, shellgate
+from stick import risk, shellgate
 
 CORPUS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "solus", "shellgate", "corpus.json")
+                           "stick", "shellgate", "corpus.json")
 CORPUS = json.loads(open(CORPUS_PATH, encoding="utf-8").read())
 CASES = CORPUS["cases"]
 WS = CORPUS["workspace"]
@@ -28,7 +28,7 @@ IDS = [c["id"] for c in CASES]
 
 
 def _tier(cmd, data_dir=WS):
-    from solus.agent import RISKY_SHELL
+    from stick.agent import RISKY_SHELL
     return risk.classify_shell(cmd, RISKY_SHELL, data_dir)
 
 

@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import health as H
+from stick import health as H
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +88,7 @@ def test_up_when_the_lock_is_held(tmp_path):
         assert h["ok"] is False
         assert any("no channel can reach it" in p for p in h["problems"])
         # with the app api listening, everything it can check is true
-        from solus.config import load
+        from stick.config import load
         port = load(path).app_port
         srv.bind(("127.0.0.1", port))
         srv.listen(5)
@@ -128,7 +128,7 @@ def test_empty_allowlist_with_silent_strangers_is_a_problem(tmp_path):
 
 
 def test_token_file_is_read_when_the_env_is_empty(tmp_path):
-    from solus.config import load
+    from stick.config import load
     p = _cfg(tmp_path)
     data = tmp_path / "data"
     os.makedirs(data, exist_ok=True)
@@ -156,7 +156,7 @@ def test_unknown_sender_is_silent_in_a_deploy():
     """The Telegram client drops a stranger without a reply when the mode is
     silent, and still greets them only when pairing is asked for."""
     import asyncio
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
 
     sent = []
 
@@ -187,7 +187,7 @@ def test_stranger_message_is_logged_with_its_id_and_ignored(capsys):
     """A silent bot must still leave a trace: the id that messaged, so a
     wrong allowlist number is one log line away from being fixed."""
     import asyncio
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
 
     class Store:
         def kv_get(self, k, d=None):
@@ -228,13 +228,13 @@ def test_a_live_process_is_up_even_without_the_lock_file(tmp_path):
     import os
     import subprocess
     import sys
-    from solus import health
+    from stick import health
 
     data = tmp_path / "data"
     data.mkdir()
     # a real, live process whose command line says solus
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
-                             "solus"], )
+                             "stick"], )
     try:
         (data / "solus.pid").write_text(str(proc.pid))
         assert health.lock_state(str(data)) == "missing"
@@ -288,7 +288,7 @@ def test_a_healthy_box_still_reads_ok(tmp_path):
     this, a change that made every box read degraded would stay green."""
     import fcntl
     import socket
-    from solus.config import load
+    from stick.config import load
 
     path, data = _running(tmp_path)
     lock = data / "solus.lock"
@@ -365,7 +365,7 @@ def test_a_provider_with_no_declared_window_is_named_on_the_line(tmp_path):
     """A zero window is not a big one (12-19): with no declared context the
     system message is never fitted, and the providers line said nothing."""
     from types import SimpleNamespace
-    from solus import health
+    from stick import health
 
     def _prov(name, ctx):
         return SimpleNamespace(name=name, model="m", api_key_env="K",

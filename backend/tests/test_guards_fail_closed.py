@@ -11,7 +11,7 @@ as real input, not by mocking the comparison to raise.
 """
 from types import SimpleNamespace
 
-from solus import tools
+from stick import tools
 
 
 class _Ctx:
@@ -64,7 +64,7 @@ def test_the_private_guard_fails_closed_too(tmp_path):
     # assert that any file at the data root was refused, which refused the
     # owner's own list.txt too - a worker told "that path is the app's" never
     # read the file it was asked for and reported a verification it had not
-    # done. What is private is named by solus/deny.py, so the assertion uses a
+    # done. What is private is named by stick/deny.py, so the assertion uses a
     # name that is on that list and one that is not.
     assert tools._private_guard(ctx, str(tmp_path / "secrets.json")), \
         "the app's secrets store was readable by a worker"

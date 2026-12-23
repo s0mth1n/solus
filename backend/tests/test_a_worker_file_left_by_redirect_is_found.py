@@ -15,7 +15,7 @@ workspace. A fix that only moves the path would drop the fallback.
 
 import os
 
-from solus import shellrun
+from stick import shellrun
 from test_core import make_app
 
 

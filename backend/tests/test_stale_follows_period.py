@@ -16,7 +16,7 @@ of it keeps the allowance alone.
 import os
 import time
 
-from solus import loops
+from stick import loops
 from test_core import make_app, run
 
 

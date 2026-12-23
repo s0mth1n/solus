@@ -8,8 +8,8 @@ including after a restart, which is when a redelivery is likeliest (12-16).
 import asyncio
 
 from test_whatsapp import body_for, creds, http, make, sign
-from solus import whatsapp as wa
-from solus.store import Store
+from stick import whatsapp as wa
+from stick.store import Store
 
 
 def _post(port, body):

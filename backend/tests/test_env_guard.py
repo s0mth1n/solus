@@ -13,7 +13,7 @@ import os
 import subprocess
 import sys
 
-from solus import envcheck
+from stick import envcheck
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REQ = os.path.join(HERE, "requirements.txt")

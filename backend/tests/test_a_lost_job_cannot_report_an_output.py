@@ -22,7 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import verify  # noqa: E402
+from stick import verify  # noqa: E402
 
 PHONE_TEXT = (
     "The background task ran `echo rig-output-12345` (job "
@@ -107,7 +107,7 @@ def test_a_lost_jobs_row_is_not_left_claiming_an_output(tmp_path):
 
     from test_core import make_app
 
-    from solus import bgjob
+    from stick import bgjob
     app, srv = make_app(tmp_path, [])
     try:
         tid = app.store.task_create("run the command", "echo rig-output-12345")

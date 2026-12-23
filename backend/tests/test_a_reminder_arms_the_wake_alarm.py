@@ -19,7 +19,7 @@ import asyncio
 import json
 import time
 
-from solus.phone import PhoneTools
+from stick.phone import PhoneTools
 
 from test_core import make_app, run
 

@@ -172,7 +172,7 @@ def test_an_app_only_host_delivers_its_document(tmp_path):
     only a truthy send counts, a document the app did take was not counted, the
     task stayed open, and the silence sweep spoke for a delivery that happened.
     The honest answer from that transport is True: the app has the file."""
-    from solus.telegram import NullTG
+    from stick.telegram import NullTG
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     tid, p = _task_with_a_file(app, tmp_path)
     app.tg = NullTG()

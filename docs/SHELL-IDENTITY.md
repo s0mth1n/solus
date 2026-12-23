@@ -41,7 +41,7 @@ than none, because everything downstream would report it as one.
 
 ## What the agent does with it
 
-`solus/shellrun.py` runs a command as that user when there is no proven
+`stick/shellrun.py` runs a command as that user when there is no proven
 sandbox: `setpriv --reuid --regid --clear-groups` before the shell starts, so
 the command never holds the app's identity at all. The note on the result says
 `(runs as solus-shell)`. When the box cannot drop to it (not root, no

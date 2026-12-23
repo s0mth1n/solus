@@ -13,8 +13,8 @@ So: a turn that parks says one line whatever the last wait was, and the line
 names the failure it actually saw, because a rate limit and a model that is
 failing are two different facts.
 """
-import solus.agent as A
-from solus import reacts
+import stick.agent as A
+from stick import reacts
 from test_core import make_app, run
 
 
@@ -71,9 +71,9 @@ def test_the_park_line_follows_the_failure_it_saw():
     for wait in (0.0, 0.5, 2.0, 45.0, 60.0):
         quota = A.AllProvidersDown(wait, provider="p1", model="m1",
                                    kind="quota")
-        assert "rate-limited" in A.Solus._parked_line(None, quota), wait
+        assert "rate-limited" in A.Stick._parked_line(None, quota), wait
     for wait in (0.0, 5.0, 60.0):
         for kind in ("unavailable", "empty", "rejected"):
             other = A.AllProvidersDown(wait, provider="p1", model="m1",
                                        kind=kind)
-            assert "failing" in A.Solus._parked_line(None, other), (wait, kind)
+            assert "failing" in A.Stick._parked_line(None, other), (wait, kind)

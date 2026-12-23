@@ -17,8 +17,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus import agent as A  # noqa: E402
-from solus import bgjob  # noqa: E402
+from stick import agent as A  # noqa: E402
+from stick import bgjob  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 
@@ -31,7 +31,7 @@ def test_the_registry_row_carries_the_task_that_started_it(tmp_path):
     src = Path(bgjob.__file__).read_text(encoding="utf-8")
     assert '"task": int(task) if task else None,' in src
     assert "task=None) -> dict:" in src
-    tsrc = Path(__import__("solus.tools", fromlist=["x"]).__file__).read_text(
+    tsrc = Path(__import__("stick.tools", fromlist=["x"]).__file__).read_text(
         encoding="utf-8")
     assert 'task=getattr(ctx, "task_id", None),' in tsrc
 
@@ -99,7 +99,7 @@ def test_the_processes_pass_calls_it(tmp_path):
 def test_a_recovery_line_does_not_invent_a_cause():
     """Live 12-19: the box spoke "I restarted after the process ended on its
     own" when systemd had restarted it. An exit status is not a cause."""
-    from solus import unitrecord
+    from stick import unitrecord
     said = unitrecord.line({"ok": True, "result": "exit-code", "status": 0})
     assert "on its own" not in said, said
     assert "cannot tell you whether it ended by itself" in said, said

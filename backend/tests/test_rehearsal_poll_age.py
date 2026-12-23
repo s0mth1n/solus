@@ -15,7 +15,7 @@ import time
 import pytest
 import yaml
 
-from solus import rehearsal, smoke
+from stick import rehearsal, smoke
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
@@ -90,7 +90,7 @@ def test_a_poll_that_stops_completing_is_caught_by_the_poll_age(tmp_path):
                SOLUS_TG_TOKEN="123456:TESTTOKEN", STUB_KEY="x")
     log = tmp_path / "agent.log"
     logf = open(log, "w")
-    proc = subprocess.Popen([sys.executable, "-u", "-m", "solus",
+    proc = subprocess.Popen([sys.executable, "-u", "-m", "stick",
                              str(cfg_path)], cwd=BACKEND, env=env,
                             stdout=logf, stderr=subprocess.STDOUT)
     try:

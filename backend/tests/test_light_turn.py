@@ -31,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus.agent import (_effort_tier, _light_claim,  # noqa: E402
+from stick.agent import (_effort_tier, _light_claim,  # noqa: E402
                          _names_tool_work)
 from test_core import make_app  # noqa: E402
 

@@ -10,8 +10,8 @@ second call reads nothing.
 import builtins
 import os
 
-from solus import projindex
-from solus.tools import run_tool
+from stick import projindex
+from stick.tools import run_tool
 from test_core import make_app, run
 
 

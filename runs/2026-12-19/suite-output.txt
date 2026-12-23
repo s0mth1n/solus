@@ -169,7 +169,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_deny_reason_re
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push origin main"})}}
@@ -201,7 +201,7 @@ tests/test_approval_fields.py:161: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f100a278fc0>, tid = 9
+a = <stick.agent.Solus object at 0x7f100a278fc0>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -227,7 +227,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_session_allow_
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push --force origin main"})}}
@@ -260,7 +260,7 @@ tests/test_approval_fields.py:484: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f10093758b0>, tid = 9
+a = <stick.agent.Solus object at 0x7f10093758b0>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -417,9 +417,9 @@ data_dir = '/tmp/tmp04svue8l'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 _______________ test_the_snippet_runs_in_the_jobs_own_workspace ________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -468,9 +468,9 @@ data_dir = '/tmp/tmp5o6lzqaj'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 ________________________ test_bash_and_unknown_language ________________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -517,9 +517,9 @@ data_dir = '/tmp/tmps_t3xgs4'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 ____________________ test_a_timeout_kills_the_process_group ____________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -566,9 +566,9 @@ data_dir = '/tmp/tmpobq4sn0l'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 _____________________ test_output_is_capped_not_a_megabyte _____________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -615,9 +615,9 @@ data_dir = '/tmp/tmp1qeylpav'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 ______________________ test_no_app_key_reaches_the_child _______________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -668,9 +668,9 @@ data_dir = '/tmp/tmpm49uw8g9'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 ________________ test_a_path_outside_is_refused_before_it_runs _________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -738,9 +738,9 @@ data_dir = '/tmp/tmp9stc6huy'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 _______________ test_a_write_outside_is_contained_by_the_sandbox _______________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -801,9 +801,9 @@ data_dir = '/tmp/tmpkzddk59h'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 ________________ test_a_write_to_the_sandbox_root_is_read_only _________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -852,9 +852,9 @@ data_dir = '/tmp/tmpsc5ss2kr'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 ___________ test_a_named_network_library_is_refused_without_a_grant ____________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -921,9 +921,9 @@ data_dir = '/tmp/tmpdjvkej_u'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 __________________ test_a_bash_snippet_naming_curl_is_refused __________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -998,9 +998,9 @@ data_dir = '/tmp/tmpxp0nmdu7'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 _______________________ test_the_tool_returns_the_result _______________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -1633,7 +1633,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_capped_worke
     def test_a_capped_worker_keeps_its_system_prompt_and_brief(tmp_path):
         """A provider whose real window is smaller than the one it declares
         refuses the call, so no pre-call estimate could have caught it."""
-        from solus import llm as L
+        from stick import llm as L
         from tests.test_core import make_app, run
         script = {"worker": [{"tool_calls": [("read_file",
                                               {"path": f"big{i}.txt"})]}
@@ -1887,7 +1887,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_the_verdict_te
         """The three states, on real files: a good snapshot, a file that opens and
         is not a database (the check ran and said no), and a file this process
         cannot open at all (no check happened)."""
-        from solus.agent import _integrity_verdict
+        from stick.agent import _integrity_verdict
         st = Store(str(tmp_path))
         st.remember("fact", "x")
         good = _snapshot(st, tmp_path, "20261201-030000")
@@ -1913,7 +1913,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a011582f0>
 
     def test_measured_as_the_user_the_shell_runs_as_is_named(monkeypatch):
         import pwd
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         me = pwd.getpwuid(doctor.os.geteuid()).pw_name
         monkeypatch.setattr(doctor, "_target_user",
                             lambda *a, **k: (me, "the data folder"))
@@ -1939,7 +1939,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a0115b700>
         env-file check raising, the report came back confined with the sentence
         "There is no env file on this box to read" - false, the file was there and
         the check failed. A check nobody could take is a red."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(
@@ -1963,7 +1963,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a0115bcb0>
     def test_absent_is_only_said_when_the_filesystem_said_so(monkeypatch):
         """Absent and unknown are different answers, and only one of them is
         established by os.path.exists()."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(doctor, "_env_unreadable_inside",
@@ -2000,7 +2000,7 @@ _____________ test_an_unreadable_config_says_so_instead_of_no_file _____________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_an_unreadable_config_says0')
 
     def test_an_unreadable_config_says_so_instead_of_no_file(tmp_path):
-        from solus import settings
+        from stick import settings
         from test_core import make_app
         app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
         path = tmp_path / "config.yaml"
@@ -2043,7 +2043,7 @@ E                                            AssertionError: assert False is Tru
 E                                             +  where False = <function run at 0x7f581556fe20>(<coroutine object Solus._ack_task at 0x7f58063ab060>)
 E                                             +    where <function run at 0x7f581556fe20> = asyncio.run
 E                                             +    and   <coroutine object Solus._ack_task at 0x7f58063ab060> = _ack_task(1, origin=1, ask='check the water filter')
-E                                             +      where _ack_task = <solus.agent.Solus object at 0x7f58066b16d0>._ack_task
+E                                             +      where _ack_task = <stick.agent.Solus object at 0x7f58066b16d0>._ack_task
 
 tests/test_a_refused_ack_stops_being_retried.py:99: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -2333,8 +2333,8 @@ ___________ test_a_bare_hour_follows_the_faked_date_not_the_real_one ___________
         equals the faked one and fails at midnight, so this case forces them
         apart by a date nothing else in the run will be."""
         import time as _t
-        from solus import agent as ag
-        from solus.agent import _parse_when
+        from stick import agent as ag
+        from stick.agent import _parse_when
     
         class FakeTime:
             def __init__(self, epoch):
@@ -2528,7 +2528,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_drifty_loop_ca
         app, srv = make_app(tmp_path, script)
         app.cfg.worker_max_steps = 8
         # the drifty-loop mechanics, not live search latency, are under test
-        from solus import tools as _tools
+        from stick import tools as _tools
         _tools._IMPLS["web_search"] = lambda a, c, ap: "no results"
     
         async def go():
@@ -3019,9 +3019,9 @@ data_dir = '/nonexistent-solus-data'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 _____ test_a_command_that_needs_the_network_is_refused_without_an_approval _____
 [gw3] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -3249,7 +3249,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f1007061390>
         """Smoke: one owner message travels the whole core - poll, front turn,
         delegate, worker, PDF build, delivery - against mock servers. Must stay
         under a minute so CI can run it on every push."""
-        import solus.telegram as tgmod
+        import stick.telegram as tgmod
         llm_srv = MockLLMServer([
             {"tool_calls": [("delegate_task", {"title": "Goa trip PDF",
                                                "brief": "3-day Goa trip plan"})]},
@@ -3405,7 +3405,7 @@ tests/test_e2e.py:150: AssertionError
 {"ts": 1797660761.8145995, "event": "wsub_results_forward", "id": 1, "files": 0, "text_len": 19}
 {"ts": 1797660761.8147745, "event": "worker_proc_exit", "id": 1, "status": "failed"}
 {"ts": 1797660761.8183293, "event": "turn_end", "deferred": true, "turn_ms": 2252}
-{"ts": 1797660761.8186598, "event": "worker_proc_stderr", "id": 1, "tail": "/home/claude/solus/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\\m'\n  The quoting is read the way the shell reads it, in both directions: ``r\\m``\n"}
+{"ts": 1797660761.8186598, "event": "worker_proc_stderr", "id": 1, "tail": "/home/claude/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\\m'\n  The quoting is read the way the shell reads it, in both directions: ``r\\m``\n"}
 {"ts": 1797660761.820264, "event": "results_get", "id": 1, "ok": false, "files": 0, "text_len": 19, "qsize": 0}
 {"ts": 1797660761.8266582, "event": "deliver_in", "id": 1, "ok": false, "files_in": 0, "text_len": 19}
 {"ts": 1797660761.8342767, "event": "deliver_set", "id": 1, "ok": false, "wants_file": true, "wants_pdf": true, "registered": 0, "scanned": 0, "delivered": [], "dropped": [], "why": []}
@@ -3676,7 +3676,7 @@ __________ test_the_whole_deploy_runs_on_a_box_that_has_never_had_it ___________
     def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         # the soak runs at a scale a test can afford (the CLI default is 120s);
         # the hang keeps its default, a poll that never answers at all, because
@@ -3691,18 +3691,18 @@ E                 venv: system python3 (fast run; a real deploy builds the venv 
 E         [1/7] install from nothing
 E                 install.sh exit 1
 E                 install output, last 15 lines:
-E                 | /tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+E                 | /tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
 E                 |   The quoting is read the way the shell reads it, in both directions: ``r\m``
 E                 | Traceback (most recent call last):
 E                 |   File "<frozen runpy>", line 203, in _run_module_as_main
 E                 |   File "<frozen runpy>", line 88, in _run_code
-E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
 E                 |     from .agent import Solus
-E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E                 |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E                 |     ...<2 lines>...
 E                 |                    rows as rowsmod, sources, summ, tools, vision)
-E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/tools.py", line 25, in <module>
 E                 |     import httpx
 E                 | ModuleNotFoundError: No module named 'httpx'
 E                 | install: the preflight failed (above). Nothing was started.
@@ -3741,13 +3741,13 @@ E                 [9/9] preflight, start, health (rehearsal: started here, not b
 E                 The quoting is read the way the shell reads it, in both directions: ``r\m``
 E                 File "<frozen runpy>", line 203, in _run_module_as_main
 E                 File "<frozen runpy>", line 88, in _run_code
-E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
 E                 from .agent import Solus
-E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E                 from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E                 ...<2 lines>...
 E                 rows as rowsmod, sources, summ, tools, vision)
-E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/tools.py", line 25, in <module>
 E                 import httpx
 E         FAIL  install.sh finished clean (exit 1)
 E         FAIL  the start reached "solus up" (no poll in the install output)
@@ -3763,13 +3763,13 @@ E         PASS  log rotation installed
 E         [3/7] preflight, start, health (what systemd runs)
 E         FAIL  health says the process is up (as_main
 E           File "<frozen runpy>", line 88, in _run_code
-E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
 E             from .agent import Solus
-E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
 E                            rows as rowsmod, sources, summ, tools, vision)
-E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/tools.py", line 25, in <module>
 E             import httpx
 E         ModuleNotFoundError: No module named 'httpx'
 E         )
@@ -3818,18 +3818,18 @@ root:   /tmp/solus-rehearsal-4t67246v/root
 [1/7] install from nothing
         install.sh exit 1
         install output, last 15 lines:
-        | /tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+        | /tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
         |   The quoting is read the way the shell reads it, in both directions: ``r\m``
         | Traceback (most recent call last):
         |   File "<frozen runpy>", line 203, in _run_module_as_main
         |   File "<frozen runpy>", line 88, in _run_code
-        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
         |     from .agent import Solus
-        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         |     ...<2 lines>...
         |                    rows as rowsmod, sources, summ, tools, vision)
-        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/tools.py", line 25, in <module>
         |     import httpx
         | ModuleNotFoundError: No module named 'httpx'
         | install: the preflight failed (above). Nothing was started.
@@ -3868,13 +3868,13 @@ root:   /tmp/solus-rehearsal-4t67246v/root
         The quoting is read the way the shell reads it, in both directions: ``r\m``
         File "<frozen runpy>", line 203, in _run_module_as_main
         File "<frozen runpy>", line 88, in _run_code
-        File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+        File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
         from .agent import Solus
-        File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+        File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         ...<2 lines>...
         rows as rowsmod, sources, summ, tools, vision)
-        File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+        File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/tools.py", line 25, in <module>
         import httpx
 FAIL  install.sh finished clean (exit 1)
 FAIL  the start reached "solus up" (no poll in the install output)
@@ -3890,13 +3890,13 @@ PASS  log rotation installed
 [3/7] preflight, start, health (what systemd runs)
 FAIL  health says the process is up (as_main
   File "<frozen runpy>", line 88, in _run_code
-  File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+  File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
     from .agent import Solus
-  File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+  File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
     ...<2 lines>...
                    rows as rowsmod, sources, summ, tools, vision)
-  File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+  File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/tools.py", line 25, in <module>
     import httpx
 ModuleNotFoundError: No module named 'httpx'
 )
@@ -4125,7 +4125,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_le
         """
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal, smoke
+        from stick import rehearsal, smoke
     
         tg = smoke.TelegramStub(initial=False)
         src, branch, _head, _dirty = rehearsal._source()
@@ -4186,18 +4186,18 @@ E         [8/9] systemd unit + operator command
 E           rehearsal: systemd is not called here; the unit above is what a VPS runs
 E         [9/9] preflight, start, health
 E         [9/9] preflight, start, health (rehearsal: started here, not by systemd)
-E         /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+E         /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
 E           The quoting is read the way the shell reads it, in both directions: ``r\m``
 E         Traceback (most recent call last):
 E           File "<frozen runpy>", line 203, in _run_module_as_main
 E           File "<frozen runpy>", line 88, in _run_code
-E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/solus/__main__.py", line 28, in <module>
+E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
 E             from .agent import Solus
-E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/solus/agent.py", line 49, in <module>
+E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
 E                            rows as rowsmod, sources, summ, tools, vision)
-E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/solus/tools.py", line 25, in <module>
+E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/stick/tools.py", line 25, in <module>
 E             import httpx
 E         ModuleNotFoundError: No module named 'httpx'
 E         
@@ -5039,7 +5039,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f580aa441a0>
         (b) `rm` inside his folder still does;
         (c) `cat` of a path outside still does.
         """
-        from solus import shellrun
+        from stick import shellrun
     
         root = tmp_path / "Solus"
         root.mkdir()
@@ -5069,7 +5069,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f580aa441a0>
         app._ask_approval = rec
         app._phone_approve = rec
         app.approve = rec
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
         call = {"id": "c1", "function": {
             "name": "shell",
@@ -5116,7 +5116,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58067fe7b0>
             tmp_path, monkeypatch):
         """The inverse that an over-tight guard would bite: a redirect inside his
         folder is a normal write, and a redirect to a system root is refused."""
-        from solus import tools
+        from stick import tools
     
         root = tmp_path / "Solus-live"
         root.mkdir()
@@ -5253,7 +5253,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_missing_file
         Fails when read_path hands back the data-folder path for a relative
         path that exists in neither place."""
         import os
-        from solus.tools import _read_file, read_path
+        from stick.tools import _read_file, read_path
     
         class Ctx:
             is_worker = True
@@ -5475,7 +5475,7 @@ ctx = <test_guards_fail_closed._Ctx object at 0x7f1007127650>, app = None
         ^^^^^^^^^
 E       AttributeError: '_Ctx' object has no attribute 'files'
 
-solus/tools.py:5127: AttributeError
+stick/tools.py:5127: AttributeError
 _________________ test_ordinary_worker_paths_are_still_allowed _________________
 [gw1] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -5514,7 +5514,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58029fd470>
         Three lines, three DIFFERENT tasks named - not one line repeated."""
         # the receipt fires on a task that outlives the threshold, so the
         # threshold is lowered here instead of making the work slow (main 12-13)
-        import solus.agent as A
+        import stick.agent as A
         monkeypatch.setattr(A, "_PROGRESS_RECEIPT_S", 0.5)
         asks = ["compare three free LLM tiers and pick one",
                 "write me a shopping list file for the weekend",
@@ -5529,7 +5529,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58029fd470>
         # a thumbs up and never became a task at all. Two start lines, three asks.
         # The steering trade has its own tests; here the judge is held out of the
         # way so the thing under test - one start line per task - is what runs.
-        import solus.agent as _A
+        import stick.agent as _A
     
         async def _not_a_steer(self, text, task):
             return False
@@ -5707,7 +5707,7 @@ ______________ test_a_check_that_cannot_drop_is_a_skip_not_a_fail ______________
 monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4dd8cd4c90>
 
     def test_a_check_that_cannot_drop_is_a_skip_not_a_fail(monkeypatch):
-        from solus import doctor
+        from stick import doctor
     
         class _Cfg:
             data_dir = ""
@@ -5758,8 +5758,8 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_migrate_does_n
         import os as _os
         import subprocess as _sp
         import sys as _sys
-        from solus.store import Store
-        from solus.__main__ import acquire_lock
+        from stick.store import Store
+        from stick.__main__ import acquire_lock
         data = tmp_path / "d"
         live = Store(str(data))          # the agent, holding its WAL open
         live.kv_set("alive_ts", "1")
@@ -5808,7 +5808,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_migrate_reache
         shape where the guard passes and the pending check is the code that runs.
         """
         import os as _os
-        from solus.store import Store
+        from stick.store import Store
         d = tmp_path / "d"
         live = Store(str(d))               # open, and no lock file taken
         live.kv_set("alive_ts", "1")
@@ -6063,7 +6063,7 @@ keep = False
         import os as _os
         import subprocess as _sp
         import sys as _sys
-        from solus import rehearsal
+        from stick import rehearsal
         spawned = {}
         real_run = rehearsal._run
     
@@ -6098,7 +6098,7 @@ keep = False
 E               AssertionError: the rehearsal left the installer's instance running (keep=False)
 E               assert not True
 E                +  where True = <function _is_solus at 0x7f58075d0040>(29146)
-E                +    where <function _is_solus at 0x7f58075d0040> = <module 'solus.rehearsal' from '/home/claude/solus/backend/solus/rehearsal.py'>._is_solus
+E                +    where <function _is_solus at 0x7f58075d0040> = <module 'stick.rehearsal' from '/home/claude/solus/backend/stick/rehearsal.py'>._is_solus
 
 tests/test_fixes.py:23506: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -6328,7 +6328,7 @@ tests/test_mail_reads_without_touching_and_asks_before_sending.py:137: Assertion
 _____________ test_no_top_level_name_is_defined_twice[docread.py] ______________
 [gw1] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
-path = '/home/claude/solus/backend/solus/docread.py'
+path = '/home/claude/solus/backend/stick/docread.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -6354,16 +6354,16 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_tree_torn_by
         current, the code needs nothing". Dirt detection cannot see that, so an
         interrupted install is restored without asking status anything."""
         env, prefix = _installed_root(tmp_path)
-        tracked = prefix / "backend/solus/__init__.py"
+        tracked = prefix / "backend/stick/__init__.py"
         # the index entry that a killed checkout had already written: the file looks
         # accounted for, and status stops looking at it
         subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
-                        "backend/solus/__init__.py"], check=True)
+                        "backend/stick/__init__.py"], check=True)
         tracked.write_text("# half of a checkout that was killed\n")
         # it starts torn: a test that began with the whole file could pass without
         # the install doing anything at all
         assert tracked.read_text() == "# half of a checkout that was killed\n"
-        whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/solus/__init__.py"],
+        whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/stick/__init__.py"],
                                capture_output=True, text=True).stdout
         assert tracked.read_text() != whole, whole        # it starts torn, not whole
         status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
@@ -7468,10 +7468,10 @@ __________________ test_every_third_party_import_is_declared ___________________
 >       assert not missing, "a fresh checkout cannot import these:\n" + "\n".join(
             sorted(set(missing)))
 E       AssertionError: a fresh checkout cannot import these:
-E         solus/shellgate/ast_view.py imports tree_sitter, no tree_sitter in requirements.txt or requirements-dev.txt
-E         solus/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
+E         stick/shellgate/ast_view.py imports tree_sitter, no tree_sitter in requirements.txt or requirements-dev.txt
+E         stick/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
 E         tests/test_a_degraded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
-E       assert not ['solus/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.tx...raded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt']
+E       assert not ['stick/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.tx...raded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt']
 
 tests/test_gate_env.py:127: AssertionError
 ___________ test_a_thread_started_on_telegram_continues_on_whatsapp ____________
@@ -7586,7 +7586,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_smart_mode_ask
             asked.append((cmd, tier))
             return False
         app._ask_approval = ask
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
     
         def call(cmd):
@@ -7660,9 +7660,9 @@ data_dir = '/tmp/tmp_f31azni'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
-solus/codeexec.py:215: CodeError
+stick/codeexec.py:215: CodeError
 ___________ test_a_package_install_is_one_card_that_says_both_things ___________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -7756,7 +7756,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
     def test_a_rollback_keeps_his_data_and_still_answers():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
@@ -7818,7 +7818,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_another_worker
         through the tool: another worker's scratch is refused in those words, not
         searched (gate, 12-17)."""
         from types import SimpleNamespace
-        from solus import tools
+        from stick import tools
         os.makedirs(tmp_path / "out" / "w7")
         (tmp_path / "out" / "w7" / "secret.md").write_text("the deposit is due\n")
         cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
@@ -7854,7 +7854,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f99d3fd7e00>
         """
         import json
         from test_core import make_app
-        from solus import shellrun
+        from stick import shellrun
         app, srv = make_app(tmp_path, [])
         monkeypatch.setattr(sf, "_PATH",
                             [str(app.cfg.data_dir) + "/second_factor.seed"])
@@ -7953,7 +7953,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_one_shell_cras
         must not affect another)."""
         import asyncio
         from types import SimpleNamespace
-        from solus import tools
+        from stick import tools
         cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
                               shell_sandbox=False, shell_env_pass=(),
                               shell_mem_mb=64)
@@ -8139,7 +8139,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
             "no card was offered for a command that wants the network"
 E       AssertionError: no card was offered for a command that wants the network
 E       assert {}
-E        +  where {} = <solus.agent.Solus object at 0x7f99e4259590>.pending_approvals
+E        +  where {} = <stick.agent.Solus object at 0x7f99e4259590>.pending_approvals
 
 tests/test_shell_network_gate.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -8226,7 +8226,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
                                  "User-Agent": "SolusSkillImport/1"},
                         extensions={"sni_hostname": host}) as r:
 
-solus/skillimport.py:134: 
+stick/skillimport.py:134: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 /usr/lib/python3.13/contextlib.py:214: in __aenter__
     return await anext(self.gen)
@@ -8308,18 +8308,18 @@ tests/test_appapi.py:33: in run
 /usr/lib/python3.13/asyncio/base_events.py:726: in run_until_complete
     return future.result()
            ^^^^^^^^^^^^^^^
-solus/skillimport.py:275: in import_skill
+stick/skillimport.py:275: in import_skill
     text = await _fetch(url, resolve, send)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-solus/skillimport.py:266: in _fetch
+stick/skillimport.py:266: in _fetch
     return await asyncio.wait_for(fetch_text(url, resolve, send),
 /usr/lib/python3.13/asyncio/tasks.py:514: in wait_for
     return await fut
            ^^^^^^^^^
-solus/skillimport.py:204: in fetch_text
+stick/skillimport.py:204: in fetch_text
     return decode_text(await fetch_bytes(url, resolve, send))
                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-solus/skillimport.py:185: in fetch_bytes
+stick/skillimport.py:185: in fetch_bytes
     status, loc, ctype, body = await send(ip, host, path)
                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
@@ -8353,9 +8353,9 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
             raise _bad("the host timed out", 502)
         except httpx.HTTPError as e:
 >           raise _bad(f"could not fetch it ({type(e).__name__})", 502)
-E           solus.curator.CuratorError: could not fetch it (ProxyError)
+E           stick.curator.CuratorError: could not fetch it (ProxyError)
 
-solus/skillimport.py:152: CuratorError
+stick/skillimport.py:152: CuratorError
 _____________ test_a_reminder_he_set_at_midnight_fires_at_midnight _____________
 [gw3] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -8374,7 +8374,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_reminder_he_
         00:00 with the result naming 00:00, and a proactive line at 03:00 is still
         held.
         """
-        from solus import agent as ag
+        from stick import agent as ag
         app, srv = make_app(tmp_path / "mid", [])
         ctx = tools.ToolContext(app.cfg, app.store)
         tok = ag._TURN_TEXT.set("remind me at midnight to check the box")
@@ -8405,7 +8405,7 @@ ____________________ test_too_long_command_is_not_a_denial _____________________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_too_long_command_is_not_a0')
 
     def test_too_long_command_is_not_a_denial(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         a = object.__new__(Solus)
         a.trace = lambda *a_, **k: None
         a._denials = {}
@@ -8466,11 +8466,11 @@ ________ test_a_green_test_that_ignores_the_rows_code_is_called_vacuous ________
         named test has to go red. A test that stays green with its own subject
         broken is not evidence, and the audit has to say so."""
         line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-                '<!--claim: row_3 | code=solus/llm.py::def _turn_digest(turn: '
+                '<!--claim: row_3 | code=stick/llm.py::def _turn_digest(turn: '
                 'list) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
 >       assert got["result"] == "vacuous", got
-E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 11.89s'}
+E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 11.89s'}
 E       assert 'red-baseline' == 'vacuous'
 E         
 E         - vacuous
@@ -8535,7 +8535,7 @@ tests/test_standing_from_card.py:71: in go
     await _wait_card(app, "git push origin main")
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-app = <solus.agent.Solus object at 0x7f99d3cad590>
+app = <stick.agent.Solus object at 0x7f99d3cad590>
 needle = 'git push origin main', tries = 400
 
     async def _wait_card(app, needle, tries=400):
@@ -8658,11 +8658,11 @@ _________ test_a_test_that_goes_red_when_its_code_is_broken_is_proven __________
     @pytest.mark.timeout(300)
     def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
         line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
-                '<!--claim: row_48 | code=solus/risk.py::def cannot_see(cmd: '
+                '<!--claim: row_48 | code=stick/risk.py::def cannot_see(cmd: '
                 'str, depth: int = 0) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
 >       assert got["result"] == "proven", got
-E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 11.82s'}
+E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 11.82s'}
 E       assert 'red-baseline' == 'proven'
 E         
 E         - proven
@@ -8940,19 +8940,19 @@ _____________ test_an_existing_install_upgrades_and_keeps_his_data _____________
     def test_an_existing_install_upgrades_and_keeps_his_data():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
 >       result = rehearsal.run_upgrade_rehearsal(fast_venv=True, timeout=300)
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 tests/test_upgrade_rehearsal.py:30: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-solus/rehearsal.py:1000: in run_upgrade_rehearsal
+stick/rehearsal.py:1000: in run_upgrade_rehearsal
     h = _health(py, cfg, prefix, env)
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-solus/rehearsal.py:199: in _health
+stick/rehearsal.py:199: in _health
     rc, out = _run([py, "-m", "solus", "--health", cfg, "--json"], env,
-solus/rehearsal.py:83: in _run
+stick/rehearsal.py:83: in _run
     p = subprocess.run(cmd, env=env, cwd=cwd, stdout=f,
 /usr/lib/python3.13/subprocess.py:555: in run
     with Popen(*popenargs, **kwargs) as process:
@@ -9406,18 +9406,18 @@ E           main is a branch on the remote: resolved to the commit f0e3c57bd43f 
 E           so what lands is this commit and not whatever the branch is by then
 E           updating the existing checkout to the commit f0e3c57bd43f504369436a62148f459c37bcbcd1
 E         [4b/9] upgrade preflight
-E         /tmp/tmp.Xps9AbeDCF/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+E         /tmp/tmp.Xps9AbeDCF/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
 E           The quoting is read the way the shell reads it, in both directions: ``r\m``
 E         Traceback (most recent call last):
 E           File "<frozen runpy>", line 203, in _run_module_as_main
 E           File "<frozen runpy>", line 88, in _run_code
-E           File "/tmp/tmp.Xps9AbeDCF/backend/solus/__main__.py", line 28, in <module>
+E           File "/tmp/tmp.Xps9AbeDCF/backend/stick/__main__.py", line 28, in <module>
 E             from .agent import Solus
-E           File "/tmp/tmp.Xps9AbeDCF/backend/solus/agent.py", line 49, in <module>
+E           File "/tmp/tmp.Xps9AbeDCF/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
 E                            rows as rowsmod, sources, summ, tools, vision)
-E           File "/tmp/tmp.Xps9AbeDCF/backend/solus/tools.py", line 25, in <module>
+E           File "/tmp/tmp.Xps9AbeDCF/backend/stick/tools.py", line 25, in <module>
 E             import httpx
 E         ModuleNotFoundError: No module named 'httpx'
 E         install: the upgrade cannot run: a migration failed above. Nothing was changed; still running 1.0.0 (a3163f38c18c)
@@ -9534,18 +9534,18 @@ E           main is a branch on the remote: resolved to the commit 1bc4ab9b72ff 
 E           so what lands is this commit and not whatever the branch is by then
 E           updating the existing checkout to the commit 1bc4ab9b72fff622eb1840aef12ff37d1f61bfe2
 E         [4b/9] upgrade preflight
-E         /tmp/tmp.VZHFAs3zET/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+E         /tmp/tmp.VZHFAs3zET/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
 E           The quoting is read the way the shell reads it, in both directions: ``r\m``
 E         Traceback (most recent call last):
 E           File "<frozen runpy>", line 203, in _run_module_as_main
 E           File "<frozen runpy>", line 88, in _run_code
-E           File "/tmp/tmp.VZHFAs3zET/backend/solus/__main__.py", line 28, in <module>
+E           File "/tmp/tmp.VZHFAs3zET/backend/stick/__main__.py", line 28, in <module>
 E             from .agent import Solus
-E           File "/tmp/tmp.VZHFAs3zET/backend/solus/agent.py", line 49, in <module>
+E           File "/tmp/tmp.VZHFAs3zET/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
 E                            rows as rowsmod, sources, summ, tools, vision)
-E           File "/tmp/tmp.VZHFAs3zET/backend/solus/tools.py", line 25, in <module>
+E           File "/tmp/tmp.VZHFAs3zET/backend/stick/tools.py", line 25, in <module>
 E             import httpx
 E         ModuleNotFoundError: No module named 'httpx'
 E         install: the upgrade cannot run: a migration failed above. Nothing was changed; still running 1.0.0 (dbd1fce698ef)
@@ -9581,7 +9581,7 @@ ____________ test_forced_final_on_errors_states_no_unverified_count ____________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_forced_final_on_errors_st0')
 
     def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         from types import SimpleNamespace
     
         async def go(ctx, model_text):
@@ -9640,7 +9640,7 @@ reason = 'errors', task_id = 74, steps = 15, cap = 40, last_tool = 'plan_update'
         ^^^^^^^^^^^^^^^
 E       AttributeError: 'types.SimpleNamespace' object has no attribute '_note_stop'
 
-solus/agent.py:34820: AttributeError
+stick/agent.py:34820: AttributeError
 __________ test_the_snippet_and_the_detached_job_follow_the_same_rule __________
 [gw1] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -9859,8 +9859,8 @@ E           AssertionError: []
 E           assert 0 == 2
 E            +  where 0 = len([])
 E            +    where [] = watch_list()
-E            +      where watch_list = <solus.store.Store object at 0x7f1006862360>.watch_list
-E            +        where <solus.store.Store object at 0x7f1006862360> = <solus.agent.Solus object at 0x7f1004b3de50>.store
+E            +      where watch_list = <stick.store.Store object at 0x7f1006862360>.watch_list
+E            +        where <stick.store.Store object at 0x7f1006862360> = <stick.agent.Solus object at 0x7f1004b3de50>.store
 
 tests/test_watch_card_path.py:211: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -10181,7 +10181,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4df8ab5550>
         def fake_run(cmd, cwd, timeout, tf, **kw):
             seen["cwd"] = cwd
             return 0, ""
-        monkeypatch.setattr("solus.shellrun.run", fake_run)
+        monkeypatch.setattr("stick.shellrun.run", fake_run)
         ctx = _ctx(tmp_path, 5)
         app = _app(tmp_path)
         asyncio.run(tools._shell({"command": "pwd"}, ctx, app))
@@ -10560,14 +10560,14 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_write_file_res
         """D916: the model quotes tool results, so write_file answers with a
         data-root-relative path and the visible layer strips the data dir
         from anything the owner can read."""
-        from solus import visible
+        from stick import visible
         script = {"worker": [{"content": "?"}]}
         app, srv = _proc_app(tmp_path, script)
         tid = app.store.task_create("t", "b")
-        from solus.tools import ToolContext
+        from stick.tools import ToolContext
         ctx = ToolContext(cfg=app.cfg, store=app.store)
         ctx.task_id, ctx.is_worker = tid, True
-        from solus import tools as tmod
+        from stick import tools as tmod
         out = tmod._write_file({"path": "notes.txt", "content": "X"}, ctx, app)
         assert str(tmp_path) not in out, out
 >       assert out == f"wrote out/w{tid}/notes.txt", out
@@ -10657,12 +10657,12 @@ tests/test_no_duplicate_defs.py::test_the_recorded_baseline_is_still_the_whole_t
   /home/claude/solus/backend/tests/test_fixes.py:22845: SyntaxWarning: invalid escape sequence '\d'
     with re.findall(r"\d+") and nothing else, so a model that answered "the
 
-solus/shellresolve.py:42
-solus/shellresolve.py:42
+stick/shellresolve.py:42
+stick/shellresolve.py:42
 tests/test_module_constants_defined.py::test_no_constant_is_swallowed_by_a_docstring
 tests/test_module_constants_defined.py::test_every_constant_a_module_uses_is_bound_at_module_scope
 tests/test_module_hygiene.py::test_no_top_level_name_is_defined_twice[shellresolve.py]
-  /home/claude/solus/backend/solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+  /home/claude/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
     The quoting is read the way the shell reads it, in both directions: ``r\m``
 
 tests/test_idle_is_not_stuck.py:73
@@ -10670,28 +10670,28 @@ tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
   /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:73: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
   /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:85: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
   /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:98: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
   /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:109: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
@@ -10705,35 +10705,35 @@ tests/test_note_label.py:31
 tests/test_note_label.py:31
 tests/test_note_label.py:31
   /home/claude/solus/backend/tests/test_note_label.py:31: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/store.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/store.py')
 
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
   /home/claude/solus/backend/tests/test_prune_freshness.py:21: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
   /home/claude/solus/backend/tests/test_unschedule_state.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py', 'solus/store.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py', 'stick/store.py')
 
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
   /home/claude/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
   /home/claude/solus/backend/tests/test_watches_label.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_dangling_names.py::test_the_tree_this_runs_in_is_clean
 tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
@@ -10742,13 +10742,13 @@ tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
 
 tests/test_core.py::test_auto_remember_strips_one_thought_label
 tests/test_retry_ack.py::test_a_fast_task_says_one_thing_and_it_is_the_answer
-  /home/claude/solus/backend/solus/store.py:990: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/claude/solus/backend/stick/store.py:990: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     cur = self._raw.execute(sql, *args)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/test_a_store_that_cannot_write_is_visible.py::test_the_trace_is_written_at_the_edges_not_on_every_failure
-  /home/claude/solus/backend/solus/agent.py:3670: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
+  /home/claude/solus/backend/stick/agent.py:3670: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
     self.trace("store_line_unsaid", err=type(e).__name__)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -10771,7 +10771,7 @@ tests/test_doctor.py::test_last_errors_allowlist_and_base_url
 tests/test_doctor.py::test_last_errors_allowlist_and_base_url
 tests/test_doctor.py::test_diagnostics_never_contains_key_values
 tests/test_doctor.py::test_diagnostics_never_contains_key_values
-  /home/claude/solus/backend/solus/doctor.py:88: DeprecationWarning: 'maxsplit' is passed as positional argument
+  /home/claude/solus/backend/stick/doctor.py:88: DeprecationWarning: 'maxsplit' is passed as positional argument
     row["err_class"] = re.split(r"[:\s(]", str(err).strip(),
 
 tests/test_landlock.py::test_a_path_built_at_run_time_is_refused
@@ -10787,11 +10787,11 @@ tests/test_landlock.py::test_git_works_inside_the_wall
 tests/test_landlock.py::test_the_proof_command_answers_for_the_files_it_is_given
 tests/test_landlock.py::test_the_proof_command_answers_for_the_files_it_is_given
 tests/test_landlock.py::test_a_path_that_is_not_there_is_not_a_pass
-  /home/claude/solus/backend/solus/landlock.py:482: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/claude/solus/backend/stick/landlock.py:482: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_landlock_network.py::test_udp_and_bind_are_measured_not_claimed
-  /home/claude/solus/backend/solus/landlock.py:549: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/claude/solus/backend/stick/landlock.py:549: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_landlock_network.py::test_an_old_abi_is_told_rather_than_given_less

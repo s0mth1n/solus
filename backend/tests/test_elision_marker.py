@@ -8,7 +8,7 @@ sentence and per-instance counts, so a copy is visibly wrong and stale, and
 the module carries the matcher a boundary uses to refuse one.
 """
 
-from solus import elide, tools
+from stick import elide, tools
 
 
 def test_the_marker_says_what_it_is_and_counts():

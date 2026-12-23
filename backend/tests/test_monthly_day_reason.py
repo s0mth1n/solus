@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from solus import agent as ag
+from stick import agent as ag
 from test_core import make_app
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -38,7 +38,7 @@ def test_a_month_end_day_lands_on_the_last_day_of_a_shorter_month(phrase,
     on that day where the month has it and on the month's last day where it
     does not, instead of being refused. Walked a year from 21 Dec 2026."""
     import calendar
-    from solus.cron import cron_next
+    from stick.cron import cron_next
     every, due, cron = ag._parse_when(phrase, "Asia/Kolkata", now=NOW)
     assert every is None and cron.split()[2] == f"{day}L", cron
     seen = []

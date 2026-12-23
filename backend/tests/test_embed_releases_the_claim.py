@@ -22,7 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import dirlock
+from stick import dirlock
 
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,7 +42,7 @@ def _cfg(tmp_path):
 def _claim_in_another_process(data_dir):
     """Try to take the directory the way a second agent would."""
     code = ("import sys; sys.path.insert(0, %r)\n" % _HERE
-            + "from solus import dirlock\n"
+            + "from stick import dirlock\n"
             + "try:\n"
             + "    dirlock.claim(%r, exclusive=True)\n" % data_dir
             + "except dirlock.StoreBusy as e:\n"
@@ -54,7 +54,7 @@ def _claim_in_another_process(data_dir):
 
 def test_embed_holds_the_dir_while_running_and_frees_it_on_stop(
         tmp_path, monkeypatch):
-    from solus import embed, telegram
+    from stick import embed, telegram
 
     class TG:
         def __init__(self, *a, **k):

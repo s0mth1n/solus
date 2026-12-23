@@ -10,7 +10,7 @@ the summary, and the module still degrades honestly without it.
 """
 import pytest
 
-from solus import translit
+from stick import translit
 
 pytest.importorskip(
     "indic_transliteration.sanscript",
@@ -94,7 +94,7 @@ def test_the_transliteration_library_is_installed_and_declared():
     script. It cost a gate run to find that (main, 2026-12-16)."""
     import os
 
-    from solus import translit
+    from stick import translit
     assert translit.AVAILABLE, (
         f"indic-transliteration is not importable: {translit.MISSING}")
     req = os.path.join(os.path.dirname(__file__), "..", "requirements.txt")

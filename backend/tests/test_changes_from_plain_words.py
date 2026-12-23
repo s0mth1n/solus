@@ -20,7 +20,7 @@ import asyncio
 import os
 import time
 
-from solus import migrations, vault
+from stick import migrations, vault
 from test_core import make_app
 
 
@@ -308,7 +308,7 @@ def _update_drive(app, answer):
 
 
 def test_updating_himself_asks_first_and_runs_once(tmp_path, monkeypatch):
-    from solus import update as update_mod
+    from stick import update as update_mod
     monkeypatch.setattr(update_mod, "state", lambda: {
         "managed": True, "can_run": True,
         "command": "git -C /srv/solus pull && /srv/solus/bin/solus-ctl restart"})
@@ -328,7 +328,7 @@ def test_updating_himself_asks_first_and_runs_once(tmp_path, monkeypatch):
 
 
 def test_a_denied_update_runs_nothing(tmp_path, monkeypatch):
-    from solus import update as update_mod
+    from stick import update as update_mod
     monkeypatch.setattr(update_mod, "state", lambda: {
         "managed": True, "can_run": True, "command": "solus-ctl update"})
     calls = []
@@ -344,7 +344,7 @@ def test_a_denied_update_runs_nothing(tmp_path, monkeypatch):
 
 
 def test_an_unmanaged_box_says_so_instead_of_offering_a_card(tmp_path):
-    from solus import update as update_mod
+    from stick import update as update_mod
     app, srv = make_app(tmp_path, script({"kind": "update"}))
     try:
         run(app.handle({"text": "update yourself", "message_id": 1}))

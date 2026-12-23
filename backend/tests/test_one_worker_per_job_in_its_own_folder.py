@@ -17,7 +17,7 @@ part built?", not a failure of the test.
 import asyncio
 import os
 
-from solus import shellrun
+from stick import shellrun
 from test_core import make_app
 
 

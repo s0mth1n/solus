@@ -18,7 +18,7 @@ import re
 import pytest
 
 from test_core import make_app
-from solus import receipt, tools
+from stick import receipt, tools
 
 CLEAN = {
     "vendor": "Saffron Kitchen", "date": "14/12/2026", "currency": "INR",

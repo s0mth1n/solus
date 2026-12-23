@@ -12,7 +12,7 @@ not fix that; a mechanical step does.
 
 usage:
   python scripts/tests_for_changes.py --since <sha>      # what the last commit touched
-  python scripts/tests_for_changes.py solus/agent.py ... # explicit files
+  python scripts/tests_for_changes.py stick/agent.py ... # explicit files
 
 Prints one test file per line, sorted, and exits 1 when a changed module has
 no test file importing it (a change nothing covers is worth seeing).
@@ -30,7 +30,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
-PKG = os.path.join(BACKEND, "solus")
+PKG = os.path.join(BACKEND, "stick")
 TESTS = os.path.join(BACKEND, "tests")
 
 #: the third outcome, shared by every check in this tree: not 0 (nothing to
@@ -54,14 +54,14 @@ def imports_of(path):
         if isinstance(node, ast.Import):
             for a in node.names:
                 parts = a.name.split(".")
-                if parts[0] == "solus" and len(parts) > 1:
+                if parts[0] == "stick" and len(parts) > 1:
                     out.add(parts[1])
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             parts = mod.split(".")
-            if parts[0] == "solus" and len(parts) > 1:
+            if parts[0] == "stick" and len(parts) > 1:
                 out.add(parts[1])
-            elif mod in ("solus", "") or node.level:
+            elif mod in ("stick", "") or node.level:
                 for a in node.names:
                     out.add(a.name)
     return out
@@ -94,7 +94,7 @@ def test_files():
     """Each test file's own imports, including the test helpers it leans on.
 
     THE HELPERS MATTER (12-18): tests/test_wa_voice_backstop.py imports
-    test_core, and test_core imports solus.agent - so a tool that only looked
+    test_core, and test_core imports stick.agent - so a tool that only looked
     at `solus.*` lines in the test file would miss the very file that went
     stale this morning. Test modules are nodes in the same graph.
     """
@@ -157,7 +157,7 @@ def main(argv):
         files = res.stdout.split()
         changed = [f[len("backend/"):] if f.startswith("backend/") else f
                    for f in files]
-        changed = [f for f in changed if f.startswith("solus/")
+        changed = [f for f in changed if f.startswith("stick/")
                    and f.endswith(".py")]
     else:
         changed = [a for a in argv if a.endswith(".py")]

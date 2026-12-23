@@ -16,7 +16,7 @@ import json
 import os
 import time
 
-from solus import bgjob, procs
+from stick import bgjob, procs
 
 
 def _stopping_row(tmp_path):

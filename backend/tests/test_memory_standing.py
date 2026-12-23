@@ -13,7 +13,7 @@ column and only the recency term reads it.
 import tempfile
 import time
 
-from solus.store import Store, _standing_fact
+from stick.store import Store, _standing_fact
 
 
 def _store():

@@ -14,7 +14,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus.store import Store  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def _store(tmp_path):

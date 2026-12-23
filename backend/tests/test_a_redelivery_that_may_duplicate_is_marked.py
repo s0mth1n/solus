@@ -13,7 +13,7 @@ and record it, which is the stricter path and stays as it is.
 import asyncio
 
 from test_core import make_app
-from solus import telegram as T
+from stick import telegram as T
 
 
 def _tg(tmp_path):
@@ -103,7 +103,7 @@ def test_a_store_from_before_the_mark_gains_the_column(tmp_path):
     that only works on a store created after this commit: the column is
     adopted on open, like every other column that arrived without a version
     moving (store._migrate), so the mark still lands on a real database."""
-    from solus.store import Store
+    from stick.store import Store
     app, srv = make_app(tmp_path, {})
     srv.stop()
     db = str(tmp_path / "solus.db")

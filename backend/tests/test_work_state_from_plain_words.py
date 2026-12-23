@@ -32,9 +32,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_core import make_app  # noqa: E402
 
-from solus import groups  # noqa: E402
-from solus import tools as T  # noqa: E402
-from solus.agent import Solus  # noqa: E402
+from stick import groups  # noqa: E402
+from stick import tools as T  # noqa: E402
+from stick.agent import Stick  # noqa: E402
 
 
 def run(c):
@@ -111,7 +111,7 @@ def command_spy(monkeypatch):
         seen.append(text)
         return False
 
-    monkeypatch.setattr(Solus, "_command", spy)
+    monkeypatch.setattr(Stick, "_command", spy)
     return seen
 
 

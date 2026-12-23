@@ -23,8 +23,8 @@ Two levels, on purpose:
 """
 import pytest
 
-from solus import risk, shellresolve
-from solus.agent import RISKY_SHELL
+from stick import risk, shellresolve
+from stick.agent import RISKY_SHELL
 
 # assembled so a scanning tool reading this file does not see a live delete
 _RF = "-" + "rf"

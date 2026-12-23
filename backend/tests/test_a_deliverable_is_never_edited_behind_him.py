@@ -18,7 +18,7 @@ def _app(tmp_path):
 
 
 def _stripper(monkeypatch):
-    from solus import agent as A
+    from stick import agent as A
 
     def fake(text, led, live):
         # what the strip would have removed: the phone number

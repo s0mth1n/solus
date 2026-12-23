@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from solus import watch as watch_mod
+from stick import watch as watch_mod
 
 @pytest.fixture(autouse=True)
 def _his_zone(monkeypatch):

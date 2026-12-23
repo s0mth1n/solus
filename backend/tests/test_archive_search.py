@@ -1,7 +1,7 @@
 """The archives command: its search path, and the zone its dates print in.
 
 A reply's date is HIS zone's (`cfg.timezone`, default Asia/Calcutta), through
-`app._local_now` in the `stamp` the reply is built with (solus/tools.py). A
+`app._local_now` in the `stamp` the reply is built with (stick/tools.py). A
 test that builds its own expectation from the process clock is asking a
 different question: on a UTC runner the two agree only while UTC and IST are on
 the same calendar day, so the old expectation here red for five and a half

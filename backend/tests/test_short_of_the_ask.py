@@ -9,7 +9,7 @@ nothing extra must stay quiet, or the sentence would print on every table.
 """
 from types import SimpleNamespace
 
-from solus import tools
+from stick import tools
 
 
 def _ctx():

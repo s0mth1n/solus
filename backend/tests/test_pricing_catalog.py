@@ -20,8 +20,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import pytest  # noqa: E402
 
-from solus import pricing, usage  # noqa: E402
-from solus.config import Config, Provider  # noqa: E402
+from stick import pricing, usage  # noqa: E402
+from stick.config import Config, Provider  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -119,7 +119,7 @@ def test_a_free_route_is_named_as_his_choice_not_as_unknown(tmp_path):
     said so. Reporting it as unpriced, or leaving it out entirely, is the
     sentence that would send him looking for a price that does not exist.
     """
-    from solus.store import Store
+    from stick.store import Store
     pricing.set_snapshot(_catalog())
     os.environ["K"] = "x"
     free = _prov(name="nim-free", price_from_catalog=False)
@@ -159,7 +159,7 @@ def test_an_unpriced_provider_is_still_blind(tmp_path):
 
 def test_a_call_whose_output_has_no_rate_is_counted_unpriced(tmp_path):
     """Half a price is not a price: the flag is per dimension now."""
-    from solus.store import Store
+    from stick.store import Store
     pricing.set_snapshot({"nvidia": {
         "half": pricing.Rates(input=1.0)}})
     cfg = Config(telegram_token_env="T", allowed_users=[1],
@@ -209,7 +209,7 @@ def test_the_fetch_goes_through_the_guarded_path_with_a_size_cap(tmp_path):
 
 def test_an_over_size_body_is_a_refusal_not_a_price(tmp_path):
     """guarded_get refuses past the cap; the catalog keeps what it had."""
-    from solus import egress
+    from stick import egress
 
     pricing.set_snapshot(_catalog())
 
@@ -231,7 +231,7 @@ def test_a_body_over_the_cap_is_refused_while_it_is_read(monkeypatch):
     """
     import httpx
 
-    from solus import egress
+    from stick import egress
 
     monkeypatch.setattr(egress, "check_addresses",
                         lambda url, allowed=None: (None, "models.dev", None,
@@ -275,7 +275,7 @@ def test_an_expired_cache_is_not_read(tmp_path):
 
 def test_the_real_default_getter_is_the_guarded_one_and_records(tmp_path,
                                                                 monkeypatch):
-    """The record line, not the call: only solus/egress.py writes one.
+    """The record line, not the call: only stick/egress.py writes one.
 
     Found by the network lane on 12-18. Every other test in this file injects
     a getter, so swapping refresh's default for a plain httpx.AsyncClient left
@@ -285,7 +285,7 @@ def test_the_real_default_getter_is_the_guarded_one_and_records(tmp_path,
     """
     import httpx
 
-    from solus import egress
+    from stick import egress
 
     monkeypatch.setattr(egress, "check_addresses",
                         lambda url, allowed=None: (None, "models.dev", None,

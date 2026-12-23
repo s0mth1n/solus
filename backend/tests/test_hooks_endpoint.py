@@ -19,8 +19,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import hooks  # noqa: E402
-from solus.hook import HookServer, github_event, sign_body  # noqa: E402
+from stick import hooks  # noqa: E402
+from stick.hook import HookServer, github_event, sign_body  # noqa: E402
 
 SECRET = "test-secret"
 

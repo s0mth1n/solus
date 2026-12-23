@@ -140,7 +140,7 @@ is what finishes one:
 service to soak.
 
 To run this whole path on a machine that has never had it before you touch the
-VPS, `cd backend && python3 -m solus --rehearse` installs into a temp root,
+VPS, `cd backend && python3 -m stick --rehearse` installs into a temp root,
 answers a message and restarts; docs/REHEARSAL.md says exactly how to run it and
 what it writes.
 

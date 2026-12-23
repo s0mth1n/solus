@@ -7,7 +7,7 @@ the row sat unmoved (12-17).
 
 import asyncio
 
-from solus import tools as T
+from stick import tools as T
 
 
 class _TG:
@@ -25,7 +25,7 @@ class _App:
 
 
 def _ctx(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     return T.ToolContext(cfg=None, store=Store(str(tmp_path)))
 
 
@@ -105,7 +105,7 @@ def test_a_worker_proxy_says_it_cannot_see_whether_it_landed(tmp_path):
 
 def test_a_box_with_no_channel_says_nothing_was_sent(tmp_path):
     """NullTG is the no-channel box: it must not answer as though it asked."""
-    from solus.telegram import NullTG
+    from stick.telegram import NullTG
     app = _App()
     app.tg = NullTG()
     out = asyncio.run(T.run_tool(
@@ -124,7 +124,7 @@ def test_the_pick_skips_a_reaction_already_used():
     a row. The one test that named pick passed an empty window, so it stayed
     green whatever pick did with the window it was given.
     """
-    from solus import reacts
+    from stick import reacts
     group = ["👀", "✍️", "🤔"]
     assert all(e in reacts.TABLE for e in group)
     assert reacts.pick(group, []) == "👀"

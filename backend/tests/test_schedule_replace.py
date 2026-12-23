@@ -4,7 +4,7 @@ import asyncio
 import time
 
 from test_core import make_app, run
-from solus.store import Store
+from stick.store import Store
 
 
 def test_correction_leaves_exactly_one_live(tmp_path):

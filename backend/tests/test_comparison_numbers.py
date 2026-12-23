@@ -358,7 +358,7 @@ def test_the_config_field_count_is_the_dataclass():
     somebody has to mean.
     """
     import dataclasses
-    from solus.config import Config
+    from stick.config import Config
 
     fields = dataclasses.fields(Config)
     defaulted = [f for f in fields

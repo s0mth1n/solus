@@ -1,4 +1,4 @@
-"""docs/CAPABILITIES.md stays complete: every module in backend/solus/ is
+"""docs/CAPABILITIES.md stays complete: every module in backend/stick/ is
 either named by a capability line or listed as plumbing, and the doc names
 nothing that is gone.
 
@@ -11,10 +11,10 @@ import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
-PKG = os.path.join(ROOT, "backend", "solus")
+PKG = os.path.join(ROOT, "backend", "stick")
 CAPS = os.path.join(ROOT, "docs", "CAPABILITIES.md")
 
-CHECK = re.compile(r"<!--\s*check:\s*solus\.(?P<mod>[a-z0-9_]+)")
+CHECK = re.compile(r"<!--\s*check:\s*stick\.(?P<mod>[a-z0-9_]+)")
 
 
 def _doc():

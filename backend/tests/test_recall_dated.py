@@ -14,7 +14,7 @@ the next reader to infer it from two assertions in different files.
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _store():

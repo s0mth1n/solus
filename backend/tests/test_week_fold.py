@@ -10,7 +10,7 @@ checked before the spend.
 """
 import asyncio
 
-from solus import periods
+from stick import periods
 from test_core import make_app
 
 
@@ -79,7 +79,7 @@ def test_the_night_folds_the_week_after_the_day(tmp_path):
         _app.store.memory_period_put("day", "2026-12-16", "wednesday: train",
                                      [1], "x" * 8)
         return "folded", "2026-12-16 folded"
-    import solus.periods as P
+    import stick.periods as P
     real_fold = P.fold_day
     P.fold_day = fake_fold_day
     try:

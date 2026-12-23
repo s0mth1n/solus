@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import lookup_exam as lx  # noqa: E402
+from stick import lookup_exam as lx  # noqa: E402
 
 
 def _exam(tmp_path, questions=None):

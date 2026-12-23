@@ -15,7 +15,7 @@ import json
 import os
 import threading
 
-from solus import installcheck
+from stick import installcheck
 
 
 class _Api:

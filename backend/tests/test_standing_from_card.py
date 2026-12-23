@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from solus import agent as ag
+from stick import agent as ag
 from test_core import make_app
 
 

@@ -41,7 +41,7 @@ def _refuse(app, needle):
 
 
 def _no_vision(tmp_path, refuse):
-    from solus.llm import NoVisionProvider
+    from stick.llm import NoVisionProvider
     app, srv = _wired(tmp_path, {"front": [{"content": "unused"}] * 3})
     _eyes(app)
 
@@ -94,7 +94,7 @@ def test_a_thanks_line_that_lands_writes_exactly_one_row(tmp_path):
 
 def _queued(tmp_path, refuse):
     """A parked turn that comes back with no reader: the wait ends with a line."""
-    from solus.llm import NoVisionProvider
+    from stick.llm import NoVisionProvider
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}] * 3,
                                    "worker": [{"content": "done"}]})
     app._queue_base_delay = 0
@@ -168,7 +168,7 @@ def test_a_handback_orphan_line_that_lands_writes_one_row_and_marks_it(
 
 
 def _doc(app, monkeypatch, extracted="", why=""):
-    import solus.agent as agent_mod
+    import stick.agent as agent_mod
 
     async def file_bytes(fid):
         return b"%PDF-1.4 not really a pdf"

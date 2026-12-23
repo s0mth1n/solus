@@ -24,7 +24,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import mcp, outgoing, phone, prompts, tools  # noqa: E402
+from stick import mcp, outgoing, phone, prompts, tools  # noqa: E402
 
 HEX12 = re.compile(r'^[0-9a-f]{12}$')
 

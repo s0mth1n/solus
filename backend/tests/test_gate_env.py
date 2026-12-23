@@ -31,11 +31,11 @@ ALIAS = {"yaml": "pyyaml", "fpdf": "fpdf2", "pytest_timeout": "pytest-timeout",
          # the distribution is sherpa-onnx (solus/voice-replies, 12-16)
          "sherpa_onnx": "sherpa-onnx",
          # Pillow is the distribution and PIL is the module it provides
-         # (solus/vision.py, solus/photo_pdf.py). The declaration was there;
+         # (stick/vision.py, stick/photo_pdf.py). The declaration was there;
          # the gate could not see it and called a fresh checkout broken.
          "PIL": "pillow",
          # the transliterator is declared as indic-transliteration while the
-         # module is indic_transliteration (solus/translit.py)
+         # module is indic_transliteration (stick/translit.py)
          "indic_transliteration": "indic-transliteration"}
 
 # the gate's flags that are only understood with a plugin installed
@@ -97,7 +97,7 @@ def _local_names() -> set:
 
 
 def _imports():
-    for root in ("solus", "tests", "scripts"):
+    for root in ("stick", "tests", "scripts"):
         for dp, _dns, fns in os.walk(os.path.join(BACKEND, root)):
             if "__pycache__" in dp:
                 continue

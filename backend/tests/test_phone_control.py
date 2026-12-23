@@ -1,4 +1,4 @@
-"""solus.phone: the control path reports what the phone actually did, stops
+"""stick.phone: the control path reports what the phone actually did, stops
 on the screens that are the owner's to finish, and holds the screen awake
 only as a lease that runs out.
 
@@ -12,8 +12,8 @@ import json
 
 import pytest
 
-from solus import phone
-from solus.phone import PhoneTools, needs_owner, owner_app, secret_field
+from stick import phone
+from stick.phone import PhoneTools, needs_owner, owner_app, secret_field
 
 
 def run(c):

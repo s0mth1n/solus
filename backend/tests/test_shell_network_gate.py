@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import shellrun, tools, egress
-from solus.store import Store
+from stick import shellrun, tools, egress
+from stick.store import Store
 
 from test_core import make_app
 
@@ -70,7 +70,7 @@ def test_the_sandbox_shares_the_network_only_for_the_approved_call():
     # the argv is where the network is really given or withheld
     if not shellrun.bwrap_available():
         pytest.skip("no bubblewrap on this box: the argv cannot be built")
-    from solus import sandbox
+    from stick import sandbox
     off = sandbox.build_argv("curl https://x.example", "/tmp", "/tmp",
                              launcher="bwrap", net=False)
     on = sandbox.build_argv("curl https://x.example", "/tmp", "/tmp",

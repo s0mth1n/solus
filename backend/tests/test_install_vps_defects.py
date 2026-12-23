@@ -498,7 +498,7 @@ def test_an_install_that_cannot_answer_a_message_is_not_finished(tmp_path):
     never answers it must not report success: he would send something and hear
     nothing, and the install would have said it was done."""
     repo = _repo(tmp_path, with_package=True)
-    stub = repo / "backend" / "solus" / "__main__.py"
+    stub = repo / "backend" / "stick" / "__main__.py"
     stub.write_text(
         "import sys\n"
         "if '--check' in sys.argv:\n"
@@ -673,7 +673,7 @@ def test_a_tree_that_is_not_the_commit_is_refused_and_named(tmp_path):
     that. The files may be an operator's own edit, so they are named, not
     overwritten."""
     env, prefix = _installed_root(tmp_path)
-    pkg = prefix / "backend/solus/__init__.py"
+    pkg = prefix / "backend/stick/__init__.py"
     pkg.write_text("# an edit of my own\n")
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
@@ -691,7 +691,7 @@ def test_a_tree_left_by_an_interrupted_install_is_restored(tmp_path):
     restored from the commit instead of being refused. That is what makes a
     killed install heal on the next run."""
     env, prefix = _installed_root(tmp_path)
-    pkg = prefix / "backend/solus/__init__.py"
+    pkg = prefix / "backend/stick/__init__.py"
     pkg.write_text("# left behind by a run that was killed\n")
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     lines = manifest.read_text().splitlines()
@@ -731,16 +731,16 @@ def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
     current, the code needs nothing". Dirt detection cannot see that, so an
     interrupted install is restored without asking status anything."""
     env, prefix = _installed_root(tmp_path)
-    tracked = prefix / "backend/solus/__init__.py"
+    tracked = prefix / "backend/stick/__init__.py"
     # the index entry that a killed checkout had already written: the file looks
     # accounted for, and status stops looking at it
     subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
-                    "backend/solus/__init__.py"], check=True)
+                    "backend/stick/__init__.py"], check=True)
     tracked.write_text("# half of a checkout that was killed\n")
     # it starts torn: a test that began with the whole file could pass without
     # the install doing anything at all
     assert tracked.read_text() == "# half of a checkout that was killed\n"
-    whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/solus/__init__.py"],
+    whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/stick/__init__.py"],
                            capture_output=True, text=True).stdout
     assert tracked.read_text() != whole, whole        # it starts torn, not whole
     status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
@@ -774,8 +774,8 @@ def test_a_torn_file_that_is_also_assume_unchanged_is_restored(tmp_path):
     cleared the `S` lines left this one hidden from checkout-index and it stayed
     torn after "restored:". Review of PR #48 (12-19)."""
     env, prefix = _installed_root(tmp_path)
-    tracked = prefix / "backend/solus/__init__.py"
-    name = "backend/solus/__init__.py"
+    tracked = prefix / "backend/stick/__init__.py"
+    name = "backend/stick/__init__.py"
     for flag in ("--skip-worktree", "--assume-unchanged"):
         subprocess.run(["git", "-C", str(prefix), "update-index", flag, name],
                        check=True)
@@ -819,7 +819,7 @@ def test_the_heal_clears_the_skip_worktree_bit(tmp_path):
     so it bites on the deploy target and on a newer box alike.
     """
     env, prefix = _installed_root(tmp_path)
-    tracked = "backend/solus/__init__.py"
+    tracked = "backend/stick/__init__.py"
     subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
                     tracked], check=True)
     (prefix / tracked).write_text("# half of a checkout that was killed\n")
@@ -897,7 +897,7 @@ def test_a_lock_left_by_a_killed_checkout_does_not_stop_an_update(tmp_path):
     is now removed before any git command that writes the index."""
     env, prefix = _installed_root(tmp_path)
     repo = tmp_path / "src"
-    (repo / "backend/solus/__init__.py").write_text("# two\n")
+    (repo / "backend/stick/__init__.py").write_text("# two\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
                     "-c", "user.name=a", "commit", "-qm", "two"], check=True)
@@ -962,7 +962,7 @@ def _installed_then_pending(tmp_path, schema):
     # the update path records the version being replaced BEFORE it checks out
     # the new commit, so the module that reports it has to exist at the first
     # commit as well as the second
-    (repo / "backend/solus/releases.py").write_text(
+    (repo / "backend/stick/releases.py").write_text(
         "def info():\n"
         "    return {'version': '1.0.0', 'build': 'fixturebuild'}\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
@@ -972,11 +972,11 @@ def _installed_then_pending(tmp_path, schema):
     first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                            text=True, timeout=200)
     assert first.returncode == 0, first.stdout + first.stderr
-    (repo / "backend/solus/__main__.py").write_text(_MAIN_STUB)
-    (repo / "backend/solus/migrations.py").write_text("CURRENT = 4\n")
+    (repo / "backend/stick/__main__.py").write_text(_MAIN_STUB)
+    (repo / "backend/stick/migrations.py").write_text("CURRENT = 4\n")
     # the update path records the version being replaced, so the fixture needs
     # the module that reports it
-    (repo / "backend/solus/releases.py").write_text(
+    (repo / "backend/stick/releases.py").write_text(
         "def info():\n"
         "    return {'version': '1.0.0', 'build': 'fixturebuild'}\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)

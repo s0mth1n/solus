@@ -25,7 +25,7 @@ import tempfile
 
 import pytest
 
-from solus import landlock, shellrun, wasm
+from stick import landlock, shellrun, wasm
 
 ADD_WASM = bytes([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,

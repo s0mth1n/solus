@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from test_core import MockLLMServer, make_app, run
 
-import solus.agent as agent_mod
+import stick.agent as agent_mod
 
 
 class HangLLM:
@@ -61,7 +61,7 @@ def test_step_cap_delivers_partial_report(tmp_path):
     script.append({"content": "Found 2 of 5 prices so far; the rest is unverified."})
     app, srv = make_app(tmp_path, script)
     app.cfg.worker_max_steps = 3
-    from solus import tools as _tools
+    from stick import tools as _tools
     _tools._IMPLS["web_search"] = lambda a, c, ap: "no results"
 
     run(asyncio.wait_for(_drain_until(
@@ -97,19 +97,19 @@ def test_hard_time_backstop_still_answers(tmp_path):
     """A wedged provider call cannot hang a task forever: the outer cap
     stops it and tells the owner."""
     hang = HangLLM()
-    from solus.config import Provider
+    from stick.config import Provider
     import os
     from test_core import make_cfg
-    from solus.agent import Solus
-    from solus.llm import LLM
-    from solus.store import Store
+    from stick.agent import Stick
+    from stick.llm import LLM
+    from stick.store import Store
     from test_core import FakeTG
     os.environ["K1"] = "test"
     cfg = make_cfg(tmp_path, [Provider(name="p1", base_url=hang.url,
                                        api_key_env="K1", model="m1")])
     cfg.require_search = False
     cfg.worker_timeout = 1
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     old_grace = agent_mod._TIMEOUT_GRACE
     agent_mod._TIMEOUT_GRACE = 0.5
 

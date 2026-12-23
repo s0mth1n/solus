@@ -15,7 +15,7 @@ import os
 
 import pytest
 
-from solus import curator, skillimport, skilllint, tools
+from stick import curator, skillimport, skilllint, tools
 from test_core import make_app
 from test_skill_import import GOOD, PUB, fake, imp
 

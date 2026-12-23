@@ -21,7 +21,7 @@ import tempfile
 
 import pytest
 
-from solus import confinement, landlock, sandbox, shellrun
+from stick import confinement, landlock, sandbox, shellrun
 
 
 def _no_bwrap(monkeypatch):

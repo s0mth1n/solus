@@ -19,12 +19,12 @@ from PIL import Image, ImageDraw
 
 from test_core import FakeTG, MockLLMServer, make_cfg, run, wait_for_text
 
-from solus import vision
-from solus.agent import Solus
-from solus.config import Provider
-from solus.llm import LLM
-from solus.store import Store
-from solus.telegram import Telegram
+from stick import vision
+from stick.agent import Stick
+from stick.config import Provider
+from stick.llm import LLM
+from stick.store import Store
+from stick.telegram import Telegram
 
 
 def _screen() -> bytes:
@@ -45,7 +45,7 @@ def _app(tmp_path, script):
                     vision=True, timeout=10)
     cfg = make_cfg(tmp_path, [prov])
     cfg.require_search = False
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     for p in app.cfg.providers:
         p.vision = True
     app.llm._eyes = {p.name: True for p in app.cfg.providers}
@@ -145,7 +145,7 @@ def test_the_ask_is_one_constant_for_every_door(tmp_path):
     """Telegram, the image-document path, the agent fallback and WhatsApp all
     use vision.BARE_PHOTO_ASK, so the wording cannot drift between them."""
     import inspect
-    from solus import agent, telegram, whatsapp
+    from stick import agent, telegram, whatsapp
     for mod in (agent, telegram, whatsapp):
         src = inspect.getsource(mod)
         assert "vision.BARE_PHOTO_ASK" in src, mod.__name__

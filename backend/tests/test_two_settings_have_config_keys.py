@@ -10,7 +10,7 @@ config key, the environment still wins, and the defaults are unchanged.
 import json
 import os
 
-from solus import config
+from stick import config
 
 
 def _config(tmp_path, limits=None, telegram=None):

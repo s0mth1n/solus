@@ -15,8 +15,8 @@ is a false citation, and a false citation is worse than a missing one.
 import asyncio
 from types import SimpleNamespace
 
-from solus import sources, tools
-from solus.config import Config
+from stick import sources, tools
+from stick.config import Config
 
 
 def cfg(**kw):

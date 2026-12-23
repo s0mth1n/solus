@@ -16,8 +16,8 @@ front door and a falsy answer would make callers retry a line that did arrive.
 """
 import asyncio
 
-from solus import mirror
-from solus.telegram import NullTG
+from stick import mirror
+from stick.telegram import NullTG
 
 
 class _Real:

@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from solus import effect, explain
+from stick import effect, explain
 
 DATA = "/home/sandbox/data"
 
@@ -24,7 +24,7 @@ PASTED = [
 def test_nothing_in_the_explainer_can_run_anything():
     """No subprocess, no os.system, no shell: the module reads text."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(here, "solus", "explain.py"),
+    src = open(os.path.join(here, "stick", "explain.py"),
                encoding="utf-8").read()
     tree = ast.parse(src)
     banned = {"subprocess", "os.system", "os.popen", "pty", "shutil"}
@@ -135,7 +135,7 @@ def test_no_explanation_claims_safety():
 # ---- it agrees with the card --------------------------------------------
 
 def test_the_explanation_and_the_card_use_the_same_words():
-    from solus import risk
+    from stick import risk
     for c in PASTED:
         said = explain.explain(c, DATA)["steps"]
         card = risk.plain(risk.classify_shell(c, risk.HIGH_PATTERNS, DATA),
@@ -149,7 +149,7 @@ def test_the_explanation_and_the_card_use_the_same_words():
 
 def test_the_tool_is_registered_and_cannot_run_anything():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(here, "solus", "tools.py"), encoding="utf-8").read()
+    src = open(os.path.join(here, "stick", "tools.py"), encoding="utf-8").read()
     assert '"explain_command": _explain_command' in src
     assert "It does NOT run the command" in src
     body = src.split("async def _explain_command", 1)[1].split("\nasync def ",

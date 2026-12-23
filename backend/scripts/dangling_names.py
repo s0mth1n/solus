@@ -8,7 +8,7 @@ before it. `compileall` does not see either, because the call sits in a
 branch no test reaches - it is a NameError waiting for the one input that
 takes that path.
 
-    python3 scripts/dangling_names.py backend/solus
+    python3 scripts/dangling_names.py backend/stick
 
 Exit 0 when nothing dangles, 1 when a module attribute does, 2 when there
 is no Python under the path to read - a check that walked nothing is not a
@@ -99,7 +99,7 @@ def _module_aliases(tree) -> dict:
                     got[(a.asname or a.name)] = a.name
         elif isinstance(node, ast.Import):
             for a in node.names:
-                if a.name.startswith("solus."):
+                if a.name.startswith("stick."):
                     got[(a.asname or a.name.split(".")[-1])] = a.name.split(".")[-1]
     return got
 
@@ -171,7 +171,7 @@ COULD_NOT_CHECK = 2
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    root = argv[0] if argv else "backend/solus"
+    root = argv[0] if argv else "backend/stick"
     # A CHECK THAT WALKED NOTHING IS NOT A CLEAN TREE (12-20). os.walk on a
     # path that is not there yields nothing, and the answer for a tree this
     # check never read was "0 dangling name(s)" and exit 0 - the same shape

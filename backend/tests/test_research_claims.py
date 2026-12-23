@@ -17,7 +17,7 @@ rule (the same content words, the same minimum) applied to the excerpts the
 research actually read, which is the mechanism this tree already uses for his
 documents.
 """
-from solus import research
+from stick import research
 
 
 def _brief(pages):
@@ -81,7 +81,7 @@ def test_nothing_to_check_renders_nothing():
 def test_the_tool_offers_claims():
     """The wiring, not just the module: the schema takes claims, so a caller
     can ask for the check."""
-    from solus import tools
+    from stick import tools
     schemas = getattr(tools, "TOOLS", None) or []
     found = [t for t in schemas
              if (t.get("function") or {}).get("name") == "web_research"]
@@ -105,7 +105,7 @@ def test_the_check_lands_in_what_the_tool_hands_the_model(tmp_path, monkeypatch)
     import asyncio
     import types
 
-    from solus import tools
+    from stick import tools
     from test_core import make_app
 
     app, _srv = make_app(tmp_path, [{"content": "ok"}])

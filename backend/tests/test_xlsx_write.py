@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from solus import docread, sheetwrite
+from stick import docread, sheetwrite
 
 
 def _read(path):

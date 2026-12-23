@@ -13,7 +13,7 @@ import json
 import os
 
 from tests.test_fixes import make_app, run
-from solus import firstrun, waonboard
+from stick import firstrun, waonboard
 
 GOOD_ID = "7794189252778687"
 GOOD_TOKEN = "EAA" + "b" * 120
@@ -115,7 +115,7 @@ def test_the_numbers_lose_their_plus_and_the_channel_turns_on(tmp_path):
         assert GOOD_TOKEN not in cfg and GOOD_SECRET not in cfg, cfg
         assert "enabled: true" in cfg
         assert "919000000001" in cfg
-        from solus.messaging import Messaging
+        from stick.messaging import Messaging
         saved = Messaging(app.cfg.data_dir).values("whatsapp")
         assert saved["access_token"] == GOOD_TOKEN
         assert saved["app_secret"] == GOOD_SECRET

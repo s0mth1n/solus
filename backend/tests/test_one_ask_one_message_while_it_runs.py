@@ -90,7 +90,7 @@ def test_a_task_that_finishes_inside_the_tick_says_one_thing(tmp_path):
     # long before a 0.4s task could answer and the drive measured the suite's
     # setting: two messages. Whether a fast task says one thing is a question
     # about the shipped hold, so this drive runs on Config's own default.
-    from solus.config import Config
+    from stick.config import Config
     shipped = Config.__dataclass_fields__["ack_delay_s"].default
     assert shipped > 0.4, shipped
     _app, sent = _drive(tmp_path, 0.4, ack_delay=shipped)
@@ -101,7 +101,7 @@ def test_a_task_that_finishes_inside_the_tick_says_one_thing(tmp_path):
     # FIFTEEN MINUTES, NOT FOUR: the default is the thing this pins - four
     # minutes after the ask is noise, and 240 was the number that produced the
     # triple. The number itself is PROGRESS_FIRST_AFTER_S, one place (#221).
-    from solus.agent import PROGRESS_FIRST_AFTER_S
+    from stick.agent import PROGRESS_FIRST_AFTER_S
     assert _app.progress_after == PROGRESS_FIRST_AFTER_S == 900.0
 
 

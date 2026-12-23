@@ -71,6 +71,6 @@ def test_a_member_that_shares_its_module_name_is_not_the_module(tmp_path):
 def test_the_tree_this_runs_in_is_clean(tmp_path):
     """The real tree, not a fixture: a gate that only passes on toy input is
     a gate nobody will run."""
-    here = os.path.join(os.path.dirname(__file__), "..", "solus")
+    here = os.path.join(os.path.dirname(__file__), "..", "stick")
     dangling, _advisory = dangling_names.check(here)
     assert dangling == [], dangling

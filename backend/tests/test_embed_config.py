@@ -3,8 +3,8 @@ it, and a load with no key clears an override an earlier load set."""
 import json
 import os
 
-from solus import config
-from solus import embedding as embed
+from stick import config
+from stick import embedding as embed
 
 
 def setup_function(_):

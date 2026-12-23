@@ -10,7 +10,7 @@ was written to prevent, arrived at by a different road.
 This is the interaction between the mutex and the ack bound, which neither
 branch's own tests could see.
 """
-from solus import agent as A
+from stick import agent as A
 from test_core import make_app, run
 
 

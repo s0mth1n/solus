@@ -8,7 +8,7 @@ only, which never touches pending_work.
 
 import asyncio
 
-from solus.store import Store
+from stick.store import Store
 
 
 def test_the_beat_works_an_ask_held_while_no_model_was_reachable(tmp_path):

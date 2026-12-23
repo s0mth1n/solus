@@ -5,8 +5,8 @@ import types
 
 import pytest
 
-from solus import codepatch as cp
-from solus import editset as es
+from stick import codepatch as cp
+from stick import editset as es
 
 A = '''def total(prices):
     out = 0
@@ -244,7 +244,7 @@ def test_no_git_write_verb_is_issued_by_the_set_path():
 # ---- the tool: one card for the set -------------------------------------
 
 def test_the_tool_shows_one_card_with_the_size_and_the_diff(tmp_path):
-    from solus import tools
+    from stick import tools
     edits = _three(tmp_path)
     app = _App()
     out = _run(tools._edit_code_set(
@@ -259,7 +259,7 @@ def test_the_tool_shows_one_card_with_the_size_and_the_diff(tmp_path):
 
 
 def test_the_tool_writes_nothing_when_he_says_no(tmp_path):
-    from solus import tools
+    from stick import tools
     edits = _three(tmp_path)
     out = _run(tools._edit_code_set(
         {"edits": [{"path": e["path"], "old": e["old"], "new": e["new"]}
@@ -269,7 +269,7 @@ def test_the_tool_writes_nothing_when_he_says_no(tmp_path):
 
 
 def test_the_tool_refuses_a_set_over_the_maximum(tmp_path):
-    from solus import tools
+    from stick import tools
     edits = [{"path": os.path.join(str(tmp_path), "f%d.py" % i),
               "old": "a", "new": "b"} for i in range(es.MAX_FILES + 1)]
     out = _run(tools._edit_code_set({"edits": edits}, _ctx(tmp_path),
@@ -279,6 +279,6 @@ def test_the_tool_refuses_a_set_over_the_maximum(tmp_path):
 
 
 def test_the_tool_is_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"edit_code_set": _edit_code_set' in src

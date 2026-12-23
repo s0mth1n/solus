@@ -1,8 +1,8 @@
 """Every text that leaves for him passes one ordered set of guards
-(solus/outgoing.py). A reply can quote shell output, a page or a file name, so
+(stick/outgoing.py). A reply can quote shell output, a page or a file name, so
 it is a display surface too: an invisible or reordering code point in it makes
 him read something other than what was produced."""
-from solus import outgoing
+from stick import outgoing
 
 
 def test_a_reply_cannot_carry_an_invisible_override():

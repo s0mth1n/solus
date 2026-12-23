@@ -13,7 +13,7 @@ silence about something he may never have been told.
 """
 import time
 
-from solus.store import StoreOrphaned
+from stick.store import StoreOrphaned
 from test_core import make_app, run
 
 REPORT = "The archive is offline.\nSTATUS: BLOCKED"

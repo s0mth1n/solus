@@ -4,7 +4,7 @@ K3 chat+tool dual write."""
 import asyncio
 import os
 
-from solus.store import Store
+from stick.store import Store
 from search_fake import install_fake_search
 from test_core import make_app, run, turns_called
 
@@ -311,7 +311,7 @@ def test_d2_negated_file_word_never_becomes_a_document_ask(tmp_path,
 
 def test_empty_file_entry_is_never_emitted(tmp_path):
     """A falsy path in a delivery produces no file event at all."""
-    from solus import mirror
+    from stick import mirror
     sent = []
 
     class API:
@@ -380,7 +380,7 @@ def test_d2b_short_comparison_text_answer_is_the_result(tmp_path):
 def test_d2b_text_fallback_when_retry_makes_no_calls(tmp_path):
     """Even if the brief reaches the worker without the Scope line, a
     substantive text answer for an ask that never says pdf is delivered."""
-    from solus.agent import _wants_pdf
+    from stick.agent import _wants_pdf
     assert not _wants_pdf("Free LLM providers comparison",
                           "compare free LLM providers\n\nScope: do exactly "
                           "what he asked and nothing else. No extra files, "
@@ -399,7 +399,7 @@ def test_a5_ambiguous_ask_gets_one_clarifying_question(tmp_path):
     what 'that thing' is. The front script stays as the second line of
     defence if the guard ever stops firing.
     """
-    from solus import prompts
+    from stick import prompts
     assert "ONE short clarifying question" in prompts.FRONT
     script = {"front": [{"content": "Could you specify what 'that thing' "
                                     "refers to? Also, what time tomorrow "
@@ -415,7 +415,7 @@ def test_a5_ambiguous_ask_gets_one_clarifying_question(tmp_path):
 
 
 def test_one_question_leaves_real_content_and_lists_alone():
-    from solus.agent import _one_question as q
+    from stick.agent import _one_question as q
     two = "Your flight is at 6. Want a reminder? Need a cab?"
     assert q(two) == two                    # a statement carries content
     lst = "1. what is it?\n2. when?"

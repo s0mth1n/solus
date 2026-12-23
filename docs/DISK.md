@@ -1,6 +1,6 @@
 # When the disk fills up
 
-`solus/diskguard.py` measures the data directory by category and says what is
+`stick/diskguard.py` measures the data directory by category and says what is
 growing, what can be reclaimed, and what cannot. It never deletes anything.
 
 The budget rules ([BUDGET.md](BUDGET.md)) keep each store bounded, so the data

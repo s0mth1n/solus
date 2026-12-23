@@ -32,7 +32,7 @@ Statuses re-checked against main on 2026-12-19 (6adda57): every backend test nam
 ### B01
 Steps: POST /v1/tool browser_click {"text":"Medium"} on httpbin.org/forms/post.
 Expected: radio checked. Actual on 20ceb01 and 14bd31d: "Browser error: app error: nothing clickable matched".
-Cause: the device click path bypassed solus/browser.py. Retest 93317c7 and 8d2a182: click Medium and Onion pass, Next and Previous pass, login click lands on /secure.
+Cause: the device click path bypassed stick/browser.py. Retest 93317c7 and 8d2a182: click Medium and Onion pass, Next and Previous pass, login click lands on /secure.
 
 ### B04
 Steps: chat prompt to fill and submit the httpbin form on 20ceb01. The click on id 13 returned "Browser error: redirected to a blocked address".

@@ -28,7 +28,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus.store import Store, _QUERY_BRIDGE  # noqa: E402
+from stick.store import Store, _QUERY_BRIDGE  # noqa: E402
 from test_core import make_cfg  # noqa: E402
 
 BRIDGE_WORDS = sorted({w for words in _QUERY_BRIDGE.values() for w in words})
@@ -181,7 +181,7 @@ def test_the_stemmer_works_from_more_than_one_thread():
     the test would pass on the broken code.
     """
     import threading
-    from solus.store import _porter_stem
+    from stick.store import _porter_stem
 
     main_stem = _porter_stem("sternutation")
     out = {}

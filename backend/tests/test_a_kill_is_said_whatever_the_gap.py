@@ -26,7 +26,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app, run  # noqa: E402
-from solus import unitrecord  # noqa: E402
+from stick import unitrecord  # noqa: E402
 
 #: the sentence the box's own record produces, and the one both lines carry
 KILLED = ("I was killed from outside: my last run was cut off before it "

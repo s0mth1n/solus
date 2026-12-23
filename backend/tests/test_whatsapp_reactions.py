@@ -7,8 +7,8 @@ tapback. It does: one POST /messages with type "reaction" (12-17).
 import asyncio
 
 from test_whatsapp import creds
-from solus import whatsapp as W
-from solus.store import Store
+from stick import whatsapp as W
+from stick.store import Store
 
 
 def _ch(tmp_path, response):
@@ -66,7 +66,7 @@ def test_a_whatsapp_turn_reacts_through_the_whatsapp_channel(tmp_path):
     class Other:
         async def react(self, message_id, emoji=""):
             other.append((message_id, emoji))
-    from solus.whatsapp import CHANNEL, ChannelTG
+    from stick.whatsapp import CHANNEL, ChannelTG
     tg = ChannelTG(Other(), ch, default="telegram")
     token = CHANNEL.set("whatsapp")
     try:

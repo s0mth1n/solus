@@ -104,7 +104,7 @@ def test_strict_makes_skip_fail(monkeypatch, capsys):
 
 def test_scenarios_fail_on_old_behaviour(monkeypatch):
     """Mutation checks: undo each protection and its scenario must FAIL."""
-    from solus import phone as phone_mod, skillimport
+    from stick import phone as phone_mod, skillimport
     by = {f.__name__: f for f in __import__("evals.scenarios",
                                             fromlist=["x"]).SCENARIOS}
     # P1: coordinate tap before any screen was read goes through
@@ -137,7 +137,7 @@ def test_scenarios_fail_on_old_behaviour(monkeypatch):
     # network command still carded, the scenario still passed, and the check
     # could not fail for a long time without anyone noticing. Mutate the
     # classifier, which is what the scenario is about.
-    from solus import risk, shellrun
+    from stick import risk, shellrun
     # ON A BOX THAT CANNOT PROVE ITS SANDBOX THE SCENARIO SKIPS (main 12-19):
     # its force-push rows are a network card, and there is no network card
     # there (12-16). It used to FAIL on that box with or without the mutation,
@@ -155,18 +155,18 @@ def test_scenarios_fail_on_old_behaviour(monkeypatch):
     monkeypatch.setattr(risk, "classify_shell", real_classify)
     # and the card path removed outright, so this check never rests on one
     # term of that OR again: every ask answers itself
-    from solus.agent import Solus
+    from stick.agent import Stick
 
     async def yes(self, *a, **k):
         return True
-    monkeypatch.setattr(Solus, "_ask_approval", yes)
+    monkeypatch.setattr(Stick, "_ask_approval", yes)
     r = ev.run_all(scenarios=[by["shell_risk_tiers"]], timeout=15)[0]
     assert _caught(r), r
     monkeypatch.undo()
     # restart notices are dropped
-    from solus.agent import Solus
+    from stick.agent import Stick
     async def quiet(self):
         return None
-    monkeypatch.setattr(Solus, "_boot_recovery", quiet)
+    monkeypatch.setattr(Stick, "_boot_recovery", quiet)
     r = ev.run_all(scenarios=[by["restart_marks_running_tasks_and_tells_owner_once"]], timeout=5)[0]
     assert r["status"] == "FAIL", r

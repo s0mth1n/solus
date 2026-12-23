@@ -23,7 +23,7 @@ import tempfile
 
 import pytest
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _store():

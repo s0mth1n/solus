@@ -16,7 +16,7 @@ import textwrap
 
 import pytest
 
-from solus import landlock
+from stick import landlock
 
 
 def _run_restricted(allow, work, probe_body):
@@ -230,7 +230,7 @@ def test_the_wall_does_not_need_bwrap_or_a_mount_namespace():
 
 
 def test_the_proof_command_answers_for_the_files_it_is_given(tmp_path):
-    """`python3 -m solus.landlock --proof <paths>` is the command to run on
+    """`python3 -m stick.landlock --proof <paths>` is the command to run on
     his box: a file in the working folder must read, and the store and the
     secrets store must be stopped by BOTH spellings."""
     st = landlock.probe()
@@ -418,7 +418,7 @@ def test_node_starts_under_the_wall(tmp_path):
     for a one-liner that never opens a socket. Found on the floor (no
     bubblewrap) through the wasm tool, main 12-19."""
     import shutil
-    from solus import wasm
+    from stick import wasm
     st = landlock.probe()
     if not st["available"]:
         pytest.skip("no landlock on this box: " + st["why"])

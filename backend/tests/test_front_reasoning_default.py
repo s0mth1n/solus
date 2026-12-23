@@ -9,8 +9,8 @@ with the per-chat level and a worker's own level still winning.
 """
 import pytest
 
-from solus import llm as llm_mod
-from solus.config import Provider
+from stick import llm as llm_mod
+from stick.config import Provider
 from test_core import make_app
 
 

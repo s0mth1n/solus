@@ -9,8 +9,8 @@ notes a line can carry.
 
 import re
 
-from solus import provenance
-from solus.store import Store, render_recall_why
+from stick import provenance
+from stick.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 

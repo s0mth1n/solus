@@ -7,7 +7,7 @@ import os
 
 from fpdf import FPDF
 
-from solus import docindex
+from stick import docindex
 from test_core import make_app, run, tool_texts
 
 
@@ -298,7 +298,7 @@ def test_a_rebuild_does_not_lose_the_documents(tmp_path):
 def test_a_store_that_opens_with_chunks_and_no_index_rebuilds_it(tmp_path):
     """The boot path: chunks present, index gone - which is what an upgrade or
     a deleted index looks like - and search works after the open."""
-    from solus.store import Store
+    from stick.store import Store
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
@@ -395,7 +395,7 @@ def test_the_integrity_check_notices_an_index_row_with_no_chunk(tmp_path):
 def test_a_store_that_opens_with_a_broken_index_rebuilds_it(tmp_path):
     """The boot path uses that check rather than only asking whether the index
     is empty: an index that is present but wrong is the case that matters."""
-    from solus.store import Store
+    from stick.store import Store
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         # a message as well, so the vault index is not empty: otherwise boot
@@ -428,7 +428,7 @@ def test_the_vault_index_is_checked_for_drift_too(tmp_path):
     """The hole the document row closed was open for the vault as well: a row
     whose index entry goes missing while the index is still non-empty was
     never noticed, because the boot only asked whether the index was empty."""
-    from solus.store import Store
+    from stick.store import Store
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         app.store.remember("fact", "the invoice was paid on the 14th")
@@ -499,7 +499,7 @@ def test_a_message_with_no_text_does_not_make_the_index_unfixable(tmp_path):
     broken. The count asks what the indexer asks: of the rows with text, is
     one missing its entry? Asked here with no rebuild in between, which is the
     state right after the write."""
-    from solus.store import Store
+    from stick.store import Store
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         app.store.add_message("main", "user", "a real message")

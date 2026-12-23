@@ -1,7 +1,7 @@
 """An action resting on a tentative fact always goes to the owner."""
 import json
-from solus import tools as T
-from solus.store import Store
+from stick import tools as T
+from stick.store import Store
 from tests.test_core import make_app, run
 
 
@@ -71,5 +71,5 @@ def test_dream_never_retags_or_retires_confirmed(tmp_path):
                        source="dream", trust="agent") is None   # no merge
     r = st.db.execute("SELECT status, trust FROM memory WHERE id=?", (mid,)).fetchone()
     assert (r["status"], r["trust"]) == ("confirmed", "owner")
-    from solus import dream
+    from stick import dream
     assert mid not in [x["id"] for x in dream._tentative(st)]

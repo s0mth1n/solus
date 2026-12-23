@@ -6,7 +6,7 @@ counts taken before and after.
 import asyncio
 import time
 
-from solus import groups, tools
+from stick import groups, tools
 from test_core import make_app
 
 OWNER, RAHUL = 42, 77

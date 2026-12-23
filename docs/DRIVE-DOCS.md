@@ -1,7 +1,7 @@
 # Drive and Docs: reading his files, and the one-time setup
 
 Solus reads his Google Drive and his Google Docs. Both come from the same
-Google grant as mail and calendar (one credential, `solus/gauth.py`), so one
+Google grant as mail and calendar (one credential, `stick/gauth.py`), so one
 setup turns on all four. Nothing in this row writes, moves, shares or deletes
 a file, so nothing here is shown on an approval card: the card exists for what
 leaves Solus, and a read does not.
@@ -63,7 +63,7 @@ refresh token.
 - **Comments, replies, revision history**: real features, and each needs the
   comment surface (a second API and a write path).
 - **PDF and image extraction by the source's own stack**: the source uses
-  pypdf, python-docx and openpyxl. This repo already has `solus/docread.py`
+  pypdf, python-docx and openpyxl. This repo already has `stick/docread.py`
   (stdlib for Office, pypdf when installed), so a Drive file is handed to it
   rather than growing a second set of parsers.
 - **Text colours and inline comments in the structure read**: they are in the

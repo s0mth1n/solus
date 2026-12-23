@@ -4,9 +4,9 @@ What he is running is a release number with the build hash beside it, and what
 changed is a changelog entry written for him. Neither answer comes from git.
 
 ```sh
-python -m solus --version      # solus 1.0.0 (build d6aa553), released 2026-12-16
-python -m solus --whats-new    # the entries since he last asked
-python -m solus --migrations   # the schema versions, with what each does
+python -m stick --version      # solus 1.0.0 (build d6aa553), released 2026-12-16
+python -m stick --whats-new    # the entries since he last asked
+python -m stick --migrations   # the schema versions, with what each does
 ```
 
 ## The two records
@@ -46,7 +46,7 @@ changelog entry, so the number and the story of it cannot drift apart.
 
 ## Where the version shows up
 
-- `python -m solus --version`, and `--health` / `solus-ctl health`, which
+- `python -m stick --version`, and `--health` / `solus-ctl health`, which
   prints `version:   1.0.0 (build d6aa553)` as its first line
 - `doctor status` (the app's Status screen): the version, the build, and the
   newest changelog entry

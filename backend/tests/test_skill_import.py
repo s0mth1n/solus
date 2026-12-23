@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from solus import curator, skillimport, tools
+from stick import curator, skillimport, tools
 from test_appapi import make, req, run
 from test_core import make_app
 

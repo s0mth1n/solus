@@ -18,7 +18,7 @@ only for that lane: a SEMANTIC row's lex is still 0, because its cosine is
 what carries it.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 

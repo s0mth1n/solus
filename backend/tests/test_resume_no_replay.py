@@ -33,7 +33,7 @@ def _ckpt_with_inflight(tid, tool="mail_send", msgs=None):
     """The checkpoint as the worker now writes it: a structure with fields,
     which is what the resume reads (a bare tree is refused - see
     test_resume_refuses_bad_checkpoint.py)."""
-    from solus import checkpoint
+    from stick import checkpoint
     return json.dumps(checkpoint.build(tid, _tree(tid, tool)
                                        if msgs is None else msgs))
 
@@ -85,5 +85,5 @@ def test_a_finished_call_is_not_named(tmp_path):
 def test_an_internal_call_in_flight_is_not_called_outbound():
     """A cut between issuing a read and hearing back is not a replay risk:
     naming it would teach the model to distrust steps that are safe."""
-    from solus.agent import Solus
-    assert Solus._inflight_outbound(_tree(1, tool="web_search")) == []
+    from stick.agent import Stick
+    assert Stick._inflight_outbound(_tree(1, tool="web_search")) == []

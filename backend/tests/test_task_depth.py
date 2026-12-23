@@ -58,14 +58,14 @@ def test_no_child_row_is_created(tmp_path):
 
 
 def test_a_task_row_carries_its_depth(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     assert st.task_get(st.task_create("t", "b", depth=2))["depth"] == 2
     assert st.task_get(st.task_create("u", "b"))["depth"] == 0
 
 
 def test_delegate_refuses_past_the_ceiling(tmp_path):
-    from solus.agent import MAX_TASK_DEPTH
+    from stick.agent import MAX_TASK_DEPTH
     from tests.test_core import make_app, run
     app, srv = make_app(tmp_path, {"worker": [], "front": []})
     try:
@@ -77,7 +77,7 @@ def test_delegate_refuses_past_the_ceiling(tmp_path):
 
 
 def test_delegate_stores_the_depth_it_was_given(tmp_path):
-    from solus.agent import MAX_TASK_DEPTH
+    from stick.agent import MAX_TASK_DEPTH
     from tests.test_core import make_app, run
     app, srv = make_app(tmp_path, {"worker": [], "front": []})
     try:
@@ -88,6 +88,6 @@ def test_delegate_stores_the_depth_it_was_given(tmp_path):
 
 
 def test_the_sentence_below_the_ceiling_names_the_real_reason():
-    from solus.agent import MAX_TASK_DEPTH, _depth_refusal
+    from stick.agent import MAX_TASK_DEPTH, _depth_refusal
     assert "ceiling" in _depth_refusal(MAX_TASK_DEPTH)
     assert "front's move" in _depth_refusal(1)

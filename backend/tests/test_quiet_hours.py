@@ -226,7 +226,7 @@ def test_a_quiet_path_with_no_clock_says_so():
     from datetime import datetime as _dt
     from types import SimpleNamespace as NS
     from zoneinfo import ZoneInfo as _ZI
-    from solus import quiet as q
+    from stick import quiet as q
     with pytest.raises(q.NoClock):
         q.local_hour(NS())
     three_am = _dt(2026, 12, 17, 3, 0, tzinfo=_ZI("Asia/Calcutta")).timestamp()

@@ -17,7 +17,7 @@ import asyncio
 import os
 import time
 
-from solus import health as H
+from stick import health as H
 from test_core import make_app
 
 

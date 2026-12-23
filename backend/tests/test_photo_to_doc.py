@@ -15,7 +15,7 @@ import zipfile
 
 from test_core import make_app, run, wait_for_text
 
-from solus.telegram import Telegram
+from stick.telegram import Telegram
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 BILL = os.path.join(FIXTURES, "supplier-bill.jpg")
@@ -223,7 +223,7 @@ def test_the_failed_read_promises_no_time(tmp_path):
 def test_no_vision_provider_asks_for_the_text_and_promises_no_time(tmp_path):
     """The other branch of the same failure: nothing here can see."""
     import json as _json
-    from solus.llm import NoVisionProvider
+    from stick.llm import NoVisionProvider
     app, srv = _wired(tmp_path, {"front": [{"content": _json.dumps(PAGE)}]})
 
     async def _no_eyes(*a, **k):

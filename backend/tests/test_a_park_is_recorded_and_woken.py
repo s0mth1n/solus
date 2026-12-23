@@ -17,8 +17,8 @@ import asyncio
 import json
 import time
 
-import solus.agent as A
-from solus import reacts
+import stick.agent as A
+from stick import reacts
 from test_core import make_app, run
 
 

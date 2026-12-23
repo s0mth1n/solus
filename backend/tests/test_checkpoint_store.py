@@ -11,7 +11,7 @@ store that grows without bound or leaves orphans behind goes red.
 """
 import os
 
-from solus import checkpoints
+from stick import checkpoints
 
 
 def write(path, body):

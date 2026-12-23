@@ -12,9 +12,9 @@ import asyncio
 import pytest
 
 from test_core import make_app
-from solus import tts as TTS
-from solus import whatsapp as W
-from solus.whatsapp import CHANNEL, ChannelTG
+from stick import tts as TTS
+from stick import whatsapp as W
+from stick.whatsapp import CHANNEL, ChannelTG
 
 ASK = "reply to me as a voice note please"
 

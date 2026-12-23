@@ -12,7 +12,7 @@ that name was never his.
 """
 import pytest
 
-from solus.agent import _display_name
+from stick.agent import _display_name
 
 
 @pytest.mark.parametrize("name", [

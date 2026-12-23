@@ -28,7 +28,7 @@ import time
 import pytest
 
 import host_guard
-from solus import shellrun
+from stick import shellrun
 
 
 def _proven_box():

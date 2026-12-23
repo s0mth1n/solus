@@ -14,7 +14,7 @@ ended (main 12-18).
 """
 import time
 
-from solus import bgjob
+from stick import bgjob
 
 
 def _wait(jid, data_dir, want, seconds=10.0):
@@ -58,7 +58,7 @@ def test_an_extra_writable_bind_that_covers_the_store_is_refused(tmp_path):
     """The same guard the workspace and the working folder get: one more rw
     bind must not be a way to hand bwrap the data dir itself."""
     import pytest
-    from solus import landlock, shellrun
+    from stick import landlock, shellrun
     if not shellrun.bwrap_available():
         pytest.skip("no proven sandbox on this box")
     store = tmp_path / "store"
@@ -73,7 +73,7 @@ def test_an_extra_writable_bind_inside_the_store_is_allowed(tmp_path):
     """The folder the exit file lives in is inside the store and is not a
     cover of it, so the job's own write path is allowed."""
     import pytest
-    from solus import shellrun
+    from stick import shellrun
     if not shellrun.bwrap_available():
         pytest.skip("no proven sandbox on this box")
     store = tmp_path / "store"

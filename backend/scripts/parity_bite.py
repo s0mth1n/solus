@@ -15,14 +15,14 @@ import sys
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-A = "solus/agent.py"
-S = "solus/store.py"
-T = "solus/tools.py"
-L = "solus/llm.py"
-E = "solus/egress.py"
-R = "solus/redact.py"
-G = "solus/groups.py"
-O = "solus/outgoing.py"
+A = "stick/agent.py"
+S = "stick/store.py"
+T = "stick/tools.py"
+L = "stick/llm.py"
+E = "stick/egress.py"
+R = "stick/redact.py"
+G = "stick/groups.py"
+O = "stick/outgoing.py"
 
 ENTRIES = [
     ("A3", A, "            for _a in atts:",
@@ -79,7 +79,7 @@ ENTRIES = [
     ("H2", A, "    async def _deliver_inner(self, res: dict) -> bool | None:",
      "    async def _deliver_inner(self, res: dict) -> bool | None:\n"
      "        return True", "delivery is never marked"),
-    ("I1", "solus/shellrun.py", '    written = str(path or "")\n    if not written:',
+    ("I1", "stick/shellrun.py", '    written = str(path or "")\n    if not written:',
      '    return (str(path or ""), None)\n    written = str(path or "")\n'
      '    if not written:', "the path wall is off"),
     ("I2", E, "    return check_addresses(url, allowed)[0]",

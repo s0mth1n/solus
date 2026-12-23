@@ -16,7 +16,7 @@ import json
 import time
 
 from test_core import make_app, run
-from solus.agent import _pick_index
+from stick.agent import _pick_index
 
 
 def _app(tmp_path, front=4):

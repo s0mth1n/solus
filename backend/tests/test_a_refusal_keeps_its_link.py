@@ -21,7 +21,7 @@ from test_core import make_app  # noqa: E402
 def _denial_line(text):
     """Imported here, not at module level: with the guard gone the test has
     to fail, not the whole file fail to collect."""
-    from solus.agent import _denial_link_line
+    from stick.agent import _denial_link_line
     return _denial_link_line(text)
 
 LINK = "https://solus.example/f/AbCdEf1234567890"

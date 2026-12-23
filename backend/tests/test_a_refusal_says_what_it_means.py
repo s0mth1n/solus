@@ -15,9 +15,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import shellrun, tools  # noqa: E402
-from solus.config import Config  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import shellrun, tools  # noqa: E402
+from stick.config import Config  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 OLD = "I can only work inside my own space"
 

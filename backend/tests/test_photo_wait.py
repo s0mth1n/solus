@@ -13,17 +13,17 @@ late never gets the note after the answer.
 """
 import asyncio
 
-from solus import agent as agent_mod
-from solus.agent import Solus
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick import agent as agent_mod
+from stick.agent import Stick
+from stick.config import Config, Provider
+from stick.llm import LLM
 # THE KEY THIS FILE NAMES (12-17): the provider below reads NIM_KEY, so
 # the test passed or failed by whatever the machine had set.
 import os
 
 os.environ.setdefault("NIM_KEY", "vision-test-key")
 
-from solus.store import Store
+from stick.store import Store
 from test_core import FakeTG
 
 
@@ -33,7 +33,7 @@ def _app(tmp_path):
     cfg = Config(telegram_token_env="X", allowed_users=[1],
                  providers=[prov], data_dir=str(tmp_path), max_workers=1,
                  auto_memory=False)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     app._extra_tools = []
     return app
 

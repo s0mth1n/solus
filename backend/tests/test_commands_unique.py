@@ -16,7 +16,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.agent import Solus  # noqa: E402
+from stick.agent import Stick  # noqa: E402
 
 #: the only name pairs where one command's name is another's prefix. Empty
 #: since F of the no-commands plan (12-21) left one name; a pair appearing
@@ -25,7 +25,7 @@ EXPECTED_PREFIX_PAIRS = set()
 
 
 def _names():
-    return [c[0] for c in Solus.COMMANDS]
+    return [c[0] for c in Stick.COMMANDS]
 
 
 def test_no_command_name_is_listed_twice():
@@ -49,7 +49,7 @@ def test_only_the_intended_names_are_prefixes_of_another():
 
 
 def test_every_name_starts_with_a_slash_and_has_a_usage_line():
-    for name, usage, desc, *_rest in Solus.COMMANDS:
+    for name, usage, desc, *_rest in Stick.COMMANDS:
         assert name.startswith("/"), name
         assert usage.startswith(name), (name, usage)
         assert desc.strip(), name

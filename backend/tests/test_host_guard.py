@@ -14,7 +14,7 @@ import time
 import pytest
 
 import host_guard
-from solus import shellrun
+from stick import shellrun
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 

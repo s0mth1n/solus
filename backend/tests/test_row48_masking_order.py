@@ -8,7 +8,7 @@ list, that we lack". This file pins the slice that was still missing on main
 hid. Every ATTACK row below scored MEDIUM on main - which runs with no card in
 smart mode - or was carded where the same command typed plainly is refused.
 
-The fix is solus/shellmask.py plus risk._embedded: the code is lexed in its own
+The fix is stick/shellmask.py plus risk._embedded: the code is lexed in its own
 language, only a shell-out call outside its strings and comments is read, and
 what it hands to a shell is scored by the same tiers as a typed command. So
 the HARMLESS rows matter as much: a word in a string or a comment is data, and
@@ -16,8 +16,8 @@ the HARMLESS rows matter as much: a word in a string or a comment is data, and
 """
 import pytest
 
-from solus import risk
-from solus.agent import RISKY_SHELL
+from stick import risk
+from stick.agent import RISKY_SHELL
 
 DATA = "/home/u/data"
 
@@ -165,13 +165,13 @@ def test_a_wipe_named_in_data_is_never_refused(cmd):
     ("awk", 'BEGIN { "date" | getline d; print d | "sort" }', ["date", "sort"]),
 ])
 def test_shell_outs_are_read_outside_strings_and_comments(lang, code, want):
-    from solus import shellmask
+    from stick import shellmask
     cmds, _dynamic = shellmask.shell_outs(lang, code)
     assert sorted(cmds) == sorted(want), (lang, code, cmds)
 
 
 def test_a_non_literal_shell_out_is_reported_dynamic():
-    from solus import shellmask
+    from stick import shellmask
     assert shellmask.shell_outs("python", "os.system(cmd)") == ([], True)
     assert shellmask.shell_outs("perl", "system $cmd;")[1] is True
     assert shellmask.shell_outs("js", "require('child_process').exec(c)")[1]
@@ -192,5 +192,5 @@ def test_a_non_literal_shell_out_is_reported_dynamic():
     ("awk", ["-f", "prog.awk", "f"], None),
 ])
 def test_the_inline_program_is_the_word_the_interpreter_runs(lang, args, want):
-    from solus import shellmask
+    from stick import shellmask
     assert shellmask.inline_code(lang, args) == want

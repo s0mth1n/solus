@@ -29,7 +29,7 @@ sys.path.insert(0, BACKEND)
 #: report) and not 1 (a finding), but "I could not look".
 COULD_NOT_CHECK = 2
 
-from solus.redact import _PEM_BEGIN  # noqa: E402
+from stick.redact import _PEM_BEGIN  # noqa: E402
 
 # Scanner-tuned shapes (S8): a publish blocker must be high-signal, so
 # these are a strict subset of the runtime redactor's set - prefixed

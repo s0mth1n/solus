@@ -22,9 +22,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import telegram as tgmod  # noqa: E402
-from solus.agent import Solus  # noqa: E402
-from solus.telegram import Telegram  # noqa: E402
+from stick import telegram as tgmod  # noqa: E402
+from stick.agent import Stick  # noqa: E402
+from stick.telegram import Telegram  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -126,7 +126,7 @@ def test_two_clock_questions_are_two_messages_with_no_turn_started():
 def test_the_turn_resends_words_the_merge_stranded():
     """The second lock: a channel that reports a merge and no real send in the
     turn has left the words in an older message, so they are sent again."""
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     traces = []
     a.trace = lambda *x, **k: traces.append((x, k))
     said = []
@@ -147,7 +147,7 @@ def test_the_turn_resends_words_the_merge_stranded():
 
 
 def test_a_turn_that_really_sent_says_nothing_twice():
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.trace = lambda *x, **k: None
     said = []
 
@@ -167,7 +167,7 @@ def test_a_turn_that_really_sent_says_nothing_twice():
 def test_a_channel_that_does_not_count_is_left_alone():
     """The app socket and WhatsApp do not count sends, so neither lock fires
     there and nothing is ever sent twice."""
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.trace = lambda *x, **k: None
     said = []
 

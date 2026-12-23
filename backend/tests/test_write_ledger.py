@@ -15,8 +15,8 @@ and a tool added tomorrow is in it without being added to a list.
 """
 import os
 
-from solus import checkpoints, codepatch, tools
-from solus.tools import run_tool
+from stick import checkpoints, codepatch, tools
+from stick.tools import run_tool
 from test_core import make_app, run
 
 

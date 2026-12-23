@@ -132,7 +132,7 @@ def test_a_cancel_ask_never_sets_a_reminder(tmp_path):
     every day" - so a gate that only asks "does this name a reminder with a
     time" would SET one. The cancel lane answers first today, which is exactly
     why this waited for the day that lane misses."""
-    from solus.agent import _is_a_reminder_request
+    from stick.agent import _is_a_reminder_request
     for ask in ("cancel my reminder at 12:30 every day",
                 "delete the reminder at 12:30 every day",
                 "stop reminding me at 12:30 every day",

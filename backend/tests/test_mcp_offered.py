@@ -11,7 +11,7 @@ server whose credential is absent being reported instead of half-offered.
 import asyncio
 import json
 
-from solus import mcp
+from stick import mcp
 from test_core import make_app, run
 from test_mcp import _stdio, _write_cfg
 

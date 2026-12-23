@@ -7,8 +7,8 @@ column names is not on the board rather than filed under the nearest one.
 import asyncio
 import json
 
-from solus.appapi import AppAPI
-from solus.store import Store
+from stick.appapi import AppAPI
+from stick.store import Store
 from test_appapi import req
 
 

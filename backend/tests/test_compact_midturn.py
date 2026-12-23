@@ -17,7 +17,7 @@ order, not the quality of a model's summary.
 import asyncio
 import json
 
-from solus import compact, llm
+from stick import compact, llm
 
 BRIEF = ("Book the cheapest direct flight to Delhi on Friday for the "
          "Bangalore office trip. Keep the total under Rs 9,000 including the "
@@ -54,7 +54,7 @@ def _worker_msgs(rounds=15, ckpt=4, big=3000):
 def test_trim_worker_keeps_the_system_prompt_and_the_brief():
     """The smallest case: 22 messages, nothing to digest, and the head was
     the part that fell off."""
-    from solus.agent import _trim_worker
+    from stick.agent import _trim_worker
     msgs = _worker_msgs(rounds=10, ckpt=99, big=300)
     assert len(msgs) == 22
     out = _trim_worker(msgs)
@@ -65,7 +65,7 @@ def test_trim_worker_keeps_the_system_prompt_and_the_brief():
 def test_a_capped_worker_keeps_its_system_prompt_and_brief(tmp_path):
     """A provider whose real window is smaller than the one it declares
     refuses the call, so no pre-call estimate could have caught it."""
-    from solus import llm as L
+    from stick import llm as L
     from tests.test_core import make_app, run
     script = {"worker": [{"tool_calls": [("read_file",
                                           {"path": f"big{i}.txt"})]}
@@ -121,7 +121,7 @@ def test_the_send_path_trim_never_drops_a_pinned_brief():
 
 
 def test_compact_midturn_summarises_from_the_unpruned_middle():
-    from solus.agent import Solus
+    from stick.agent import Stick
 
     class _App:
         def trace(self, *a, **k):
@@ -130,7 +130,7 @@ def test_compact_midturn_summarises_from_the_unpruned_middle():
         async def _summarize_light(self, _p):
             return SUMMARY
     msgs = _worker_msgs(rounds=20)
-    out = asyncio.run(Solus.compact_midturn(_App(), msgs, 8000))
+    out = asyncio.run(Stick.compact_midturn(_App(), msgs, 8000))
     text = " ".join(str(m.get("content") or "") for m in out)
     assert out[:2] == msgs[:2], "the system prompt and the brief must stay"
     assert "Rs 8,420" in text, "the summary's facts did not reach the list"
@@ -138,7 +138,7 @@ def test_compact_midturn_summarises_from_the_unpruned_middle():
 
 
 def test_a_failed_summary_falls_back_to_pruning():
-    from solus.agent import Solus
+    from stick.agent import Stick
 
     class _App:
         def trace(self, *a, **k):
@@ -147,14 +147,14 @@ def test_a_failed_summary_falls_back_to_pruning():
         async def _summarize_light(self, _p):
             return ""
     msgs = _worker_msgs(rounds=20)
-    out = asyncio.run(Solus.compact_midturn(_App(), msgs, 8000))
+    out = asyncio.run(Stick.compact_midturn(_App(), msgs, 8000))
     assert len(out) == len(msgs), "pruning must not drop messages"
     assert any("[old result pruned" in str(m.get("content") or "")
                for m in out), "tool output was not pruned"
 
 
 def test_a_transcript_that_fits_is_left_alone():
-    from solus.agent import Solus
+    from stick.agent import Stick
 
     class _App:
         def trace(self, *a, **k):
@@ -163,7 +163,7 @@ def test_a_transcript_that_fits_is_left_alone():
         async def _summarize_light(self, _p):
             raise AssertionError("no model call for a transcript that fits")
     msgs = _worker_msgs(rounds=2)
-    assert asyncio.run(Solus.compact_midturn(_App(), msgs, 32000)) is msgs
+    assert asyncio.run(Stick.compact_midturn(_App(), msgs, 32000)) is msgs
 
 
 def test_the_tail_is_a_fifth_of_the_window_and_the_brief_is_the_head():
