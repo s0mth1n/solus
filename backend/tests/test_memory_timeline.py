@@ -2,8 +2,8 @@
 
 import time
 
-from solus import timeline
-from solus.store import Store
+from stick import timeline
+from stick.store import Store
 
 NOW = 1_800_000_000.0          # 2027-01-14, local time
 DAY = 86400.0
@@ -117,7 +117,7 @@ def test_an_unreadable_period_is_an_error_not_a_guess(tmp_path):
 
 
 def test_the_tool_answers_with_the_timeline(tmp_path):
-    from solus import tools
+    from stick import tools
     st = Store(str(tmp_path))
     start = _month_start()
     _fact(st, "the plumber said the pipe is copper", start + 5 * DAY)

@@ -6,7 +6,7 @@ returns at most RECALL_LINES facts, and when there are more it ends with one
 line that says how many and how to see them.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 _WORDS = ["boiler", "leak", "key", "meter", "bill", "paint", "lock",

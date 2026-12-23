@@ -7,7 +7,7 @@ times. Both were checked against the page once the guard existed. The hole
 left over is the other side of the same rule: a sentence about what a page
 lacks, where this turn holds no text for that page, asserts something the
 run cannot produce - so it goes, and the composed not-checked line takes its
-place. Every marker here comes from solus.lookup.compose, never from a
+place. Every marker here comes from stick.lookup.compose, never from a
 phrase written at the call site.
 """
 import os
@@ -17,7 +17,7 @@ import types
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app  # noqa: E402
 
-from solus import lookup, tools  # noqa: E402
+from stick import lookup, tools  # noqa: E402
 
 
 def _app(tmp_path, urls=(), texts=()):

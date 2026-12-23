@@ -10,7 +10,7 @@ the first step is a real tool call, and the ack has to come first.
 import asyncio
 import json
 
-from solus.agent import _ack_line
+from stick.agent import _ack_line
 from test_core import make_app, run
 
 GROUP = {"goal": "compare two note apps and recommend one",

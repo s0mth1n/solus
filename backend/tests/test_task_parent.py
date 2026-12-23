@@ -6,11 +6,11 @@ failure reaches the parent carrying the child's identity
 temporalio/exceptions.py ChildWorkflowError, at 6f7d092a). Without the link
 there is nowhere to send a death notice.
 """
-from solus.agent import MAX_TASK_DEPTH
+from stick.agent import MAX_TASK_DEPTH
 
 
 def test_a_child_row_records_its_parent(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     parent = st.task_create("parent", "b", depth=1)
     child = st.task_create("child", "b", depth=2, parent_id=parent)

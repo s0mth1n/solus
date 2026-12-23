@@ -18,11 +18,11 @@ import asyncio
 import json
 import time
 
-from solus import modelcaps
-from solus.agent import Solus
-from solus.config import Config, Provider
-from solus.llm import LLM
-from solus.store import Store
+from stick import modelcaps
+from stick.agent import Stick
+from stick.config import Config, Provider
+from stick.llm import LLM
+from stick.store import Store
 
 # the OpenRouter /api/v1/models shape: modalities under architecture
 CATALOG = {"data": [
@@ -75,7 +75,7 @@ def _agent(tmp_path, monkeypatch):
         Provider(name="flagged", base_url="http://d/v1", api_key_env="K_R88",
                  model="local/unlisted-vl", vision=True),
     ]
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path / "store"))
     a.llm = LLM(Config(telegram_token_env="T", allowed_users=[1],
                        providers=provs, data_dir=str(tmp_path)))
@@ -146,6 +146,6 @@ def test_boot_wires_the_probed_table_into_photo_routing():
     makes the call, so the catalog cannot quietly stop deciding in
     production while the unit tests stay green."""
     import inspect
-    src = inspect.getsource(Solus.run_forever)
+    src = inspect.getsource(Stick.run_forever)
     assert "self._wire_model_caps()" in src
     assert "self._probe_model_caps()" in src

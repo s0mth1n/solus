@@ -1,6 +1,6 @@
 """The deploy's soak is still 120 seconds, and it is still the deploy's.
 
-main 12-17: the two duration-bound rehearsals now pass SOLUS_SOAK_SECONDS=5 so
+main 12-17: the two duration-bound rehearsals now pass STICK_SOAK_SECONDS=5 so
 they can run at all, and the thing they stopped paying has to be held by
 something or the next tidy-up lowers it for everybody. So this pins the real
 number where it lives - install.sh - by running the line that reads it rather
@@ -17,7 +17,7 @@ INSTALL = os.path.join(REPO, "deploy", "install.sh")
 def _assignment() -> str:
     src = open(INSTALL, encoding="utf-8").read()
     lines = [l.strip() for l in src.splitlines()
-             if l.strip().startswith('soak="${SOLUS_SOAK_SECONDS')]
+             if l.strip().startswith('soak="${STICK_SOAK_SECONDS')]
     assert len(lines) == 1, lines
     return lines[0]
 
@@ -25,7 +25,7 @@ def _assignment() -> str:
 def test_the_deploy_soak_defaults_to_120_seconds():
     line = _assignment()
     env = dict(os.environ)
-    env.pop("SOLUS_SOAK_SECONDS", None)
+    env.pop("STICK_SOAK_SECONDS", None)
     out = subprocess.run(["bash", "-c", f"{line}\nprintf %s \"$soak\""],
                          capture_output=True, text=True, env=env)
     assert out.returncode == 0, out.stderr
@@ -34,7 +34,7 @@ def test_the_deploy_soak_defaults_to_120_seconds():
 
 def test_the_deploy_soak_can_be_set_and_is_read_from_the_environment():
     line = _assignment()
-    env = dict(os.environ, SOLUS_SOAK_SECONDS="7")
+    env = dict(os.environ, STICK_SOAK_SECONDS="7")
     out = subprocess.run(["bash", "-c", f"{line}\nprintf %s \"$soak\""],
                          capture_output=True, text=True, env=env)
     assert out.stdout.strip() == "7", out.stdout
@@ -47,7 +47,7 @@ def test_the_soak_has_one_default_and_the_rehearsal_says_what_it_pays():
     functions that install five or six times and take minutes; there is no
     function to call that returns the environment without also running the
     rehearsal. So this half reads the source: the runners take soak=5, they
-    pass SOLUS_SOAK_SECONDS through, and the transcript carries the sentence
+    pass STICK_SOAK_SECONDS through, and the transcript carries the sentence
     that says a deploy waits the longer number. A comment could satisfy that,
     which is the weakness - the behavioural half is the slow test
     (test_the_deploy_still_answers_after_the_real_soak) and the deploy half
@@ -56,16 +56,16 @@ def test_the_soak_has_one_default_and_the_rehearsal_says_what_it_pays():
     driven instead of read.
     """
     src = open(INSTALL, encoding="utf-8").read()
-    assert src.count("SOLUS_SOAK_SECONDS:-") == 1, "a second default appeared"
+    assert src.count("STICK_SOAK_SECONDS:-") == 1, "a second default appeared"
     # a rehearsal may pay less, and it has to say so in the transcript
-    from solus import rehearsal
+    from stick import rehearsal
     import inspect
     for fn in (rehearsal.run_rollback_rehearsal, rehearsal.run_upgrade_rehearsal):
         sig = inspect.signature(fn)
         assert sig.parameters["soak"].default == 5, fn.__name__
     text = inspect.getsource(rehearsal)
     assert "a deploy waits" in text
-    assert '"SOLUS_SOAK_SECONDS": str(soak)' in text
+    assert '"STICK_SOAK_SECONDS": str(soak)' in text
 
 
 def test_the_soak_verdict_reads_the_installs_own_words():
@@ -77,7 +77,7 @@ def test_the_soak_verdict_reads_the_installs_own_words():
     every later check read a tree the upgrade had updated correctly (main
     12-17). These are the three lines the install can print, and the verdict
     the rehearsal now takes from them."""
-    from solus.rehearsal import _soak_verdict
+    from stick.rehearsal import _soak_verdict
 
     ok, line = _soak_verdict("install: it is gone 120s after it started (pid 12).")
     assert ok is False and "it is gone 120s" in line, (ok, line)
@@ -101,7 +101,7 @@ def test_a_missing_config_is_a_failed_check_not_a_traceback(tmp_path):
     FileNotFoundError instead of a line naming the missing config (12-17).
     """
     import pytest as _pytest
-    from solus.rehearsal import _NoConfig, _stub_config
+    from stick.rehearsal import _NoConfig, _stub_config
 
     missing = tmp_path / "etc" / "config.yaml"
     with _pytest.raises(_NoConfig) as exc:
@@ -120,7 +120,7 @@ def test_every_install_site_keeps_the_installs_output():
     """
     import ast
     import inspect
-    from solus import rehearsal
+    from stick import rehearsal
 
     tree = ast.parse(inspect.getsource(rehearsal))
 
@@ -150,9 +150,9 @@ def test_every_install_site_keeps_the_installs_output():
 
 
 def test_a_skipped_soak_is_not_judged_and_every_consumer_guards():
-    """SOLUS_SOAK_SECONDS=0 skips the soak, so there is nothing to judge.
+    """STICK_SOAK_SECONDS=0 skips the soak, so there is nothing to judge.
 
-    install.sh prints "soak skipped (SOLUS_SOAK_SECONDS=0)" and returns 0
+    install.sh prints "soak skipped (STICK_SOAK_SECONDS=0)" and returns 0
     without waiting, and none of the three liveness lines appears. Two callers
     skipped the check on None and two asserted `_soak_ok is True`, so the same
     install would have been judged differently on different paths.
@@ -166,10 +166,10 @@ def test_a_skipped_soak_is_not_judged_and_every_consumer_guards():
     """
     import ast
     import inspect
-    from solus import rehearsal
+    from stick import rehearsal
 
     ok, line = rehearsal._soak_verdict(
-        "  soak skipped (SOLUS_SOAK_SECONDS=0)\ninstall: done")
+        "  soak skipped (STICK_SOAK_SECONDS=0)\ninstall: done")
     assert ok is None, (ok, line)
     assert "soak skipped" in line, line
 

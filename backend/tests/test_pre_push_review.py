@@ -1,7 +1,7 @@
 import os
 import subprocess
 
-from solus import prepush as pp
+from stick import prepush as pp
 
 
 def _git(root, *args, check=True):
@@ -90,7 +90,7 @@ def test_a_new_swallowed_exception_blocks(tmp_path):
     assert len(got["blocking"]) == 1
     text = pp.render(got)
     assert "BLOCKED" in text
-    assert "SOLUS_SKIP_HOOK=1" in text
+    assert "STICK_SKIP_HOOK=1" in text
     assert "a.py:4" in text
 
 
@@ -199,7 +199,7 @@ def test_it_never_rewrites_history(tmp_path):
 
 
 def test_the_tool_is_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"pre_push_review": _pre_push_review' in src
 
@@ -250,7 +250,7 @@ def test_a_clean_gate_lets_the_push_through_and_says_it_ran(tmp_path):
 def test_a_change_to_code_the_docs_name_runs_the_gate(tmp_path):
     root = _repo(tmp_path)
     _gate(root, GATE_FAIL)
-    _write(root, "backend/solus/tools.py", "x = 1\n")
+    _write(root, "backend/stick/tools.py", "x = 1\n")
     sha = _commit(root)
     got = pp.review(root, _refs(sha))
     assert got["docs"]["ran"] is True and got["docs"]["code"] == 1

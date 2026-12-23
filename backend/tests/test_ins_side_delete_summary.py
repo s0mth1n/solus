@@ -8,7 +8,7 @@ the kv copy and left every saved version of the summary in the store.
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _rolled_side_chat(st):

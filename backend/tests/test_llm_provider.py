@@ -2,8 +2,8 @@
 
 import os
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 
 def make_llm(tmp_path):
@@ -64,7 +64,7 @@ def test_provider_states(tmp_path):
 
 
 def test_reasoning_and_usage_helpers():
-    from solus import llm as L
+    from stick import llm as L
     assert L._reasoning_of({"reasoning_content": "think"}) == "think"
     assert L._reasoning_of({"reasoning": "t2"}) == "t2"
     assert L._reasoning_of({"content": "x"}) == ""
@@ -80,7 +80,7 @@ def test_reasoning_and_usage_helpers():
 
 
 def test_keyed_entry_off_in_the_chain_runs_for_worker_and_aux_only(tmp_path):
-    from solus.llm import WORKER_PREF
+    from stick.llm import WORKER_PREF
     os.environ["K_ONE"] = "x"
     os.environ["K_OR"] = "y"
     os.environ.pop("K_NOKEY", None)
@@ -141,10 +141,10 @@ def test_stamp_build_falls_back_to_github_sha_or_fails(tmp_path):
     import shutil, subprocess, sys
     root = tmp_path / "r"
     (root / "scripts").mkdir(parents=True)
-    (root / "solus").mkdir()
+    (root / "stick").mkdir()
     shutil.copy("scripts/stamp_build.py", root / "scripts")
     env = {k: v for k, v in os.environ.items()
-           if k not in ("GITHUB_SHA", "SOLUS_BUILD")}
+           if k not in ("GITHUB_SHA", "STICK_BUILD")}
     env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
     bad = subprocess.run([sys.executable, str(root / "scripts/stamp_build.py")],
                          env=env, capture_output=True, text=True)
@@ -157,7 +157,7 @@ def test_stamp_build_falls_back_to_github_sha_or_fails(tmp_path):
 
 
 def test_openrouter_reasoning_details_are_read_and_requested(tmp_path):
-    import solus.llm as L
+    import stick.llm as L
     d = {"reasoning_details": [
         {"type": "reasoning.text", "text": "step one. "},
         {"type": "reasoning.encrypted", "data": "XXXX"},
@@ -203,7 +203,7 @@ def test_streamed_reasoning_shapes_emit_events_and_trace(tmp_path):
     emit nothing and the trace shows their shape without content."""
     import asyncio
     import httpx
-    import solus.llm as L
+    import stick.llm as L
     chunks = [
         {"reasoning": "", "content": ""},
         {"reasoning": "Think A. "},
@@ -317,7 +317,7 @@ def test_first_byte_timeout_cuts_a_dead_server(tmp_path):
     except Exception as e:
         raised = e
     dt = __import__("time").monotonic() - t0
-    from solus.llm import AllProvidersDown
+    from stick.llm import AllProvidersDown
     assert isinstance(raised, AllProvidersDown)
     # two attempts (the chain's one bounded same-model retry), each cut
     # at the 0.4s first-byte deadline - never the 120s whole-call cap
@@ -478,7 +478,7 @@ def test_light_turn_suppresses_reasoning(tmp_path, monkeypatch):
     import asyncio
     import httpx
     import json as _json
-    from solus.llm import FRONT_REASONING
+    from stick.llm import FRONT_REASONING
     cfg = Config(
         telegram_token_env="T", allowed_users=[1],
         providers=[Provider(name="one", base_url="http://one.local/v1",

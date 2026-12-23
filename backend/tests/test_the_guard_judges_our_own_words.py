@@ -19,7 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import agent as agentmod  # noqa: E402
+from stick import agent as agentmod  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 # the sentence the guard fires on: a claim about a change to a reminder. (The

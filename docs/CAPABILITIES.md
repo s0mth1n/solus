@@ -9,7 +9,7 @@ code behind it, and the tests keep that honest:
   (the module imports, and the symbol is there), and fails the README if it
   claims a capability id that is not declared here.
 - `backend/tests/test_capabilities_doc.py` fails when a module lands in
-  `backend/solus/` that is neither named in a table nor listed under
+  `backend/stick/` that is neither named in a table nor listed under
   [Internal modules](#internal-modules). A new feature has to get a line.
 - `backend/scripts/docs-check.sh` checks every `claim:` marker: a line that
   says a feature is off by default is checked against the config default.

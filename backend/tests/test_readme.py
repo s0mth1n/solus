@@ -115,7 +115,7 @@ def test_the_readme_commands_are_the_ones_the_tools_have():
     text = _read(README)
     for flag in ("--version", "--whats-new"):
         if flag in text:
-            r = subprocess.run([sys.executable, "-m", "solus", flag],
+            r = subprocess.run([sys.executable, "-m", "stick", flag],
                                cwd=BACKEND, capture_output=True, text=True,
                                timeout=60,
                                env={**os.environ, "PYTHONPATH": BACKEND})

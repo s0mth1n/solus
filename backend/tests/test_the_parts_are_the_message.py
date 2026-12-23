@@ -14,7 +14,7 @@ that falls exactly on a space and one that falls inside a word. The same
 assertion catches the other direction too - a duplicated separator gives a
 total one too many, and "permit is  under" reads as wrong as "isunder".
 """
-from solus import msgshape
+from stick import msgshape
 
 LIMIT = 4000
 

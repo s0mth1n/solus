@@ -26,11 +26,11 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import telegram as tgmod  # noqa: E402
-from solus.agent import Solus  # noqa: E402
-from solus.store import Store  # noqa: E402
-from solus.telegram import Telegram  # noqa: E402
-from solus.workerd import LineTG  # noqa: E402
+from stick import telegram as tgmod  # noqa: E402
+from stick.agent import Stick  # noqa: E402
+from stick.store import Store  # noqa: E402
+from stick.telegram import Telegram  # noqa: E402
+from stick.workerd import LineTG  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -113,7 +113,7 @@ CARD_LINE = "rm -rf /tmp/build: Approved."
 
 def test_a_card_that_cannot_be_edited_is_said_as_its_own_message():
     tg = _CardTg(landed=False)
-    asyncio.run(Solus._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
+    asyncio.run(Stick._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
     assert tg.edits == [(41, CARD_LINE, True)], tg.edits
     assert tg.raw == [(CARD_LINE, 41)], (
         "the card must not be left looking live: " + repr(tg.raw))
@@ -121,7 +121,7 @@ def test_a_card_that_cannot_be_edited_is_said_as_its_own_message():
 
 def test_a_card_that_landed_is_not_said_twice():
     tg = _CardTg(landed=True)
-    asyncio.run(Solus._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
+    asyncio.run(Stick._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
     assert tg.raw == [], tg.raw
 
 
@@ -135,13 +135,13 @@ def test_a_card_on_a_transport_that_cannot_report_is_not_said_twice():
     silence is not a failure, so the card is not said again - the same reading
     as a falsy message id that is not an error."""
     tg = _CardTg(landed=None)
-    asyncio.run(Solus._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
+    asyncio.run(Stick._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
     assert tg.edits == [(41, CARD_LINE, True)], tg.edits
     assert tg.raw == [], tg.raw
 
 
 def _sweep_owner(tg, tids=(3, 5, 9)):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.traces = []
     a.trace = lambda *x, **k: a.traces.append((x, k))
     a.pending_approvals = {t: {"mid": 100 + t, "expires": 1} for t in tids}

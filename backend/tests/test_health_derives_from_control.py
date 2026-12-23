@@ -18,8 +18,8 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import appapi, installcheck      # noqa: E402
-from solus.store import Store               # noqa: E402
+from stick import appapi, installcheck      # noqa: E402
+from stick.store import Store               # noqa: E402
 
 
 def _health(tmp_path, control):

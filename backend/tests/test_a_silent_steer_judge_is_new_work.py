@@ -33,7 +33,7 @@ def test_a_silent_judge_does_not_swallow_a_new_ask(tmp_path, monkeypatch):
     """The trace this comes from: two asks fast-delegated in code, the third
     reaching a judge that answers nothing. Three asks in, three tasks and three
     lines out - and the third is not answered with a reaction alone."""
-    import solus.agent as A
+    import stick.agent as A
     monkeypatch.setattr(A, "_PROGRESS_RECEIPT_S", 0.5)
     asks = ["compare three free LLM tiers and pick one",
             "write me a shopping list file for the weekend",

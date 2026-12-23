@@ -12,8 +12,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import walimport
-from solus.store import Store
+from stick import walimport
+from stick.store import Store
 
 
 def _park(store, data_dir, name="solus.db-wal.20261218-201407-503060"):

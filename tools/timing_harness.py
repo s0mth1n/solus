@@ -26,10 +26,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 sys.path.insert(0, os.path.join(ROOT, "backend", "tests"))
 
-from solus.agent import Solus          # noqa: E402
-from solus.config import Config        # noqa: E402
-from solus.llm import LLM              # noqa: E402
-from solus.store import Store          # noqa: E402
+from stick.agent import Stick          # noqa: E402
+from stick.config import Config        # noqa: E402
+from stick.llm import LLM              # noqa: E402
+from stick.store import Store          # noqa: E402
 from test_core import (FakeTG, MockLLMServer, Provider,  # noqa: E402
                        make_cfg)
 
@@ -80,7 +80,7 @@ def build(script):
     cfg.require_search = False
     clock = [time.monotonic()]
     tg = TimedTG(clock)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), tg)
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), tg)
     # the app's own trace goes to stdout as JSON; keep it, but out of the
     # timeline - only the events that explain a delay are printed
     traces = []

@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from solus import bgjob
+from stick import bgjob
 
 import waiting
 from test_core import make_app, run

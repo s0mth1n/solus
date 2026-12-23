@@ -12,7 +12,7 @@ cooldown that restarts its clock on every boot can extend for ever).
 import time
 
 from test_core import make_app
-from solus.llm import LLM
+from stick.llm import LLM
 
 
 def _reloaded(app):

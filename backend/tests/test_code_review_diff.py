@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from solus import diffreview as dr
+from stick import diffreview as dr
 
 
 def _git(root, *args):
@@ -229,7 +229,7 @@ def _run(coro):
 
 
 def test_the_tool_reviews_a_change(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _repo(tmp_path)
     _write(root, "a.py", BASE)
     _commit_all(root)
@@ -240,7 +240,7 @@ def test_the_tool_reviews_a_change(tmp_path):
 
 
 def test_fixing_one_finding_leaves_the_rest_of_the_change_intact(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _repo(tmp_path)
     _write(root, "a.py", BASE)
     _commit_all(root)
@@ -267,7 +267,7 @@ def test_fixing_one_finding_leaves_the_rest_of_the_change_intact(tmp_path):
 
 
 def test_saying_no_writes_nothing(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _repo(tmp_path)
     _write(root, "a.py", BASE)
     _commit_all(root)
@@ -279,7 +279,7 @@ def test_saying_no_writes_nothing(tmp_path):
 
 
 def test_the_tools_are_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"review_change": _review_change' in src
     assert '"fix_change_finding": _fix_change_finding' in src

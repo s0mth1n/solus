@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from solus.llm import is_void_text
+from stick.llm import is_void_text
 from test_core import make_app, run
 
 

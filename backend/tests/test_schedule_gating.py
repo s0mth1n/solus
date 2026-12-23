@@ -45,7 +45,7 @@ async def _with_app(fn):
 
 async def _gated(env, app, turn, when, text):
     """Call schedule_gated inside a turn, returning (cards, rows)."""
-    from solus.agent import _TURN_TEXT
+    from stick.agent import _TURN_TEXT
 
     async def go():
         tok = _TURN_TEXT.set(turn)
@@ -94,7 +94,7 @@ def test_his_own_read_only_schedule_is_not_carded():
 
 
 def test_a_self_addressed_send_is_still_his_own_inbox():
-    from solus.agent import _OUTWARD_ACTION
+    from stick.agent import _OUTWARD_ACTION
     assert not _OUTWARD_ACTION.search("text me the news")
     assert not _OUTWARD_ACTION.search("send me the summary")
     assert _OUTWARD_ACTION.search("email the report to my boss")
@@ -122,7 +122,7 @@ def test_an_approved_schedule_is_journalled_before_its_row(monkeypatch):
     fail with 'null': the approval would be spent and nothing recorded."""
     async def go():
         async def inner(e, a):
-            from solus.agent import _TURN_TEXT
+            from stick.agent import _TURN_TEXT
 
             def boom(*_a, **_k):
                 # SYNC on purpose: the real call goes through

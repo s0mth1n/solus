@@ -13,13 +13,13 @@ import os
 
 import pytest
 
-from solus import boxreport, shellrun
+from stick import boxreport, shellrun
 
 
 def test_a_missing_shell_user_is_named_in_the_identity(monkeypatch):
     """The doc's line, as the code composes it: "the shell user <name> is not
     on this box"."""
-    monkeypatch.setenv("SOLUS_SHELL_USER", "solus-shell-not-here")
+    monkeypatch.setenv("STICK_SHELL_USER", "solus-shell-not-here")
     ident = shellrun.shell_identity()
     assert ident["user"] == "solus-shell-not-here"
     assert ident["runs_as_shell_user"] is False
@@ -30,7 +30,7 @@ def test_a_missing_shell_user_is_named_in_the_identity(monkeypatch):
 def test_an_unset_shell_user_says_it_runs_as_the_key_holder(monkeypatch):
     """"Unset is an answer, not a gap": the box says which user it runs as
     rather than implying an isolation that is not there."""
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
     ident = shellrun.shell_identity()
     assert ident["set"] is False
     assert ident["runs_as_shell_user"] is False
@@ -50,7 +50,7 @@ def test_a_missing_workspace_folder_is_said_in_the_box_line(tmp_path,
     blocker = tmp_path / "blocker"
     blocker.write_text("a file, so no folder can be made under it\n")
     missing = str(blocker / "not-there")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", missing)
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", missing)
     assert shellrun.workspace_ready() is False
     cfg = tmp_path / "config.json"
     cfg.write_text(json.dumps({

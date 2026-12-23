@@ -60,7 +60,7 @@ def _loop_agent(tmp_path, precheck, delegated):
     import asyncio
     import time
     from tests.test_cron_manage import bare_agent
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     sid = st.schedule_add(3600, time.time() - 5, "check the folder",
                           creator="owner", full_tools=True)
@@ -120,7 +120,7 @@ def test_precheck_output_reaches_the_worker_as_data(tmp_path):
 
 def test_silent_schedule_result_is_not_sent_but_failure_is(tmp_path):
     from tests.test_cron_manage import bare_agent
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     a = bare_agent(st)
     a.trace = lambda *x, **k: None

@@ -929,7 +929,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         root = tmp_path / "Solus"
         root.mkdir()
         (root / "note.txt").write_text("his")
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
         cwd = str(tmp_path)
     
         # (a) looks
@@ -1343,16 +1343,16 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_a_tree_torn
         current, the code needs nothing". Dirt detection cannot see that, so an
         interrupted install is restored without asking status anything."""
         env, prefix = _installed_root(tmp_path)
-        tracked = prefix / "backend/solus/__init__.py"
+        tracked = prefix / "backend/stick/__init__.py"
         # the index entry that a killed checkout had already written: the file looks
         # accounted for, and status stops looking at it
         subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
-                        "backend/solus/__init__.py"], check=True)
+                        "backend/stick/__init__.py"], check=True)
         tracked.write_text("# half of a checkout that was killed\n")
         # it starts torn: a test that began with the whole file could pass without
         # the install doing anything at all
         assert tracked.read_text() == "# half of a checkout that was killed\n"
-        whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/solus/__init__.py"],
+        whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/stick/__init__.py"],
                                capture_output=True, text=True).stdout
         assert tracked.read_text() != whole, whole        # it starts torn, not whole
         status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
@@ -2146,7 +2146,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a1d5511d0>
         # bound would be refused before the card and the test would be asserting a
         # card for a command that cannot run. tmp_path is his folder here; the
         # assertion is untouched.
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
+        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
         marker = tmp_path / "ran.txt"
         app, srv = make_app(
             tmp_path, _approval_script(f"git push origin main; touch {marker}"))
@@ -2279,8 +2279,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_
               'shift\n'
               'exec "$@"\n')
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("STICK_TEST_FAST")            # step 9 runs for real
+        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -2503,8 +2503,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflig
         _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
         _venv_shim(bin_dir)
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("STICK_TEST_FAST")            # step 9 runs for real
+        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -3331,10 +3331,10 @@ __________________ test_every_third_party_import_is_declared ___________________
 >       assert not missing, "a fresh checkout cannot import these:\n" + "\n".join(
             sorted(set(missing)))
 E       AssertionError: a fresh checkout cannot import these:
-E         solus/shellgate/ast_view.py imports tree_sitter, no tree_sitter in requirements.txt or requirements-dev.txt
-E         solus/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
+E         stick/shellgate/ast_view.py imports tree_sitter, no tree_sitter in requirements.txt or requirements-dev.txt
+E         stick/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
 E         tests/test_a_degraded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt
-E       assert not ['solus/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.tx...raded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt']
+E       assert not ['stick/shellgate/ast_view.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.tx...raded_shell_gate_says_so.py imports tree_sitter_bash, no tree_sitter_bash in requirements.txt or requirements-dev.txt']
 
 tests/test_gate_env.py:127: AssertionError
 ___________ test_a_thread_started_on_telegram_continues_on_whatsapp ____________
@@ -3548,19 +3548,19 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fa9446bec80>
         nobody can read, so the shell is refused and the reason says which file.
         The shape is nanobot's sandbox_check (state + reason, "disabled" kept apart
         from "unavailable")."""
-        monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
+        monkeypatch.delenv("STICK_REQUIRE_SANDBOX", raising=False)
         monkeypatch.setattr(shellrun, "sandbox_state",
                             lambda: {"state": "failed",
                                      "reason": "launcher_missing", "detail": ""})
         good = tmp_path / "c.yaml"
         good.write_text("limits:\n  shell_sandbox_required: true\n")
-        monkeypatch.setenv("SOLUS_CONFIG", str(good))
+        monkeypatch.setenv("STICK_CONFIG", str(good))
         assert shellrun.require_sandbox() is True
         good.write_text("limits:\n  shell_sandbox_required: false\n")
         assert shellrun.require_sandbox() is False
     
         # no config at all: a Fresh box, nothing required, and the command runs
-        monkeypatch.setenv("SOLUS_CONFIG", str(tmp_path / "missing.yaml"))
+        monkeypatch.setenv("STICK_CONFIG", str(tmp_path / "missing.yaml"))
         assert shellrun.require_sandbox_state()["state"] == "not_required"
         rc, note, out = _go("echo hi")
         assert rc == 0 and "hi" in out, (rc, note, out)
@@ -3568,7 +3568,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fa9446bec80>
         # there, and unparseable: strict, refused, and the note says why
         bad = tmp_path / "bad.yaml"
         bad.write_text("limits: [\n")
-        monkeypatch.setenv("SOLUS_CONFIG", str(bad))
+        monkeypatch.setenv("STICK_CONFIG", str(bad))
         assert shellrun.require_sandbox_state()["state"] == "cannot_tell"
         assert shellrun.require_sandbox() is True
         rc, note, out = _go("echo hi")
@@ -3888,7 +3888,7 @@ tests/test_mail_reads_without_touching_and_asks_before_sending.py:137: Assertion
 _____________ test_no_top_level_name_is_defined_twice[docread.py] ______________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
-path = '/home/tester/solus/backend/solus/docread.py'
+path = '/home/tester/solus/backend/stick/docread.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -4011,7 +4011,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
                                  "User-Agent": "SolusSkillImport/1"},
                         extensions={"sni_hostname": host}) as r:
 
-solus/skillimport.py:134: 
+stick/skillimport.py:134: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 /usr/lib/python3.13/contextlib.py:214: in __aenter__
     return await anext(self.gen)
@@ -4093,18 +4093,18 @@ tests/test_appapi.py:33: in run
 /usr/lib/python3.13/asyncio/base_events.py:726: in run_until_complete
     return future.result()
            ^^^^^^^^^^^^^^^
-solus/skillimport.py:275: in import_skill
+stick/skillimport.py:275: in import_skill
     text = await _fetch(url, resolve, send)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-solus/skillimport.py:266: in _fetch
+stick/skillimport.py:266: in _fetch
     return await asyncio.wait_for(fetch_text(url, resolve, send),
 /usr/lib/python3.13/asyncio/tasks.py:514: in wait_for
     return await fut
            ^^^^^^^^^
-solus/skillimport.py:204: in fetch_text
+stick/skillimport.py:204: in fetch_text
     return decode_text(await fetch_bytes(url, resolve, send))
                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-solus/skillimport.py:185: in fetch_bytes
+stick/skillimport.py:185: in fetch_bytes
     status, loc, ctype, body = await send(ip, host, path)
                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
@@ -4140,7 +4140,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
 >           raise _bad(f"could not fetch it ({type(e).__name__})", 502)
 E           solus.curator.CuratorError: could not fetch it (ProxyError)
 
-solus/skillimport.py:152: CuratorError
+stick/skillimport.py:152: CuratorError
 _____________ test_a_reminder_he_set_at_midnight_fires_at_midnight _____________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4218,11 +4218,11 @@ _________ test_a_test_that_goes_red_when_its_code_is_broken_is_proven __________
     @pytest.mark.timeout(300)
     def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
         line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
-                '<!--claim: row_48 | code=solus/risk.py::def cannot_see(cmd: '
+                '<!--claim: row_48 | code=stick/risk.py::def cannot_see(cmd: '
                 'str, depth: int = 0) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
 >       assert got["result"] == "proven", got
-E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 14.83s'}
+E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 14.83s'}
 E       assert 'red-baseline' == 'proven'
 E         
 E         - proven
@@ -4240,11 +4240,11 @@ ________ test_a_green_test_that_ignores_the_rows_code_is_called_vacuous ________
         named test has to go red. A test that stays green with its own subject
         broken is not evidence, and the audit has to say so."""
         line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-                '<!--claim: row_3 | code=solus/llm.py::def _turn_digest(turn: '
+                '<!--claim: row_3 | code=stick/llm.py::def _turn_digest(turn: '
                 'list) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
 >       assert got["result"] == "vacuous", got
-E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 15.73s'}
+E       AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card / 5 failed, 50 passed in 15.73s'}
 E       assert 'red-baseline' == 'vacuous'
 E         
 E         - vacuous
@@ -4329,7 +4329,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
 >       assert result["ok"], "\n".join(result["lines"])
 E       AssertionError: source: /home/tester/solus
 E                 64f80c7 -> bd49a23 -> back to 64f80c7
-E                 soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 E         [1/5] an install with data, upgraded once
 E                 install output, last 15 lines:
 E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4345,7 +4345,7 @@ E                 | [9/9] preflight, start, health
 E                 | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 | telegram allowlist: 1 id(s) parsed (424242)
 E                 | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-E                 | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed (exit 1: the install printed no post-soak line)
 E         PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/solus/config.rehearsal.yaml)
@@ -4372,7 +4372,7 @@ tests/test_rollback_rehearsal.py:27: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 source: /home/tester/solus
         64f80c7 -> bd49a23 -> back to 64f80c7
-        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 [1/5] an install with data, upgraded once
         install output, last 15 lines:
         |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4388,7 +4388,7 @@ source: /home/tester/solus
         | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         | telegram allowlist: 1 id(s) parsed (424242)
         | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-        | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+        | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed (exit 1: the install printed no post-soak line)
 PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/solus/config.rehearsal.yaml)
@@ -4697,7 +4697,7 @@ reason = 'errors', task_id = 74, steps = 15, cap = 40, last_tool = 'plan_update'
         ^^^^^^^^^^^^^^^
 E       AttributeError: 'types.SimpleNamespace' object has no attribute '_note_stop'
 
-solus/agent.py:34820: AttributeError
+stick/agent.py:34820: AttributeError
 __________________ test_a_module_with_no_such_export_says_so ___________________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4980,7 +4980,7 @@ E       AssertionError: source: /home/tester/solus
 E                 upgrading from 64f80c7 to bd49a23 (main)
 E         [1/6] an origin with the old revision and the new one
 E         PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
-E                 soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 E         [2/6] install the old revision and use it
 E                 install output, last 15 lines:
 E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4996,7 +4996,7 @@ E                 | [9/9] preflight, start, health
 E                 | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 | telegram allowlist: 1 id(s) parsed (424242)
 E                 | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-E                 | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 E         FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))
@@ -5032,7 +5032,7 @@ source: /home/tester/solus
         upgrading from 64f80c7 to bd49a23 (main)
 [1/6] an origin with the old revision and the new one
 PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
-        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 [2/6] install the old revision and use it
         install output, last 15 lines:
         |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -5048,7 +5048,7 @@ PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new b
         | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         | telegram allowlist: 1 id(s) parsed (424242)
         | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-        | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+        | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))
@@ -5082,7 +5082,7 @@ tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
   /home/tester/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_landlock.py::test_git_works_inside_the_wall
   /home/tester/solus/backend/tests/test_landlock.py:148: DeprecationWarning: This process (pid=30365) is multi-threaded, use of fork() may lead to deadlocks in the child.

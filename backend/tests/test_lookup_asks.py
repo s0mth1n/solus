@@ -13,8 +13,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import lookup_asks as la  # noqa: E402
-from solus import lookup_metrics as lm  # noqa: E402
+from stick import lookup_asks as la  # noqa: E402
+from stick import lookup_metrics as lm  # noqa: E402
 
 
 def _store(tmp_path, rows=(), imported=()):

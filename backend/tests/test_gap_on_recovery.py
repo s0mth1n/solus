@@ -10,7 +10,7 @@ import asyncio
 import time
 
 from test_core import make_app
-from solus import telegram as T
+from stick import telegram as T
 
 
 def _tg(tmp_path, monkeypatch, up):

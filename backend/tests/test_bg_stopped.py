@@ -8,7 +8,7 @@ the same job; the precedence between them belongs in one place.
 import os
 import time
 
-from solus import bgjob
+from stick import bgjob
 
 
 def _ws(store: str) -> str:

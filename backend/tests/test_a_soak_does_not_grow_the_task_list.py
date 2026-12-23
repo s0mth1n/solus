@@ -2,7 +2,7 @@
 
 Solus is meant to run for months on a small box, and nothing measured whether
 it grows: every other test starts a fresh app and checks one behaviour. This
-runs the engine in solus/soak.py for 200 mixed turns and compares the two
+runs the engine in stick/soak.py for 200 mixed turns and compares the two
 things that grow silently - asyncio tasks that are never reaped and file
 descriptors that are never closed - against a reading taken once the run has
 settled, at turn 20.
@@ -13,7 +13,7 @@ scale with the turn count, so it cannot quietly follow a leak upwards.
 """
 import asyncio
 
-from solus import soak
+from stick import soak
 from test_core import make_app, run
 
 BASE_TURN = 20

@@ -11,8 +11,8 @@ import sqlite3
 
 import pytest
 
-from solus import tools
-from solus.store import Store, StoreUnreadable
+from stick import tools
+from stick.store import Store, StoreUnreadable
 
 
 class Broken:
@@ -107,7 +107,7 @@ def test_recall_says_it_could_not_check_rather_than_nothing(tmp_path):
 
 
 def test_fact_history_says_it_could_not_check_rather_than_nothing(tmp_path):
-    from solus import facthistory
+    from stick import facthistory
     st = _store(tmp_path)
     orig = facthistory.chains
 

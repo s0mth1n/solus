@@ -9,7 +9,7 @@ decision and is not testable here.
 """
 import pytest
 
-from solus.config import Config, Provider
+from stick.config import Config, Provider
 
 
 @pytest.fixture(autouse=True)

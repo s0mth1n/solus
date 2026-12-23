@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-from solus import docread, slidewrite
+from stick import docread, slidewrite
 
 
 def _read(path):

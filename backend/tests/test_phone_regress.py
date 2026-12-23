@@ -7,8 +7,8 @@ import types
 import os
 import re
 
-from solus import browser
-from solus import tools as T
+from stick import browser
+from stick import tools as T
 from tests.test_core import make_app, run, ordered_workers  # noqa: F401
 
 
@@ -275,7 +275,7 @@ def test_a_worker_is_refused_the_browser_tool():
     """The other half of the same contract: page work belongs to the main
     run, so a worker that tries browser_open is refused by the tool gate
     rather than running it (the tool_allowed refusal in the worker branch of _front_tool)."""
-    from solus import tools as TL
+    from stick import tools as TL
     worker = types.SimpleNamespace(offered={"delegate_task"}, enabled_toolsets=None)
     assert TL.tool_allowed("browser_open", worker) is False
     main = types.SimpleNamespace(offered=None, enabled_toolsets=None)
@@ -481,7 +481,7 @@ def test_file_done_ends_a_one_file_task(tmp_path):
 
 
 def test_single_deliverable_rule():
-    from solus.agent import _single_deliverable as sd
+    from stick.agent import _single_deliverable as sd
     assert sd("make notes", "make notes.txt with the word world")
     assert not sd("make files", "make a.txt and b.txt")
     assert not sd("reports", "write a pdf for each city")
@@ -510,7 +510,7 @@ def test_read_back_request_surfaces_the_workers_answer(tmp_path):
 
 
 def test_answer_reply_rules():
-    from solus.agent import _answer_reply as ar, _WANTS_BACK
+    from stick.agent import _answer_reply as ar, _WANTS_BACK
     assert ar("Done: world") == "World"
     assert ar("done") == "" and ar("") == ""
     assert _WANTS_BACK.search("make a file then read it back")
@@ -518,8 +518,8 @@ def test_answer_reply_rules():
 
 
 def test_shared_storage_path_error_is_plain_and_list_ask_caveat():
-    from solus import tools
-    from solus.agent import _LIST_ASK
+    from stick import tools
+    from stick.agent import _LIST_ASK
     ctx = tools.ToolContext.__new__(tools.ToolContext)
     ctx.cfg = type("C", (), {"data_dir": "/tmp/solus-data-x"})()
     try:
@@ -604,7 +604,7 @@ def test_phone_storage_request_always_pins_phone_and_files(tmp_path):
 
 
 def test_arc_list_files_maps_download_and_flags_owned_only_empty():
-    from solus.phone import _map_list_files, _empty_listing
+    from stick.phone import _map_list_files, _empty_listing
     n, a, e = _map_list_files({"path": "/sdcard/Download"})
     assert (n, a, e) == ("android_list_files",
                          {"location_id": "builtin:downloads", "path": ""}, "")
@@ -617,10 +617,10 @@ def test_arc_list_files_maps_download_and_flags_owned_only_empty():
 
 def test_mcp_falls_back_to_second_token_and_reports_rejection(tmp_path, monkeypatch):
     import httpx
-    from solus import phone as P
+    from stick import phone as P
     t1, t2 = tmp_path / "a", tmp_path / "b"
     t1.write_text("bad"); t2.write_text("good")
-    monkeypatch.setenv("SOLUS_ARC_MCP_TOKEN_FILE", str(t2))
+    monkeypatch.setenv("STICK_ARC_MCP_TOKEN_FILE", str(t2))
     monkeypatch.setenv("HOME", str(tmp_path))
     seen = []
 
@@ -645,27 +645,27 @@ def test_mcp_falls_back_to_second_token_and_reports_rejection(tmp_path, monkeypa
 
 
 def test_placeholder_bubble_is_stripped():
-    from solus.visible import strip_placeholders
+    from stick.visible import strip_placeholders
     assert strip_placeholders("(Empty reply \u2013 the \U0001f440 reaction is the ack.)") == ""
     assert strip_placeholders("(empty)") == ""
     assert strip_placeholders("Done (no reply needed here).") .startswith("Done")
 
 
 def test_file_done_missing_and_shared_paths_are_hints_not_failures(tmp_path):
-    import solus.tools as T
+    import stick.tools as T
     app, srv = make_app(tmp_path, [])
     ctx = T.ToolContext(app.cfg, app.store)
     r = run(T.run_tool("file_done", {"path": "Nope_files.txt"}, ctx, app))
     assert r.startswith("hint:") and "final report" in r
     r = run(T.run_tool("list_files", {"path": "/sdcard/Download"}, ctx, app))
     assert r.startswith("hint:") and "sdcard" in r.lower()
-    from solus.agent import _tool_failed
+    from stick.agent import _tool_failed
     assert not _tool_failed(r)
     srv.stop()
 
 
 def test_read_only_ask_does_not_trip_stale_guard_and_live_state_repeat_runs(tmp_path):
-    from solus.agent import _is_live_state, _acts_on_world, _READ_ONLY_ASK
+    from stick.agent import _is_live_state, _acts_on_world, _READ_ONLY_ASK
     assert _is_live_state("list the files in /sdcard/Download")
     assert _acts_on_world("what files are in /sdcard/Download")
     assert _READ_ONLY_ASK.match("list the files in /sdcard/Download")
@@ -698,7 +698,7 @@ def test_stale_history_list_is_never_the_answer_for_live_files(tmp_path):
 
 
 def test_folder_in_ask_gives_expected_title():
-    from solus.agent import _FOLDER_IN_ASK as f
+    from stick.agent import _FOLDER_IN_ASK as f
     assert f.search("list the files in /sdcard/Download").group(1) == "Download"
     assert f.search("how many in /storage/emulated/0/DCIM/Camera?").group(1) == "Camera"
 
@@ -713,7 +713,7 @@ drwxrws--- 2 u0_a1 media_rw   4096 2026-12-05 19:00 sub
 
 
 def test_parse_ls_rows_and_unusable_output():
-    from solus.agent import _parse_ls
+    from stick.agent import _parse_ls
     rows = _parse_ls(_LS)
     assert rows == ["2026-12-07_05-44-08_239.hprof | 53.19 MB | 2026-12-07",
                     "notes one.pdf | 3.31 KB | 2026-12-05",
@@ -723,7 +723,7 @@ def test_parse_ls_rows_and_unusable_output():
 
 
 def test_forced_ls_answer_when_access_granted_and_fallback_when_not(tmp_path, monkeypatch):
-    import solus.agent as A
+    import stick.agent as A
     import json as _j
 
     def go(access):
@@ -754,7 +754,7 @@ def test_forced_ls_answer_when_access_granted_and_fallback_when_not(tmp_path, mo
 
 
 def test_failed_list_read_gates_files_and_taps():
-    from solus.agent import _note_list_header
+    from stick.agent import _note_list_header
     ctx = types.SimpleNamespace()
     _note_list_header(ctx, "phone_read_list", "error: the screen is not 'x'")
     _note_list_header(ctx, "phone_read_list", "error: the screen is not 'x'")
@@ -765,7 +765,7 @@ def test_failed_list_read_gates_files_and_taps():
 
 
 def test_list_files_are_built_from_merged_rows(tmp_path):
-    from solus import tools
+    from stick import tools
     rows = ["a.pdf | 1 MB | Dec 1", "b.txt | 2 KB | Dec 2",
             "c.zip | 3 MB | Dec 3", "d.png | 4 KB | Dec 4"]
     ctx = types.SimpleNamespace(list_rows=rows, list_complete=True,
@@ -783,7 +783,7 @@ def test_list_files_are_built_from_merged_rows(tmp_path):
 
 
 def test_read_list_refused_when_this_ask_is_not_a_list():
-    from solus.agent import _PHONE_STORAGE, _WRITE_DOC_ASK
+    from stick.agent import _PHONE_STORAGE, _WRITE_DOC_ASK
     notes = "write notes to a text file"
     assert _WRITE_DOC_ASK.search(notes) and not _PHONE_STORAGE.search(notes)
     lst = "list the files in /sdcard/Download"
@@ -793,7 +793,7 @@ def test_read_list_refused_when_this_ask_is_not_a_list():
 
 
 def test_list_rows_come_from_the_tool_not_the_cut_text():
-    from solus.agent import _note_list_header, _list_reply
+    from stick.agent import _note_list_header, _list_reply
     rows = [f"f{i}.txt | {i} KB | 1 Dec" for i in range(1, 33)]
     cut = "32 rows after 6 screens, end of list reached\n" + "\n".join(
         f"{i}. {t}" for i, t in enumerate(rows[:29], 1))
@@ -807,7 +807,7 @@ def test_list_rows_come_from_the_tool_not_the_cut_text():
 
 
 def test_code_built_list_is_delivered_whole(tmp_path):
-    from solus.agent import _list_reply
+    from stick.agent import _list_reply
     rows = [f"file-number-{i:02d}-with-a-long-name.pdf | {i}.5 KB | 1 Dec"
             for i in range(1, 33)]
     ctx = types.SimpleNamespace(list_rows=rows, list_complete=True,
@@ -829,7 +829,7 @@ def test_code_built_list_is_delivered_whole(tmp_path):
 
 
 def test_history_list_stripped_from_a_write_document_reply():
-    from solus.agent import _strip_foreign_list
+    from stick.agent import _strip_foreign_list
     ctx = types.SimpleNamespace()
     text = ("Created notes.txt with world and confirmed its content. Files "
             "currently visible in Download (as read from the phone "
@@ -851,10 +851,10 @@ def test_every_module_imports_with_deprecations_as_errors():
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     mods = sorted(os.path.basename(p)[:-3]
-                  for p in glob.glob(os.path.join(root, "solus", "*.py"))
+                  for p in glob.glob(os.path.join(root, "stick", "*.py"))
                   if not p.endswith("__init__.py"))
     code = ("import importlib,sys\nbad=[]\nfor m in sys.argv[1:]:\n"
-            "    try: importlib.import_module('solus.'+m)\n"
+            "    try: importlib.import_module('stick.'+m)\n"
             "    except DeprecationWarning as e: bad.append((m,str(e)[:90]))\n"
             "    except Exception: pass\nprint(bad)\nsys.exit(1 if bad else 0)")
     r = subprocess.run([sys.executable, "-W", "error::DeprecationWarning",
@@ -867,7 +867,7 @@ def test_every_module_imports_with_deprecations_as_errors():
 def test_stale_words_in_delegate_never_bounce_the_call(tmp_path):
     """B39/B48: a brief carrying old-task words is rebuilt from the owner's
     message in code at once. No "retry:" round trip, no failed tool row."""
-    from solus import agent as A
+    from stick import agent as A
     app, srv = make_app(tmp_path, [])
     got = {}
 
@@ -895,7 +895,7 @@ def test_stale_words_in_delegate_never_bounce_the_call(tmp_path):
 
 
 def test_worker_told_when_shell_is_off(tmp_path):
-    from solus import prompts
+    from stick import prompts
     app, srv = make_app(tmp_path, [])
     app.cfg.shell_enabled = False
     assert not any(t["function"]["name"] == "shell" for t in T.filter_tools(
@@ -946,7 +946,7 @@ def test_stray_still_running_with_nothing_running_is_corrected(tmp_path):
 
 
 def test_plain_list_ask_is_answered_directly_without_model_or_tasks(tmp_path, monkeypatch):
-    import solus.agent as A
+    import stick.agent as A
     import json as _j
     script = {"front": [{"tool_calls": [("delegate_task", {
         "title": "list files", "brief": "list /sdcard/Download"})]},
@@ -971,14 +971,14 @@ def test_plain_list_ask_is_answered_directly_without_model_or_tasks(tmp_path, mo
                for t in replies), replies
     assert srv.requests == []          # no model call at all
     # a list that also wants a report or a sort goes the normal way
-    from solus.agent import _LS_EXTRA, _LS_ASK
+    from stick.agent import _LS_EXTRA, _LS_ASK
     assert _LS_EXTRA.search("list the files in /sdcard/Download as a pdf")
     assert not _LS_EXTRA.search("list the files in /sdcard/Download")
 
 
 def test_read_only_worker_gets_no_plan_pdf_or_file_done():
-    from solus import tools
-    from solus.agent import _read_only_task
+    from stick import tools
+    from stick.agent import _read_only_task
     assert _read_only_task("list files", "list the files in /sdcard/Download")
     assert _read_only_task("Check battery", "what is the battery level")
     # the phone worker's usual wording: not at the start, "open" is fine
@@ -1003,7 +1003,7 @@ def test_read_only_worker_gets_no_plan_pdf_or_file_done():
 
 
 def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
-    from solus.agent import Solus
+    from stick.agent import Stick
     from types import SimpleNamespace
 
     async def go(ctx, model_text):
@@ -1017,8 +1017,8 @@ def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
         # and the stop record it writes is the real one (12-19): _forced_final
         # now records the stop through self._note_stop, which the fake did not
         # carry, so the test died on an AttributeError before its first check.
-        fake._note_stop = types.MethodType(Solus._note_stop, fake)
-        return await Solus._forced_final(
+        fake._note_stop = types.MethodType(Stick._note_stop, fake)
+        return await Stick._forced_final(
             fake, [], ctx, "errors", 74, steps=15, cap=40, last_tool="plan_update")
     # no rows read: the model's invented tally is dropped
     ctx = SimpleNamespace(files=[], brief_text="list the files in /sdcard/Download")
@@ -1041,7 +1041,7 @@ def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
 
 
 def test_plain_list_works_with_shell_off_via_scandir(tmp_path, monkeypatch):
-    import solus.agent as A
+    import stick.agent as A
     import json as _j
     d = tmp_path / "dl"
     d.mkdir()
@@ -1067,7 +1067,7 @@ def test_plain_list_works_with_shell_off_via_scandir(tmp_path, monkeypatch):
 
 def test_worker_list_final_follows_the_owner_ask_and_shows_names(tmp_path):
     import json as _j
-    from solus.agent import _owner_ask, _list_reply
+    from stick.agent import _owner_ask, _list_reply
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}], "worker": []})
     app.store.kv_set("origin_text", _j.dumps({"74": "list the files in /sdcard/Download"}))
     ask = _owner_ask(app.store, 74, "Count rows", "count the folders and files")
@@ -1082,7 +1082,7 @@ def test_worker_list_final_follows_the_owner_ask_and_shows_names(tmp_path):
 
 
 def _derived_app(tmp_path, monkeypatch):
-    import solus.agent as A
+    import stick.agent as A
     import json as _j
     d = tmp_path / "Download"
     d.mkdir()
@@ -1121,7 +1121,7 @@ def test_count_and_largest_answered_from_scandir(tmp_path, monkeypatch):
 
 
 def test_read_only_detection_for_count_and_largest_briefs():
-    from solus.agent import _read_only_task
+    from stick.agent import _read_only_task
     assert _read_only_task("Count files in Download",
                            "Count files in /sdcard/Download and report the largest one")
     assert _read_only_task("Count files", "how many files and which is the largest")
@@ -1160,7 +1160,7 @@ COMPOUND = ("list the pdf files in /sdcard/Download and tell me which one is "
 
 
 def test_compound_folder_ask_has_no_shortcut_and_no_screen(tmp_path, monkeypatch):
-    import solus.agent as A
+    import stick.agent as A
     app, srv, d = _derived_app(tmp_path, monkeypatch)
     ask = COMPOUND.replace("/sdcard/Download", str(d))
     assert asyncio.run(app._direct_ls(ask)) == ""
@@ -1175,8 +1175,8 @@ def test_compound_folder_ask_has_no_shortcut_and_no_screen(tmp_path, monkeypatch
 
 
 def test_empty_reply_is_never_emitted_or_kept(tmp_path):
-    from solus.appapi import AppAPI
-    from solus.store import Store
+    from stick.appapi import AppAPI
+    from stick.store import Store
     api = AppAPI(Store(str(tmp_path)), str(tmp_path), token="t", port=0,
                  on_message=lambda i: None)
     assert api.emit("reply", text="   ") == 0
@@ -1188,7 +1188,7 @@ def test_empty_reply_is_never_emitted_or_kept(tmp_path):
 
 
 def test_text_answer_ask_means_no_document():
-    import solus.agent as A
+    import stick.agent as A
     assert A._text_answer_ask(COMPOUND)
     assert A._text_answer_ask("which is the oldest file")
     assert not A._text_answer_ask("summarize the folder as a pdf")

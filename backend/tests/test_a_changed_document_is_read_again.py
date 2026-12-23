@@ -25,8 +25,8 @@ import time
 
 import pytest
 
-from solus import docanswer, docindex
-from solus.store import Store
+from stick import docanswer, docindex
+from stick.store import Store
 
 OLD = ("Boiler service record. The boiler service is on 3 March. "
        "The invoice total was 412.50 pounds.")

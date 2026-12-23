@@ -21,7 +21,7 @@ import re
 
 import pytest
 
-from solus import consent, secrets
+from stick import consent, secrets
 
 PUBLIC = "https://solus.test"
 
@@ -68,7 +68,7 @@ def test_a_generated_password_is_never_in_the_tool_result_and_is_shown_once(
         tmp_path):
     from test_appapi import make, req
     from test_core import run
-    from solus import tools as T
+    from stick import tools as T
     app, srv = _app(tmp_path)
     ctx = T.ToolContext(app.cfg, app.store)
 
@@ -204,7 +204,7 @@ def test_a_change_replaces_the_value_and_a_stale_link_shows_nothing():
 
 def test_a_change_through_the_tool_says_the_old_value_is_gone(tmp_path):
     from test_core import run
-    from solus import tools as T
+    from stick import tools as T
     app, srv = _app(tmp_path)
     ctx = T.ToolContext(app.cfg, app.store)
     secrets.save("SITE_PW", "typed-by-him-1234", ["site.example"])
@@ -226,7 +226,7 @@ def test_a_change_through_the_tool_says_the_old_value_is_gone(tmp_path):
 
 def test_no_public_link_refuses_and_generates_nothing(tmp_path):
     from test_core import run
-    from solus import tools as T
+    from stick import tools as T
     app, srv = _app(tmp_path, base="")
     ctx = T.ToolContext(app.cfg, app.store)
     before = secrets.names()
@@ -271,7 +271,7 @@ def test_the_agent_cannot_open_a_reveal_page_and_approve_cannot_clear_it():
 
 def test_a_link_that_cannot_be_made_is_said_honestly(tmp_path, monkeypatch):
     from test_core import run
-    from solus import tools as T
+    from stick import tools as T
     app, srv = _app(tmp_path)
     ctx = T.ToolContext(app.cfg, app.store)
 
@@ -297,7 +297,7 @@ def test_a_link_that_cannot_be_made_is_said_honestly(tmp_path, monkeypatch):
 
 def test_the_tool_is_offered_with_the_browser_and_never_unattended_or_to_a_guest(
         tmp_path):
-    from solus import tools as T
+    from stick import tools as T
     # the worker carries it, a browser pin keeps it, and it has a handler
     assert any(t["function"]["name"] == "generate_password"
                for t in T.WORKER_TOOLS)

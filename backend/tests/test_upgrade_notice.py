@@ -19,8 +19,8 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import migrations
-from solus.store import Store
+from stick import migrations
+from stick.store import Store
 
 
 def test_a_fresh_store_has_no_data_and_no_upgrade_notice():

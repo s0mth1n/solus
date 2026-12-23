@@ -7,7 +7,7 @@ sentence he read was "Something broke on my side" - the app telling him a
 thing happened when it did not, in the one place where the only question he
 has is "is it stored".
 
-The store now reports which shape a failed write is (solus/store.py
+The store now reports which shape a failed write is (stick/store.py
 MemoryWriteFailed):
 
   - saved=False - nothing landed, so the reply says the fact is not in memory;

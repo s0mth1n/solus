@@ -30,7 +30,7 @@ import json
 import os
 import time
 
-from solus import bgjob, procs, tools
+from stick import bgjob, procs, tools
 from test_core import make_app, run
 
 LIVE = ("bwrap: Can't chdir to /var/lib/solus-work/.solus-out/w40: "

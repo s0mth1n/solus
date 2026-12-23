@@ -6,7 +6,7 @@ seen in a group has no record from him.
 import asyncio
 import time
 
-from solus import groups, people, tools
+from stick import groups, people, tools
 from test_core import make_app
 
 OWNER, RAHUL = 42, 77

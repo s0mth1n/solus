@@ -7,7 +7,7 @@ shapes their docstring says it blocks.
 """
 import json
 
-from solus import mcp, mcpshape
+from stick import mcp, mcpshape
 
 
 def test_a_shell_interpreter_with_network_egress_is_refused():

@@ -14,7 +14,7 @@ What these tests hold, by the mode a file actually lands with:
     leaves the host's umask alone;
   * the files the agent writes for him are still private under a loose
     umask, by their own mode;
-  * a program that owns its process (`python -m solus`, the task worker)
+  * a program that owns its process (`python -m stick`, the task worker)
     still runs private, set once, first.
 
 Each test sets the loose umask itself and puts the old one back, so nothing
@@ -29,7 +29,7 @@ import threading
 
 import pytest
 
-from solus import docgen, memfiles
+from stick import docgen, memfiles
 from test_core import make_app, run
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -103,10 +103,10 @@ def _child(code, tmp_path):
 
 
 def test_importing_the_entry_module_leaves_the_host_umask_alone(tmp_path):
-    """The embedded host imports solus.__main__ for acquire_lock; a host's
+    """The embedded host imports stick.__main__ for acquire_lock; a host's
     own file written after that import is the host's mode."""
-    got = _child("import solus.embed\n"
-                 "from solus.__main__ import acquire_lock\n", tmp_path)
+    got = _child("import stick.embed\n"
+                 "from stick.__main__ import acquire_lock\n", tmp_path)
     assert got == 0o644, oct(got)
 
 
@@ -142,7 +142,7 @@ def test_the_agents_own_files_are_private_under_a_loose_umask(tmp_path,
 
 
 def test_the_program_still_runs_private_from_its_first_line(tmp_path):
-    """`python -m solus` owns its process: whatever it writes, even on a
+    """`python -m stick` owns its process: whatever it writes, even on a
     path that exits early, is private."""
     got = _child("import runpy\n"
                  "sys.argv = ['solus', '--check', '/nonexistent/config.yaml']\n"
@@ -158,9 +158,9 @@ def test_the_task_worker_still_runs_private(tmp_path):
     app object it builds, so it sets it first. With no task id it stops
     straight away - after the umask, before anything else."""
     got = _child("import runpy\n"
-                 "sys.argv = ['solus.workerd']\n"
+                 "sys.argv = ['stick.workerd']\n"
                  "try:\n"
-                 "    runpy.run_module('solus.workerd', run_name='__main__')\n"
+                 "    runpy.run_module('stick.workerd', run_name='__main__')\n"
                  "except (IndexError, SystemExit):\n"
                  "    pass\n", tmp_path)
     assert got == 0o600, oct(got)

@@ -18,7 +18,7 @@ import time
 import pytest
 from PIL import Image
 
-import solus.agent as A
+import stick.agent as A
 from test_core import make_app, run, wait_for_text
 
 

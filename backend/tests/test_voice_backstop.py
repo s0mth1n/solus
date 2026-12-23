@@ -9,7 +9,7 @@ chosen, so the answer is a backstop rather than more prompting (12-17).
 import asyncio
 
 from test_core import make_app
-from solus import tts as TTS
+from stick import tts as TTS
 
 ASK = "reply to me as a voice note please"
 

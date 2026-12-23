@@ -19,7 +19,7 @@ import os
 import pytest
 import time
 
-from solus import loops
+from stick import loops
 from test_core import make_app, run
 
 
@@ -70,7 +70,7 @@ def _card(app, expires_in, **extra):
     return pend
 
 
-@pytest.mark.greencheck_targets("solus/agent.py")
+@pytest.mark.greencheck_targets("stick/agent.py")
 def test_his_box_hears_nothing_about_a_card_sweep_with_no_cards(tmp_path):
     # no card has ever existed here, so the sweep has nothing to expire and
     # its silence is the correct state - the notice must not go out
@@ -82,7 +82,7 @@ def test_his_box_hears_nothing_about_a_card_sweep_with_no_cards(tmp_path):
     assert _trace(app, "loop_idle_not_stuck"), "the skip was not recorded"
 
 
-@pytest.mark.greencheck_targets("solus/agent.py")
+@pytest.mark.greencheck_targets("stick/agent.py")
 def test_a_card_whose_window_closed_and_was_not_closed_still_speaks(tmp_path):
     # this is the stuck case: the sweep had work - an open card past its
     # window - and did not close it, so the watchdog still says so
@@ -95,7 +95,7 @@ def test_a_card_whose_window_closed_and_was_not_closed_still_speaks(tmp_path):
     assert "card" in said[0].lower(), said[0]
 
 
-@pytest.mark.greencheck_targets("solus/agent.py")
+@pytest.mark.greencheck_targets("stick/agent.py")
 def test_an_expired_card_the_sweep_already_closed_is_not_work(tmp_path):
     # it had work and finished it: closed cards are not pending work
     def setup(a):
@@ -106,7 +106,7 @@ def test_an_expired_card_the_sweep_already_closed_is_not_work(tmp_path):
     assert said == [], said
 
 
-@pytest.mark.greencheck_targets("solus/agent.py")
+@pytest.mark.greencheck_targets("stick/agent.py")
 def test_the_card_sweep_beats_on_its_first_tick(tmp_path):
     # it never beat at all, so the registry could not tell its silence from
     # its death; now it beats before it does anything else
@@ -133,7 +133,7 @@ def test_the_other_two_silent_loops_beat_as_well():
     # the health watch and the budget loop had the same hole; a source pin,
     # because starting them needs a full watch and a store to measure
     here = os.path.dirname(os.path.abspath(__file__))
-    src = open(os.path.join(here, "..", "solus", "agent.py"),
+    src = open(os.path.join(here, "..", "stick", "agent.py"),
                encoding="utf-8").read()
     for name in ("selfmon", "budget"):
         assert '_beat("' + name + '")' in src, name

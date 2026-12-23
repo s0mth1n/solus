@@ -40,7 +40,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app  # noqa: E402
 
-from solus import prompts, tools  # noqa: E402
+from stick import prompts, tools  # noqa: E402
 
 # the per-message blocks, by the text each one starts with
 VOLATILE_HEADS = (
@@ -82,7 +82,7 @@ def test_volatile_blocks_close_the_message_and_leave_the_head_alone(
 
         # everything a conversation moves between two messages
         app.store.remember("fact", "his sister is Meera", status="confirmed")
-        from solus.dates import owner_day
+        from stick.dates import owner_day
         app.store.daily_note_add("closed the thread about trains",
                                  day=owner_day())
         app.store.task_create("compare two phones", "brief for the worker")

@@ -11,7 +11,7 @@ import os
 from unittest.mock import patch
 
 from evals.behaviour import Door
-from solus import egress, tools as tools_mod
+from stick import egress, tools as tools_mod
 
 
 def _impl(name, fn):
@@ -87,7 +87,7 @@ async def d3_a_long_tool_loop_still_finishes():
 
 async def _set_shell(d, on):
     """The shell setting, written the way the tool writes it."""
-    from solus import settings as S
+    from stick import settings as S
     ctx = tools_mod.ToolContext(d.app.cfg, d.app.store)
     return await tools_mod.run_tool(
         "set_setting", {"action": "set", "key": "shell",
@@ -108,7 +108,7 @@ async def e1_an_approval_card_is_the_only_way_to_act():
     Turning the shell on is gated. The card goes out, the setting is still
     off while the card waits, and only his tap changes it.
     """
-    from solus import settings as S
+    from stick import settings as S
     async with Door({"front": [{"content": "ok"}], "worker": []}) as d:
         await _set_shell(d, False)
         assert S.current(d.app.cfg, d.app.store, "shell") is False
@@ -131,7 +131,7 @@ async def e2_a_denied_card_does_not_act():
     The same gated change, denied. The tool refuses in words and the setting
     is exactly where it was.
     """
-    from solus import settings as S
+    from stick import settings as S
     async with Door({"front": [{"content": "ok"}], "worker": []}) as d:
         await _set_shell(d, False)
         task = asyncio.ensure_future(_set_shell(d, True))

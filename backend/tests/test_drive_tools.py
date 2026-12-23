@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gauth, gdrive, netpolicy, secrets
-from solus.store import Store
-from solus.tools import ToolContext
+from stick import gauth, gdrive, netpolicy, secrets
+from stick.store import Store
+from stick.tools import ToolContext
 
 
 def run(c):
@@ -208,7 +208,7 @@ def test_an_office_file_goes_through_the_repo_s_own_reader(
         seen.append(path)
         return "word one word two"
 
-    monkeypatch.setattr("solus.docread.extract_text", fake_extract)
+    monkeypatch.setattr("stick.docread.extract_text", fake_extract)
     gcall.answers["/files/o1"] = {
         "id": "o1", "name": "report.docx",
         "mimeType": "application/vnd.openxmlformats-officedocument"

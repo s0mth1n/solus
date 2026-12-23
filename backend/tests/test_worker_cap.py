@@ -3,12 +3,12 @@ import asyncio
 
 import pytest
 
-from solus import agent as A
-from solus.config import Config, load
+from stick import agent as A
+from stick.config import Config, load
 
 
 def cfg(n=None, tmp="/tmp"):
-    from solus.config import Provider
+    from stick.config import Provider
     c = Config(telegram_token_env="T", allowed_users=[1], data_dir=tmp,
                providers=[Provider(name="p", base_url="https://x",
                                    api_key_env="K", model="m")])
@@ -92,7 +92,7 @@ def test_yaml_default_and_override(tmp_path):
 
 
 def test_llm_concurrency_default_uncapped_and_explicit(tmp_path):
-    from solus.llm import LLM
+    from stick.llm import LLM
     c = cfg(None, str(tmp_path))
     assert c.llm_max_concurrent == 0
     assert LLM(c)._sem._value == 1_000_000
@@ -112,7 +112,7 @@ def test_delegate_task_model_pin_reaches_the_worker(tmp_path):
     import sys, os
     sys.path.insert(0, os.path.dirname(__file__))
     from test_core import make_app, run
-    from solus.llm import WORKER_PREF
+    from stick.llm import WORKER_PREF
 
     script = [
         {"tool_calls": [("delegate_task", {
@@ -148,7 +148,7 @@ def test_delegate_task_unknown_model_pin_dropped(tmp_path):
     import sys, os
     sys.path.insert(0, os.path.dirname(__file__))
     from test_core import make_app, run
-    from solus.llm import WORKER_PREF
+    from stick.llm import WORKER_PREF
 
     script = [
         {"tool_calls": [("delegate_task", {

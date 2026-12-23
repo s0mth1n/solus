@@ -26,7 +26,7 @@ import tempfile
 
 import pytest
 
-from solus import deny, egress, shellrun
+from stick import deny, egress, shellrun
 
 # Each names its directory in one argument and the file in another, so neither
 # token is a denied place and no flag carries the path: nothing for a rule to

@@ -9,7 +9,7 @@ subject: when it is all the rows share, they are served as they are.
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 

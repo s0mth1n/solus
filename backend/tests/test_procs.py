@@ -6,7 +6,7 @@ the only way to find out was to ask for its id. The shape is ported from
 NousResearch/hermes-agent's process registry (terminal_backends/
 process_registry.py): a completion reason of exited|killed|lost, a notice
 armed when a process ends, and an uptime written short. What is ours is the
-registry (solus/bgjob.py's JSON file), the wording, and the fact that the
+registry (stick/bgjob.py's JSON file), the wording, and the fact that the
 notice is a chat line rather than a gateway event.
 """
 import json
@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from solus import bgjob, procs
+from stick import bgjob, procs
 
 
 def _registry(tmp_path, rows):
@@ -141,7 +141,7 @@ def test_the_watch_speaks_a_death_once_and_stays_quiet_after(tmp_path,
     """The loop, driven: one pass says the death, the next says nothing, and
     the first pass after a start records the backlog without speaking."""
     from types import SimpleNamespace
-    from solus.agent import Solus
+    from stick.agent import Stick
 
     old = _row(str(tmp_path), jid="3-1-1", exit_code=2, cmd="make")
     d = _registry(tmp_path, {"3-1-1": old})
@@ -157,10 +157,10 @@ def test_the_watch_speaks_a_death_once_and_stays_quiet_after(tmp_path,
                            _stopping=False, _beat=lambda n: None,
                            _say=_say, trace=lambda *a, **k: None,
                            _loop_waiting=lambda *a, **k: None,
-                           _processes_pass=lambda: Solus._processes_pass(fake))
+                           _processes_pass=lambda: Stick._processes_pass(fake))
     monkeypatch.setattr("asyncio.sleep", _sleep)
     run = __import__("asyncio").run
-    run(Solus._processes_loop(fake))
+    run(Stick._processes_loop(fake))
     # the first pass is the baseline: the backlog is recorded, not announced
     assert said == [], said
     assert bgjob.status("3-1-1", data_dir=d)["ended"]
@@ -168,7 +168,7 @@ def test_the_watch_speaks_a_death_once_and_stays_quiet_after(tmp_path,
 
 def test_the_watch_announces_an_ending_it_saw(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from solus.agent import Solus
+    from stick.agent import Stick
     import asyncio
 
     live = _row(str(tmp_path), jid="2-2-2", cmd="sleep 5")
@@ -193,12 +193,12 @@ def test_the_watch_announces_an_ending_it_saw(tmp_path, monkeypatch):
                            _stopping=False, _beat=lambda n: None,
                            _say=_say, trace=lambda *a, **k: None,
                            _loop_waiting=lambda *a, **k: None,
-                           _processes_pass=lambda: Solus._processes_pass(fake))
+                           _processes_pass=lambda: Stick._processes_pass(fake))
     # it is genuinely running on the baseline pass; the pid is a stand-in
     monkeypatch.setattr(bgjob, "_alive",
                         lambda pid, token: state["n"] == 0)
     monkeypatch.setattr("asyncio.sleep", _sleep)
-    asyncio.run(Solus._processes_loop(fake))
+    asyncio.run(Stick._processes_loop(fake))
     assert len(said) == 1 and "#2-2-2 finished" in said[0], said
 
 

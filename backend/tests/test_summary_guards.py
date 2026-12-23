@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from solus import summ
-from solus.store import Store
+from stick import summ
+from stick.store import Store
 from test_appapi import make, req, run
 
 

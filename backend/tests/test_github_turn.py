@@ -9,8 +9,8 @@ import asyncio
 import json
 import time
 
-from solus import hook as H
-from solus.store import Store
+from stick import hook as H
+from stick.store import Store
 
 SECRET = "s3cret"
 PUSH = {

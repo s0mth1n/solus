@@ -7,7 +7,7 @@ import asyncio
 
 from test_core import make_app, run
 
-from solus import tools as _tools
+from stick import tools as _tools
 
 
 def _drain(app, pred, ticks=400):

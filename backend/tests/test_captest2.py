@@ -6,10 +6,10 @@ import os
 import re
 from types import SimpleNamespace
 
-from solus import tools
-from solus.agent import Solus, _REMINDER_ACK_LEAD
-from solus.appapi import AppAPI
-from solus.store import Store
+from stick import tools
+from stick.agent import Stick, _REMINDER_ACK_LEAD
+from stick.appapi import AppAPI
+from stick.store import Store
 
 
 def run(c):
@@ -52,8 +52,8 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
     # that had nothing to do with the ack it pins. Stubbing a zone here would
     # hide a zone bug on this path instead of testing it, so the double carries
     # a real Config and calls the REAL _local_now, unbound, against itself.
-    from solus.agent import Solus
-    from solus.config import Config
+    from stick.agent import Stick
+    from stick.config import Config
     app = SimpleNamespace(
         cfg=Config(telegram_token_env="X", allowed_users=[7], providers=[],
                    data_dir=str(tmp_path)),
@@ -61,7 +61,7 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
                            sent.append((text, reply_to)) or _noop()),
         _current_msg_id=7,
         _reminder_ack_mids=set())
-    app._local_now = lambda ts=None: Solus._local_now(app, ts)
+    app._local_now = lambda ts=None: Stick._local_now(app, ts)
 
     async def go():
         app.tg.send = _async_send(sent)
@@ -85,7 +85,7 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
     # fire at, in the same words the row holds - a duration alone leaves him
     # reading back a time he has to work out himself
     from datetime import datetime as _dt
-    from solus import usage as _u
+    from stick import usage as _u
     clock = _dt.fromtimestamp(row["due"], _u.TZ).strftime("%-I:%M %p")
     assert text == f"Reminder set for {clock} (in 2 minutes): drink water", text
     assert re.match(r"^Reminder set for \d{1,2}:\d{2} (?:AM|PM) "
@@ -152,7 +152,7 @@ def test_pdf_refused_when_brief_forbids_files(tmp_path):
 # ---- D1: identical progress lines go out once ----
 
 def test_progress_nudge_never_repeats_a_line(tmp_path):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.trace = lambda *args, **kw: None
     a.progress_after = 0

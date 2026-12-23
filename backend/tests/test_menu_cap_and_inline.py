@@ -13,8 +13,8 @@ catalog bigger than the cap so the rule is exercised before it is needed.
 """
 import asyncio
 
-from solus import telegram
-from solus.agent import Solus
+from stick import telegram
+from stick.agent import Stick
 
 
 def _catalog(n):

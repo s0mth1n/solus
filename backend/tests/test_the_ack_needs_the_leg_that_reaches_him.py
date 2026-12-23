@@ -13,8 +13,8 @@ the leg that refused.
 """
 import asyncio
 
-from solus import agent as A
-from solus import mirror
+from stick import agent as A
+from stick import mirror
 from test_core import make_app
 
 

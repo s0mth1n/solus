@@ -11,13 +11,13 @@ this command fails when the backing is gone.
 A marker is an HTML comment on the claim's line (invisible in the rendered
 doc), so it sits next to the words it is about:
 
-    <!--claim: web_research | code=solus/tools.py::web_research -->
+    <!--claim: web_research | code=stick/tools.py::web_research -->
     <!--claim: reminders | test=tests/test_cron_gate.py::test_... -->
     <!--claim: browser_off | config=browser_enabled=False -->
     <!--claim: one_command_deploy | file=deploy/install.sh -->
     <!--claim: whatsapp_not_built | unverified=absence of an adapter ... -->
     <!--claim: row_69_browser | row=69 | config=browser_enabled -->
-    <!--claim: row_2 | missing=solus/agent.py::compact_midturn -->
+    <!--claim: row_2 | missing=stick/agent.py::compact_midturn -->
     <!--claim: row_28 | route=a spreadsheet tool that does not exist yet -->
 
 Kinds:
@@ -27,7 +27,7 @@ Kinds:
                            MISSING only when it is gone; both fail
   test=<path>[::<name>]    the file exists and defines that test
   file=<path>              the path exists
-  config=<field>=<value>   solus.config.Config has that field with that default
+  config=<field>=<value>   stick.config.Config has that field with that default
   row=<n>                  a COMPARISON.md feature row; with config=, a row
                            that says the feature is built while the key
                            defaults to off must say so in the row
@@ -189,7 +189,7 @@ def _config():
     """The Config dataclass the board counts, imported from the tree."""
     if BACKEND not in sys.path:
         sys.path.insert(0, BACKEND)
-    from solus.config import Config
+    from stick.config import Config
     return Config
 
 
@@ -206,7 +206,7 @@ def _config_default(field: str):
 
 def _resolve(path: str) -> str:
     """A doc names a path the way a reader would: from the repo root or from
-    backend/ (`solus/agent.py`). Both are checked, and a path that is in
+    backend/ (`stick/agent.py`). Both are checked, and a path that is in
     neither is the failure."""
     if os.path.isabs(path) and os.path.exists(path):
         return path
@@ -337,7 +337,7 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
         # read the same from outside.
         want = kinds["route"].strip()
         if want.startswith("/"):
-            for rel in ("backend/solus/appapi.py", "backend/solus/agent.py"):
+            for rel in ("backend/stick/appapi.py", "backend/stick/agent.py"):
                 try:
                     if want in _read(rel):
                         out["detail"] = f"{want} is served"
@@ -357,8 +357,8 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
         if os.path.basename(doc) != "COMPARISON.md":
             raise Fail("row= is only for COMPARISON.md")
         cells = _row(texts[doc], kinds["row"])
-        solus = cells[2] if len(cells) > 2 else ""
-        built = says_built(solus)
+        stick = cells[2] if len(cells) > 2 else ""
+        built = says_built(stick)
         off = False
         if "config" in kinds:
             field = kinds["config"].partition("=")[0].strip()

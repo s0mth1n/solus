@@ -9,7 +9,7 @@ but ffmpeg, which the product already requires to send a spoken reply.
 
 The local engine tests skip with a reason when no model is installed:
 ``python3 backend/scripts/get_asr_model.py`` fetches it, or point
-SOLUS_ASR_MODEL_DIR at a folder holding the three files asr.LOCAL_FILES names.
+STICK_ASR_MODEL_DIR at a folder holding the three files asr.LOCAL_FILES names.
 """
 import asyncio
 import json
@@ -21,11 +21,11 @@ import types
 
 import pytest
 
-from solus import asr, tts
+from stick import asr, tts
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
 RECORDED = json.load(open(os.path.join(FIX, "recorded.json"), encoding="utf-8"))
-MODEL = os.environ.get("SOLUS_ASR_MODEL_DIR", "") or os.path.join(
+MODEL = os.environ.get("STICK_ASR_MODEL_DIR", "") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__)))), "data", "asr")
 OGG = os.path.join(FIX, "en-flight.ogg")
@@ -48,7 +48,7 @@ needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"),
 needs_model = pytest.mark.skipif(
     not _local_ready(),
     reason="no local voice model (run backend/scripts/get_asr_model.py, or "
-           "set SOLUS_ASR_MODEL_DIR)")
+           "set STICK_ASR_MODEL_DIR)")
 
 
 def _ogg(name="en-flight"):
@@ -145,9 +145,9 @@ def test_text_out_is_a_real_ogg_opus_file():
 def test_the_local_voice_engine_writes_a_voice_note():
     """The same proof through the engine itself, when its voice is installed:
     a spoken sentence becomes a real ogg/opus note, not a wav with a name."""
-    voice = os.environ.get("SOLUS_TTS_MODEL_DIR", "")
+    voice = os.environ.get("STICK_TTS_MODEL_DIR", "")
     if not voice or not tts.local_files(voice):
-        pytest.skip("no local voice model (set SOLUS_TTS_MODEL_DIR)")
+        pytest.skip("no local voice model (set STICK_TTS_MODEL_DIR)")
     cfg = types.SimpleNamespace(data_dir="", voice_local_dir=voice,
                                voice_style=0, voice_speed=1.0)
     blob, ext = asyncio.run(tts._local("Sure, booked for four.", cfg))

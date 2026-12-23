@@ -13,8 +13,8 @@ password-class - and the word-bounding on key/token/secret is what keeps
 KEYBOARD and secretary readable.
 """
 
-import solus.redact as R
-from solus.redact import redact
+import stick.redact as R
+from stick.redact import redact
 
 
 def test_a_weak_value_under_a_naming_key_is_masked():

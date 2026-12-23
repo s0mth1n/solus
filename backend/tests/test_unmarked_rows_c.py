@@ -48,7 +48,7 @@ def test_a_task_over_the_worker_cap_is_queued_and_says_so(tmp_path):
     """
     import asyncio
 
-    from solus.agent import _sem
+    from stick.agent import _sem
     script = {"front": [], "worker": [{"delay": 1.5,
                                        "content": "first\nSTATUS: DONE"}]}
     app, srv = make_app(tmp_path, script)

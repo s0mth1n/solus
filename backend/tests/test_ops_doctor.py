@@ -10,7 +10,7 @@ Both directions: what --fix changes, and what it must refuse to touch
 import json
 import os
 
-from solus import doctor
+from stick import doctor
 
 BASE = """# my config, comments matter
 paths:
@@ -77,7 +77,7 @@ def test_permissions_and_a_stale_lock_are_repaired(tmp_path, monkeypatch):
         os.chmod(p, 0o644)
     (data / "solus.lock").write_text("")            # free: nobody holds it
     (data / "solus.pid").write_text("999999")       # a pid that is gone
-    from solus import config as config_mod
+    from stick import config as config_mod
     app = doctor._Probe(config_mod.load(str(cfg)))
     rep = doctor.doctor(app, str(cfg))
     assert "perm:app_token" in _ids(rep, "fail")
@@ -104,7 +104,7 @@ def test_a_live_pid_is_never_called_a_stale_lock(tmp_path, monkeypatch):
     data.mkdir()
     (data / "solus.lock").write_text("")
     (data / "solus.pid").write_text(str(os.getpid()))   # this test process
-    from solus import config as config_mod
+    from stick import config as config_mod
     app = doctor._Probe(config_mod.load(str(cfg)))
     rep = doctor.doctor(app, str(cfg))
     assert "lock" in _ids(rep, "ok")
@@ -131,7 +131,7 @@ def test_report_only_checks_are_left_alone(tmp_path, monkeypatch):
     monkeypatch.setenv("K1", "test")
     cfg, data = _write(tmp_path, port=8787)
     data.mkdir()
-    from solus import config as config_mod
+    from stick import config as config_mod
     app = doctor._Probe(config_mod.load(str(cfg)))
     done = doctor.repair(app, str(cfg))
     assert not [d for d in done if d["id"].startswith("backup")]

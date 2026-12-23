@@ -24,7 +24,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus.store import Store  # noqa: E402
+from stick.store import Store  # noqa: E402
 from test_core import make_cfg  # noqa: E402
 
 

@@ -1,7 +1,7 @@
 """Provenance, dates, time-aware recall, supersede, summary versions."""
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 DAY = 86400
 

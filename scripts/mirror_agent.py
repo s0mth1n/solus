@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mirror backend/solus/agent.py for readers that cannot fetch it.
+"""Mirror backend/stick/agent.py for readers that cannot fetch it.
 
 The platform's only authenticated GitHub read is the contents API, which
 returns an empty body above 1 MB, and agent.py is ~1.08 MB, so a research
@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-SRC = "backend/solus/agent.py"
+SRC = "backend/stick/agent.py"
 OUT = "mirror"
 CHUNK = 900_000
 

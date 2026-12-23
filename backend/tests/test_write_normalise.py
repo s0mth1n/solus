@@ -15,7 +15,7 @@ and 1043, friday and monday).
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _rows(st):

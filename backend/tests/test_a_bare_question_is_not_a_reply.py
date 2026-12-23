@@ -10,7 +10,7 @@ where a real reply could lose its substance.
 import asyncio
 
 from test_core import make_app
-from solus.agent import _strip_reminder_ack
+from stick.agent import _strip_reminder_ack
 
 ANSWER = ("Reminder set for 12:30 PM today. "
           "Want me to move it to a specific time?")

@@ -14,8 +14,8 @@ import threading
 import httpx
 import pytest
 
-from solus.store import Store
-from solus.telegram import Telegram
+from stick.store import Store
+from stick.telegram import Telegram
 
 
 @pytest.fixture()

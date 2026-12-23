@@ -1,6 +1,6 @@
 """The latch that turns the privilege drop off, and what it is allowed to do.
 
-`solus/sandbox.py` latches when this box can only confine WITHOUT dropping to
+`stick/sandbox.py` latches when this box can only confine WITHOUT dropping to
 the shell user, and after that `shellrun._exec_prefix` stops dropping for the
 life of the process. That is deliberate - his box is exactly the case, and a
 command that runs as the app user beats a command that cannot run at all.
@@ -18,7 +18,7 @@ not have.
 
 import os
 
-from solus import sandbox, shellrun
+from stick import sandbox, shellrun
 
 CLEAN = ("p:inside=ok p:canary=absent p:canary_write=denied "
          "p:root_write=denied p:net=blocked p:done=1")
@@ -116,6 +116,6 @@ def test_the_result_says_the_app_user_when_the_drop_is_off(monkeypatch):
     monkeypatch.setattr(sandbox, "_DROP_FAILED", True, raising=False)
     said = shellrun._identity_note(ident)
     assert "runs as the app user" in said, said
-    assert "solus" not in said, said
+    assert "stick" not in said, said
     # a box with no shell user at all says nothing rather than something wrong
     assert shellrun._identity_note({"can_drop": False}) == ""

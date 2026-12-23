@@ -8,8 +8,8 @@ the model reads back to him, by the door of the one line we sent to the group.
 """
 import asyncio
 
-from solus import groups
-from solus.agent import CHAT_SESSION
+from stick import groups
+from stick.agent import CHAT_SESSION
 from test_groups import CHAT, FRIEND, STRANGER, _app, _said, _texts
 
 

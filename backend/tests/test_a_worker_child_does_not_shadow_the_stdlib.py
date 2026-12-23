@@ -3,9 +3,9 @@
 Red on main 8bb1faf3, in CI: twelve `test_worker_process` tests failed with
 "its process died mid-run", and the child's stderr was
 
-    File ".../backend/solus/agent.py", line 42, in <module>
+    File ".../backend/stick/agent.py", line 42, in <module>
         import secrets
-    File ".../backend/solus/secrets.py", line 30, in <module>
+    File ".../backend/stick/secrets.py", line 30, in <module>
         from . import netpolicy
     ImportError: attempted relative import with no known parent package
 
@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 
-import solus.agent as A
+import stick.agent as A
 
 PKG_DIR = os.path.dirname(os.path.abspath(A.__file__))
 PKG_ROOT = os.path.dirname(PKG_DIR)
@@ -44,7 +44,7 @@ def test_a_child_of_a_package_shadowed_parent_imports_cleanly(tmp_path):
            "PYTHONPATH": A._child_pythonpath([PKG_DIR] + list(sys.path),
                                              PKG_DIR)}
     out = subprocess.run(
-        [sys.executable, "-c", "import solus.agent; import solus.workerd"],
+        [sys.executable, "-c", "import stick.agent; import stick.workerd"],
         cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-900:]
 
@@ -56,7 +56,7 @@ def test_a_child_given_the_package_directory_would_have_failed(tmp_path):
     env = {"PATH": "/usr/bin:/bin",
            "PYTHONPATH": os.pathsep.join([PKG_DIR, PKG_ROOT])}
     out = subprocess.run(
-        [sys.executable, "-c", "import solus.agent"],
+        [sys.executable, "-c", "import stick.agent"],
         cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode != 0
     assert "attempted relative import" in out.stderr, out.stderr[-600:]

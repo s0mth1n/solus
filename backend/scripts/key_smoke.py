@@ -29,8 +29,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from solus.config import Config, Provider          # noqa: E402
-from solus.gateway import Busy, Gateway, KeyGateway, UnknownModel  # noqa: E402
+from stick.config import Config, Provider          # noqa: E402
+from stick.gateway import Busy, Gateway, KeyGateway, UnknownModel  # noqa: E402
 
 MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 BASE = "https://integrate.api.nvidia.com/v1"

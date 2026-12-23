@@ -112,7 +112,7 @@ def test_the_chain_cannot_spend_more_than_two_calls_for_one_photo(tmp_path):
     """The cap lives in the chain, where the count is visible: even the
     chain's own in-place retry cannot take a third call for one photo."""
     import pytest
-    from solus.llm import vision_budget, VisionUnavailable
+    from stick.llm import vision_budget, VisionUnavailable
     app, srv = make_app(tmp_path, [{"content": "unused"}])
     app._extra_tools = []
     app._wire_modules()
@@ -138,7 +138,7 @@ def test_the_chain_cannot_spend_more_than_two_calls_for_one_photo(tmp_path):
 
 def test_a_text_turn_is_not_capped(tmp_path):
     """The budget is for photos: a text turn keeps the chain's own retries."""
-    from solus.llm import vision_budget
+    from stick.llm import vision_budget
     app, srv = make_app(tmp_path, [{"content": "unused"}])
     app._extra_tools = []
     app._wire_modules()
@@ -150,7 +150,7 @@ def test_a_text_turn_is_not_capped(tmp_path):
     app.llm._client = httpx.AsyncClient(transport=httpx.MockTransport(h))
 
     async def _go():
-        from solus.llm import _VISION_BUDGET
+        from stick.llm import _VISION_BUDGET
         with vision_budget(2):
             try:
                 await app.llm.chat([{"role": "user", "content": "x"}])
@@ -219,7 +219,7 @@ def test_the_failure_kind_comes_from_the_provider_answer():
     """The classification itself, without a turn around it: a 413 cannot
     succeed on a second ask, a 503 carries the wait the server asked for, and
     a 429 is a wait too."""
-    from solus.llm import (VisionBusy, VisionRefused, vision_failure,
+    from stick.llm import (VisionBusy, VisionRefused, vision_failure,
                            _RequestError, _ServerError)
     refused = vision_failure("p", _RequestError("p 413: too large", status=413))
     assert isinstance(refused, VisionRefused) and refused.status == 413
@@ -280,8 +280,8 @@ def test_the_failure_detail_is_scrubbed_before_it_is_returned():
     """The trace redacts what it is given, but _vision_failure() hands the
     text to whoever calls it, so the scrub has to happen here: this asserts
     on the dict itself, not on the log."""
-    from solus.agent import _vision_failure
-    from solus.llm import VisionRefused
+    from stick.agent import _vision_failure
+    from stick.llm import VisionRefused
     import base64 as _b64
     payload = _b64.b64encode(bytes(range(256)) * 4).decode()
     cause = Exception("Invalid image data: data:image/png;base64," + payload)

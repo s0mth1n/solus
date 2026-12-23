@@ -4,8 +4,8 @@ and a card renders on an instance with no config attached.
 """
 import asyncio
 
-from solus import agent as ag
-from solus import brief, people, tools
+from stick import agent as ag
+from stick import brief, people, tools
 from test_core import make_app
 
 
@@ -103,8 +103,8 @@ def test_the_brief_carries_open_threads_and_nothing_when_empty(tmp_path):
 
 
 def test_a_card_renders_on_an_instance_with_no_config(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     a._emit_app = lambda *a_, **k: None
     a.pending_approvals = {}

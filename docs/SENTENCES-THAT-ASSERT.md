@@ -44,7 +44,7 @@ made, rather than from the record of what it did.
 
 ### 1. A replacement that did not land, said as if it had
 
-`solus/refresh.py` `take()` (line 97) and `text()` (line 194).
+`stick/refresh.py` `take()` (line 97) and `text()` (line 194).
 
 The sentence: `kept: <new value> - that replaces the old value, and I will use
 this one from now on`.
@@ -77,7 +77,7 @@ Reverted, all 4 fail; restored, all pass.
 
 ### 2. "Updated" from an exit code
 
-`solus/update.py` `summary()` (line 191), `run()` (line 154).
+`stick/update.py` `summary()` (line 191), `run()` (line 154).
 
 The sentence: `Updated. Now on <revision> (<n>s)`, or `Updated. Now on the new
 revision` when the revision could not be read.
@@ -100,7 +100,7 @@ re-baselined: each runs an installer that changes nothing and asserted
 
 ### 3. A lock that could not be taken, read as a live agent
 
-`solus/health.py` `lock_state()` (line 24).
+`stick/health.py` `lock_state()` (line 24).
 
 The claim: `process: up`, because `up = lock == "held" or _alive(pid)`.
 
@@ -117,7 +117,7 @@ worked.
 
 ### 4. A secret file's mode reported private when it could not be read
 
-`solus/doctor.py` `_mode_ok()` (line 866) and its two call sites.
+`stick/doctor.py` `_mode_ok()` (line 866) and its two call sites.
 
 The claim: an `ok`/silent verdict on `app_token`, `.env`, `secrets.json` and
 the rest.
@@ -184,7 +184,7 @@ card is part of the record now).
         tests/test_gmail_tools.py tests/test_backupcheck.py \
         tests/test_cron_manage.py tests/test_groups.py
 
-For each fix: revert the source hunk alone (`git checkout -- backend/solus/<module>.py`)
+For each fix: revert the source hunk alone (`git checkout -- backend/stick/<module>.py`)
 and the named file goes red; restore it and the file passes. That is the same
 test `scripts/canfail.py` applies to the registry, run by hand here because
 four parallel lanes are appending to that registry tonight.

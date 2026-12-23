@@ -1,6 +1,6 @@
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 
 def test_recent_and_owner_facts_outrank_old_weak_ones(tmp_path):

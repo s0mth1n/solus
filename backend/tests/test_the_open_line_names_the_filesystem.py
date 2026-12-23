@@ -10,8 +10,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import store as store_mod
-from solus.store import Store, _fs_type, wal_env
+from stick import store as store_mod
+from stick.store import Store, _fs_type, wal_env
 
 
 def test_the_field_says_devshm_and_not_shm(tmp_path):

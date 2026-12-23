@@ -1,6 +1,6 @@
 # The key gateway: one owner for the model keys
 
-`backend/solus/gateway.py`. An OpenAI-compatible surface in front of the
+`backend/stick/gateway.py`. An OpenAI-compatible surface in front of the
 NIM keys, so every instance (the VPS, a test box, a second agent) points at
 one pool instead of each burning its own copy of the same ceiling.
 
@@ -48,7 +48,7 @@ gateway:
   enabled: true
   host: 127.0.0.1        # loopback: the instances on this box reach it here
   port: 8788
-  token_env: SOLUS_GATEWAY_TOKEN   # optional bearer the instances send
+  token_env: STICK_GATEWAY_TOKEN   # optional bearer the instances send
   probe: true            # ask each key which models it can call at start
   account_rpm: 40        # the published per-ACCOUNT ceiling
   account_rpd: 10000
@@ -58,7 +58,7 @@ Run it inside the agent (it becomes one of the agent's loops when
 `gateway.enabled` is true), or on its own:
 
 ```bash
-cd backend && python3 -m solus.gateway --config config.yaml --port 8788
+cd backend && python3 -m stick.gateway --config config.yaml --port 8788
 ```
 
 It prints one line and then serves:
@@ -76,7 +76,7 @@ OpenAI-compatible provider - that is the whole point:
 providers:
   - name: nim-gateway
     base_url: http://127.0.0.1:8788/v1
-    api_key_env: SOLUS_GATEWAY_TOKEN   # the gateway's own token, if set
+    api_key_env: STICK_GATEWAY_TOKEN   # the gateway's own token, if set
     keyless: true                      # set when the gateway has no token
     model: nvidia/nemotron-3.5-lightning-30b-a3b
     context: 131072

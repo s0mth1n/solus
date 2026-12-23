@@ -7,7 +7,7 @@ deep object graph, a decompression bomb or a page count in the millions could
 take the agent's memory, CPU or time with it, where a .docx of the same shape
 was contained and killed.
 
-The parse now goes through solus/untrusted.py like every other format, and the
+The parse now goes through stick/untrusted.py like every other format, and the
 window and the page meta come back from the child. These tests drive the real
 reader and the real message path, and the proof that the parse is out of this
 process is not a mock: pypdf is made unimportable here, and the PDF still
@@ -21,7 +21,7 @@ import time
 import pytest
 from fpdf import FPDF
 
-from solus import docindex, docread, untrusted
+from stick import docindex, docread, untrusted
 from test_core import FakeTG, make_app, run
 
 
@@ -263,7 +263,7 @@ def test_the_document_index_reads_a_pdf_in_the_child_too(tmp_path, monkeypatch):
     """Indexing happens on the same inbound path, one line after the read: it
     walked pypdf in this process, so the containment the read got was undone
     immediately. It asks the same child now."""
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     try:
         path = _pdf(tmp_path / "notes.pdf", 2)

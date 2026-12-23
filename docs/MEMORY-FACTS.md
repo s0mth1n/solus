@@ -9,7 +9,7 @@ is one fact corrected. "The parcel 137 arrived late" then "the parcel 138
 arrived late" is two parcels.
 
 The rule lives in code (`_value_swap`, `_value_change`, `_comparable_values`
-and `_is_value_number` in `backend/solus/store.py`) and it is owned here: the
+and `_is_value_number` in `backend/stick/store.py`) and it is owned here: the
 two lists below are the rule, not a hint. Change them here first.
 
 ## The rule

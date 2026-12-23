@@ -19,9 +19,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import tools  # noqa: E402
-from solus.config import Config  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import tools  # noqa: E402
+from stick.config import Config  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def _ctx(tmp_path):

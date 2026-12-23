@@ -14,8 +14,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import outgoing
-from solus.tools import ToolContext, run_tool
+from stick import outgoing
+from stick.tools import ToolContext, run_tool
 from test_core import make_app, run
 
 

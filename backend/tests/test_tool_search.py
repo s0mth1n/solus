@@ -15,7 +15,7 @@ import types
 
 import pytest
 
-from solus import tools, toolsearch
+from stick import tools, toolsearch
 
 CTX = types.SimpleNamespace(cfg=None, is_worker=False, task_id=None, store=None)
 

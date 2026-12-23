@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from solus import scoreline, tools
+from stick import scoreline, tools
 from test_core import make_app, run
 from test_never_silent import _drive, _quiet_front, _texts
 

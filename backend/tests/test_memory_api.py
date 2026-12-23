@@ -4,7 +4,7 @@ markdown export, and forget-about-X with a preview-then-confirm token."""
 import json
 import time
 
-from solus.store import Store
+from stick.store import Store
 from test_appapi import make, req, run
 
 
@@ -63,7 +63,7 @@ def test_edit_pin_delete(tmp_path):
     out = st.memory_pin(mid, True)
     assert out["pinned"] is True
     assert st.memory_list()[0]["id"] == mid
-    from solus import dream
+    from stick import dream
     st.add_message("chat", "user", "forget the old guess please")
     src = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
     ev = {"id": mid, "src": src, "quote": "forget the old guess"}
@@ -220,7 +220,7 @@ def test_memory_endpoints(tmp_path):
 
 
 def test_mem_review_fixes(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.remember("fact", "my cat is named Biscuit", source="chat")
     st.remember("fact", "pinned cat note about Biscuit", source="chat")
@@ -330,7 +330,7 @@ def test_mem_review_fixes(tmp_path):
 
 
 def test_forget_purge_covers_app_log_task_events_and_trash(tmp_path):
-    from solus import appapi
+    from stick import appapi
     st = Store(str(tmp_path))
     schema = [x for x in vars(appapi).values()
               if isinstance(x, list) and x

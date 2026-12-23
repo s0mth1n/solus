@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_core import make_app, run  # noqa: E402
 from tests.test_cron_manage import bare_agent  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def _loop(tmp_path, every, text, raises=True, iterations=1,

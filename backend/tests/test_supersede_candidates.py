@@ -20,7 +20,7 @@ correction cases are here beside the empty ones.
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _store():

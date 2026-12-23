@@ -56,7 +56,7 @@ def _build_the_process_would_report(tmp_path, prefix_backend):
     """))
     env = dict(os.environ)
     env["PATH"] = f"{nogit}:{env['PATH']}"
-    env.pop("SOLUS_BUILD", None)
+    env.pop("STICK_BUILD", None)
     r = subprocess.run(
         ["python3", "-c",
          "import sys; sys.path.insert(0, sys.argv[1]);"

@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from solus import asr
+from stick import asr
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
 RECORDED = json.load(open(os.path.join(FIX, "recorded.json"), encoding="utf-8"))
@@ -164,7 +164,7 @@ def test_a_real_voice_note_in_answers_with_a_voice_note_out(tmp_path,
     """Both ways in one turn, with real audio: the ogg he sent is transcribed
     through the live upload path, the transcript is what the turn acts on, and
     the answer comes back as a voice note rather than a file to hunt for."""
-    from solus import tts
+    from stick import tts
     app, srv, seen, fixture, stub = _app(
         tmp_path, "Calling Suresh tomorrow at 7:40 pm about the invoice.",
         monkeypatch)
@@ -203,7 +203,7 @@ def test_a_devanagari_transcript_reaches_the_turn_as_latin(tmp_path,
     transcript in Devanagari (what an Indian accent produces), driven through
     the real voice handler, and the turn that runs is on Latin while the line
     he sees keeps what was said."""
-    from solus import translit
+    from stick import translit
     deva = ("कल दोपहर तीन बजे प्रिया को पूने के ओफिस में मिलना है, "
             "इनवॉइस ले आना.")
     app, srv, seen, fixture, stub = _app(tmp_path, "ok.", monkeypatch)
@@ -228,7 +228,7 @@ def test_a_devanagari_transcript_reaches_the_turn_as_latin(tmp_path,
     # door builds from that transcript names the day "kal" means and the
     # hour he gave, so the model copies it instead of counting in Hindi
     from datetime import timedelta
-    from solus import dates as _dates
+    from stick import dates as _dates
     sys_ = app._front_messages(turn)[0]["content"]
     tomorrow = app._local_now().date() + timedelta(days=1)
     assert f'"kal" = {_dates.fmt(tomorrow)} 15:00' in sys_, sys_[-800:]

@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from solus import browser as B
+from stick import browser as B
 from test_browser import FakeBridge, with_app
 
 PUB1 = "https://93.184.216.34/page1"

@@ -16,8 +16,8 @@ import os
 import sqlite3
 import time
 
-from solus import loops
-from solus.store import (WAL_AUTOCHECKPOINT_PAGES, Store, wal_env,
+from stick import loops
+from stick.store import (WAL_AUTOCHECKPOINT_PAGES, Store, wal_env,
                          wal_problem)
 from test_core import make_app, run
 
@@ -157,7 +157,7 @@ def test_a_truncate_checkpoint_that_cannot_finish_is_traced_and_explained(
 def test_a_sqlite_error_is_a_result_not_an_exception(tmp_path, monkeypatch):
     # THE CHECKPOINT HAS ITS OWN CONNECTION, so the error has to come from
     # that connection to be the real case (main 12-17).
-    import solus.store as store_mod
+    import stick.store as store_mod
     st = _fill(Store(str(tmp_path)))
     real = sqlite3.connect
 
@@ -315,7 +315,7 @@ def test_a_wal_that_keeps_growing_escalates_once(tmp_path, monkeypatch):
     # passes one RESTART is run - it waits for readers up to the busy timeout
     # and then gives up honestly - and the line carries both sizes. The cap
     # is lowered here so the test does not have to build 8 MB of WAL.
-    import solus.store as store_mod
+    import stick.store as store_mod
     monkeypatch.setattr(store_mod, "WAL_ESCALATE_BYTES", 1)
     st = _fill(Store(str(tmp_path)))
     st.wal_checkpoint_tick()
@@ -354,7 +354,7 @@ def test_the_checkpoint_loop_is_registered_and_runs(tmp_path, monkeypatch):
     # what the stall watcher reads, so a checkpoint loop missing from it could
     # die in silence - the same class of hole as the WAL itself.
     assert "wal" in loops.LOOPS, sorted(loops.LOOPS)
-    import solus.store as store_mod
+    import stick.store as store_mod
     monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_PERIOD_S", 0.05)
     monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_FIRST_DELAY_S", 0.05)
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
@@ -436,7 +436,7 @@ def test_the_boot_path_checks_the_table_before_it_starts_loops():
     # a source pin: the check is only worth having if boot runs it, and the
     # loop list is built right after it
     import inspect
-    from solus import agent as agent_mod
-    src = inspect.getsource(agent_mod.Solus.run_forever)
+    from stick import agent as agent_mod
+    src = inspect.getsource(agent_mod.Stick.run_forever)
     assert "_loop_table_or_raise(self._loop_functions())" in src, src[:200]
     assert src.index("_loop_table_or_raise") < src.index("_loop_supervisor(")

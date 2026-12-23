@@ -97,7 +97,7 @@ import pathlib
 
 import pytest
 
-from solus.store import Store
+from stick.store import Store
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "recall_decisions.json"
 DOC = json.loads(FIXTURE.read_text())

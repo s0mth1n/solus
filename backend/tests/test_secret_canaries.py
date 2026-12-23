@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from solus.redact import redact
+from stick.redact import redact
 
 CANARIES = {
     "openai": "sk-proj-abcdEFGH1234567890abcdEFGH1234",
@@ -43,7 +43,7 @@ def test_trace_log_never_holds_the_canary(tmp_path, name):
 
 
 def test_registered_env_key_is_hidden_wherever_it_appears(monkeypatch):
-    from solus import redact as R
+    from stick import redact as R
     odd = "plainlowercasesecretvalue9876"
     R.register(odd) if hasattr(R, "register") else None
     if hasattr(R, "register"):
@@ -52,7 +52,7 @@ def test_registered_env_key_is_hidden_wherever_it_appears(monkeypatch):
 
 def test_tool_output_is_redacted(tmp_path):
     import asyncio
-    from solus import tools as T
+    from stick import tools as T
     from tests.test_core import make_app
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}],
                                    "worker": [{"content": "x"}]})
@@ -67,8 +67,8 @@ def test_tool_output_is_redacted(tmp_path):
 
 
 def test_app_events_never_carry_the_canary(tmp_path):
-    from solus.appapi import AppAPI
-    from solus.store import Store
+    from stick.appapi import AppAPI
+    from stick.store import Store
     api = AppAPI(Store(str(tmp_path)), str(tmp_path), token="t", port=0,
                  on_message=lambda i: None)
     v = CANARIES["aws"]

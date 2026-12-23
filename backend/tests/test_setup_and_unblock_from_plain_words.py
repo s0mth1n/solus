@@ -26,8 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_fixes import make_app, run  # noqa: E402
-from solus import firstrun  # noqa: E402
-from solus.pairing import Pairing  # noqa: E402
+from stick import firstrun  # noqa: E402
+from stick.pairing import Pairing  # noqa: E402
 
 OWNER = 424242
 

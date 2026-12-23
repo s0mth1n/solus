@@ -10,7 +10,7 @@ step is a real tool call, and the line comes first.
 
 import asyncio
 
-from solus.agent import _ack_line, _retry_line
+from stick.agent import _ack_line, _retry_line
 from test_core import make_app, run
 
 TOOL = {"tool_calls": [("shell", {"command": "echo a"})]}
@@ -199,7 +199,7 @@ def test_the_shipped_wait_is_the_product_default():
     is right for tests about what the line says - but it means every other
     test would pass with any value at all. This reads the product's own
     default, so changing it has to be a deliberate edit to this line too."""
-    from solus.config import Config
+    from stick.config import Config
     cfg = Config(telegram_token_env="X", allowed_users=[1], providers=[])
     assert cfg.ack_delay_s == 4.0, cfg.ack_delay_s
 

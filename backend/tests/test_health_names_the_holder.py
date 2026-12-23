@@ -17,14 +17,14 @@ import re
 import subprocess
 import sys
 
-from solus import health as H
-from solus.store import Store
+from stick import health as H
+from stick.store import Store
 
 CONFIG = """\
 deployment: "test"
 telegram:
   enabled: false
-  token_env: SOLUS_TG_TOKEN
+  token_env: STICK_TG_TOKEN
   allowed_users: []
 services:
   app_api: true

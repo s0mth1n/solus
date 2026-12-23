@@ -79,7 +79,7 @@ def test_stop_takes_its_set_before_it_yields(tmp_path):
         late["row_status"] = app.store.task_get(late["tid"])["status"]
         return first
 
-    import solus.shellrun as shellrun
+    import stick.shellrun as shellrun
     real = shellrun.kill_running
     shellrun.kill_running = lambda: (time.sleep(0.2), 0)[1]   # a slow kill
     try:

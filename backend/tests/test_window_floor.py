@@ -7,7 +7,7 @@ configured below it spent every message rediscovering the same number and
 never said what to change (main 12-18). It is measured at startup now, said
 once, and the turn that hits it points back at that line.
 """
-from solus import windowcheck
+from stick import windowcheck
 
 
 def test_a_window_below_the_floor_names_the_setting_to_raise():

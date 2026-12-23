@@ -68,7 +68,7 @@ def cfg_for(engine: str, model_dir: str = "", data_dir: str = ""):
 
 
 def hear(path: str, cfg) -> tuple[str, str | None]:
-    from solus import asr
+    from stick import asr
     with open(path, "rb") as f:
         blob = f.read()
     return asyncio.run(asr.transcribe(
@@ -89,7 +89,7 @@ def disagreement(a: str, b: str, aname: str, bname: str) -> list:
 
 
 def vocab_hits(text: str) -> list:
-    from solus import asr
+    from stick import asr
     low = (text or "").lower()
     return [w for w in asr.hinglish_vocab() if w.lower() in low]
 
@@ -144,8 +144,8 @@ def main(argv=None) -> int:
                     choices=("both", "cloud", "local"),
                     help="which transcriber(s) to run")
     ap.add_argument("--model-dir", default=os.environ.get(
-        "SOLUS_ASR_MODEL_DIR", ""), help="local model folder (default "
-        "$SOLUS_ASR_MODEL_DIR or <repo>/data/asr)")
+        "STICK_ASR_MODEL_DIR", ""), help="local model folder (default "
+        "$STICK_ASR_MODEL_DIR or <repo>/data/asr)")
     ap.add_argument("--front-door", action="store_true",
                     help="also run each note through the product's own path")
     args = ap.parse_args(argv)
@@ -168,7 +168,7 @@ def main(argv=None) -> int:
         engines.append(("cloud", cfg_for("http")))
     if args.engine in ("both", "local"):
         local = cfg_for("local", model_dir)
-        from solus import asr
+        from stick import asr
         if asr.local_ready(local):
             engines.append(("local", local))
         elif args.engine == "local":

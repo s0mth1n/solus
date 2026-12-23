@@ -2,7 +2,7 @@
 
 import asyncio
 
-from solus.store import Store
+from stick.store import Store
 from test_core import make_app, run
 
 
@@ -34,7 +34,7 @@ def test_duplicate_update_after_409_is_not_routed_twice(tmp_path, monkeypatch):
     calls = 0
     next_poll = asyncio.Event()
     routed = []
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
     app.tg = Telegram("tok", [42], app.store)
     owner = app.tg.owner_id
     update = {"update_id": 71, "message": {
@@ -61,7 +61,7 @@ def test_duplicate_update_after_409_is_not_routed_twice(tmp_path, monkeypatch):
 
     app.tg._post = post
     app._route = route
-    monkeypatch.setattr("solus.telegram.asyncio.sleep", no_sleep)
+    monkeypatch.setattr("stick.telegram.asyncio.sleep", no_sleep)
     try:
         async def exercise():
             task = asyncio.create_task(app._poll_loop())

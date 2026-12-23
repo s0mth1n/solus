@@ -14,8 +14,8 @@ import sqlite3
 
 import pytest
 
-from solus import migrations
-from solus.store import Store
+from stick import migrations
+from stick.store import Store
 
 OLD = """CREATE TABLE IF NOT EXISTS things (
      id INTEGER PRIMARY KEY AUTOINCREMENT,

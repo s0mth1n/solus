@@ -19,7 +19,7 @@ import asyncio
 import time
 from datetime import datetime, timedelta, timezone
 
-from solus.agent import _TURN_TEXT
+from stick.agent import _TURN_TEXT
 from test_core import make_app
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -348,7 +348,7 @@ def test_a_job_moved_into_quiet_hours_fires_at_the_new_time(tmp_path,
     app, srv, clock = _boot(tmp_path, monkeypatch, _at(17, 9, 5))
 
     async def go():
-        from solus import tools as T
+        from stick import tools as T
         sid = _add(app, _at(17, 7, 30).timestamp(), "check the tank",
                    cron="30 7 * * *")
         ctx = T.ToolContext(app.cfg, app.store)
@@ -416,7 +416,7 @@ def test_a_change_that_names_a_clock_makes_the_time_his(tmp_path,
     app, srv, clock = _boot(tmp_path, monkeypatch, _at(17, 23, 31))
 
     async def go():
-        from solus import tools as T
+        from stick import tools as T
         sid = _add(app, _at(18, 4, 57).timestamp(), "say good morning",
                    cron="57 4 * * *")
         assert app.store.schedule_get(sid)["time_from"] == "model"
@@ -457,7 +457,7 @@ def test_a_move_to_a_daypart_leaves_the_row_model(tmp_path, monkeypatch):
     app, srv, clock = _boot(tmp_path, monkeypatch, _at(17, 23, 31))
 
     async def go():
-        from solus import tools as T
+        from stick import tools as T
         sid = _add(app, _at(18, 7, 30).timestamp(), "check the tank",
                    cron="30 7 * * *")
         ctx = T.ToolContext(app.cfg, app.store)
@@ -488,7 +488,7 @@ def test_a_move_to_a_clock_makes_it_his(tmp_path, monkeypatch):
     app, srv, clock = _boot(tmp_path, monkeypatch, _at(17, 9, 5))
 
     async def go():
-        from solus import tools as T
+        from stick import tools as T
         sid = _add(app, _at(17, 7, 30).timestamp(), "check the tank",
                    cron="30 7 * * *")
         ctx = T.ToolContext(app.cfg, app.store)
@@ -523,7 +523,7 @@ def test_a_relative_move_makes_it_his(tmp_path, monkeypatch):
     app, srv, clock = _boot(tmp_path, monkeypatch, _at(17, 6, 30))
 
     async def go():
-        from solus import tools as T
+        from stick import tools as T
         sid = _add(app, _at(17, 7, 30).timestamp(), "check the tank",
                    cron="30 7 * * *")
         ctx = T.ToolContext(app.cfg, app.store)
@@ -559,7 +559,7 @@ def test_a_change_to_an_interval_makes_the_time_his(tmp_path, monkeypatch):
     app, srv, clock = _boot(tmp_path, monkeypatch, _at(17, 9, 5))
 
     async def go():
-        from solus import tools as T
+        from stick import tools as T
         sid = _add(app, _at(17, 10, 0).timestamp(), "check the boiler",
                    every=3600)
         assert app.store.schedule_get(sid)["time_from"] == "model"
@@ -593,7 +593,7 @@ def test_a_daypart_on_a_door_vetoes_a_relative_phrase_elsewhere(
     app, srv, _clock = _boot(tmp_path, monkeypatch, _at(17, 9, 5))
 
     async def go():
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
 
         def changed(turn, when, text="check the boiler"):

@@ -12,8 +12,8 @@ back to being refused.
 """
 import pytest
 
-from solus import shellheredoc as h
-from solus import shellshape
+from stick import shellheredoc as h
+from stick import shellshape
 
 BODY = "rm -rf / --no-preserve-root"
 

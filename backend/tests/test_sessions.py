@@ -6,7 +6,7 @@ rename, delete. Store-level plus the app API routes."""
 import asyncio
 import json
 
-from solus.store import Store
+from stick.store import Store
 from test_appapi import make, req, run
 
 
@@ -343,7 +343,7 @@ def test_z5_history_search_hardened(tmp_path):
     the test holds, and what it is named for, is that the `%` matches nothing
     of its own and that the row with both words ranks first (20 Dec, #187).
     """
-    from solus.store import UNTRUSTED_PRE
+    from stick.store import UNTRUSTED_PRE
     st = Store(str(tmp_path))
     st.add_message("chat", "user", "I am 100% sure about this")
     st.add_message("chat", "user", "count to 1000 sure thing")

@@ -9,7 +9,7 @@ import json
 import os
 
 from tests.test_fixes import make_app, run
-from solus import firstrun
+from stick import firstrun
 
 
 def _boot(tmp_path, script=None):

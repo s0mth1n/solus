@@ -40,7 +40,7 @@ def test_archive_age_retention_is_visible_and_applied(tmp_path):
 
 def test_archive_cap_drops_oldest_and_keeps_newest(tmp_path):
     sys.path.insert(0, os.path.dirname(__file__))
-    from solus.store import Store
+    from stick.store import Store
 
     st = Store(str(tmp_path))
     st.ARCHIVE_RETENTION_DAYS = 365
@@ -63,7 +63,7 @@ def test_archive_cap_drops_oldest_and_keeps_newest(tmp_path):
 
 def test_archive_cap_does_not_trim_current_or_pinned_fact_sources(tmp_path):
     sys.path.insert(0, os.path.dirname(__file__))
-    from solus.store import Store
+    from stick.store import Store
 
     st = Store(str(tmp_path))
     st.ARCHIVE_RETENTION_DAYS = 365

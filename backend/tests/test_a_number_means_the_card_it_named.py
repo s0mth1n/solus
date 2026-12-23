@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import agent as agent_mod
+from stick import agent as agent_mod
 
 
 class _KV:
@@ -44,16 +44,16 @@ class _Fake:
         self.store = _KV()
         self.said = []
         self.resolved = []
-        self._remember_ask = agent_mod.Solus._remember_ask.__get__(
+        self._remember_ask = agent_mod.Stick._remember_ask.__get__(
             self, _Fake)
-        self._live_ask = agent_mod.Solus._live_ask.__get__(self, _Fake)
-        self._card_by_number = agent_mod.Solus._card_by_number.__get__(
+        self._live_ask = agent_mod.Stick._live_ask.__get__(self, _Fake)
+        self._card_by_number = agent_mod.Stick._card_by_number.__get__(
             self, _Fake)
-        self._renumber_line = agent_mod.Solus._renumber_line.__get__(
+        self._renumber_line = agent_mod.Stick._renumber_line.__get__(
             self, _Fake)
-        self._refusal_line = agent_mod.Solus._refusal_line.__get__(
+        self._refusal_line = agent_mod.Stick._refusal_line.__get__(
             self, _Fake)
-        self._card_name = agent_mod.Solus._card_name.__get__(self, _Fake)
+        self._card_name = agent_mod.Stick._card_name.__get__(self, _Fake)
 
     # -- the seams the path calls
     def _approval_expired(self, p):
@@ -82,7 +82,7 @@ class _Fake:
 
 def _answer(f, text):
     return asyncio.run(
-        agent_mod.Solus._typed_approval(f, text, {"message_id": 7}))
+        agent_mod.Stick._typed_approval(f, text, {"message_id": 7}))
 
 
 def test_the_number_handed_out_still_names_its_own_card(tmp_path=None):

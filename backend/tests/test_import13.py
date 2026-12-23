@@ -1,7 +1,7 @@
 """Survey 13: memory_import round-trips the export format as tentative facts."""
 import asyncio
 
-from solus.store import Store
+from stick.store import Store
 from test_core import make_app
 
 

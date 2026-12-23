@@ -14,8 +14,8 @@ comes back through here rather than as a second implementation.
 import asyncio
 import re
 
-from solus import telegram
-from solus.agent import Solus
+from stick import telegram
+from stick.agent import Stick
 
 
 def run(c):
@@ -67,4 +67,4 @@ def test_the_builder_still_drops_what_telegram_would_refuse():
 def test_every_menu_entry_is_legal_for_telegram():
     for c in telegram.bot_commands(_catalog(80)):
         assert re.fullmatch(r"[a-z0-9_]{1,32}", c["command"]), c
-    assert all(_legal(n) for n, *_ in Solus.COMMANDS)
+    assert all(_legal(n) for n, *_ in Stick.COMMANDS)

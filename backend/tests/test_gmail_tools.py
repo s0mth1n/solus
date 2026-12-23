@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gauth, gmail, secrets
+from stick import gauth, gmail, secrets
 
 
 def run(c):
@@ -278,14 +278,14 @@ def test_a_reply_send_carries_the_thread_id(rec):
 # ---------- status ----------
 
 def test_status_names_the_secrets_when_none_are_stored(tmp_path, monkeypatch):
-    from solus import gauth, secrets
+    from stick import gauth, secrets
     secrets.configure(str(tmp_path / "empty"))
     text = run(gmail.status())
     assert "GOOGLE_CLIENT_ID" in text and "GOOGLE_REFRESH_TOKEN" in text
 
 
 def test_status_reports_the_account(rec, tmp_path):
-    from solus import gauth, secrets
+    from stick import gauth, secrets
     secrets.configure(str(tmp_path))
     for name in gauth.NAMES:
         secrets.save(name, "fixture-not-a-real-credential",

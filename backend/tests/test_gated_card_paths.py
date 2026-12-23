@@ -18,8 +18,8 @@ import time
 
 import pytest
 
-from solus import consent, secondfactor as sf
-from solus.store import Store
+from stick import consent, secondfactor as sf
+from stick.store import Store
 
 from test_core import make_app
 
@@ -311,7 +311,7 @@ def test_the_enrolment_link_reaches_the_page(tmp_path, monkeypatch):
     """DRIVEN, NOT INFERRED. The router sent /f/ to the API routes, so the
     enrolment link answered 401 without the app token and 404 with it. This
     starts the server and asks it."""
-    from solus.appapi import AppAPI
+    from stick.appapi import AppAPI
     store = Store(str(tmp_path / "data"))
     (tmp_path / "data").mkdir(exist_ok=True)
     monkeypatch.setattr(sf, "_PATH",
@@ -355,7 +355,7 @@ def test_a_destructive_snippet_cannot_be_cleared_by_a_tap(tmp_path,
     asks the same predicate, and this drives both halves: the card it raises
     needs the factor, and a tap on that card does not grant it.
     """
-    from solus import tools
+    from stick import tools
     app, srv = _gated_app(tmp_path, monkeypatch)
     try:
         cards = []
@@ -386,7 +386,7 @@ def test_a_destructive_snippet_cannot_be_cleared_by_a_tap(tmp_path,
 
 def test_a_snippet_with_nothing_enrolled_is_refused_not_carded(tmp_path,
                                                                monkeypatch):
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, [])
     monkeypatch.setattr(sf, "_PATH",
                         [str(app.cfg.data_dir) + "/second_factor.seed"])
@@ -422,22 +422,22 @@ def test_a_broken_import_is_a_refusal_not_a_crash(tmp_path, monkeypatch):
     """
     import builtins
     import sys
-    import solus
-    from solus import tools
+    import stick
+    from stick import tools
     app, srv = make_app(tmp_path, [])
     real_import = builtins.__import__
-    had_attr = hasattr(solus, "secondfactor")
-    saved_attr = getattr(solus, "secondfactor", None)
-    saved_mod = sys.modules.get("solus.secondfactor")
+    had_attr = hasattr(stick, "secondfactor")
+    saved_attr = getattr(stick, "secondfactor", None)
+    saved_mod = sys.modules.get("stick.secondfactor")
 
     def blocked(name, *a, **k):
         if "secondfactor" in str(name):
             raise ImportError("no secondfactor for this test")
         return real_import(name, *a, **k)
 
-    sys.modules["solus.secondfactor"] = None
+    sys.modules["stick.secondfactor"] = None
     if had_attr:
-        delattr(solus, "secondfactor")
+        delattr(stick, "secondfactor")
     builtins.__import__ = blocked
     try:
         ctx = tools.ToolContext(app.cfg, app.store)
@@ -452,9 +452,9 @@ def test_a_broken_import_is_a_refusal_not_a_crash(tmp_path, monkeypatch):
     finally:
         builtins.__import__ = real_import
         if saved_mod is not None:
-            sys.modules["solus.secondfactor"] = saved_mod
+            sys.modules["stick.secondfactor"] = saved_mod
         else:
-            sys.modules.pop("solus.secondfactor", None)
+            sys.modules.pop("stick.secondfactor", None)
         if had_attr and saved_attr is not None:
-            setattr(solus, "secondfactor", saved_attr)
+            setattr(stick, "secondfactor", saved_attr)
         srv.stop()

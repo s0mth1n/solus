@@ -7,7 +7,7 @@ it is in its own log, and the report now says it too.
 import json
 import os
 
-from solus import bgjob
+from stick import bgjob
 
 
 def _registry(tmp_path, log_text):

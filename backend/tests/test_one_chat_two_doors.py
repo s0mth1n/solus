@@ -17,7 +17,7 @@ import asyncio
 
 from test_core import make_app
 from test_whatsapp import creds
-from solus import whatsapp as W
+from stick import whatsapp as W
 
 
 class RecordingWA:
@@ -123,10 +123,10 @@ def test_the_app_installs_the_door_wrapper_when_whatsapp_is_on(tmp_path,
     """
     import os
     from test_core import MockLLMServer, make_cfg, FakeTG
-    from solus.config import Provider
-    from solus.store import Store
-    from solus.llm import LLM
-    from solus.agent import Solus
+    from stick.config import Provider
+    from stick.store import Store
+    from stick.llm import LLM
+    from stick.agent import Stick
 
     srv = MockLLMServer({})
     provs = [Provider(name="p1", base_url=srv.url, api_key_env="K1",
@@ -135,10 +135,10 @@ def test_the_app_installs_the_door_wrapper_when_whatsapp_is_on(tmp_path,
     cfg = make_cfg(tmp_path, provs)
     cfg.whatsapp_on = True
     cfg.whatsapp_allowed = ["919000000001"]
-    monkeypatch.setenv("SOLUS_WA_PHONE_NUMBER_ID", "1029384756")
-    monkeypatch.setenv("SOLUS_WA_ACCESS_TOKEN", "EAAG-test-token")
-    monkeypatch.setenv("SOLUS_WA_APP_SECRET", "app-secret-for-tests")
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    monkeypatch.setenv("STICK_WA_PHONE_NUMBER_ID", "1029384756")
+    monkeypatch.setenv("STICK_WA_ACCESS_TOKEN", "EAAG-test-token")
+    monkeypatch.setenv("STICK_WA_APP_SECRET", "app-secret-for-tests")
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     try:
         assert isinstance(app.tg, W.ChannelTG), type(app.tg)
         # the wrapper asks the product where he is, not a fixed default

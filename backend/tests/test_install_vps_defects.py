@@ -101,7 +101,7 @@ def test_an_install_that_stops_says_so_and_that_rerunning_continues(tmp_path):
     _venv_shim_failing_pip(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 5 runs for real
+    env.pop("STICK_TEST_FAST")            # step 5 runs for real
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -132,7 +132,7 @@ def test_an_unreachable_index_is_the_network_and_still_says_it_did_not_finish(
     _venv_shim_unreachable_pip(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
+    env.pop("STICK_TEST_FAST")
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -201,8 +201,8 @@ def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    env["SOLUS_UP_QUIET"] = "2"          # do not sit through two minutes of silence
+    env.pop("STICK_TEST_FAST")            # step 9 runs for real
+    env["STICK_UP_QUIET"] = "2"          # do not sit through two minutes of silence
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -238,9 +238,9 @@ def test_the_wait_gives_up_on_silence_not_on_a_total(tmp_path):
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
-    env["SOLUS_UP_QUIET"] = "3"          # silence that would give up
-    env["SOLUS_UP_MAX"] = "6"            # the ceiling, reached because it talks
+    env.pop("STICK_TEST_FAST")
+    env["STICK_UP_QUIET"] = "3"          # silence that would give up
+    env["STICK_UP_MAX"] = "6"            # the ceiling, reached because it talks
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -264,7 +264,7 @@ def test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it(tmp_path)
     assert r.returncode == 0, out
     env_file = tmp_path / "root/etc/solus/solus.env"
     text = env_file.read_text()
-    assert "SOLUS_REQUIRE_SANDBOX=1" in text, text
+    assert "STICK_REQUIRE_SANDBOX=1" in text, text
 
 
 def test_the_wait_only_counts_what_this_boot_wrote(tmp_path):
@@ -292,7 +292,7 @@ def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     envfile = tmp_path / "root/etc/solus/solus.env"
     envfile.parent.mkdir(parents=True, exist_ok=True)
-    envfile.write_text("SOLUS_TG_TOKEN=999:his\nGROQ_API_KEY=sk-his-real-key\n")
+    envfile.write_text("STICK_TG_TOKEN=999:his\nGROQ_API_KEY=sk-his-real-key\n")
     env = _env(tmp_path, repo, bin_dir)
     # the upgrade runs with no provider key in its environment at all
     for k in ("OPENROUTER_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY_2",
@@ -307,7 +307,7 @@ def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
     # still there, and the value it was given for the token replaced the old
     # one, which is what "only writes what it was given" means
     assert "GROQ_API_KEY=sk-his-real-key" in text, text
-    assert "SOLUS_TG_TOKEN=123:fake" in text, text
+    assert "STICK_TG_TOKEN=123:fake" in text, text
     assert "kept the keys already in the file" in out, out
     assert "GROQ_API_KEY" in out, out
     # and never the value, only the name
@@ -498,7 +498,7 @@ def test_an_install_that_cannot_answer_a_message_is_not_finished(tmp_path):
     never answers it must not report success: he would send something and hear
     nothing, and the install would have said it was done."""
     repo = _repo(tmp_path, with_package=True)
-    stub = repo / "backend" / "solus" / "__main__.py"
+    stub = repo / "backend" / "stick" / "__main__.py"
     stub.write_text(
         "import sys\n"
         "if '--check' in sys.argv:\n"
@@ -524,8 +524,8 @@ def test_an_install_that_cannot_answer_a_message_is_not_finished(tmp_path):
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST")
+    env["STICK_SOAK_SECONDS"] = "0"
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
     out = r.stdout + r.stderr
@@ -540,19 +540,19 @@ def test_an_argument_it_does_not_know_is_refused_instead_of_dropped(tmp_path):
     """`install.sh <sha>` matched no option, was dropped, and the install went
     on to deploy the branch and report success - so an operator who named a
     commit got the code that was already there and a green line saying it was
-    done. The ref is SOLUS_BRANCH; anything unknown stops the run instead."""
+    done. The ref is STICK_BRANCH; anything unknown stops the run instead."""
     repo = _repo(tmp_path, with_package=True)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
+    env["STICK_DRY_RUN"] = "1"
     r = subprocess.run(["bash", SCRIPT, "56fad617056bb282939926be7d34a2174bad013e"],
                        env=env, capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
     assert r.returncode == 2, out
     assert "is not an option this script knows" in out, out
-    assert "SOLUS_BRANCH" in out, out
+    assert "STICK_BRANCH" in out, out
     assert "Nothing was changed" in out, out
     # it stopped before a single step, so the box has no manifest to be half of
     assert not (tmp_path / "root/etc/solus/install-manifest.txt").exists()
@@ -567,7 +567,7 @@ def test_the_options_it_does_know_still_run(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
+    env["STICK_DRY_RUN"] = "1"
     r = subprocess.run(["bash", SCRIPT, "--upgrade"], env=env,
                        capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
@@ -585,12 +585,12 @@ def test_the_options_it_knows_work_in_any_order(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     secrets = tmp_path / "solus-secrets"
-    secrets.write_text("SOLUS_TG_TOKEN=999:from-file\nSOLUS_TG_USER_ID=777\n")
+    secrets.write_text("STICK_TG_TOKEN=999:from-file\nSTICK_TG_USER_ID=777\n")
     os.chmod(secrets, 0o600)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
-    env.pop("SOLUS_TG_TOKEN")
-    env.pop("SOLUS_TG_USER_ID")
+    env["STICK_DRY_RUN"] = "1"
+    env.pop("STICK_TG_TOKEN")
+    env.pop("STICK_TG_USER_ID")
     r = subprocess.run(["bash", SCRIPT, "--upgrade", "--secrets", str(secrets)],
                        env=env, capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
@@ -608,7 +608,7 @@ def test_secrets_with_no_file_is_refused(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
+    env["STICK_DRY_RUN"] = "1"
     r = subprocess.run(["bash", SCRIPT, "--secrets"], env=env,
                        capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
@@ -673,7 +673,7 @@ def test_a_tree_that_is_not_the_commit_is_refused_and_named(tmp_path):
     that. The files may be an operator's own edit, so they are named, not
     overwritten."""
     env, prefix = _installed_root(tmp_path)
-    pkg = prefix / "backend/solus/__init__.py"
+    pkg = prefix / "backend/stick/__init__.py"
     pkg.write_text("# an edit of my own\n")
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
@@ -691,7 +691,7 @@ def test_a_tree_left_by_an_interrupted_install_is_restored(tmp_path):
     restored from the commit instead of being refused. That is what makes a
     killed install heal on the next run."""
     env, prefix = _installed_root(tmp_path)
-    pkg = prefix / "backend/solus/__init__.py"
+    pkg = prefix / "backend/stick/__init__.py"
     pkg.write_text("# left behind by a run that was killed\n")
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     lines = manifest.read_text().splitlines()
@@ -731,16 +731,16 @@ def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
     current, the code needs nothing". Dirt detection cannot see that, so an
     interrupted install is restored without asking status anything."""
     env, prefix = _installed_root(tmp_path)
-    tracked = prefix / "backend/solus/__init__.py"
+    tracked = prefix / "backend/stick/__init__.py"
     # the index entry that a killed checkout had already written: the file looks
     # accounted for, and status stops looking at it
     subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
-                    "backend/solus/__init__.py"], check=True)
+                    "backend/stick/__init__.py"], check=True)
     tracked.write_text("# half of a checkout that was killed\n")
     # it starts torn: a test that began with the whole file could pass without
     # the install doing anything at all
     assert tracked.read_text() == "# half of a checkout that was killed\n"
-    whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/solus/__init__.py"],
+    whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/stick/__init__.py"],
                            capture_output=True, text=True).stdout
     assert tracked.read_text() != whole, whole        # it starts torn, not whole
     status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
@@ -774,8 +774,8 @@ def test_a_torn_file_that_is_also_assume_unchanged_is_restored(tmp_path):
     cleared the `S` lines left this one hidden from checkout-index and it stayed
     torn after "restored:". Review of PR #48 (12-19)."""
     env, prefix = _installed_root(tmp_path)
-    tracked = prefix / "backend/solus/__init__.py"
-    name = "backend/solus/__init__.py"
+    tracked = prefix / "backend/stick/__init__.py"
+    name = "backend/stick/__init__.py"
     for flag in ("--skip-worktree", "--assume-unchanged"):
         subprocess.run(["git", "-C", str(prefix), "update-index", flag, name],
                        check=True)
@@ -819,7 +819,7 @@ def test_the_heal_clears_the_skip_worktree_bit(tmp_path):
     so it bites on the deploy target and on a newer box alike.
     """
     env, prefix = _installed_root(tmp_path)
-    tracked = "backend/solus/__init__.py"
+    tracked = "backend/stick/__init__.py"
     subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
                     tracked], check=True)
     (prefix / tracked).write_text("# half of a checkout that was killed\n")
@@ -897,7 +897,7 @@ def test_a_lock_left_by_a_killed_checkout_does_not_stop_an_update(tmp_path):
     is now removed before any git command that writes the index."""
     env, prefix = _installed_root(tmp_path)
     repo = tmp_path / "src"
-    (repo / "backend/solus/__init__.py").write_text("# two\n")
+    (repo / "backend/stick/__init__.py").write_text("# two\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
                     "-c", "user.name=a", "commit", "-qm", "two"], check=True)
@@ -909,7 +909,7 @@ def test_a_lock_left_by_a_killed_checkout_does_not_stop_an_update(tmp_path):
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
-    env["SOLUS_BRANCH"] = second
+    env["STICK_BRANCH"] = second
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
     out = r.stdout + r.stderr
@@ -962,7 +962,7 @@ def _installed_then_pending(tmp_path, schema):
     # the update path records the version being replaced BEFORE it checks out
     # the new commit, so the module that reports it has to exist at the first
     # commit as well as the second
-    (repo / "backend/solus/releases.py").write_text(
+    (repo / "backend/stick/releases.py").write_text(
         "def info():\n"
         "    return {'version': '1.0.0', 'build': 'fixturebuild'}\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
@@ -972,11 +972,11 @@ def _installed_then_pending(tmp_path, schema):
     first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                            text=True, timeout=200)
     assert first.returncode == 0, first.stdout + first.stderr
-    (repo / "backend/solus/__main__.py").write_text(_MAIN_STUB)
-    (repo / "backend/solus/migrations.py").write_text("CURRENT = 4\n")
+    (repo / "backend/stick/__main__.py").write_text(_MAIN_STUB)
+    (repo / "backend/stick/migrations.py").write_text("CURRENT = 4\n")
     # the update path records the version being replaced, so the fixture needs
     # the module that reports it
-    (repo / "backend/solus/releases.py").write_text(
+    (repo / "backend/stick/releases.py").write_text(
         "def info():\n"
         "    return {'version': '1.0.0', 'build': 'fixturebuild'}\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
@@ -991,7 +991,7 @@ def _installed_then_pending(tmp_path, schema):
     con.commit()
     con.close()
     log.write_text("")
-    env["SOLUS_BRANCH"] = second
+    env["STICK_BRANCH"] = second
     return env, tmp_path / "root/opt/solus", log
 
 
@@ -1119,7 +1119,7 @@ def _swap_step_out(tmp_path, repo, name, swapfile_mb=None, sparse_mb=None,
     A 512 MB host shim puts step 2 on its small-host path anywhere, and the
     ZFS swapon shims make the create attempt fail the way a ZFS root does, so
     every case here is about what the step SAYS rather than what the host can
-    do. The active swap table is the case's own (SOLUS_SWAPS_FILE), because
+    do. The active swap table is the case's own (STICK_SWAPS_FILE), because
     that is what the installer now reads.
     """
     d = tmp_path / name
@@ -1142,8 +1142,8 @@ def _swap_step_out(tmp_path, repo, name, swapfile_mb=None, sparse_mb=None,
         f = root / "swapfile"
         f.touch()
         os.truncate(f, int(sparse_mb) * 1048576)
-    env = _env(tmp_path, repo, bin_dir, SOLUS_ROOT=str(d / "root"),
-               SOLUS_SWAPS_FILE=str(swaps))
+    env = _env(tmp_path, repo, bin_dir, STICK_ROOT=str(d / "root"),
+               STICK_SWAPS_FILE=str(swaps))
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=180)
     return r.returncode, r.stdout + r.stderr

@@ -5,7 +5,7 @@ from test_core import make_app, run
 
 
 def test_example_config_provisions_the_phone():
-    from solus.config import load
+    from stick.config import load
     cfg = load("config.example.yaml")
     assert cfg.deployment == "the owner's phone (Termux)"
 

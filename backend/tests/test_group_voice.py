@@ -5,8 +5,8 @@ import asyncio
 import time
 import types
 
-from solus import groups, tts, tools
-from solus.telegram import Telegram
+from stick import groups, tts, tools
+from stick.telegram import Telegram
 from test_core import make_app
 
 OWNER, RAHUL, STRANGER = 42, 77, 99

@@ -14,8 +14,8 @@ again later, refused.
 import asyncio
 import json
 
-from solus import hook as H
-from solus.store import Store
+from stick import hook as H
+from stick.store import Store
 
 SECRET = "s3cret"
 # HOOK_WINDOW + 1, written out rather than derived: a test that advances its own

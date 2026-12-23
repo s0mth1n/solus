@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_core import make_app  # noqa: E402, turns_called
-from solus.agent import CHAT_SESSION, _CONTINUATION, _PIN_CUE  # noqa: E402
+from stick.agent import CHAT_SESSION, _CONTINUATION, _PIN_CUE  # noqa: E402
 from test_core import turns_called  # noqa: E402
 
 

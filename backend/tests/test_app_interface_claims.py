@@ -24,8 +24,8 @@ import sys
 
 import pytest
 
-from solus import mcp
-from solus.store import Store
+from stick import mcp
+from stick.store import Store
 from test_appapi import make, req
 from test_core import make_app, run
 

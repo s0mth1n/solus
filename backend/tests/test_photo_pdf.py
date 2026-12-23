@@ -13,8 +13,8 @@ import os
 
 from test_core import make_app, run
 
-from solus import photo_pdf
-from solus.telegram import Telegram
+from stick import photo_pdf
+from stick.telegram import Telegram
 import pytest
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")

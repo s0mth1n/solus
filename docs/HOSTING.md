@@ -60,7 +60,7 @@ never downloads it on its own. Once, on the host:
     curl -L -o data/NotoSansDevanagari-Regular.ttf \
       https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf
 
-or point SOLUS_DEVANAGARI_FONT at a copy. The file is used only if its
+or point STICK_DEVANAGARI_FONT at a copy. The file is used only if its
 sha256 is 385e78e6359a9d88a0f243d53b1209d7548361ba2194e2b9ec779bcaa7e8949d
 (`sha256sum` it). Without the font, PDFs build with Helvetica and
 non-Latin-1 characters are mapped or dropped, with one log line.

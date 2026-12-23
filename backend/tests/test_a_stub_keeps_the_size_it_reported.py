@@ -12,7 +12,7 @@ red there would only say the function is absent. The proof that it tests the
 behaviour is the mutation described in the PR: with the marker path replaced
 by a re-measure, this test reds.
 """
-from solus import llm as L
+from stick import llm as L
 
 MARK = "[old result pruned, "
 HEAD = "the fare table, first lines "

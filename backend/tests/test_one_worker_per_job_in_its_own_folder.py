@@ -17,7 +17,7 @@ part built?", not a failure of the test.
 import asyncio
 import os
 
-from solus import shellrun
+from stick import shellrun
 from test_core import make_app
 
 
@@ -28,7 +28,7 @@ def _scratch(tid):
 def _app_with_workspace(tmp_path, monkeypatch, worker_script):
     ws = tmp_path / "ws"
     ws.mkdir(exist_ok=True)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     return make_app(tmp_path, {"worker": worker_script})
 
 
@@ -85,7 +85,7 @@ def test_two_jobs_have_two_folders(tmp_path, monkeypatch):
     files and not one."""
     ws = tmp_path / "ws"
     ws.mkdir(exist_ok=True)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     one, two = _scratch(43), _scratch(44)
     assert one != two
     for folder, body in ((one, "job one\n"), (two, "job two\n")):

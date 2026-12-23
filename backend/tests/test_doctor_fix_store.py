@@ -8,7 +8,7 @@ real in a temp data dir, and each red without the repair.
 import os
 
 from tests.test_fixes import make_app
-from solus import doctor, migrations
+from stick import doctor, migrations
 
 
 def _app(tmp_path):
@@ -90,7 +90,7 @@ def test_the_schema_repair_backs_up_the_database_it_read(tmp_path, monkeypatch):
     one repaired and the one copied first; a solus.db sitting at the
     configured path is not touched and is not what the backup is taken from.
     """
-    from solus.store import Store
+    from stick.store import Store
     app, srv = _app(tmp_path)
     try:
         decoy = os.path.join(app.cfg.data_dir, "solus.db")

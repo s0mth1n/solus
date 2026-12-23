@@ -9,7 +9,7 @@ same. The import failure is kept now and travels with the sentence.
 import builtins
 import importlib
 
-import solus.docgen as docgen
+import stick.docgen as docgen
 
 
 def test_a_broken_import_is_remembered_and_said(monkeypatch):

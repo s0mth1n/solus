@@ -6,8 +6,8 @@ no path reached it, and nothing went red (12-17).
 
 The file name starts with zz so it runs after the rest of the suite in a
 normal serial run; the counter lives in conftest and records every call
-through solus.tools.run_tool. The wrapper is installed in pytest_configure,
-which runs before collection, so a module that does `from solus.tools import
+through stick.tools.run_tool. The wrapper is installed in pytest_configure,
+which runs before collection, so a module that does `from stick.tools import
 run_tool` at import time binds the wrapper too - a direct import is counted,
 not a bypass. If this ever reds on a tool you know is tested, the cause is
 something else: a call made before conftest configured, or a test that
@@ -25,7 +25,7 @@ wiring this check is about.
 import pytest
 
 from conftest import REACH_MIN_ITEMS, REACHED_TOOLS, reach_verdict
-from solus import tools as T
+from stick import tools as T
 
 
 def test_every_registered_impl_is_reached_by_a_test(request):

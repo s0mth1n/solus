@@ -36,8 +36,8 @@ def _fake_semantic_lane(vectors):
     """The embedding model is a file on disk and sqlite-vec is a compiled
     extension, so the lane is driven with a deterministic double - the same
     seam tests/test_embed.py uses. Everything above it is the real merge."""
-    from solus import embedding as embed
-    from solus.store import Store
+    from stick import embedding as embed
+    from stick.store import Store
 
     def _available(data_dir=None):
         return True
@@ -168,7 +168,7 @@ async def c7_a_forgotten_fact_stays_forgotten():
     An owner restatement is a different act (the ruling of 12-11: storing
     and lifting are separate), so it is not asserted against here.
     """
-    from solus.store import Store
+    from stick.store import Store
     script = {"front": [
         {"tool_calls": [("forget", {"query":
                                     "forget the dentist appointment"})]},
@@ -295,7 +295,7 @@ async def k3_one_message_cannot_make_two_rows():
     land. The guard's unreachability is reported, not papered over: if
     someone deletes it, nothing here or anywhere else would notice.
     """
-    from solus.store import Store
+    from stick.store import Store
     async with Door({"front": [{"content": "ok"}], "worker": []}) as d:
         st = Store(d.app.cfg.data_dir)
         st.remember("fact", "the car service is on saturday", source="chat",

@@ -22,13 +22,13 @@ row he can read is worth more than a fact he cannot get back.
 
 import time
 
-from solus.store import Store, _fact_key
+from stick.store import Store, _fact_key
 
 NOW = 1_800_000_000.0
 DAY = 86400.0
 
 
-pytestmark = pytest.mark.greencheck_targets('solus/store.py')
+pytestmark = pytest.mark.greencheck_targets('stick/store.py')
 
 def _add(st, text, days):
     rid = st.remember("fact", text, source="chat", trust="owner")

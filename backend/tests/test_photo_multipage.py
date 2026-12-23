@@ -19,7 +19,7 @@ import json
 from test_core import run, wait_for_text
 from test_photo_to_doc import PAGE, _bill_bytes, _deliver, _sent, _wired
 
-from solus.telegram import Telegram
+from stick.telegram import Telegram
 
 PAGE_THREE = {
     "title": "Rent Agreement",

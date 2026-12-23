@@ -26,7 +26,7 @@ one row and tells him a fact he does not have.
 
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 DAY = 86400.0

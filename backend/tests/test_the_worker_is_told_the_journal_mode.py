@@ -7,17 +7,17 @@ app holds the store, so a mismatch cannot convert the database under a live
 app and cannot be the cause of anything. What it can do is leave the two
 processes asking for different modes on the same database, which is a defect
 in its own right: the worker's mode comes from `wanted_journal_mode()`, whose
-first source is `SOLUS_JOURNAL_MODE` in THAT process's environment, and the
+first source is `STICK_JOURNAL_MODE` in THAT process's environment, and the
 worker's environment is rebuilt by `shellrun.scrub_env()`, whose allowlist
 does not carry it.
 
-So: an app launched with SOLUS_JOURNAL_MODE=DELETE and a worker launched
+So: an app launched with STICK_JOURNAL_MODE=DELETE and a worker launched
 without it ask for two different modes on one store. The fix is one line -
 pass the variable through when it is set - and this test reads the child's
 environment as it is handed to the spawn, so it asserts what the child is
 actually told rather than what the code meant to tell it.
 """
-import solus.agent as A
+import stick.agent as A
 from test_core import make_app, run
 
 
@@ -27,7 +27,7 @@ def _app(tmp_path):
 
 def test_the_worker_is_told_the_journal_mode_the_app_is_using(tmp_path,
                                                              monkeypatch):
-    monkeypatch.setenv("SOLUS_JOURNAL_MODE", "DELETE")
+    monkeypatch.setenv("STICK_JOURNAL_MODE", "DELETE")
     app, srv = _app(tmp_path)
     tid = app.store.task_create("say hello", "run echo hello")
     seen = {}
@@ -49,7 +49,7 @@ def test_the_worker_is_told_the_journal_mode_the_app_is_using(tmp_path,
     finally:
         srv.stop()
     assert seen.get("env"), "the worker was never spawned"
-    assert seen["env"].get("SOLUS_JOURNAL_MODE") == "DELETE", (
+    assert seen["env"].get("STICK_JOURNAL_MODE") == "DELETE", (
         "the worker is not told the journal mode the app is using, so the two "
         "processes ask wanted_journal_mode() for different modes on one store: "
         + str(sorted(k for k in seen["env"] if k.startswith("SOLUS"))))

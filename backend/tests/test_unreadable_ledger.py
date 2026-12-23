@@ -12,8 +12,8 @@ import os
 
 import pytest
 
-from solus import backupcheck, checkpoints, tools
-from solus.unreadable import Unreadable
+from stick import backupcheck, checkpoints, tools
+from stick.unreadable import Unreadable
 
 
 def _no_listdir(monkeypatch, err, only):

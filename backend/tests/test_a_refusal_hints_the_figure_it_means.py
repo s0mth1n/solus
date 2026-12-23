@@ -21,8 +21,8 @@ durations), and each missing figure is named once.
 """
 import pytest
 
-from solus import docanswer, docindex, figures
-from solus.store import Store
+from stick import docanswer, docindex, figures
+from stick.store import Store
 
 PAGE = ("Boiler service record. The boiler service is on 3 March. "
         "The invoice total was 412.50 pounds. The engineer is called Dev. "

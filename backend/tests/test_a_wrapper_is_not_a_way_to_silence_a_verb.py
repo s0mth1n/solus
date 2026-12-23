@@ -27,8 +27,8 @@ mutation test below, so neither can be deleted quietly.
 """
 import pytest
 
-from solus import risk
-from solus.agent import RISKY_SHELL
+from stick import risk
+from stick.agent import RISKY_SHELL
 
 DATA = "/home/u/data"
 
@@ -215,7 +215,7 @@ def test_removing_the_wrapper_tables_loses_the_catch(monkeypatch):
     so both are emptied here: with neither, the same commands fall back to
     MEDIUM, which is the silent tier this fix exists to close.
     """
-    from solus.shellgate import resolve as gate_resolve
+    from stick.shellgate import resolve as gate_resolve
 
     wrappers = ("prlimit", "flock", "unbuffer", "screen")
     for wrapper in wrappers:
@@ -245,7 +245,7 @@ def test_removing_the_power_table_loses_the_card(monkeypatch):
     table emptied, `reboot` falls back to the unfamiliar-program path and goes
     quiet in smart mode, which is the hole this fix closes.
     """
-    from solus import shellgate
+    from stick import shellgate
 
     assert tier("reboot") == risk.HIGH
     monkeypatch.setattr(risk, "_POWER", frozenset())
@@ -260,7 +260,7 @@ def test_removing_the_carrier_payload_loses_the_catch(monkeypatch):
     answer falls back to the unfamiliar-carrier path instead of the tier the
     verb deserves.
     """
-    from solus import shellresolve
+    from stick import shellresolve
 
     assert tier("su -c reboot") == risk.HIGH
     monkeypatch.setattr(shellresolve, "su_payload", lambda args: None)

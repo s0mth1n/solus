@@ -12,8 +12,8 @@ import pytest
 
 from test_core import make_app
 from test_whatsapp import creds
-from solus import telegram as T
-from solus import whatsapp as W
+from stick import telegram as T
+from stick import whatsapp as W
 
 T0 = 1_000_000.0
 

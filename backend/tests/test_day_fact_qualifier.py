@@ -15,7 +15,7 @@ import datetime
 import re
 
 from evals.behaviour import Door
-from solus import usage
+from stick import usage
 
 
 def _live(d):

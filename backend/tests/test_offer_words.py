@@ -21,7 +21,7 @@ import json
 import time
 
 from test_core import make_app, run
-from solus import offline
+from stick import offline
 
 
 def _offer_app(tmp_path, record=True, line=True):

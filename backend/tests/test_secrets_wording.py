@@ -9,7 +9,7 @@ refusal he will try again.
 """
 import pytest
 
-from solus import secrets
+from stick import secrets
 
 
 def test_the_refusal_names_the_channels_and_not_a_card():

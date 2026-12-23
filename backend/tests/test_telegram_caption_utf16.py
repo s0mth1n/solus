@@ -11,8 +11,8 @@ message instead of disappearing.
 import asyncio
 import json
 
-from solus.msgshape import utf16
-from solus.telegram import Telegram
+from stick.msgshape import utf16
+from stick.telegram import Telegram
 
 EMOJI = "\U0001f600"          # astral: one Python char, two UTF-16 units
 

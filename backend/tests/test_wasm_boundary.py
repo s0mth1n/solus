@@ -25,7 +25,7 @@ import tempfile
 
 import pytest
 
-from solus import landlock, shellrun, wasm
+from stick import landlock, shellrun, wasm
 
 ADD_WASM = bytes([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
@@ -136,7 +136,7 @@ def _data_with_a_store(tmp_path, monkeypatch):
     (data / "add.wasm").write_bytes(ADD_WASM)
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     return data
 
 

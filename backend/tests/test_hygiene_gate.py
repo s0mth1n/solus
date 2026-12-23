@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from solus import hygienegate as hg
+from stick import hygienegate as hg
 
 
 def _git(root, *args):
@@ -210,7 +210,7 @@ def _run(coro):
 
 
 def test_the_tool_scores_a_change(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _repo(tmp_path)
     _write(root, "a.py", CLEAN)
     _commit(root)
@@ -222,7 +222,7 @@ def test_the_tool_scores_a_change(tmp_path):
 
 
 def test_the_tool_is_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"hygiene_gate": _hygiene_gate' in src
 

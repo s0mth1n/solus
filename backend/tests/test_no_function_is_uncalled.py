@@ -16,7 +16,7 @@ import no_caller  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
-SOLUS = os.path.join(BACKEND, "solus")
+STICK = os.path.join(BACKEND, "stick")
 
 
 def _tree(tmp_path, files):
@@ -27,12 +27,12 @@ def _tree(tmp_path, files):
     return str(root)
 
 
-def test_no_function_in_solus_is_uncalled():
+def test_no_function_in_stick_is_uncalled():
     """The real tree. Every name the scan finds must already be defended in
     the allowlist - so a function added and wired to nothing breaks the
     build, which is the whole point of the scan."""
     allow = no_caller.load_allowlist()
-    finds = no_caller.scan(SOLUS, allow=allow)
+    finds = no_caller.scan(STICK, allow=allow)
     assert finds == [], "\n".join(
         f"{f['file'].replace(BACKEND + os.sep, '')}:{f['line']}: {f['name']}"
         for f in finds)

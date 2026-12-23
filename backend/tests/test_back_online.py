@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from solus import backonline
+from stick import backonline
 from test_core import make_app, run
 
 

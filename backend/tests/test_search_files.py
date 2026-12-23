@@ -8,7 +8,7 @@ the matching line, and the count of what it left out.
 """
 import os
 
-from solus.tools import run_tool
+from stick.tools import run_tool
 from test_core import make_app, run
 
 
@@ -95,7 +95,7 @@ def test_another_workers_scratch_is_refused_in_the_guard_words(tmp_path):
     through the tool: another worker's scratch is refused in those words, not
     searched (gate, 12-17)."""
     from types import SimpleNamespace
-    from solus import tools
+    from stick import tools
     os.makedirs(tmp_path / "out" / "w7")
     (tmp_path / "out" / "w7" / "secret.md").write_text("the deposit is due\n")
     cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
@@ -114,7 +114,7 @@ def test_a_file_over_the_limit_is_counted_and_its_text_never_appears(
         tmp_path, monkeypatch):
     """The 4 MB skip is a limit, not a comment: a file over it is counted as
     skipped and nothing from inside it reaches the answer (gate, 12-17)."""
-    from solus import filefind
+    from stick import filefind
     app, srv, root = _app(tmp_path, {
         "big.md": "the deposit is due\n" + ("x" * 400),
         "small.md": "the deposit cleared\n"})

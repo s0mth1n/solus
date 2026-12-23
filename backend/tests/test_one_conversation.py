@@ -16,7 +16,7 @@ import json
 
 from test_core import make_app, run
 from test_whatsapp import FakeGraph, creds, http, sign, body_for, OWNER
-from solus import whatsapp as wa
+from stick import whatsapp as wa
 
 
 def wire(app, monkeypatch, graph):

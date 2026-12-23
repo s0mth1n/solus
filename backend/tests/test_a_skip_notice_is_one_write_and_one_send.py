@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from solus.store import Store
+from stick.store import Store
 from test_core import make_app
 
 from test_cron_manage import _tick

@@ -31,7 +31,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import shellrun, unconfined
+from stick import shellrun, unconfined
 
 # Every line here ran before this change. Each is one spelling of "the verb is
 # not the first word".
@@ -305,7 +305,7 @@ def test_a_wrapper_that_runs_nothing_classifies_nothing():
     The peel reports "nothing runs" as an index past the end, and the caller
     must not read the last word it happened to touch as the verb.
     """
-    from solus import mcpshape
+    from stick import mcpshape
 
     assert mcpshape.command_after_wrappers(["command", "-v", "curl"]) == 3
     assert mcpshape.command_after_wrappers(["curl", "-s", "https://x"]) == 0

@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-from solus import update
+from stick import update
 
 
 def _fake_sudo(tmp_path, monkeypatch, allow=True):
@@ -56,8 +56,8 @@ def _checkout(tmp_path, installer=True):
 
 
 def test_a_box_the_installer_never_touched_says_so(tmp_path, monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
-    monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN_FILE", raising=False)
     st = update.state(str(tmp_path / "nothing-here"))
     assert st["managed"] is False
     assert "no install at" in st["why"]
@@ -68,8 +68,8 @@ def test_a_box_the_installer_never_touched_says_so(tmp_path, monkeypatch):
 
 def test_a_checkout_without_the_installer_is_not_updatable(tmp_path,
                                                            monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
-    monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN_FILE", raising=False)
     prefix = _checkout(tmp_path, installer=False)
     st = update.state(prefix)
     assert st["managed"] is False
@@ -77,8 +77,8 @@ def test_a_checkout_without_the_installer_is_not_updatable(tmp_path,
 
 
 def test_without_a_token_it_says_why_it_cannot_fetch(tmp_path, monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
-    monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN_FILE", raising=False)
     prefix = _checkout(tmp_path)
     _fake_sudo(tmp_path, monkeypatch)
     st = update.state(prefix)
@@ -95,10 +95,10 @@ def test_without_a_token_it_says_why_it_cannot_fetch(tmp_path, monkeypatch):
 
 def test_the_card_quotes_the_command_that_will_actually_run(tmp_path,
                                                             monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     token = tmp_path / "git-token"
     token.write_text("not-a-real-token\n")
-    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
     prefix = _checkout(tmp_path)
     _fake_sudo(tmp_path, monkeypatch)
     st = update.state(prefix)
@@ -117,7 +117,7 @@ def test_it_runs_the_installer_rather_than_pulling_by_itself(tmp_path,
                                                              monkeypatch):
     """The fake installer writes what it was asked to do, so the test can see
     that the upgrade ran the installer's own path and nothing else."""
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
     _fake_sudo(tmp_path, monkeypatch)
     marker = tmp_path / "ran.txt"
@@ -125,7 +125,7 @@ def test_it_runs_the_installer_rather_than_pulling_by_itself(tmp_path,
         f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" > {marker}\nexit 0\n')
     token = tmp_path / "git-token"
     token.write_text("x\n")
-    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
     r = update.run(prefix)
     assert r["ok"] is True, r
     assert marker.read_text().strip() == "--upgrade"
@@ -136,7 +136,7 @@ def test_it_runs_the_installer_rather_than_pulling_by_itself(tmp_path,
 
 
 def test_a_failed_update_says_nothing_was_replaced(tmp_path, monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
     _fake_sudo(tmp_path, monkeypatch)
     with open(os.path.join(prefix, "deploy", "install.sh"), "w") as f:
@@ -144,7 +144,7 @@ def test_a_failed_update_says_nothing_was_replaced(tmp_path, monkeypatch):
                 "started.'\nexit 1\n")
     token = tmp_path / "git-token"
     token.write_text("x\n")
-    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
     r = update.run(prefix)
     assert r["ok"] is False
     text = update.summary(r, prefix)
@@ -156,14 +156,14 @@ def test_without_root_or_a_sudo_rule_it_refuses_and_changes_nothing(
         tmp_path, monkeypatch):
     """The service runs as a normal user and the installer needs root. The
     refusal has to come before anything starts."""
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
     marker = tmp_path / "ran.txt"
     with open(os.path.join(prefix, "deploy", "install.sh"), "w") as f:
         f.write(f'#!/bin/sh\nprintf ran > {marker}\nexit 0\n')
     token = tmp_path / "git-token"
     token.write_text("x\n")
-    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
     _fake_sudo(tmp_path, monkeypatch, allow=False)
     st = update.state(prefix)
     assert st["can_run"] is False
@@ -178,7 +178,7 @@ def test_without_root_or_a_sudo_rule_it_refuses_and_changes_nothing(
 
 def test_the_privileged_path_runs_the_installer_as_root(tmp_path,
                                                         monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
     marker = tmp_path / "ran.txt"
     seen = tmp_path / "argv.txt"
@@ -187,7 +187,7 @@ def test_the_privileged_path_runs_the_installer_as_root(tmp_path,
                 f'printf "%s\\n" "$0" > {seen}\nexit 0\n')
     token = tmp_path / "git-token"
     token.write_text("x\n")
-    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
     _fake_sudo(tmp_path, monkeypatch)
     st = update.state(prefix)
     assert st["privilege"] == "sudo"
@@ -212,8 +212,8 @@ def test_the_real_installer_refuses_a_non_root_upgrade(tmp_path):
         import pytest
         pytest.skip("running as root: this test is about a non-root refusal")
     env = {k: v for k, v in os.environ.items()
-           if k not in ("SOLUS_ROOT", "SOLUS_DRY_RUN")}
-    env.pop("SOLUS_TEST_FAST", None)
+           if k not in ("STICK_ROOT", "STICK_DRY_RUN")}
+    env.pop("STICK_TEST_FAST", None)
     r = subprocess.run(["bash", script, "--upgrade"], env=env,
                        capture_output=True, text=True, timeout=120)
     assert r.returncode != 0
@@ -221,7 +221,7 @@ def test_the_real_installer_refuses_a_non_root_upgrade(tmp_path):
 
 
 # ------------------------------------------------------------ the operator
-def test_solus_ctl_hands_the_config_along_and_it_is_not_a_subcommand():
+def test_stick_ctl_hands_the_config_along_and_it_is_not_a_subcommand():
     """solus-ctl passes the config path to every mode; --update must not read
     it as a subcommand and print usage instead of the report."""
     import io
@@ -237,9 +237,9 @@ def test_solus_ctl_hands_the_config_along_and_it_is_not_a_subcommand():
 
 def test_the_report_line_says_whether_the_box_can_update_itself(tmp_path,
                                                                 monkeypatch):
-    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
-    monkeypatch.setenv("SOLUS_PREFIX", str(tmp_path / "nothing"))
-    from solus import boxreport
+    monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
+    monkeypatch.setenv("STICK_PREFIX", str(tmp_path / "nothing"))
+    from stick import boxreport
     cfg = tmp_path / "config.yaml"
     (tmp_path / "data").mkdir()
     cfg.write_text(f"deployment: x\nservices:\n  app_api: true\n"

@@ -27,8 +27,8 @@ import time
 import pytest
 
 from test_core import make_cfg, run
-from solus.llm import LLM, AllProvidersDown
-from solus.config import Provider
+from stick.llm import LLM, AllProvidersDown
+from stick.config import Provider
 
 
 def _llm(tmp_path, enabled=True):
@@ -121,7 +121,7 @@ def test_a_disabled_entry_the_worker_prefers_is_not_reported_as_disabled(
     """The enabled check has an override in candidacy: a disabled entry is
     admitted when it is the worker's preference, so "disabled" is not the gate
     that stopped it - the missing key is (main 12-16)."""
-    from solus.llm import WORKER_PREF
+    from stick.llm import WORKER_PREF
     import os
 
     llm = _llm(tmp_path, enabled=False)

@@ -2,11 +2,11 @@
 
 The store records its schema version in the database (`PRAGMA user_version`),
 and every change to that schema is a numbered migration in
-`backend/solus/migrations.py`. They run on open, in order, once, each inside
+`backend/stick/migrations.py`. They run on open, in order, once, each inside
 its own transaction.
 
 ```sh
-python -m solus --migrations          # the list, in order, with what each does
+python -m stick --migrations          # the list, in order, with what each does
 ```
 
 ## The list

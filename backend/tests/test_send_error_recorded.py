@@ -11,7 +11,7 @@ import asyncio
 import pytest
 
 from test_core import make_app
-from solus import telegram as T
+from stick import telegram as T
 
 
 @pytest.fixture

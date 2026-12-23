@@ -13,7 +13,7 @@ import ast
 import os
 import re
 
-import solus.agent as agent
+import stick.agent as agent
 
 HERE = os.path.dirname(os.path.abspath(agent.__file__))
 _ASSIGN = re.compile(r"^\s*([A-Z][A-Z0-9_]{2,})\s*(?::[^=]+)?=", re.M)

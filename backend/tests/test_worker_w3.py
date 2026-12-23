@@ -54,7 +54,7 @@ def test_done_when_reaches_the_brief(tmp_path):
 
 
 def test_param_descriptions_present_for_delegate():
-    from solus import tools
+    from stick import tools
     f = [t for t in tools.FRONT_TOOLS
          if t["function"]["name"] == "delegate_task"][0]["function"]
     props = f["parameters"]["properties"]
@@ -64,7 +64,7 @@ def test_param_descriptions_present_for_delegate():
 
 
 def test_trim_worker_digest_of_dropped_steps():
-    from solus.agent import _trim_worker
+    from stick.agent import _trim_worker
     msgs = [{"role": "system", "content": "s"},
             {"role": "user", "content": "brief"}]
     for i in range(20):
@@ -84,14 +84,14 @@ def test_trim_worker_digest_of_dropped_steps():
 
 
 def test_trim_worker_short_transcript_unchanged_shape():
-    from solus.agent import _trim_worker
+    from stick.agent import _trim_worker
     msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "b"},
             {"role": "assistant", "content": "x"}]
     assert len(_trim_worker(msgs)) == 3
 
 
 def _front_schema(enabled=None):
-    from solus import tools
+    from stick import tools
 
     class C:
         pass
@@ -235,14 +235,14 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
 
 
 def test_admin_group_reveals_admin_tools():
-    from solus import tools
+    from stick import tools
     en = tools.front_default_toolsets() | {"admin", "settings"}
     names = {t["function"]["name"] for t in _front_schema(en)}
     assert {"commitment", "list_schedules", "agent_settings"} <= names
 
 
 def test_every_front_property_has_a_description_or_is_plain():
-    from solus import tools
+    from stick import tools
     # delegate_task and note_task parameters are all described (survey #17)
     for t in tools.FRONT_TOOLS:
         f = t["function"]
@@ -257,7 +257,7 @@ def test_every_front_property_has_a_description_or_is_plain():
 
 def test_stop_task_ignores_stop_text_from_a_report(tmp_path):
     import json
-    from solus.agent import _TURN_TEXT
+    from stick.agent import _TURN_TEXT
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     tid = app.store.task_create("Goa trip", "b")
 
@@ -332,7 +332,7 @@ def test_hung_front_tool_times_out_and_queue_is_released(tmp_path):
 
     async def hang(name, args, ctx, app=None):
         await asyncio.sleep(3600)
-    from solus import tools
+    from stick import tools
     orig = tools.run_tool
     tools.run_tool = hang
     try:
@@ -353,7 +353,7 @@ def test_hung_front_tool_times_out_and_queue_is_released(tmp_path):
 def test_recurring_reminder_parks_on_card_and_is_not_cut_by_tool_cap(tmp_path):
     import asyncio
     import json
-    from solus.agent import _TURN_TEXT
+    from stick.agent import _TURN_TEXT
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     app.cfg.front_timeout = 10      # a generic tool is cut at 5s
 
@@ -389,7 +389,7 @@ def test_recurring_reminder_parks_on_card_and_is_not_cut_by_tool_cap(tmp_path):
 
 def test_owner_asked_reminder_needs_no_card(tmp_path):
     import json
-    from solus.agent import _TURN_TEXT
+    from stick.agent import _TURN_TEXT
     app, srv = make_app(tmp_path, [{"content": "ok"}])
 
     async def go():
@@ -412,7 +412,7 @@ def test_owner_asked_reminder_needs_no_card(tmp_path):
 def test_model_made_schedule_still_gets_a_card_and_lane_is_free(tmp_path):
     import asyncio
     import json
-    from solus.agent import _TURN_TEXT, _PARK_CELL
+    from stick.agent import _TURN_TEXT, _PARK_CELL
     app, srv = make_app(tmp_path, [{"content": "ok"}])
 
     async def go():
@@ -491,7 +491,7 @@ def test_dated_plan_survives_an_extractor_that_says_nothing(tmp_path):
 
 
 def test_reworded_same_fact_across_messages_is_one_row(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.remember("fact", "the white bolero's insurance expires 22nd dec",
                 source="chat", source_message_id=1)
@@ -513,7 +513,7 @@ def test_reworded_same_fact_across_messages_is_one_row(tmp_path):
 def test_dogfood_k3_expires_vs_renewal_due_is_one_live_row(tmp_path):
     """The dogfood K3 repro: two messages and a same-message tool write,
     three wordings of one dated fact, one live row."""
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.remember("fact", "the white bolero's insurance expires 22nd dec",
                 source="chat", source_message_id=3)
@@ -539,7 +539,7 @@ def test_no_cue_message_gets_no_schedule_and_no_card(tmp_path):
     approval card ("chai break, back in 20")."""
     import asyncio
     import json
-    from solus.agent import _TURN_TEXT, _PARK_CELL
+    from stick.agent import _TURN_TEXT, _PARK_CELL
     app, srv = make_app(tmp_path, [{"content": "ok"}])
 
     async def go():
@@ -556,7 +556,7 @@ def test_no_cue_message_gets_no_schedule_and_no_card(tmp_path):
 def test_result_for_older_ask_names_its_task(tmp_path):
     """dogfood: a research result landed after an unrelated message and
     read as its answer; a result for an older ask now carries the task."""
-    from solus.agent import _task_label
+    from stick.agent import _task_label
     assert _task_label("compare laptop prices") == "compare laptop prices"
     assert len(_task_label("x" * 200)) <= 48
     assert _task_label("") == ""

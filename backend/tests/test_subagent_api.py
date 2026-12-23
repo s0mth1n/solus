@@ -6,10 +6,10 @@ import json
 import time
 from types import SimpleNamespace
 
-from solus.agent import Solus
-from solus.appapi import AppAPI
-from solus.plan import Plan
-from solus.store import Store
+from stick.agent import Stick
+from stick.appapi import AppAPI
+from stick.plan import Plan
+from stick.store import Store
 
 
 def run(c):
@@ -17,7 +17,7 @@ def run(c):
 
 
 def mk(tmp_path):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.cfg = SimpleNamespace(timezone="UTC", worker_process_mode="off",
                                worker_timeout=600)
@@ -445,7 +445,7 @@ def test_worker_does_not_overwrite_a_cancelled_row(tmp_path):
     cur = a.store.task_get(tid)
     assert cur["status"] == "cancelled"
     import inspect
-    src = inspect.getsource(Solus._worker_run)
+    src = inspect.getsource(Stick._worker_run)
     assert "task_finish_skipped_cancelled" in src
 
 
@@ -579,7 +579,7 @@ def test_flush_waits_for_an_in_flight_drain_and_keeps_order(tmp_path):
 def test_a_short_duration_is_not_rounded_down_to_zero():
     """The same rounding that said "0-minute cap" for a one-second cap: a
     duration under a minute is named in seconds, never as "0 min"."""
-    from solus.agent import _ago
+    from stick.agent import _ago
     assert _ago(1) == "1s", _ago(1)
     assert _ago(30) == "30s", _ago(30)
     assert _ago(90) == "1 min", _ago(90)

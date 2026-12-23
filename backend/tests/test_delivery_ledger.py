@@ -10,7 +10,7 @@ import asyncio
 import pytest
 
 from test_core import make_app
-from solus import telegram as T
+from stick import telegram as T
 
 
 @pytest.fixture(autouse=True)
@@ -140,7 +140,7 @@ def test_he_can_open_the_ledger_with_a_command(tmp_path, monkeypatch):
 
 def _wa(app, monkeypatch, script):
     from test_whatsapp import creds
-    from solus import whatsapp as W
+    from stick import whatsapp as W
     ch = W.WhatsApp(creds(), app.store)
     ch.to = "919000000001"
     state = {"calls": 0, "sent": []}
@@ -180,7 +180,7 @@ def test_a_whatsapp_target_that_never_answers_is_marked_dead(
         tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {})
     try:
-        from solus import whatsapp as W
+        from stick import whatsapp as W
         ch, state = _wa(app, monkeypatch, lambda n: "fail")
         asyncio.run(ch.send("the answer he waited for"))
         _age_out(ch, W)
@@ -292,7 +292,7 @@ def test_a_dead_whatsapp_message_is_not_retried_after_a_restart(
         tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {})
     try:
-        from solus import whatsapp as W
+        from stick import whatsapp as W
         ch, state = _wa(app, monkeypatch, lambda n: "fail")
         asyncio.run(ch.send("the answer he waited for"))
         _age_out(ch, W)

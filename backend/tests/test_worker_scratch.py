@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(__file__))
-from solus import tools  # noqa: E402
+from stick import tools  # noqa: E402
 
 
 def _ctx(tmp_path, task_id=None, worker=True):
@@ -70,7 +70,7 @@ def test_shell_cwd_is_worker_scratch(tmp_path, monkeypatch):
     def fake_run(cmd, cwd, timeout, tf, **kw):
         seen["cwd"] = cwd
         return 0, ""
-    monkeypatch.setattr("solus.shellrun.run", fake_run)
+    monkeypatch.setattr("stick.shellrun.run", fake_run)
     ctx = _ctx(tmp_path, 5)
     app = _app(tmp_path)
     asyncio.run(tools._shell({"command": "pwd"}, ctx, app))

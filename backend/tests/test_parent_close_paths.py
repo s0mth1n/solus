@@ -89,7 +89,7 @@ def test_terminate_stops_a_queued_child_too(tmp_path):
 def test_the_crash_path_tells_the_parent(tmp_path):
     """A restart marks running rows interrupted. That path does not go
     through task_finish, so the notice has to be written here too."""
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     parent = st.task_create("parent job", "b", depth=1)
     child = st.task_create("child job", "b", depth=2, parent_id=parent)
@@ -147,8 +147,8 @@ def test_a_stopped_goal_speaks_for_its_child(tmp_path):
     """The gate measured this one silent: cancel_run returned True, the
     parent was cancelled, the child was still running, and nothing was sent.
     No caller of cancel_run has a line to append to, so it speaks itself."""
-    from solus import goals as goals_mod
-    from solus import quiet as quiet_mod
+    from stick import goals as goals_mod
+    from stick import quiet as quiet_mod
     from tests.test_core import make_app, run
     app, srv = make_app(tmp_path, {"worker": [{"content": "x"}] * 4,
                                    "front": []})

@@ -2,7 +2,7 @@
 import asyncio
 import json
 
-from solus.store import Store
+from stick.store import Store
 from test_appapi import make, req, run
 
 

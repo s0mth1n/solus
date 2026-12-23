@@ -9,13 +9,13 @@
 #
 #   scripts/publish_mirror.sh <code-commit> [push-url]
 #
-# push-url defaults to $SOLUS_PUSH_URL. The URL may carry a token; it is never
+# push-url defaults to $STICK_PUSH_URL. The URL may carry a token; it is never
 # printed.
 set -e
 cd "$(dirname "$0")/.."
 COMMIT=${1:?usage: publish_mirror.sh <code-commit> [push-url]}
-URL=${2:-$SOLUS_PUSH_URL}
-[ -n "$URL" ] || { echo "publish_mirror: no push url (set SOLUS_PUSH_URL)" >&2; exit 2; }
+URL=${2:-$STICK_PUSH_URL}
+[ -n "$URL" ] || { echo "publish_mirror: no push url (set STICK_PUSH_URL)" >&2; exit 2; }
 FULL=$(git rev-parse "$COMMIT^{commit}")
 # the trunk commit this publish will hang the pointer on, read BEFORE anything
 # is pushed: an unreadable trunk is a refusal, not a guess (builder 12-11)
@@ -29,7 +29,7 @@ WT=${MIRROR_WT:-/tmp/solus-mirror-wt}
 
 # 1. the source as that commit holds it, never the working tree
 rm -rf "$WT.src" && mkdir -p "$WT.src"
-git show "$FULL:backend/solus/agent.py" > "$WT.src/agent.py"
+git show "$FULL:backend/stick/agent.py" > "$WT.src/agent.py"
 
 # 2. the mirror files, built from that byte stream
 python3 - "$WT.src/agent.py" "$FULL" "$WT.src" <<'PY'
@@ -44,7 +44,7 @@ for i in range(0, len(data), CH):
     n = "agent.py.part-%03d" % (i // CH)
     open(os.path.join(out, "mirror", n), "wb").write(b)
     parts.append({"name": n, "bytes": len(b), "sha256": hashlib.sha256(b).hexdigest()})
-man = {"path": "backend/solus/agent.py", "size_bytes": len(data),
+man = {"path": "backend/stick/agent.py", "size_bytes": len(data),
        "sha256": hashlib.sha256(data).hexdigest(), "chunk_size": CH,
        "chunk_count": len(parts), "chunks": parts, "commit": commit,
        "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -78,7 +78,7 @@ cp "$WT.src"/mirror/agent.py.manifest.json "$WT.src"/mirror/agent.py.part-* "$WT
 # (the listing truncates), so the set is stated rather than discovered
 git ls-tree -r --name-only "$FULL" > "$WT/mirror/paths.txt"
 cat > "$WT/README.md" <<'EOF'
-Generated mirror of backend/solus/agent.py for readers the GitHub contents API
+Generated mirror of backend/stick/agent.py for readers the GitHub contents API
 cannot serve (empty body above 1 MB). Do not edit by hand:
 scripts/mirror_agent.py regenerates it and scripts/publish_mirror.sh publishes it.
 Reassemble: cat mirror/agent.py.part-* in name order, then compare sha256 with
@@ -171,8 +171,8 @@ CHANGED_MAIN=$(git -C "$WT_PTR" diff --name-only "$FULL" "$MAIN" | sort | tr '\n
          "the gated source plus the pointer" >&2
     exit 10
 }
-[ "$(git -C "$WT_PTR" rev-parse "$MAIN:backend/solus/agent.py")" = \
-  "$(git -C "$WT_PTR" rev-parse "$FULL:backend/solus/agent.py")" ] || {
+[ "$(git -C "$WT_PTR" rev-parse "$MAIN:backend/stick/agent.py")" = \
+  "$(git -C "$WT_PTR" rev-parse "$FULL:backend/stick/agent.py")" ] || {
     echo "publish_mirror: main's agent.py is not the gated commit's" >&2
     exit 10
 }

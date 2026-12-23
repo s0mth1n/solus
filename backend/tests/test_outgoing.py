@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from solus import outgoing, scoreline
+from stick import outgoing, scoreline
 from test_core import make_app, run
 
 #: The stated order, rewritten deliberately when the funnel gained a sixth

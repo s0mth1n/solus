@@ -17,7 +17,7 @@ import asyncio
 import json
 
 from test_core import make_app
-from solus import compact
+from stick import compact
 
 FILLER = ("so anyway i was walking past the market and thinking about the "
           "week ahead " * 40)

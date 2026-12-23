@@ -19,7 +19,7 @@ HEALTH_PADDING = 8_000_000
 
 def _install_with_stdout_closed_at_health(tmp_path, health):
     repo = _repo(tmp_path, with_package=True)
-    stub = repo / "backend" / "solus" / "__main__.py"
+    stub = repo / "backend" / "stick" / "__main__.py"
     stub.write_text(
         "import sys\n"
         "if '--check' in sys.argv:\n"
@@ -71,8 +71,8 @@ exec {real_grep} "$@"
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST", None)
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST", None)
+    env["STICK_SOAK_SECONDS"] = "0"
 
     stderr_path = tmp_path / "installer.stderr"
     with stderr_path.open("wb") as stderr_file:

@@ -92,7 +92,7 @@ def test_the_quick_lane_carries_his_blocks_and_not_the_main_conversation():
     # the lane's guards, set to what a turn in progress looks like
     app._turn_started = asyncio.new_event_loop().time() - 60
     app.cfg.quick_lane_after = 0
-    from solus import lookup as _lookup
+    from stick import lookup as _lookup
     real_ok = _lookup.quick_ok
     _lookup.quick_ok = lambda t: True
     try:
@@ -122,7 +122,7 @@ def test_his_blocks_are_defined_once():
     A structural guard: it says the definition is shared, not that every lane
     uses it - the three tests above say that."""
     import pathlib
-    src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
+    src = pathlib.Path(__file__).resolve().parents[1] / "stick" / "agent.py"
     text = src.read_text(encoding="utf-8")
     assert text.count("def _his_blocks(self)") == 1
     # one definition, read once, inside the one builder every lane calls

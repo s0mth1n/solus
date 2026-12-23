@@ -30,7 +30,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import shellrun  # noqa: E402
+from stick import shellrun  # noqa: E402
 
 
 def _git(*args, cwd):
@@ -169,13 +169,13 @@ def test_every_space_argument_option_in_gits_usage_is_in_our_list(tmp_path):
     missing = found - shellrun._GIT_ARG_OPTS
     assert not missing, (
         "GIT TAKES AN ARGUMENT HERE AND THE RULE DOES NOT KNOW IT.\n"
-        f"  missing from solus/shellrun.py _GIT_ARG_OPTS: "
+        f"  missing from stick/shellrun.py _GIT_ARG_OPTS: "
         f"{', '.join(sorted(missing))}\n"
         f"  git's usage shows them as [-X <arg>]: {', '.join(sorted(found))}\n"
         "  what it costs: the option eats the next word, so the word after it "
         "is read as the subcommand and a `git --opt <path> push` is classified "
         "as a local command.\n"
-        "  fix: add each one to _GIT_ARG_OPTS in solus/shellrun.py, then add "
+        "  fix: add each one to _GIT_ARG_OPTS in stick/shellrun.py, then add "
         "the shape to test_what_a_command_does_decides so it stays pinned.")
 
 

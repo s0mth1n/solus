@@ -18,7 +18,7 @@ import asyncio
 from unittest.mock import AsyncMock
 
 from test_core import make_app, run
-from solus.llm import AllProvidersDown
+from stick.llm import AllProvidersDown
 
 
 def _user_rows(app):
@@ -191,7 +191,7 @@ def test_every_user_row_write_in_the_front_turn_passes_the_id():
     import pathlib
     import re
 
-    src = pathlib.Path("solus/agent.py").read_text(encoding="utf-8")
+    src = pathlib.Path("stick/agent.py").read_text(encoding="utf-8")
     start = src.index("async def _front_turn_inner")
     end = src.index("\n    async def ", start + 10)
     body = src[start:end]

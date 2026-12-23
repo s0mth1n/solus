@@ -18,10 +18,10 @@ import os
 
 import httpx
 
-from solus import tools
-from solus.config import Config, Provider
-from solus.llm import LLM
-from solus.redact import redact_egress
+from stick import tools
+from stick.config import Config, Provider
+from stick.llm import LLM
+from stick.redact import redact_egress
 
 
 def test_redact_egress_leaves_the_secret_placeholder_whole():
@@ -32,7 +32,7 @@ def test_redact_egress_leaves_the_secret_placeholder_whole():
 
 
 def test_a_registered_value_beside_the_placeholder_is_still_scrubbed(monkeypatch):
-    from solus import redact as R
+    from stick import redact as R
     monkeypatch.setattr(R, "_LITERALS",
                         set(R._LITERALS) | {"s3cret-value-9f2a"})
     out = redact_egress(

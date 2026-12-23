@@ -19,8 +19,8 @@ def _ctxvars():
     """Every module-level ContextVar the app reads."""
     global _CTXVARS
     if _CTXVARS is None:
-        from solus import agent as A, llm as L, mirror as M, store as S
-        from solus import usage as U
+        from stick import agent as A, llm as L, mirror as M, store as S
+        from stick import usage as U
         _CTXVARS = [A._TURN_HIST, A._LOCK_HELD, A._PARK_CELL, A._TURN_TEXT,
                     A._TURN_MSG, L.WORKER_PREF, L.WORKER_MODEL, L.WORKER_LEVEL,
                     L.FRONT_REASONING, L.LIGHT_TURN, M._APP_ORIGIN, S.TURN_GEN,
@@ -80,17 +80,17 @@ def _suite_workspace_root(tmp_path_factory):
     A test that needs a real workspace sets its own, as tests/test_workspace_root
     does when it clears the variable.
     """
-    if os.environ.get("SOLUS_WORKSPACE_ROOT"):
-        yield os.environ["SOLUS_WORKSPACE_ROOT"]
+    if os.environ.get("STICK_WORKSPACE_ROOT"):
+        yield os.environ["STICK_WORKSPACE_ROOT"]
         return
     blocker = tmp_path_factory.mktemp("no-live-workspace") / "blocker"
     blocker.write_text("a file, so nothing can create a folder under it\n")
     root = str(blocker / "solus-work")
-    os.environ["SOLUS_WORKSPACE_ROOT"] = root
+    os.environ["STICK_WORKSPACE_ROOT"] = root
     try:
         yield root
     finally:
-        os.environ.pop("SOLUS_WORKSPACE_ROOT", None)
+        os.environ.pop("STICK_WORKSPACE_ROOT", None)
 
 
 @_pytest.fixture(autouse=True)
@@ -134,7 +134,7 @@ def _no_inherited_stop_marks():
     A real task start revives its own scope; a test that fabricates the id
     does not, so the state is cleared around every test instead.
     """
-    from solus import shellrun as _sr
+    from stick import shellrun as _sr
     for scope in list(getattr(_sr, "_STOPPED_SCOPES", ())):
         _sr.revive_scope(scope)
     yield
@@ -155,7 +155,7 @@ def _no_host_provider_keys(monkeypatch):
     A test that wants a key sets it itself; nothing inherits the host's.
     """
     try:
-        from solus import providerenv as _pe
+        from stick import providerenv as _pe
         keys = list(_pe.ENDPOINTS)
     except Exception:            # noqa: BLE001
         keys = []
@@ -168,11 +168,11 @@ def _no_inherited_environment():
     """No test inherits another test's process environment.
 
     THE APP PINS THE PROCESS ENVIRONMENT ON PURPOSE (12-17): the deployed unit
-    passes the config as argv[0] and `solus.__main__._pin_config_env` puts it
+    passes the config as argv[0] and `stick.__main__._pin_config_env` puts it
     in os.environ so every reader sees it. A test that calls that function
     leaves it behind, because monkeypatch cannot undo a write made after it
     took its snapshot - measured: after tests/test_shell_isolation.py ran,
-    SOLUS_CONFIG still pointed at a temp config whose contents were
+    STICK_CONFIG still pointed at a temp config whose contents were
     `limits: shell_sandbox_required: true`.
 
     What that cost: every later test in the process had
@@ -233,7 +233,7 @@ def _close_what_a_test_built(request):
     # set by _no_host_side_effects, and under this pytest that fixture's setup
     # runs AFTER this one's, so a tag read here is empty. The item is the same
     # object in the fixture and in the report hook either way.
-    request.node._solus_tasks_before = _hg.tasks_snapshot()
+    request.node._stick_tasks_before = _hg.tasks_snapshot()
     yield
     problems = []
     before = getattr(request.node, "_solus_tasks_before", None)
@@ -272,7 +272,7 @@ def _close_what_a_test_built(request):
 def _no_inherited_umask():
     """No test inherits another test's process umask.
 
-    THE APP HARDENS THE PROCESS UMASK ON PURPOSE: solus/agent.py's app turn
+    THE APP HARDENS THE PROCESS UMASK ON PURPOSE: stick/agent.py's app turn
     calls privatefs.harden(), which sets umask 077 so every file the daemon
     writes is private. In a shared pytest process that lands on every test
     after the first one that runs a turn - measured (12-18): after
@@ -298,7 +298,7 @@ def _no_inherited_page_cache():
     keyed on the URL and the owner's ask). Tests fake the GET per test and
     reuse the same URLs and an empty ask, so without this a test is handed
     its neighbour's fake page and never calls its own fake."""
-    from solus import tools as _t
+    from stick import tools as _t
     for name in ("_FETCH_CACHE", "_FETCH_INFLIGHT"):
         getattr(_t, name, {}).clear()
     yield
@@ -309,7 +309,7 @@ def _no_inherited_page_cache():
 @_pytest.fixture(autouse=True)
 def _restore_tool_impls():
     """Some tests stub tools._IMPLS entries; never let that leak."""
-    from solus import tools as _t
+    from stick import tools as _t
     saved = dict(_t._IMPLS)
     yield
     _t._IMPLS.clear()
@@ -361,7 +361,7 @@ def pytest_runtest_makereport(item, call):
     tag = os.environ.get(_hg.TAG_VAR, "")
     before = getattr(item, "_solus_tasks_before", None)
     if before is not None:
-        del item._solus_tasks_before        # judged once, here or in teardown
+        del item._stick_tasks_before        # judged once, here or in teardown
         said.extend(_leaked_task_problems(before, tag))
     _hg.note_test(tag, getattr(item, "nodeid", ""))
     mod = sys.modules.get("test_core")
@@ -434,8 +434,8 @@ def pytest_configure(config):
     # tool-reach counter with it (it did, for one branch on 12-17)
     config.addinivalue_line(
         "markers", "slow: pays a real soak or install; excluded from the "
-                   "default run, runnable by name or with SOLUS_RUN_SLOW=1")
-    from solus import tools as _t
+                   "default run, runnable by name or with STICK_RUN_SLOW=1")
+    from stick import tools as _t
     if getattr(_t, "_reach_counted", False):
         return
     _orig = _t.run_tool
@@ -533,7 +533,7 @@ def pytest_sessionfinish(session, exitstatus):
     import host_guard as _hg
     out = getattr(session.config, "workeroutput", None)
     if out is not None:                 # a worker: ship what it saw
-        from solus import tools as _t
+        from stick import tools as _t
         out["solus_reach"] = {"items": len(getattr(session, "items", ())),
                               "reached": sorted(REACHED_TOOLS),
                               "impls": sorted(_t._IMPLS)}
@@ -599,9 +599,9 @@ def _named_this_run(config, item) -> bool:
 
 
 def pytest_collection_modifyitems(config, items):
-    if os.environ.get("SOLUS_RUN_SLOW") == "1":
+    if os.environ.get("STICK_RUN_SLOW") == "1":
         return
-    skip = _pytest.mark.skip(reason="slow: name it, or set SOLUS_RUN_SLOW=1")
+    skip = _pytest.mark.skip(reason="slow: name it, or set STICK_RUN_SLOW=1")
     for item in items:
         if "slow" in item.keywords and not _named_this_run(config, item):
             item.add_marker(skip)
@@ -631,7 +631,7 @@ def proven_sandbox(monkeypatch):
     tests/test_shell_network_gate.py, and through the run path in
     tests/test_egress.py.
     """
-    from solus import shellrun as _sr
+    from stick import shellrun as _sr
     # it takes the loaded config since 12-19 (limits.shell_network_unsandboxed
     # reaches the card gate); a stub without the argument raised TypeError,
     # which the gate reads as "unmeasurable", and refused the card again

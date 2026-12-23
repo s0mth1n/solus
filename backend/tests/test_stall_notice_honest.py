@@ -15,7 +15,7 @@ no line the app sends about itself tells him to restart it.
 import asyncio
 import time
 
-from solus import loops
+from stick import loops
 from test_core import make_app, run
 
 

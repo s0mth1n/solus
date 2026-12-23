@@ -79,7 +79,7 @@ def test_every_failure_a_fresh_box_hits_is_recorded_with_its_fix(run):
         assert c["fix"], f"{name} has no fix"
     # each printed line is the real one, not a paraphrase
     assert "no provider has its key" in cases["no model key"]["prints"]
-    assert "SOLUS_TG_TOKEN" in cases["no bot token"]["prints"]
+    assert "STICK_TG_TOKEN" in cases["no bot token"]["prints"]
     assert "already holds" in cases["a second instance on the same data dir"][
         "prints"]
     assert "reachable" in cases["the app api port already in use"]["prints"]
@@ -101,8 +101,8 @@ def test_the_commands_the_readme_shows_exist_on_a_box():
             f"solus-ctl has no {mode} mode"
 
 
-def test_solus_ctl_changes_into_the_directory_the_package_is_in():
-    """Every mode goes through `python -m solus`, and the package is not
+def test_stick_ctl_changes_into_the_directory_the_package_is_in():
+    """Every mode goes through `python -m stick`, and the package is not
     installed into the venv, so from any other directory the command dies
     with "No module named solus". That is what the README tells him to run,
     so the ctl script must change into the backend before it starts python.
@@ -113,4 +113,4 @@ def test_solus_ctl_changes_into_the_directory_the_package_is_in():
     code = "\n".join(ln for ln in body.splitlines()
                      if not ln.lstrip().startswith("#"))
     assert "cd /opt/solus/backend" in code, code[:600]
-    assert code.index("cd /opt/solus/backend") < code.index("-m solus"), code[:600]
+    assert code.index("cd /opt/solus/backend") < code.index("-m stick"), code[:600]

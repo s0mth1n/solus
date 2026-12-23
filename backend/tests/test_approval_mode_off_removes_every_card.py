@@ -25,7 +25,7 @@ never runs on a tap alone). Using it here would have tested the factor path
 while claiming to test the mode.
 """
 from tests.test_core import make_app, run
-from solus import risk
+from stick import risk
 
 # a block-tier command: never run, whatever the mode
 BLOCKED = "rm -rf /"

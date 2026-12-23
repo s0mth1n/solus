@@ -8,7 +8,7 @@ which is a warning about a decision he already made.
 """
 import pytest
 
-from solus.config import Config, Provider
+from stick.config import Config, Provider
 
 
 def _prov(**kw):

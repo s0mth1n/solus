@@ -8,8 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from solus.config import Config, Provider
-from solus.llm import LLM, AllProvidersDown
+from stick.config import Config, Provider
+from stick.llm import LLM, AllProvidersDown
 
 
 class SSEServer:

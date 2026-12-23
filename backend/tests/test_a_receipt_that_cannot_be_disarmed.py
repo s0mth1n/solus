@@ -5,7 +5,7 @@ answer is ready, because a receipt after the answer tells him work is still
 going when it is not. The disarm was a swallowed write: with the store
 refusing it, the row kept reading "1" and the receipt fired anyway.
 """
-from solus.store import StoreOrphaned
+from stick.store import StoreOrphaned
 from test_core import make_app
 
 

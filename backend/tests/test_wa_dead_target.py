@@ -12,8 +12,8 @@ import asyncio
 
 import pytest
 
-from solus import whatsapp as wa
-from solus.store import Store
+from stick import whatsapp as wa
+from stick.store import Store
 
 OWNER = "919000000001"
 DEAD = "graph 400: [131026] Message Undeliverable"

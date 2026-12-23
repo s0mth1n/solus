@@ -35,7 +35,7 @@ import shutil
 
 import pytest
 
-from solus import bgjob, shellrun, tools
+from stick import bgjob, shellrun, tools
 from test_core import make_app
 
 SHELL_USER = "solus-shell"
@@ -59,7 +59,7 @@ def _job_first_to_the_scratch(tmp_path, monkeypatch):
     """A task scratch folder nothing has touched, and the job that made it."""
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     monkeypatch.setattr(shellrun, "shell_user", lambda: SHELL_USER)
     app, _srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)

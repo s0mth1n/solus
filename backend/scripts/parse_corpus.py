@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import pageparse  # noqa: E402
+from stick import pageparse  # noqa: E402
 
 
 def pages_from_store(path):

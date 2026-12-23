@@ -1,6 +1,6 @@
 """The ported shell lexer: what it reports, and the four cases that make it
 worth having instead of a regex (Hermes' parser_budget._scan_shell)."""
-from solus.shelllex import scan_shell
+from stick.shelllex import scan_shell
 
 
 def spans(text, **kw):
@@ -73,7 +73,7 @@ def test_a_scan_that_spends_its_budget_raises():
     against a per-call allowance, injectable so one scan can be bounded."""
     import pytest
 
-    from solus.shelllex import ScanBudgetExceeded, scan_shell
+    from stick.shelllex import ScanBudgetExceeded, scan_shell
     with pytest.raises(ScanBudgetExceeded):
         list(scan_shell("echo hello world", units=5))
 

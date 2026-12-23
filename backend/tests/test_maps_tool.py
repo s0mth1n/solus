@@ -31,8 +31,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import tools as T  # noqa: E402
-from solus import world  # noqa: E402
+from stick import tools as T  # noqa: E402
+from stick import world  # noqa: E402
 
 
 class _Resp:

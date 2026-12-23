@@ -6,11 +6,11 @@ import json
 import time
 from types import SimpleNamespace
 
-from solus.agent import Solus
-from solus.appapi import AppAPI
-from solus.cron import cron_next
-from solus.store import Store
-from solus.tools import ToolContext, run_tool, worker_catalog
+from stick.agent import Stick
+from stick.appapi import AppAPI
+from stick.cron import cron_next
+from stick.store import Store
+from stick.tools import ToolContext, run_tool, worker_catalog
 from test_core import make_app, run
 
 
@@ -19,7 +19,7 @@ def run(c):
 
 
 def bare_agent(store, granted=True):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = store
     # data_dir: the real config always has one, and _task_scratch_files
     # reads it (os.path.join(self.cfg.data_dir, "out", f"w{id}")).  Without
@@ -102,7 +102,7 @@ def test_daily_fire_cap_pauses_the_job(tmp_path, monkeypatch):
     # construction.
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
-    from solus import dates
+    from stick import dates
     dates.set_zone("Asia/Calcutta")
     st = Store(str(tmp_path))
     sid = st.schedule_add(60, time.time(), "chatty")
@@ -332,7 +332,7 @@ def test_watch_action_asks_before_armed(tmp_path, monkeypatch):
     # on the host's resolver rather than on the ask. The fetch is stubbed at
     # the same seam tests/test_a_stop_reaches_the_command.py uses; the ask,
     # the denial and the arming are all still the real path.
-    from solus import egress
+    from stick import egress
 
     class _Page:
         status_code = 200
@@ -478,7 +478,7 @@ def test_cron_api_end_to_end(tmp_path):
 
 def _real_agent(tmp_path):
     """An agent with the real approval machinery and a fake Telegram."""
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.cfg = SimpleNamespace(timezone="UTC", quiet_start=23, quiet_end=7,
                             worker_timeout=600)
@@ -652,10 +652,10 @@ def test_boot_prunes_stale_reduced_marks(tmp_path):
 
 def test_deduped_scheduled_run_reports_skipped(tmp_path):
     import inspect
-    src = inspect.getsource(Solus._schedule_loop) \
-        if hasattr(Solus, "_schedule_loop") else ""
+    src = inspect.getsource(Stick._schedule_loop) \
+        if hasattr(Stick, "_schedule_loop") else ""
     assert "skipped (already running)" in src or \
-        "skipped (already running)" in inspect.getsource(Solus)
+        "skipped (already running)" in inspect.getsource(Stick)
 
 
 def test_failed_task_keeps_reduced_mark_done_drops_it(tmp_path):
@@ -674,7 +674,7 @@ def test_failed_task_keeps_reduced_mark_done_drops_it(tmp_path):
 def test_list_schedules_shows_skipped_after_a_deduped_fire(tmp_path):
     """Behavioural: run the real _schedule_loop over a due job whose
     delegate dedups, then read what list_schedules shows."""
-    from solus.tools import _list_schedules
+    from stick.tools import _list_schedules
     st = Store(str(tmp_path))
     sid = st.schedule_add(3600, time.time() - 5, "check the news",
                           creator="owner", full_tools=True)
@@ -711,8 +711,8 @@ def test_blocked_config_alerts_once_and_burns_no_tokens(tmp_path):
     """Pass 15.2: a schedule firing into a dead config marks
     blocked_config, tells the owner once per episode, and never
     delegates (no tokens). Recovery clears the episode."""
-    from solus.config import Config, Provider
-    from solus.llm import LLM
+    from stick.config import Config, Provider
+    from stick.llm import LLM
     st = Store(str(tmp_path))
     sid = st.schedule_add(3600, time.time() - 5, "check the news",
                           creator="owner", full_tools=True)

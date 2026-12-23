@@ -8,7 +8,7 @@ asked) and the test transport (it records what was sent).
 import asyncio
 import types
 
-from solus import tts
+from stick import tts
 from test_core import make_app
 
 

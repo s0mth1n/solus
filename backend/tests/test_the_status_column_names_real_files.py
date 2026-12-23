@@ -21,9 +21,9 @@ def _row(rank, status):
 
 
 def test_a_built_row_naming_a_real_file_is_clean(tmp_path):
-    (tmp_path / "solus").mkdir()
+    (tmp_path / "stick").mkdir()
     (tmp_path / "tests").mkdir()
-    (tmp_path / "solus" / "real.py").write_text("x = 1\n")
+    (tmp_path / "stick" / "real.py").write_text("x = 1\n")
     (tmp_path / "tests" / "test_x.py").write_text("def test_x():\n    pass\n")
     text = "\n".join([HEAD, _row(1, "Built. `solus/real.py`, pinned by `tests/test_x.py`.")])
     assert ms.findings(text, str(tmp_path)) == []

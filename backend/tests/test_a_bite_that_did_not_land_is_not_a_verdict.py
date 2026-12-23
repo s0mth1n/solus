@@ -31,7 +31,7 @@ import canfail  # noqa: E402
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # backend/
 ROOT = os.path.dirname(HERE)
 SCRIPT = os.path.join(HERE, "scripts", "canfail.py")
-TARGET = os.path.join(HERE, "solus", "agent.py")
+TARGET = os.path.join(HERE, "stick", "agent.py")
 ONE = "the first line loses its hard cap"          # a fast entry, one line
 
 
@@ -55,7 +55,7 @@ def test_a_write_that_did_not_land_stops_the_run_and_names_the_file():
     proc = _run({"CANFAIL_SELFTEST_NOLAND": "1"})
     assert proc.returncode == 4, (proc.returncode, proc.stdout, proc.stderr)
     assert "THE MUTATION DID NOT LAND" in proc.stderr, proc.stderr
-    assert "solus/agent.py" in proc.stderr, proc.stderr
+    assert "stick/agent.py" in proc.stderr, proc.stderr
     assert "could not be failed" not in proc.stdout, (
         "it printed a summary over a bite that never landed: %r" % proc.stdout)
     assert "cannot_fail" not in proc.stdout, (

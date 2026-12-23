@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-from solus import bgjob
+from stick import bgjob
 
 import waiting
 

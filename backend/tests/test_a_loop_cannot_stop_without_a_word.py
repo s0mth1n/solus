@@ -206,8 +206,8 @@ def test_run_forever_starts_every_loop_through_the_registry():
     # a source pin: gather keeps its children alive, but only the registry
     # gives a stopped loop a name to be logged by
     import inspect
-    from solus import agent as agent_mod
-    src = inspect.getsource(agent_mod.Solus.run_forever)
+    from stick import agent as agent_mod
+    src = inspect.getsource(agent_mod.Stick.run_forever)
     assert '_hold_task("loop:" + name' in src, src[:200]
     assert '_hold_task("loop:stall_watch"' in src
     # THE POLLER IS STARTED THROUGH ITS OWN SWITCH (issue #295): boot asks
@@ -216,7 +216,7 @@ def test_run_forever_starts_every_loop_through_the_registry():
     # used to be on.
     assert "self._start_poller()" in src, src[:200]
     assert '_hold_task("loop:poll"' in inspect.getsource(
-        agent_mod.Solus._start_poller)
+        agent_mod.Stick._start_poller)
 
 
 def test_a_restart_under_the_same_name_survives_its_predecessors_callback(
@@ -327,7 +327,7 @@ def test_a_delivery_that_dies_is_logged_and_unreferenced(tmp_path):
     # appapi's per-item task: the callback used to be `set.discard`, so a
     # delivery that raised ended with nothing in the log
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
-    from solus.appapi import AppAPI
+    from stick.appapi import AppAPI
 
     class Shim:
         """only what _delivery_done reads: the store and the set"""
@@ -356,8 +356,8 @@ def test_a_delivery_that_dies_is_logged_and_unreferenced(tmp_path):
 
 def test_the_serving_loops_are_held_too():
     import inspect
-    from solus import agent as agent_mod
-    src = inspect.getsource(agent_mod.Solus.run_forever)
+    from stick import agent as agent_mod
+    src = inspect.getsource(agent_mod.Stick.run_forever)
     for name in ('"loop:appapi"', '"loop:gateway"', '"loop:webhook"',
                  '"startup:mcp"'):
         assert name in src, name

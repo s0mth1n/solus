@@ -14,19 +14,19 @@ import pytest
 from tests.test_core import make_app, run
 
 
-pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 def _app(tmp_path, monkeypatch, prefix, token=True, sudo=True):
     """An app whose /update looks at a fake install rather than this checkout."""
-    import solus.update as update_mod
-    monkeypatch.setenv("SOLUS_PREFIX", prefix)
+    import stick.update as update_mod
+    monkeypatch.setenv("STICK_PREFIX", prefix)
     if token:
         tok = tmp_path / "git-token"
         tok.write_text("x\n")
-        monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(tok))
+        monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(tok))
     else:
-        monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
-        monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+        monkeypatch.delenv("STICK_GIT_TOKEN_FILE", raising=False)
+        monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
     # a privilege route, or /update would refuse before it ever asked
     # OUTSIDE THE DATA FOLDER, on purpose (main 12-16). The app hardens every
     # file under its data folder to 0600 at boot - which is right, and which

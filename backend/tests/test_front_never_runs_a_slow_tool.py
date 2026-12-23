@@ -18,7 +18,7 @@ puts the tool back on the front lane and they go red.
 """
 import json
 
-from solus import tools
+from stick import tools
 from test_core import make_app, run
 
 
@@ -67,7 +67,7 @@ def test_every_slow_front_tool_is_worker_work():
     """The list is a decision, not a bag of names: each one has to be work a
     worker can do, and none may be a tool that parks on a card (those are
     exempt from the cap for a different reason, and #291 owns that list)."""
-    from solus import agent as A
+    from stick import agent as A
     assert tools.FRONT_SLOW, "an empty set would make the guard dead code"
     for name in tools.FRONT_SLOW:
         assert name in {t["function"]["name"] for t in tools.WORKER_TOOLS}, name

@@ -25,7 +25,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 def test_an_existing_install_upgrades_and_keeps_his_data():
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal
+    from stick import rehearsal
 
     # WHAT THE OLD REVISION NEEDS IS A FACT OF THE BOX (main 12-19): a shallow
     # clone does not have it, and its frozen preflight refuses to start
@@ -53,7 +53,7 @@ def test_an_existing_install_upgrades_and_keeps_his_data():
 def test_the_upgrade_rehearsal_installs_the_old_revision_first():
     """A rehearsal that upgraded from the new revision to itself would prove
     nothing: the old side has to be a different, older commit."""
-    from solus import rehearsal
+    from stick import rehearsal
     src, branch, head, dirty = rehearsal._source()
     old = rehearsal.old_rev(src)
     assert old, (f"{rehearsal.OLD_REV_REF} does not resolve in {src}: the "

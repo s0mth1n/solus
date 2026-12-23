@@ -14,8 +14,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import diskfull as D
-from solus.store import Store
+from stick import diskfull as D
+from stick.store import Store
 
 
 class FakeStore:
@@ -134,7 +134,7 @@ def test_a_file_write_is_all_or_nothing(tmp_path):
 
 
 def test_the_watch_reports_failing_writes(tmp_path):
-    from solus import watch as W
+    from stick import watch as W
 
     data = tmp_path / "data"
     s = Store(str(data))

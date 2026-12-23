@@ -12,7 +12,7 @@ reply was sent - a reply that arrives after the job ends would prove nothing.
 """
 import time
 
-from solus import tools
+from stick import tools
 from test_core import make_app, run
 
 

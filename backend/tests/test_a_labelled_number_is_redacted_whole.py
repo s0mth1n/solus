@@ -14,7 +14,7 @@ import re
 
 import pytest
 
-from solus.redact import redact
+from stick.redact import redact
 
 LEAKS = [
     ("my card number is 4111 1111 1111 1111", "4111111111111111"),

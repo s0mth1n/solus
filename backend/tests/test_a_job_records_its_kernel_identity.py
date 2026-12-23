@@ -18,7 +18,7 @@ the stop that lies, one layer up.
 import os
 import time
 
-from solus import bgjob
+from stick import bgjob
 
 
 def _start(tmp_path):

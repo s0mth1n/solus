@@ -22,8 +22,8 @@ import pytest
 
 from test_core import make_app, run
 
-import solus.agent as agent_mod
-from solus.llm import AllProvidersDown
+import stick.agent as agent_mod
+from stick.llm import AllProvidersDown
 
 FACT = "my rent is 25000 rupees"
 

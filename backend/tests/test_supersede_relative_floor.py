@@ -13,7 +13,7 @@ least half the best match in this query (bm25 is negative, so the test is
 score <= best * floor).
 """
 
-from solus.store import Store
+from stick.store import Store
 
 
 def test_a_weak_match_is_not_a_candidate(tmp_path):

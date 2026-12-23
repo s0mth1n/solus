@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import diskguard as D
+from stick import diskguard as D
 
 
 def _data(tmp_path, *, db_mb=1, backups=0, out=0, logs=0, archive=0):
@@ -129,7 +129,7 @@ def test_it_says_nothing_when_there_is_room(tmp_path):
 
 
 def test_the_watch_uses_the_breakdown_and_the_settable_threshold(tmp_path):
-    from solus import watch as W
+    from stick import watch as W
 
     d = _data(tmp_path, db_mb=2, backups=1)
 

@@ -3,8 +3,8 @@ import tempfile
 
 import pytest
 
-from solus import risk, shellrun
-import solus.agent as A
+from stick import risk, shellrun
+import stick.agent as A
 
 HP = A.RISKY_SHELL
 
@@ -42,7 +42,7 @@ def _go(cmd, timeout=5, **kw):
 
 
 def test_env_is_scrubbed(monkeypatch):
-    monkeypatch.setenv("SOLUS_TG_TOKEN", "leaky")
+    monkeypatch.setenv("STICK_TG_TOKEN", "leaky")
     monkeypatch.setenv("OPENROUTER_API_KEY", "leaky")
     rc, _, out = _go("env")
     assert rc == 0 and "leaky" not in out
@@ -109,7 +109,7 @@ def test_shell_mem_mb_from_config(tmp_path):
     resource limits per job)."""
     import asyncio
     from types import SimpleNamespace
-    from solus import tools
+    from stick import tools
     cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
                           shell_sandbox=False, shell_env_pass=(),
                           shell_mem_mb=64)
@@ -128,7 +128,7 @@ def test_one_shell_crash_leaves_the_sibling_job(tmp_path):
     must not affect another)."""
     import asyncio
     from types import SimpleNamespace
-    from solus import tools
+    from stick import tools
     cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
                           shell_sandbox=False, shell_env_pass=(),
                           shell_mem_mb=64)
@@ -157,7 +157,7 @@ def test_browser_contexts_budget_from_ram():
     """Measured 12-09 (headless chrome, PSS): ~230 MB idle + ~180 MB per
     context, 700 MB reserved for Solus + OS. The Nano gets no browser;
     a 2 GB box gets 6; an explicit knob wins."""
-    from solus.browser import contexts_budget
+    from stick.browser import contexts_budget
     assert contexts_budget(512) == 0          # Nano: no safe browser
     assert contexts_budget(900) == 0
     assert contexts_budget(1024) == 1
@@ -170,7 +170,7 @@ def test_browser_contexts_budget_from_ram():
 def test_absolute_writes_reroute_into_the_scratch(tmp_path):
     """mkdir -p /data && echo > /data/todo.txt must not vanish with exit 0:
     the paths reroute under the scratch and the note says where."""
-    from solus import shellrun
+    from stick import shellrun
     scr = tmp_path / "w1"
     scr.mkdir()
     cmd, moved = shellrun.reroute_absolute_paths(
@@ -183,7 +183,7 @@ def test_absolute_writes_reroute_into_the_scratch(tmp_path):
 
 
 def test_safe_system_paths_stay_put(tmp_path):
-    from solus import shellrun
+    from stick import shellrun
     cmd, moved = shellrun.reroute_absolute_paths(
         "cat /etc/passwd > /tmp/x; ls /usr/bin", str(tmp_path))
     assert "/etc/passwd" in cmd and "/tmp/x" in cmd and "/usr/bin" in cmd
@@ -194,7 +194,7 @@ def test_rerouted_write_actually_lands(tmp_path):
     """End to end through run(): the file exists afterwards and the note
     names the real path."""
     import io
-    from solus import shellrun
+    from stick import shellrun
     scr = tmp_path / "w2"
     scr.mkdir()
     with open(tmp_path / "cap.txt", "w") as tf:
@@ -214,7 +214,7 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     nobody can read, so the shell is refused and the reason says which file.
     The shape is nanobot's sandbox_check (state + reason, "disabled" kept apart
     from "unavailable")."""
-    monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
+    monkeypatch.delenv("STICK_REQUIRE_SANDBOX", raising=False)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
                                  "reason": "launcher_missing", "detail": ""})
@@ -223,20 +223,20 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     # bubblewrap the landlock floor ran the command confined and the refusal
     # below was never reached. What this test is about is the config's three
     # states, so every rung is made to fail - the same box on every host.
-    from solus import confinement
+    from stick import confinement
     monkeypatch.setattr(confinement, "prove",
                         lambda rung, *a, **k: {"rung": rung, "proven": False,
                                                "why": f"{rung} is stubbed out",
                                                "detail": "", "launcher": ""})
     good = tmp_path / "c.yaml"
     good.write_text("limits:\n  shell_sandbox_required: true\n")
-    monkeypatch.setenv("SOLUS_CONFIG", str(good))
+    monkeypatch.setenv("STICK_CONFIG", str(good))
     assert shellrun.require_sandbox() is True
     good.write_text("limits:\n  shell_sandbox_required: false\n")
     assert shellrun.require_sandbox() is False
 
     # no config at all: a Fresh box, nothing required, and the command runs
-    monkeypatch.setenv("SOLUS_CONFIG", str(tmp_path / "missing.yaml"))
+    monkeypatch.setenv("STICK_CONFIG", str(tmp_path / "missing.yaml"))
     assert shellrun.require_sandbox_state()["state"] == "not_required"
     rc, note, out = _go("echo hi")
     assert rc == 0 and "hi" in out, (rc, note, out)
@@ -244,7 +244,7 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     # there, and unparseable: strict, refused, and the note says why
     bad = tmp_path / "bad.yaml"
     bad.write_text("limits: [\n")
-    monkeypatch.setenv("SOLUS_CONFIG", str(bad))
+    monkeypatch.setenv("STICK_CONFIG", str(bad))
     assert shellrun.require_sandbox_state()["state"] == "cannot_tell"
     assert shellrun.require_sandbox() is True
     rc, note, out = _go("echo hi")
@@ -257,13 +257,13 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     noperm = tmp_path / "noperm.yaml"
     noperm.write_text("limits:\n  shell_sandbox_required: false\n")
     os.chmod(noperm, 0o000)
-    monkeypatch.setenv("SOLUS_CONFIG", str(noperm))
+    monkeypatch.setenv("STICK_CONFIG", str(noperm))
     try:
         st = shellrun.require_sandbox_state()
         if os.geteuid() != 0:
             assert st["state"] == "cannot_tell", st
             # THE WORDS A PERSON READS, NOT THE EXCEPTION'S CLASS NAME
-            # (12-17, gate 7). The reason is built with solus/words.py's
+            # (12-17, gate 7). The reason is built with stick/words.py's
             # words(e), whose rule is that every string built from an
             # exception that a person may read says what went wrong and not
             # what kind of object raised it - the class name belongs in the
@@ -281,10 +281,10 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
 def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
                                                                   monkeypatch):
     """The deployed unit passes the config as argv[0] with the working
-    directory elsewhere, and nothing set SOLUS_CONFIG. So the gate looked for
+    directory elsewhere, and nothing set STICK_CONFIG. So the gate looked for
     ./config.yaml, found nothing, and read that as "no config": a file saying
     shell_sandbox_required: true never reached it. Pinned at the seam the app
-    uses, with the file in another directory and SOLUS_CONFIG unset.
+    uses, with the file in another directory and STICK_CONFIG unset.
 
     THIS TEST CALLS THE REAL PINNER, so it writes the process environment, and
     monkeypatch cannot undo a write made after its snapshot. The autouse
@@ -294,8 +294,8 @@ def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
     (12-17)."""
     import os as _os
 
-    from solus import __main__ as entry
-    monkeypatch.delenv("SOLUS_CONFIG", raising=False)
+    from stick import __main__ as entry
+    monkeypatch.delenv("STICK_CONFIG", raising=False)
     elsewhere = tmp_path / "etc"
     elsewhere.mkdir()
     cfg = elsewhere / "config.yaml"
@@ -307,6 +307,6 @@ def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
     assert shellrun.require_sandbox_state()["state"] == "not_required"
 
     assert entry._pin_config_env(str(cfg)) == str(cfg)
-    assert _os.environ["SOLUS_CONFIG"] == str(cfg)
+    assert _os.environ["STICK_CONFIG"] == str(cfg)
     assert shellrun.require_sandbox_state()["state"] == "required"
     assert shellrun.require_sandbox() is True

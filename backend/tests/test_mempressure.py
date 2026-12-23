@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import mempressure as M
+from stick import mempressure as M
 
 
 class Store:
@@ -112,7 +112,7 @@ def test_under_an_imposed_cap_the_limit_is_the_cap(monkeypatch):
 
 
 def test_the_watch_carries_the_memory_state(tmp_path):
-    from solus import watch as W
+    from stick import watch as W
 
     class C:
         data_dir = str(tmp_path)

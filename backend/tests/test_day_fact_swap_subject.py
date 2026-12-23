@@ -9,7 +9,7 @@ and says so confidently is worse than the silence it replaced.
 """
 import asyncio
 
-from solus.agent import _next_weekday_on
+from stick.agent import _next_weekday_on
 from test_core import make_app, run
 
 

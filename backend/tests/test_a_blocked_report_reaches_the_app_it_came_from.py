@@ -31,8 +31,8 @@ because the turn is not what went wrong.
 import asyncio
 import json
 
-from solus import mirror
-from solus.appapi import AppAPI
+from stick import mirror
+from stick.appapi import AppAPI
 from test_core import FakeTG, make_app, run
 
 REPORT = ("I could not extract anything from bad.pdf. It is 90 bytes and its "

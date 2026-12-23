@@ -41,12 +41,12 @@ Full history made no real difference (95 vs 94 still failing between a shallow a
 
 Two things differ from what you expected:
 
-- **The command as given does not import.** `from tests import rehearsal` fails with `ImportError: cannot import name 'rehearsal' from 'tests'`. The module is `backend/solus/rehearsal.py`, so the run that counts used `from solus import rehearsal; print(rehearsal.main(fast_venv=True, soak=20))`. That is also what `python -m solus --rehearse` calls.
+- **The command as given does not import.** `from tests import rehearsal` fails with `ImportError: cannot import name 'rehearsal' from 'tests'`. The module is `backend/stick/rehearsal.py`, so the run that counts used `from solus import rehearsal; print(rehearsal.main(fast_venv=True, soak=20))`. That is also what `python -m stick --rehearse` calls.
 - **It has 32 checks, not 13.** The transcript prints 35 PASS/FAIL lines because the three poll-age checks run twice; `main()` counts 32 distinct names.
 
-Before running it I read `solus/rehearsal.py` and the paths it drives in `deploy/install.sh`. With `SOLUS_ROOT` set, every path the installer writes (prefix, etc, data, unit, bin, logrotate, sudoers, swapfile, fstab) is under that root; host packages, system users and the apparmor step are skipped; `SOLUS_NO_SYSTEMD=1` keeps systemd out; the clone is from the local checkout; and Telegram and the model are loopback stubs. Nothing touched `/opt/solus`, `/var/lib/solus` or any server.
+Before running it I read `stick/rehearsal.py` and the paths it drives in `deploy/install.sh`. With `STICK_ROOT` set, every path the installer writes (prefix, etc, data, unit, bin, logrotate, sudoers, swapfile, fstab) is under that root; host packages, system users and the apparmor step are skipped; `STICK_NO_SYSTEMD=1` keeps systemd out; the clone is from the local checkout; and Telegram and the model are loopback stubs. Nothing touched `/opt/solus`, `/var/lib/solus` or any server.
 
-`fast_venv=True` symlinks the prefix's `venv/bin/python` to whatever `python3` is first on PATH. A symlinked venv interpreter does not keep its venv, so the installed agent runs on the **system** python3's packages. The first real attempt (run 2 in `rehearsal-output.md`) failed 23 of 32 checks with `ModuleNotFoundError: No module named 'httpx'` for exactly that reason. After `pip install -r backend/requirements.txt` into the system python3, it passed 32/32. One check reads weakly under `fast_venv`: "the venv imports the package" resolved `solus` from the source checkout (`/home/claude/solus/backend/solus/__init__.py`), not from the installed prefix.
+`fast_venv=True` symlinks the prefix's `venv/bin/python` to whatever `python3` is first on PATH. A symlinked venv interpreter does not keep its venv, so the installed agent runs on the **system** python3's packages. The first real attempt (run 2 in `rehearsal-output.md`) failed 23 of 32 checks with `ModuleNotFoundError: No module named 'httpx'` for exactly that reason. After `pip install -r backend/requirements.txt` into the system python3, it passed 32/32. One check reads weakly under `fast_venv`: "the venv imports the package" resolved `solus` from the source checkout (`/home/claude/solus/backend/stick/__init__.py`), not from the installed prefix.
 
 ### Per-check result (run 3)
 
@@ -367,7 +367,7 @@ tests/test_telegram_rich.py::test_too_long_command_is_not_a_denial  [still fails
 tests/test_test_env_hygiene.py::test_every_provider_key_a_test_names_is_set_in_that_test_file  [still fails non-root: other]
     tests/test_test_env_hygiene.py:47: AssertionError: test_chain_window.py names api_key_env=K_ and never sets it: the test passes only if the environment happens to carry it
 tests/test_score_audit.py::test_a_green_test_that_ignores_the_rows_code_is_called_vacuous  [still fails non-root: other]
-    tests/test_score_audit.py:147: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
+    tests/test_score_audit.py:147: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
 tests/test_standing_from_card.py::test_a_smart_mode_card_says_it_cannot_be_remembered  [still fails non-root: other]
     tests/test_standing_from_card.py:30: AssertionError: no card with 'git push origin main': [('text', 'Pushed\n(The worker did not report whether it finished.)')]
 tests/test_phone.py::test_shell_huge_output_capped  [still fails non-root: sandbox]
@@ -375,7 +375,7 @@ tests/test_phone.py::test_shell_huge_output_capped  [still fails non-root: sandb
 tests/test_phone.py::test_shell_output_and_exit_code  [still fails non-root: sandbox]
     tests/test_phone.py:159: AssertionError: assert 'exit 3 (no b...rule for it))' == 'exit 3 (no network)'
 tests/test_score_audit.py::test_a_test_that_goes_red_when_its_code_is_broken_is_proven  [still fails non-root: other]
-    tests/test_score_audit.py:159: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
+    tests/test_score_audit.py:159: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
 tests/test_store_claims_the_dir.py::test_a_read_only_data_dir_does_not_crash_the_lock_path  [passes non-root]
     tests/test_store_claims_the_dir.py:202: AssertionError: {'data_dir': '/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_read_only_data_dir_does0/ro', 'path': '/tmp/pytest-of-root...es0/ro/solus.lock', 'key': '/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_read_only
 tests/test_phone_regress.py::test_file_done_bare_name_of_file_made_by_shell_is_delivered  [passes non-root]
@@ -584,9 +584,9 @@ tests/test_reminders_memory.py::test_a_reminder_he_set_at_midnight_fires_at_midn
 tests/test_telegram_rich.py::test_too_long_command_is_not_a_denial
     tests/test_telegram_rich.py:502: assert ('too long to approve' in "I didn't run that: it needs the network, and this box cannot prove its sandbox, so a network command is refused rathe...he host's own network. Nothing was run and nothing was changed. Us
 tests/test_score_audit.py::test_a_test_that_goes_red_when_its_code_is_broken_is_proven
-    tests/test_score_audit.py:159: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
+    tests/test_score_audit.py:159: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
 tests/test_score_audit.py::test_a_green_test_that_ignores_the_rows_code_is_called_vacuous
-    tests/test_score_audit.py:147: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['solus/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
+    tests/test_score_audit.py:147: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/llm.py::def _turn_digest(turn: list) -> str:'], 'result': 'red-b...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
 tests/test_stub_shape.py::test_every_stub_provides_what_the_method_it_stands_in_for_reads
     tests/test_stub_shape.py:168: AssertionError: hand-built stubs have drifted from the objects they stand for:
 tests/test_the_turn_a_restart_cut.py::test_a_turn_that_dies_every_boot_stops_being_announced

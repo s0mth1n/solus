@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gcal, gauth, secrets
+from stick import gcal, gauth, secrets
 
 from test_gcal_tools import Ctx, Recorder, ev, instance, run, series
 

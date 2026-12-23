@@ -8,7 +8,7 @@ connection was fine; the model was thinking and never spoke.
 The rule is counted on what the stream produced, not on wall time alone: a
 slow answer is still an answer, and cutting it would throw away work.
 """
-from solus.llm import no_content_cut
+from stick.llm import no_content_cut
 
 
 def test_the_captured_run_is_cut_at_the_cap():

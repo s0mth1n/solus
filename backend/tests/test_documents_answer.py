@@ -15,9 +15,9 @@ import re
 
 import pytest
 
-from solus import docanswer, docindex
-from solus.store import Store
-from solus import tools as T
+from stick import docanswer, docindex
+from stick.store import Store
+from stick import tools as T
 from test_core import make_cfg
 
 
@@ -205,7 +205,7 @@ def test_the_figure_comparison_is_what_refuses_the_wrong_total(tmp_path,
                                                                monkeypatch):
     """The check bites: take the figure comparison out and the same sentence
     is grounded again by the word rule alone, which is exactly the defect."""
-    from solus import figures
+    from stick import figures
     st = _one_file(tmp_path, BOILER)
     try:
         monkeypatch.setattr(figures, "missing", lambda claim, src: [])
@@ -298,7 +298,7 @@ def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
     """
     import os
     from test_core import make_app
-    from solus import docindex, tools
+    from stick import docindex, tools
 
     app, srv = make_app(tmp_path, {})   # no front lane: these exercise the tool
     try:
@@ -331,7 +331,7 @@ def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
         # and with a vector half configured, which is the other retrieval
         # path: the tool used to skip index.retrieve entirely when nothing
         # was configured, so the two could answer from different halves
-        from solus import index
+        from stick import index
         app.cfg.doc_vectors_embedder = "hashed-trigrams"
         index.index_chunks(app.store, embed=index.hashed_embedder,
                            model="hashed-trigrams")
@@ -355,7 +355,7 @@ def test_the_tool_path_goes_through_the_one_seam(tmp_path):
     used.
     """
     from test_core import make_app
-    from solus import docanswer, index
+    from stick import docanswer, index
 
     app, srv = make_app(tmp_path, {})   # no front lane: these exercise the tool
     try:
@@ -392,7 +392,7 @@ def test_with_nothing_configured_retrieve_is_the_word_index(tmp_path):
     returns - which is why the two paths could not be told apart by bytes."""
     import os
     from test_core import make_app
-    from solus import docindex, index
+    from stick import docindex, index
 
     app, srv = make_app(tmp_path, {})   # no front lane: these exercise the tool
     try:

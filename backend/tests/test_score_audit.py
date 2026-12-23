@@ -104,9 +104,9 @@ def test_the_matrix_parses_and_one_stray_pipe_does_not_hide_a_row():
 def test_a_claim_marker_is_the_rows_own_evidence():
     line = ('| 3 | Fragment stitching | burst merge | peers | Unknown | '
             'Solus ahead | 2 useful. | note | D <!--claim: row_3 | '
-            'code=solus/config.py::burst_debounce --> |')
+            'code=stick/config.py::burst_debounce --> |')
     marks = A.markers_of(line)
-    assert marks and marks[0]["code"] == ["solus/config.py::burst_debounce"]
+    assert marks and marks[0]["code"] == ["stick/config.py::burst_debounce"]
     a = A.audit_row("burst merge", {}, False, line)
     assert a["state"] == "backed", a
 
@@ -119,12 +119,12 @@ def test_every_artefact_a_marker_names_is_kept_and_checked():
     checked one of them and quietly dropped the rest, which is how a row
     whose code was gone read as backed."""
     line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-            '<!--claim: row_3 | code=solus/llm.py::def chat | '
-            'code=solus/nothing_xyz.py::nope | test=tests/test_risk.py | '
+            '<!--claim: row_3 | code=stick/llm.py::def chat | '
+            'code=stick/nothing_xyz.py::nope | test=tests/test_risk.py | '
             'test=tests/test_nothing_xyz.py --> |')
     marks = A.markers_of(line)
-    assert marks[0]["code"] == ["solus/llm.py::def chat",
-                                "solus/nothing_xyz.py::nope"]
+    assert marks[0]["code"] == ["stick/llm.py::def chat",
+                                "stick/nothing_xyz.py::nope"]
     assert marks[0]["test"] == ["tests/test_risk.py",
                                 "tests/test_nothing_xyz.py"]
     a = A.audit_row("y", {}, False, line)
@@ -141,7 +141,7 @@ def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
     named test has to go red. A test that stays green with its own subject
     broken is not evidence, and the audit has to say so."""
     line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-            '<!--claim: row_3 | code=solus/llm.py::def _turn_digest(turn: '
+            '<!--claim: row_3 | code=stick/llm.py::def _turn_digest(turn: '
             'list) -> str: | test=tests/test_risk.py --> |')
     got = A.prove_row(A.markers_of(line), {})
     assert got["result"] == "vacuous", got
@@ -153,7 +153,7 @@ def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
 @pytest.mark.timeout(300)
 def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
     line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
-            '<!--claim: row_48 | code=solus/risk.py::def cannot_see(cmd: '
+            '<!--claim: row_48 | code=stick/risk.py::def cannot_see(cmd: '
             'str, depth: int = 0) -> str: | test=tests/test_risk.py --> |')
     got = A.prove_row(A.markers_of(line), {})
     assert got["result"] == "proven", got
@@ -165,14 +165,14 @@ def test_a_closed_gap_is_out_of_date_and_not_missing():
     the row is out of date, not wrong, and it must not be counted as a gap:
     that read a closed gap as an open one and understated the score."""
     line = ('| 92 | x | y | peers | Unknown | Hermes ahead | 3 core. | n | D '
-            '<!--claim: row_92 | missing=solus/llm.py::def chat --> |')
+            '<!--claim: row_92 | missing=stick/llm.py::def chat --> |')
     a = A.audit_row("y", {}, False, line)
     assert a["state"] == "out-of-date", a
     assert a["missing"] == [], a["missing"]
     assert a["closed"] and "llm.py" in a["closed"][0]
     # a gap that is still open is the row being right about the absence
     line2 = ('| 92 | x | y | peers | Unknown | Hermes ahead | 3 core. | n | D '
-             '<!--claim: row_92 | missing=solus/nothing_xyz.py::nope --> |')
+             '<!--claim: row_92 | missing=stick/nothing_xyz.py::nope --> |')
     b = A.audit_row("y", {}, False, line2)
     # a missing= marker is an absence claim, not behaviour: the row says the
     # token is not here, and it is not, so it reads present. Only a
@@ -187,7 +187,7 @@ def test_a_closed_gap_is_out_of_date_and_not_missing():
 def _tracked_sources(repo):
     """Every python file a proof could touch, by path, as bytes."""
     got = {}
-    for base in ("backend/solus", "backend/scripts", "backend/tests"):
+    for base in ("backend/stick", "backend/scripts", "backend/tests"):
         for dirpath, _dirs, files in os.walk(os.path.join(repo, base)):
             for name in files:
                 if name.endswith(".py"):
@@ -350,7 +350,7 @@ def test_a_killed_audit_leaves_every_source_file_byte_identical():
 
 def test_a_marker_naming_code_that_is_not_there_is_missing():
     line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-            '<!--claim: row_3 | code=solus/nothing_xyz.py::nope --> |')
+            '<!--claim: row_3 | code=stick/nothing_xyz.py::nope --> |')
     a = A.audit_row("y", {}, False, line)
     assert a["state"] == "missing"
     assert any("nothing_xyz.py" in m for m in a["missing"])
@@ -358,7 +358,7 @@ def test_a_marker_naming_code_that_is_not_there_is_missing():
 
 def test_a_marker_literal_must_be_in_the_file():
     line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-            '<!--claim: row_3 | code=solus/llm.py::no_such_literal_xyz --> |')
+            '<!--claim: row_3 | code=stick/llm.py::no_such_literal_xyz --> |')
     a = A.audit_row("y", {}, False, line)
     assert a["state"] == "missing"
 
@@ -403,11 +403,11 @@ def test_a_missing_marker_asserts_absence_and_goes_out_of_date_when_closed():
     # here and stopped being absent on 12-16, which is this test's own point
     gone = ('| 92 | WhatsApp | no adapter | peers | Unknown | Hermes ahead | '
             '3 core. | note | D <!--claim: row_92 | '
-            'missing=solus/nothing_xyz.py:: --> |')
+            'missing=stick/nothing_xyz.py:: --> |')
     assert A.audit_row("no adapter", {}, False, gone)["state"] == "present"
     closed = ('| 48 | Shell risk | x | peers | Unknown | OpenHands ahead | '
               '3 core. | note | D <!--claim: row_48 | '
-              'missing=solus/risk.py::_INTERP --> |')
+              'missing=stick/risk.py::_INTERP --> |')
     a = A.audit_row("x", {}, False, closed)
     assert a["state"] == "out-of-date"
     assert a["missing"] == []
@@ -446,7 +446,7 @@ def _git_repo(tmp_path):
     g("init", "-q", "-b", "main")
     g("config", "user.email", "t@example.com")
     g("config", "user.name", "t")
-    p = tmp_path / "backend" / "solus"
+    p = tmp_path / "backend" / "stick"
     p.mkdir(parents=True)
     (p / "x.py").write_text("def f():\n    pass\n")
     g("add", "-A")
@@ -465,7 +465,7 @@ def _git_repo(tmp_path):
 def test_a_branch_that_carries_the_marker_is_done_not_a_gap(tmp_path):
     repo = _git_repo(tmp_path)
     gaps = [{"row": "89", "feature": "Credential pool / multi-key rotation",
-             "missing": "solus/x.py::def rotate"}]
+             "missing": "stick/x.py::def rotate"}]
     bm = A.branch_map(gaps, repo)
     assert bm["89"]["exact"] is True
     assert "feat/key-pool" in bm["89"]["branches"]
@@ -475,7 +475,7 @@ def test_a_branch_that_carries_the_marker_is_done_not_a_gap(tmp_path):
 def test_a_branch_that_does_not_carry_the_marker_is_only_a_lead(tmp_path):
     repo = _git_repo(tmp_path)
     gaps = [{"row": "89", "feature": "Credential pool / multi-key rotation",
-             "missing": "solus/x.py::def nonexistent"}]
+             "missing": "stick/x.py::def nonexistent"}]
     bm = A.branch_map(gaps, repo)
     assert bm["89"]["exact"] is False and bm["89"]["branches"] == []
     assert bm["89"]["leads"]
@@ -490,7 +490,7 @@ def test_a_commit_subject_naming_the_row_counts_as_done(tmp_path):
                     "row 89: a key pool for one provider"], cwd=repo,
                    check=True, capture_output=True)
     bm = A.branch_map([{"row": "89", "feature": "Credential pool",
-                        "missing": "solus/x.py::def nothing"}], repo)
+                        "missing": "stick/x.py::def nothing"}], repo)
     assert bm["89"]["exact"] is True
     assert "fix/row-89" in bm["89"]["branches"]
 
@@ -515,30 +515,30 @@ def test_a_marker_that_names_only_a_file_is_answered_by_the_branch_having_it(
     repo = _git_repo(tmp_path)
     subprocess.run(["git", "checkout", "-q", "feat/key-pool"],
                    cwd=repo, check=True, capture_output=True)
-    p = tmp_path / "backend" / "solus" / "delivery.py"
+    p = tmp_path / "backend" / "stick" / "delivery.py"
     p.write_text("def send():\n    pass\n")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True,
                    capture_output=True)
     subprocess.run(["git", "commit", "-qm", "a delivery ledger"], cwd=repo,
                    check=True, capture_output=True)
     bm = A.branch_map([{"row": "95", "feature": "Durable outbound delivery",
-                        "missing": "solus/delivery.py::"}], repo)
+                        "missing": "stick/delivery.py::"}], repo)
     assert bm["95"]["exact"] is True
     assert "feat/key-pool" in bm["95"]["branches"]
 
 
 def test_a_file_that_names_the_row_is_flagged_before_anyone_starts(tmp_path):
-    """`solus/redact.py` says "comparison row 52" while the gap list was
+    """`stick/redact.py` says "comparison row 52" while the gap list was
     still advertising row 52 as work. The file's own words are the cheapest
     reason to look."""
-    p = tmp_path / "backend" / "solus"
+    p = tmp_path / "backend" / "stick"
     p.mkdir(parents=True)
     (p / "x.py").write_text("def f():\n    pass\n"
                             "# --- wider set (comparison row 52) ---\n")
-    got = A.row_mentions([{"row": "52", "missing": "solus/x.py::PATTERNS"}],
+    got = A.row_mentions([{"row": "52", "missing": "stick/x.py::PATTERNS"}],
                          str(tmp_path))
     assert "52" in got and "row 52" in got["52"]
-    assert A.row_mentions([{"row": "53", "missing": "solus/x.py::P"}],
+    assert A.row_mentions([{"row": "53", "missing": "stick/x.py::P"}],
                           str(tmp_path)) == {}
 
 
@@ -573,9 +573,9 @@ _MATRIX = (
     # (20 Dec, #290: every _out() test scored 0 of 0)
     "| # | Feature | Solus | other | now | Verdict | Weight | note | Claim |\n"
     "| 1 | Feature one | built it | other | yes | Tie | 2 useful. | note "
-    "| C <!--claim: row_1 \\| code=solus/store.py::superseded_by --> |\n"
+    "| C <!--claim: row_1 \\| code=stick/store.py::superseded_by --> |\n"
     "| 2 | Feature two | absent | other | yes | Hermes ahead | 3 core. "
-    "| note | C <!--claim: row_2 \\| missing=solus/kanban.py:: --> |\n"
+    "| note | C <!--claim: row_2 \\| missing=stick/kanban.py:: --> |\n"
     "| 3 | Feature three | ahead here | other | yes | Solus ahead | 1 minor. "
     "| note | C |\n")
 
@@ -628,8 +628,8 @@ def test_the_document_states_the_numbers_the_command_computes(tmp_path):
     assert f"**{out['published']['score']}** out of 100" in text
     assert "Generated. Do not hand-edit" in text
     # the behind table comes from the markers, not from a list typed in
-    assert "`solus/kanban.py::`" in text
-    assert "`solus/store.py::superseded_by`" not in text
+    assert "`stick/kanban.py::`" in text
+    assert "`stick/store.py::superseded_by`" not in text
 
 
 def test_a_document_whose_numbers_do_not_close_is_refused(tmp_path):
@@ -956,11 +956,11 @@ def test_a_marker_literal_may_contain_an_arrow():
     may be silently dropped by a character class (gate 3, 12-17).
     """
     line = ("| 1 | f | x | y | z | Tie | 1 minor. | n | "
-            "<!--claim: row_1 \\| code=solus/agent.py::def f(self) -> str: "
+            "<!--claim: row_1 \\| code=stick/agent.py::def f(self) -> str: "
             "\\| test=tests/test_x.py --> |")
     got = A.markers_of(line)
     assert got, "a marker with an arrow in its literal parsed as no marker"
-    assert got[0]["code"] == ["solus/agent.py::def f(self) -> str:"], got
+    assert got[0]["code"] == ["stick/agent.py::def f(self) -> str:"], got
     assert got[0]["test"] == ["tests/test_x.py"], got
 
 
@@ -972,10 +972,10 @@ def test_the_per_row_view_prints_the_line_the_proof_broke():
     """
     import row_evidence as R
     rec = {"row": "1", "feature": "f", "mechanism": "m",
-           "code": [("solus/agent.py", "def f(self) -> str:", ["at line 9"])],
+           "code": [("stick/agent.py", "def f(self) -> str:", ["at line 9"])],
            "tests": ["tests/test_x.py"],
            "proof": {"result": "proven", "detail": "broke it",
-                     "broken": ["solus/agent.py:9: async def f(self) -> str:"]}}
+                     "broken": ["stick/agent.py:9: async def f(self) -> str:"]}}
     out = []
     import io
     import contextlib
@@ -983,7 +983,7 @@ def test_the_per_row_view_prints_the_line_the_proof_broke():
     with contextlib.redirect_stdout(buf):
         R.show(rec)
     out = buf.getvalue()
-    assert "broke solus/agent.py:9" in out, out
+    assert "broke stick/agent.py:9" in out, out
 
 
 # ---------- the second mutation mode ----------
@@ -1010,7 +1010,7 @@ def test_freeze_changes_the_value_and_leaves_the_name():
 @pytest.mark.timeout(120)
 def test_a_frozen_marker_proves_what_a_rename_cannot():
     """The case that found the gap: rename vacuous, freeze proven."""
-    lit = "solus/agent.py::verify_step = 0          # last step that verified it"
+    lit = "stick/agent.py::verify_step = 0          # last step that verified it"
     test = "tests/test_worker_verify.py"
     frozen = A.prove_row([{"frozen": [lit], "test": [test]}], {})
     renamed = A.prove_row([{"code": [lit], "test": [test]}], {})
@@ -1026,7 +1026,7 @@ def test_a_file_that_does_not_collect_is_not_a_failed_test():
     prover counted the red as the mutation being caught. A file that does not
     collect proves nothing, so it has its own result and is never "proven".
     """
-    rec = A.prove_row([{"code": ["solus/carddisplay.py::sanitize_command_for_display"],
+    rec = A.prove_row([{"code": ["stick/carddisplay.py::sanitize_command_for_display"],
                         "test": ["tests/test_carddisplay.py"]}], {})
     assert rec["result"] == "uncollectable", rec
     assert "no test ran" in rec["detail"] or "uncollectable" in rec["detail"], rec
@@ -1043,7 +1043,7 @@ def test_the_marker_check_still_bites():
     # 1. a marker on a line that is not a matrix row
     first = doc.splitlines()[0]
     loose = doc.replace(first, first + "\n<!--claim: row_5 \\| "
-                        "code=solus/x.py::y -->", 1)
+                        "code=stick/x.py::y -->", 1)
     assert "not a matrix row" in " ".join(_marker_problems(loose)), (
         _marker_problems(loose))
     # 2. a marker naming a row the table does not have
@@ -1064,7 +1064,7 @@ def test_a_row_whose_tests_skipped_is_never_called_proven():
     ten of its fifteen tests skipped; without the mcp SDK the same mutation
     leaves the file green, so the word carried a condition nobody could see."""
     import score_audit as sa
-    reds = [("def _storage_class():", "solus/mcp_auth.py",
+    reds = [("def _storage_class():", "stick/mcp_auth.py",
              "tests/test_mcp_oauth.py")]
     got = sa._skip_cell(reds, 10, 5)
     assert got is not None
@@ -1151,9 +1151,9 @@ def test_edit_row_carries_every_marker_on_a_row(monkeypatch):
     guard refused every edit to that row and the row could not be edited by the
     one tool meant to edit it."""
     import score_audit as A
-    line = ("| 7 | F | solus/x.py | peer | Unknown | Tie | 2 useful. | gap | D "
-            "<!--claim: row_7 | code=solus/x.py::def f | test=tests/test_a.py --> "
-            "<!--claim: row_7 | code=solus/y.py::def g | test=tests/test_b.py --> |")
+    line = ("| 7 | F | stick/x.py | peer | Unknown | Tie | 2 useful. | gap | D "
+            "<!--claim: row_7 | code=stick/x.py::def f | test=tests/test_a.py --> "
+            "<!--claim: row_7 | code=stick/y.py::def g | test=tests/test_b.py --> |")
     got = A.edit_row(line, "7", A.cells(line)[:8] + ["2 useful."])
     assert len(A.markers_of(got)) == 2, A.markers_of(got)
     assert len(A.cells(got)) == 9, A.cells(got)
@@ -1192,7 +1192,7 @@ def test_a_pytest_that_rejects_its_own_invocation_is_not_a_red(monkeypatch):
     ok, why = A.run_test_file("tests/test_toolsets.py", {}, disk=False)
     assert ok is False, why
     assert A.CANNOT_RUN in why and "exit 4" in why, why
-    rec = A.prove_row([{"code": ["solus/tools.py::def filter_tools"],
+    rec = A.prove_row([{"code": ["stick/tools.py::def filter_tools"],
                         "test": ["tests/test_toolsets.py"]}], {})
     assert rec["result"] == "could-not-run", rec
     assert "could not run" in rec["detail"], rec
@@ -1215,7 +1215,7 @@ def test_a_peers_path_is_not_a_claim_about_this_tree():
     n = A.named_in("Hermes reads base.py; our own threatscan.py holds the table")
     assert "threatscan.py" in n["files"], n
     # and a path of ours is never dropped for its folder
-    n = A.named_in("solus/threatscan.py holds the pattern table")
+    n = A.named_in("stick/threatscan.py holds the pattern table")
     assert "threatscan.py" in n["files"], n
 
 
@@ -1252,7 +1252,7 @@ def test_a_marker_kind_the_prover_does_not_know_is_refused():
     whichever other literals it did understand. A kind nobody reads must be an
     error, not a quiet subtraction.
     """
-    marks = [{"freeze": ["solus/store.py::RECALL_LANE_SHARE = True"],
+    marks = [{"freeze": ["stick/store.py::RECALL_LANE_SHARE = True"],
               "test": ["tests/test_recall_rank.py"]}]
     rec = A.prove_row(marks, {})
     assert rec["result"] == "unproven", rec
@@ -1261,8 +1261,8 @@ def test_a_marker_kind_the_prover_does_not_know_is_refused():
 
 def _anchor_tree(tmp_path, monkeypatch):
     """A one-file tree the resolver reads instead of the repo."""
-    (tmp_path / "solus").mkdir()
-    (tmp_path / "solus" / "m.py").write_text(
+    (tmp_path / "stick").mkdir()
+    (tmp_path / "stick" / "m.py").write_text(
         "CAP = 5\n"
         "\n"
         "\n"
@@ -1288,7 +1288,7 @@ def test_a_moved_anchor_reads_changed_and_a_gone_one_missing(
     """
     _anchor_tree(tmp_path, monkeypatch)
     for kind in ("code", "stub", "frozen"):
-        moved = {kind: ["solus/m.py::async def compact(self, msgs: list, "
+        moved = {kind: ["stick/m.py::async def compact(self, msgs: list, "
                         "win: int) -> list:"]}
         bad, closed, _ = A.resolve_marker(moved, {}, False)
         assert len(bad) == 1 and not closed, (kind, bad)
@@ -1296,22 +1296,22 @@ def test_a_moved_anchor_reads_changed_and_a_gone_one_missing(
         assert "win: int) -> list:" in bad[0], bad[0]           # expected
         assert "capped: bool = False" in bad[0], bad[0]         # found
 
-        gone = {kind: ["solus/m.py::def vanished(self, x):"]}
+        gone = {kind: ["stick/m.py::def vanished(self, x):"]}
         bad, _, _ = A.resolve_marker(gone, {}, False)
         assert len(bad) == 1, (kind, bad)
         assert "MISSING" in bad[0] and "CHANGED" not in bad[0], bad[0]
         assert "def vanished(self, x):" in bad[0], bad[0]
 
     # a statement anchors on the name it assigns: a moved value is CHANGED
-    bad, _, _ = A.resolve_marker({"code": ["solus/m.py::CAP = 3"]}, {}, False)
+    bad, _, _ = A.resolve_marker({"code": ["stick/m.py::CAP = 3"]}, {}, False)
     assert "CHANGED" in bad[0] and "CAP = 5" in bad[0], bad[0]
     # a sentence has no symbol apart from itself: a miss on it is MISSING
     bad, _, _ = A.resolve_marker(
-        {"code": ["solus/m.py::the pool was compacted"]}, {}, False)
+        {"code": ["stick/m.py::the pool was compacted"]}, {}, False)
     assert "MISSING" in bad[0] and "CHANGED" not in bad[0], bad[0]
     # and a literal that is there is still no complaint at all
     bad, _, _ = A.resolve_marker(
-        {"code": ["solus/m.py::async def compact("]}, {}, False)
+        {"code": ["stick/m.py::async def compact("]}, {}, False)
     assert bad == []
 
 
@@ -1326,8 +1326,8 @@ def test_the_companion_count_finds_literals_anchored_to_text():
     assert A.text_anchored("async def compact(self, msgs: list) -> list:")
     assert A.text_anchored("CAP = 3")
     line = ("| 7 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D "
-            "<!--claim: row_7 \\| code=solus/m.py::def a( "
-            "\\| stub=solus/m.py::def b(self, x: int) -> int: "
+            "<!--claim: row_7 \\| code=stick/m.py::def a( "
+            "\\| stub=stick/m.py::def b(self, x: int) -> int: "
             "\\| test=tests/t.py::test_a --> |")
     n, total, rows = A.anchor_counts(line)
     assert (n, total, rows) == (1, 2, ["7"])
@@ -1372,7 +1372,7 @@ def test_a_row_with_the_wrong_number_of_cells_stops_the_run():
 
 
 def test_a_long_row_stops_the_run_too():
-    long = "| 144 | x | y | missing=solus/tools.py::def f( --> | z | w | " \
+    long = "| 144 | x | y | missing=stick/tools.py::def f( --> | z | w | " \
            "peer ahead | 2 useful | gap | R |"
     with pytest.raises(ValueError) as e:
         A.rows_of("\n".join([_HEAD, long]))

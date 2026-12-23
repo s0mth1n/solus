@@ -21,8 +21,8 @@ import tempfile
 
 import httpx
 
-from solus.config import Config, Provider
-from solus.llm import LLM, AllProvidersDown
+from stick.config import Config, Provider
+from stick.llm import LLM, AllProvidersDown
 
 # The payload as the provider sent it. Field layout and the two token counts
 # are exact; the reasoning text is shortened to its presence.

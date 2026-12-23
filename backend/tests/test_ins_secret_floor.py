@@ -18,7 +18,7 @@ import json
 
 import pytest
 
-from solus import consent, redact, secrets
+from stick import consent, redact, secrets
 
 from test_appapi import make, req
 

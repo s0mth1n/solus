@@ -4,7 +4,7 @@ import asyncio
 import time
 
 from test_core import make_app, run, turns_called
-from solus.agent import _chain_open
+from stick.agent import _chain_open
 
 
 def test_chain_open_shape():
@@ -279,7 +279,7 @@ def test_a_real_credential_is_still_refused_and_the_refusal_is_spoken(tmp_path):
     """The narrow set keeps PINs, passwords, OTPs, cards and keys.  And a
     refusal is never silent: the tool result tells the model to say it, which
     is the same rule as a gate that may not report clean in silence."""
-    from solus.tools import looks_secret
+    from stick.tools import looks_secret
     assert not looks_secret("the farmhouse gate code is 4417")
     assert not looks_secret("the building code is 1102")
     for secret in ("my pin is 4821", "password is hunter2",

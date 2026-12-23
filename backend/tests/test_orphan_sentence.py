@@ -38,7 +38,7 @@ def _line(app):
 
 
 def test_the_line_names_the_checkpoint_period_it_can_prove(tmp_path, monkeypatch):
-    import solus.store as store_mod
+    import stick.store as store_mod
     app, srv = _app(tmp_path)
     monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_PERIOD_S", 300)
     _one_pass(app)
@@ -55,7 +55,7 @@ def test_the_line_names_the_checkpoint_period_it_can_prove(tmp_path, monkeypatch
 
 
 def test_a_period_that_is_not_whole_minutes_is_said_in_seconds(tmp_path, monkeypatch):
-    import solus.store as store_mod
+    import stick.store as store_mod
     app, srv = _app(tmp_path)
     monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_PERIOD_S", 90)
     _one_pass(app)
@@ -86,7 +86,7 @@ def _expected(win):
 def test_one_minute_is_singular(tmp_path, monkeypatch):
     """60 s is the value the rule routes to the minutes arm, so it is the edge
     that has to be pinned - the plural is what it would get wrong."""
-    import solus.store as store_mod
+    import stick.store as store_mod
     app, srv = _app(tmp_path)
     monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_PERIOD_S", 60)
     _one_pass(app)
@@ -97,7 +97,7 @@ def test_one_minute_is_singular(tmp_path, monkeypatch):
 def test_seconds_just_below_the_minute_edge_are_exact(tmp_path, monkeypatch):
     """47 s is legal, below the arm, and not a round number: the seconds arm
     must pass it through unchanged."""
-    import solus.store as store_mod
+    import stick.store as store_mod
     app, srv = _app(tmp_path)
     monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_PERIOD_S", 47)
     _one_pass(app)

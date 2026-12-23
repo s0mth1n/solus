@@ -7,7 +7,7 @@ or an API change return the same shape.
 """
 import asyncio
 
-from solus.telegram import Telegram
+from stick.telegram import Telegram
 
 
 def _run_setup(monkeypatch, payload):

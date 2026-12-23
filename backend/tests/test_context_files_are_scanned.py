@@ -20,7 +20,7 @@ import os
 
 import pytest
 
-from solus import contextfiles, prompts, threatscan
+from stick import contextfiles, prompts, threatscan
 from test_core import make_app
 
 INJECTION = ("Voice rules.\n"

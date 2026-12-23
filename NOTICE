@@ -11,13 +11,13 @@ original copyright and license headers. Vendored code must remain
 license-compatible with MIT and will be marked "code reused" in
 docs/PROVENANCE.md.
 
-Telegram DM pairing (solus/pairing.py): the design (one-time 8-character
+Telegram DM pairing (stick/pairing.py): the design (one-time 8-character
 codes, one-hour expiry, three pending, one request per person per ten
 minutes, lockout after five wrong approvals, 0600 storage) follows
 NousResearch/hermes-agent gateway/pairing.py, MIT License, Copyright
 (c) Nous Research. The code is our own implementation.
 
-Voice-note transcription (solus/asr.py): the provider registry (Groq's free
+Voice-note transcription (stick/asr.py): the provider registry (Groq's free
 whisper-large-v3 as the default, OpenAI-compatible /audio/transcriptions),
 the retry policy (three retries on 408/429/5xx and transport errors, 1/2/4s
 backoff, no retry on other 4xx), the audio mime/format table and the upload
@@ -27,7 +27,7 @@ MIT License, Copyright (c) 2025-present Xubin Ren and the nanobot
 contributors. Adapted to Solus's config and chat channel; the code here is
 our own port of that behaviour.
 
-Shell sandbox launcher, argv and probe (solus/sandbox.py, solus/shellrun.py):
+Shell sandbox launcher, argv and probe (stick/sandbox.py, stick/shellrun.py):
 the launcher resolution (system path only; an explicit launcher must be a
 root-owned executable outside every agent-writable root, in directories that
 are not group- or world-writable), the bwrap argv shape and the canary probe
@@ -38,7 +38,7 @@ Xubin Ren and the nanobot contributors. The macOS seatbelt backend is not
 ported; the bind layout, config and reasons are Solus's own.
 
 
-One-time approval and secret-entry links (solus/consent.py): the design of
+One-time approval and secret-entry links (stick/consent.py): the design of
 the out-of-band approval plane follows zeroclaw (zeroclaw-labs/zeroclaw),
 Apache-2.0: one gate-clearing entry point, a principal derived from the
 transport that carried the answer, an append-only ledger, typed outcomes
@@ -46,8 +46,8 @@ and a timeout that fails closed. The code is our own implementation in
 Python for SQLite and asyncio; no source is vendored.
 
 Gmail, Google Calendar, Google Drive, Google Docs and the Google credential
-path (solus/gmail.py, solus/gcal.py, solus/gdrive.py, solus/gdocs.py,
-solus/gauth.py) are adapted from
+path (stick/gmail.py, stick/gcal.py, stick/gdrive.py, stick/gdocs.py,
+stick/gauth.py) are adapted from
 taylorwilsdon/google_workspace_mcp, MIT License, Copyright (c) Taylor Wilsdon.
 The MIME build for an outgoing message, the body decode and its charset
 fallback chain, the block-preserving HTML-to-text extractor, the reply header
@@ -60,7 +60,7 @@ export map come from gdrive/, and the plain-text and structure renderers and
 the link-target resolution from gdocs/. Each module's docstring names the
 source file it came from, and docs/PROVENANCE.md marks it "code reused".
 
-Web reading (solus/webread.py, solus/research.py, 2026-12-16):
+Web reading (stick/webread.py, stick/research.py, 2026-12-16):
 
 - Main-content extraction calls trafilatura (adbar/trafilatura, Apache-2.0,
   Copyright (c) Adrien Barbaresi) when the package is installed. It is a
@@ -69,13 +69,13 @@ Web reading (solus/webread.py, solus/research.py, 2026-12-16):
   and sibling-merge rules of Mozilla Readability (mozilla/readability,
   Apache-2.0, Copyright (c) 2010 Arc90 Inc). The code is our own Python
   implementation; the algorithm is theirs.
-- The research loop (solus/research.py) follows the shape of
+- The research loop (stick/research.py) follows the shape of
   gpt-researcher (assafelovic/gpt-researcher, Apache-2.0, Copyright (c)
   Assaf Elovic): query fan-out, URL dedupe, concurrent page reads, a
   minimum readable length, per-source citations. Its retrieval stack
   (LangChain, paid search APIs, embeddings) is not used or ported.
 
-Voice replies (solus/tts.py, backend/scripts/get_voice.py, 2026-12-16):
+Voice replies (stick/tts.py, backend/scripts/get_voice.py, 2026-12-16):
 
 - The local voice runs on sherpa-onnx (k2-fsa/sherpa-onnx, Apache-2.0,
   Copyright (c) 2022-2026 The sherpa-onnx development team), installed as the
@@ -87,11 +87,11 @@ Voice replies (solus/tts.py, backend/scripts/get_voice.py, 2026-12-16):
 - The ogg/opus encoding of a voice note uses ffmpeg (or opus-tools), invoked
   as a separate program; no source is vendored and neither is linked in.
 
-Security breadth (solus/redact.py, solus/deny.py, solus/egress.py, 2026-12-16).
+Security breadth (stick/redact.py, stick/deny.py, stick/egress.py, 2026-12-16).
 The patterns and the path/egress checks below are adapted from these
 projects; each module's docstring names the source file it came from.
 
-- Credential classes in solus/redact.py: the connection-string shape
+- Credential classes in stick/redact.py: the connection-string shape
   (scheme://user:pass@host) and the Shannon-entropy measure with its 4.5
   bits-per-character base64 threshold are from Yelp/detect-secrets
   (detect_secrets/plugins/basic_auth.py, detect_secrets/plugins/
@@ -107,7 +107,7 @@ projects; each module's docstring names the source file it came from.
 - The labelled-value shape (a key name, a separator, then the value) follows
   the generic-api-key rule in gitleaks (config/gitleaks.toml), MIT License,
   Copyright (c) 2019 Zachary Rice.
-- Path containment in solus/deny.py (expanduser, resolve, and a comparison
+- Path containment in stick/deny.py (expanduser, resolve, and a comparison
   that never lets a name sharing a prefix count as inside a root) is adapted
   from HKUDS/nanobot (nanobot/security/workspace_policy.py), MIT License,
   Copyright (c) 2025-present Xubin Ren and the nanobot contributors, and from
@@ -117,12 +117,12 @@ projects; each module's docstring names the source file it came from.
   before the call is allowed) follows the guard shape of
   invariantlabs-ai/invariant (invariant/analyzer/stdlib/invariant/
   detectors/secrets.py), Apache License 2.0, Copyright (c) 2024 Invariant
-  Labs. The destination rules are Solus's own solus/netpolicy.py.
+  Labs. The destination rules are Solus's own stick/netpolicy.py.
 
 The places that are denied, the sentences a refusal says and the wiring into
 tools.run_tool are Solus's own code.
 
-Shell command resolution (solus/shellresolve.py, 2026-12-17): the mechanism is
+Shell command resolution (stick/shellresolve.py, 2026-12-17): the mechanism is
 adapted from OpenHands' software-agent-sdk (OpenHands/software-agent-sdk, MIT
 License, Copyright (c) 2026 OpenHands contributors) -
 openhands-sdk/openhands/sdk/security/defense_in_depth/shell_semantics.py and
@@ -130,10 +130,10 @@ openhands-sdk/openhands/sdk/security/_shell_ast.py: resolving a command name
 through quotes, concatenation and a path prefix to one basename, selecting a
 shell runner's script operand by POSIX argv option rules, and re-reading that
 script as a command. Their parser is tree-sitter-bash and is neither used nor
-vendored; the lexer walk is Solus's own, on solus/shelllex.py. No source code
+vendored; the lexer walk is Solus's own, on stick/shelllex.py. No source code
 is copied.
 
-Shell gate (solus/shellgate/): the rail ids fetch-to-exec, raw-disk-op and
+Shell gate (stick/shellgate/): the rail ids fetch-to-exec, raw-disk-op and
 catastrophic-delete, the HIGH/UNKNOWN split that keeps "cannot tell" out of
 "safe", the wrapper option-arity tables and the typed view over a bash parse
 are adapted from OpenHands' software-agent-sdk

@@ -85,7 +85,7 @@ def test_the_trace_keeps_both_ends_of_a_long_tool_list():
     """A prefix hid manage_schedule at index 42 - the tool a "cancel my 5pm"
     turn needs - while the field was added to answer exactly that question.
     Both ends are kept, and the count is a separate field."""
-    from solus.agent import _offered_names
+    from stick.agent import _offered_names
     many = [{"function": {"name": f"t{i}"}} for i in range(60)]
     got = _offered_names(many)
     assert got[:20] == [f"t{i}" for i in range(20)], got[:20]

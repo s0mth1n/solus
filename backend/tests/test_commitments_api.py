@@ -99,7 +99,7 @@ def test_boundary_event_is_history_and_clears_nothing(tmp_path):
     rows = api.store.db.execute(
         "SELECT type FROM app_history ORDER BY id").fetchall()
     assert [r["type"] for r in rows] == ["reply", "boundary", "reply"]
-    assert "queued" in __import__("solus.appapi", fromlist=["x"]).EVENT_TYPES
+    assert "queued" in __import__("stick.appapi", fromlist=["x"]).EVENT_TYPES
 
 
 def test_history_replay_includes_boundary(tmp_path):
@@ -133,7 +133,7 @@ def test_events_replay_includes_boundary_and_queued(tmp_path):
 
 
 def test_boundary_survives_outbox_pruning(tmp_path, monkeypatch):
-    from solus import appapi
+    from stick import appapi
     monkeypatch.setattr(appapi, "MAX_OUTBOX", 20)
     api, _ = make(tmp_path)
     api.emit("boundary", text="New topic", ts_ms=1)

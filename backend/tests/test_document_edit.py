@@ -14,7 +14,7 @@ import zipfile
 
 import pytest
 
-from solus import checkpoints, docedit, docread, slidewrite
+from stick import checkpoints, docedit, docread, slidewrite
 
 BODY = "Q3 plan\n---\nRevenue\n- up 12%"
 
@@ -162,7 +162,7 @@ def test_the_edited_deck_opens_in_a_real_consumer(tmp_path):
 
 
 def test_both_tools_are_registered_and_kept_off_a_read_only_ask():
-    from solus import tools
+    from stick import tools
     assert "slides" in tools._IMPLS and "edit_document" in tools._IMPLS
     assert "edit_document" in tools.READ_ONLY_OFF
     assert "slides" in tools.READ_ONLY_OFF

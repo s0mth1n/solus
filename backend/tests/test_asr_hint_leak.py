@@ -13,7 +13,7 @@ import json
 import os
 import re
 
-from solus import asr
+from stick import asr
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
 RECORDED = json.load(open(os.path.join(FIX, "recorded.json"), encoding="utf-8"))

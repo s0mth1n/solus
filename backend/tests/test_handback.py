@@ -23,7 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus import tools  # noqa: E402
+from stick import tools  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -437,7 +437,7 @@ def test_a_slow_piece_is_not_announced_as_a_tap_he_never_gave(tmp_path):
     different answers. The line said "waiting for your tap" for both, so a
     slow search was reported at boot as a card he had not answered.
     """
-    from solus.agent import _orphan_line
+    from stick.agent import _orphan_line
     assert "your tap" not in _orphan_line([(4, "history_search", False)])
     assert "no result from it" in _orphan_line([(4, "history_search", False)])
     # the card case keeps the answer it cannot give: the tap may have landed

@@ -6,14 +6,14 @@ a script or an operator subcommand that is not there. It is the same shape of
 lie - the words are checked, the thing they point at is not - and it cost us a
 real one: a run artifact told a reader to run
 `python3 -c 'from tests import rehearsal'`, which cannot work because rehearsal
-lives at solus/rehearsal.py. Nobody caught it until it was already published.
+lives at stick/rehearsal.py. Nobody caught it until it was already published.
 
 WHAT THIS EXECUTES AND WHAT IT DOES NOT. Executing every documented command is
 neither safe nor possible here: `--rehearse` installs into a chroot, `solus-ctl`
 is a binary the installer writes, and the install path needs root. So the test
 splits the commands into three, and every command lands in exactly one:
 
-  - CHECKED: the thing the command names is resolved. A `python -m solus --flag`
+  - CHECKED: the thing the command names is resolved. A `python -m stick --flag`
     must name a flag the CLI dispatches; a `python3 -c 'from x import y'` must
     import; a `bash deploy/install.sh --flag` must name a script that exists and
     a flag that script reads.
@@ -71,7 +71,7 @@ SKIP_REASONS = {
 
 _CMD = re.compile(
     r"(?:^|\s|`)(?P<cmd>"
-    r"python3? -m solus[^`\n]*"
+    r"python3? -m stick[^`\n]*"
     r"|python3? -c [^`\n]+"
     r"|bash deploy/install\.sh[^`\n]*"
     r"|sudo -u solus [^`\n]*"
@@ -94,8 +94,8 @@ def _commands():
 
 
 def _cli_flags() -> set:
-    """Every flag solus/__main__.py actually dispatches on."""
-    src = (ROOT / "backend" / "solus" / "__main__.py").read_text(
+    """Every flag stick/__main__.py actually dispatches on."""
+    src = (ROOT / "backend" / "stick" / "__main__.py").read_text(
         encoding="utf-8")
     return set(re.findall(r'"(--[a-z0-9-]+)"', src))
 
@@ -117,7 +117,7 @@ def test_every_documented_command_is_checked_or_skipped_with_a_reason():
             continue
         if "python3 -c" in cmd or "python -c" in cmd:
             continue                      # resolved by the import test below
-        if "-m solus" in cmd:
+        if "-m stick" in cmd:
             continue                      # resolved by the flag test below
         if "install.sh" in cmd:
             continue                      # resolved by the script test below
@@ -128,13 +128,13 @@ def test_every_documented_command_is_checked_or_skipped_with_a_reason():
         + "; ".join(unexplained))
 
 
-def test_every_documented_solus_flag_is_one_the_cli_dispatches():
-    """`python -m solus --flag` must name a flag __main__ acts on."""
+def test_every_documented_stick_flag_is_one_the_cli_dispatches():
+    """`python -m stick --flag` must name a flag __main__ acts on."""
     flags = _cli_flags()
     assert flags, "no flags found in __main__.py: the extraction is wrong"
     bad = []
     for rel, line, cmd in _commands():
-        if "-m solus" not in cmd:
+        if "-m stick" not in cmd:
             continue
         for flag in re.findall(r"(--[a-z0-9-]+)", cmd):
             if flag not in flags:

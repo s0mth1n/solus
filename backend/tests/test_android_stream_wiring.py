@@ -15,7 +15,7 @@ keepalive retuned on one side only.
 import os
 import re
 
-from solus import appapi
+from stick import appapi
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ANDROID = os.path.join(os.path.dirname(os.path.dirname(HERE)), "android")

@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-from solus import shellrun
+from stick import shellrun
 from test_core import make_app
 
 
@@ -218,7 +218,7 @@ def test_a_cancelled_schedule_stops_the_run_that_is_going(tmp_path):
 def test_a_watch_cancelled_mid_check_does_not_speak(tmp_path, monkeypatch):
     """The fetch is where the seconds go; a cancel during it must not be
     followed by one more message."""
-    from solus import egress
+    from stick import egress
 
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
 

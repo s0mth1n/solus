@@ -1,6 +1,6 @@
 # VISION audit: every rule against the code
 
-**Audited commit:** `f7b7c18fb`, branch `docs/vision-5-continuity-and-design` (the head of the #63-#67 stack). `backend/solus/agent.py` is 48,682 lines there and `backend/tests/` holds 1,099 test files.
+**Audited commit:** `f7b7c18fb`, branch `docs/vision-5-continuity-and-design` (the head of the #63-#67 stack). `backend/stick/agent.py` is 48,682 lines there and `backend/tests/` holds 1,099 test files.
 
 **Every count, rule number and line number in this file is as of `f7b7c18fb`, and only of it.** VISION.md is 86 bullets at that commit and 18 bullets on main at `586d5701`, because the fold is not merged: the counts below describe the folded file, and the same rule sits at a different place in the shorter one. The code line numbers are as of `f7b7c18fb` too, and they drift as main moves: re-checked against main at `dbc14afd`, the chain's step tuple is at `12608` (was `12630`) and the delivery bounce at `11916` (was `11919`), while VISION.md's own numbering differs far more because the file is much shorter there. So a reader on main should search for the symbol named beside the number rather than trust the number.
 
@@ -26,7 +26,7 @@ The five partials and three absences are filed as issues; the stale "not built" 
 
 1. **VISION.md has no guard at all** (issue #23, carried over from the archive's #119 during the rebuild). 86 bullets, zero claim markers, and `docs_truth.py` does not open the file. Every other doc the owner judges solus by is checked; the spec they are all measured against is not.
 2. **"Nothing streams" is false** (rule 63). `agent.py:24345` streams model deltas to the app on every ordinary turn, and `tests/test_stream_text_display.py` pins that it does. The chat channel still sends one whole answer, so the rule is half true and stated as whole.
-3. **"Never a phone app" is false** (rule 78). The tree ships `android/` (78 files, `MainActivity.kt`, `AgentApi.kt`), `solus/phone.py`, and two open PRs on it. The file also says the app is a front door (rule 02) and that phone control is left out (rule 05): three bullets that cannot all be true.
+3. **"Never a phone app" is false** (rule 78). The tree ships `android/` (78 files, `MainActivity.kt`, `AgentApi.kt`), `stick/phone.py`, and two open PRs on it. The file also says the app is a front door (rule 02) and that phone control is left out (rule 05): three bullets that cannot all be true.
 4. **"A row is done only when its text holds something the ask can use"** (rule 09) is implemented as "not empty and not a bare done". No figure and no completed action are checked; a long paragraph that answers nothing passes.
 5. **"An ambiguous steer gets a scope question"** (rule 22) is deliberately not done: `agent.py:16139` folds any steer into the running task and says why ("an extra note in a running task is harmless"). The scope question exists for park and stop, not for a steer.
 
@@ -146,7 +146,7 @@ The five partials and three absences are filed as issues; the stale "not built" 
 | 75 | Secrets are redacted everywhere | done | `redact.py` (1115 lines) | `test_redact_breadth.py` (8), `test_secrets_boundary.py` (8); canfail #107 | - |
 | 76 | The owner's word wins over any record, and the record is still checked | done | owner trust over rows (`store.py:4754`), supersede by his words | `test_recall_correction_first.py`, `test_memory_trust.py` | - |
 | 77 | Only the allowed users get answers | done | `telegram.py:897` | `test_stranger_nothing.py`, `test_tg_allowed_updates.py` | - |
-| 78 | It is chat only: one VPS and Telegram, never a phone app | **absent** | contradicted: `android/` (78 files), `solus/phone.py`, `appapi.py`, PRs #93/#94 | `test_android_compiles.py` pins the app | A phone app is in the tree and under active work; the rule says there never is one |
+| 78 | It is chat only: one VPS and Telegram, never a phone app | **absent** | contradicted: `android/` (78 files), `stick/phone.py`, `appapi.py`, PRs #93/#94 | `test_android_compiles.py` pins the app | A phone app is in the tree and under active work; the rule says there never is one |
 
 ## Decided not to guard (5 decisions, all still hold)
 

@@ -10,7 +10,7 @@ message failed there and worked on Telegram only because Telegram re-splits.
 Pinned here: every part is within the limit, the code comes back whole and in
 order, and every part is still a closed fence around its own lines.
 """
-from solus import msgshape
+from stick import msgshape
 
 LIMIT = 4000
 

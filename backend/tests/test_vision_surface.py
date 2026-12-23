@@ -36,8 +36,8 @@ import os
 
 from test_core import run
 
-SOLUS = os.path.join(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))), "solus")
+STICK = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "stick")
 
 SHARED = {
     "_photo_pdf_turn": "the scan-to-PDF lane",
@@ -76,7 +76,7 @@ def _vision_entry_points():
     image: it builds the image content (vision.parts), decodes a photo
     (vision.read), or passes needs_vision to the model."""
     found = {}
-    for path in sorted(glob.glob(os.path.join(SOLUS, "*.py"))):
+    for path in sorted(glob.glob(os.path.join(STICK, "*.py"))):
         with open(path, encoding="utf-8") as f:
             src = f.read()
         tree = ast.parse(src)
@@ -132,8 +132,8 @@ def test_plumbing_never_speaks_to_him():
 
 
 def _function_body(name):
-    """Source of a named function anywhere in solus/*.py."""
-    for path in sorted(glob.glob(os.path.join(SOLUS, "*.py"))):
+    """Source of a named function anywhere in stick/*.py."""
+    for path in sorted(glob.glob(os.path.join(STICK, "*.py"))):
         with open(path, encoding="utf-8") as f:
             src = f.read()
         for node in ast.walk(ast.parse(src)):
@@ -160,8 +160,8 @@ def test_declared_entry_points_route_their_vision_failure():
 def test_a_receipt_vision_failure_answers_with_the_shared_line():
     """Path test: a provider failure on the receipt lane is the shared line,
     and no Python exception name reaches him."""
-    from solus import receipt
-    from solus.llm import VisionUnavailable
+    from stick import receipt
+    from stick.llm import VisionUnavailable
 
     class _App:
         def _vision_failed_line(self):
@@ -181,7 +181,7 @@ def test_a_receipt_vision_failure_answers_with_the_shared_line():
 def test_a_receipt_verdict_stays_the_lanes_own_sentence():
     """The other half: a page that is not a receipt is this lane's judgement,
     and it keeps its own words."""
-    from solus import receipt
+    from stick import receipt
     rec = receipt.Receipt(not_a_receipt="this looks like a bus ticket")
     said = receipt.report(rec)
     assert said.startswith("I could not read this as a receipt:"), said
@@ -195,7 +195,7 @@ def test_the_receipt_lane_can_actually_build_a_vision_request():
     call is now asserted against the signature rather than by a comment."""
     import inspect
 
-    from solus import vision
+    from stick import vision
 
     params = list(inspect.signature(vision.parts).parameters)
     assert params == ["images", "text", "left_out"], params
@@ -207,8 +207,8 @@ def test_a_receipt_with_no_reader_asks_for_the_text_not_a_retry():
     """The third route, and it must not collapse into the shared line: "the
     reader failed on a good photo" and "this box has no reader" are different
     events, and the second is not something to try again."""
-    from solus import receipt
-    from solus.llm import NoVisionProvider
+    from stick import receipt
+    from stick.llm import NoVisionProvider
 
     class _App:
         def _vision_failed_line(self):

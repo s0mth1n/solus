@@ -12,7 +12,7 @@ new message unsearchable, and a fix that only inserts leaves the old one
 findable.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _index_texts(st):

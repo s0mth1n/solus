@@ -25,7 +25,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
 
-from solus import tools  # noqa: E402
+from stick import tools  # noqa: E402
 
 CHATTER = [
     "Ann: anyone up for badminton sunday?",

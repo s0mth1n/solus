@@ -20,7 +20,7 @@ itself, so it measures the closed turn no matter what the default is.
 import json
 from types import SimpleNamespace
 
-from solus import tools
+from stick import tools
 
 #: FRONT_ADMIN names a front schema can carry at all. A name in the block and
 #: not in FRONT_TOOLS can never appear on a front turn however the gate reads;

@@ -13,7 +13,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import outgoing  # noqa: E402
+from stick import outgoing  # noqa: E402
 from test_voice8 import _voice_app, run  # noqa: E402
 
 

@@ -20,9 +20,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from test_core import run  # noqa: E402
 
-from solus import search as S  # noqa: E402
-from solus.config import Config  # noqa: E402
-from solus.llm import Provider  # noqa: E402
+from stick import search as S  # noqa: E402
+from stick.config import Config  # noqa: E402
+from stick.llm import Provider  # noqa: E402
 import pytest
 
 

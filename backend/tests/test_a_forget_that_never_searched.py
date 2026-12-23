@@ -21,8 +21,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import agent as agent_mod
-from solus import tools as tools_mod
+from stick import agent as agent_mod
+from stick import tools as tools_mod
 
 HONEST = "That did not delete on my side - it is still in memory."
 NOTHING = "There was nothing in memory on that to delete."
@@ -62,9 +62,9 @@ class _Fake:
         self._mem_before = None
         # the prestep calls these on the instance; bind the real ones so the
         # test exercises the code under test and not a stub of it
-        self._forget_from_text = agent_mod.Solus._forget_from_text.__get__(
+        self._forget_from_text = agent_mod.Stick._forget_from_text.__get__(
             self, _Fake)
-        self._pin_from_text = agent_mod.Solus._pin_from_text.__get__(
+        self._pin_from_text = agent_mod.Stick._pin_from_text.__get__(
             self, _Fake)
 
     def trace(self, event, **kw):
@@ -77,14 +77,14 @@ class _Fake:
 def _claim(store, text, reply_to=7):
     """The claim the turn records, through the real prestep."""
     f = _Fake(store)
-    claim = asyncio.run(agent_mod.Solus._memory_prestep(f, text, reply_to))
+    claim = asyncio.run(agent_mod.Stick._memory_prestep(f, text, reply_to))
     f._claim_by_msg[reply_to] = claim
     return f, claim
 
 
 def _line(f, reply_to=7):
     """What he is actually told, through the real guard."""
-    return agent_mod.Solus._claim_guard(f, "", reply_to)
+    return agent_mod.Stick._claim_guard(f, "", reply_to)
 
 
 def test_a_store_that_raised_is_not_a_search_that_found_nothing():

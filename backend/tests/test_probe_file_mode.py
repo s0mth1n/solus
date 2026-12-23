@@ -1,7 +1,7 @@
 """The probe's inside file crosses a uid boundary, so its mode decides whether
 the handoff works at all.
 
-His box ran the app with umask 077 (solus/privatefs.py harden), the sandboxed
+His box ran the app with umask 077 (stick/privatefs.py harden), the sandboxed
 shell inherited it and dropped to solus-shell, and the inside file landed 0600
 owned by that uid. The host reads it back as the service user, could not, and
 reported a working sandbox as no_write - which then refused every shell command
@@ -20,7 +20,7 @@ import subprocess
 
 import pytest
 
-from solus import sandbox, shellrun
+from stick import sandbox, shellrun
 
 
 @pytest.fixture

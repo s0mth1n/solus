@@ -11,8 +11,8 @@ import json
 import os
 import time
 
-from solus import budget
-from solus.store import Store
+from stick import budget
+from stick.store import Store
 
 DAY = 86400
 

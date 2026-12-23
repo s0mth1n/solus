@@ -6,9 +6,9 @@ import os
 
 import pytest
 
-from solus import deny, tools
-from solus.config import Config
-from solus.store import Store
+from stick import deny, tools
+from stick.config import Config
+from stick.store import Store
 
 HOME = os.path.expanduser("~")
 
@@ -183,7 +183,7 @@ def test_the_sandbox_switch_is_the_environment_not_the_file(tmp_path):
     """One switch. systemd loads the env and the installer writes it, so the env
     wins over the config file rather than the two disagreeing."""
     import os
-    from solus import config as config_mod
+    from stick import config as config_mod
     p = tmp_path / "c.yaml"
     p.write_text("deployment: x\ntelegram:\n  enabled: false\n  token_env: T\n"
                  "  allowed_users: [1]\npaths:\n  data: " + str(tmp_path) + "\n"
@@ -193,12 +193,12 @@ def test_the_sandbox_switch_is_the_environment_not_the_file(tmp_path):
                  "    api_key_env: NVIDIA_API_KEY\n    model: m\n")
     os.environ["NVIDIA_API_KEY"] = "sk-x"
     try:
-        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
+        os.environ.pop("STICK_REQUIRE_SANDBOX", None)
         assert config_mod.load(str(p)).shell_sandbox_required is False
-        os.environ["SOLUS_REQUIRE_SANDBOX"] = "1"
+        os.environ["STICK_REQUIRE_SANDBOX"] = "1"
         assert config_mod.load(str(p)).shell_sandbox_required is True
     finally:
-        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
+        os.environ.pop("STICK_REQUIRE_SANDBOX", None)
 
 
 def test_the_apps_own_token_is_refused_without_a_cfg(tmp_path):

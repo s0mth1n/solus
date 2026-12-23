@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_core import make_app  # noqa: E402
-from solus.agent import (  # noqa: E402
+from stick.agent import (  # noqa: E402
     _ambiguous_artifact_line, _same_name_ambiguity)
 
 

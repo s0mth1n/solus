@@ -14,7 +14,7 @@ cannot lift a row that matches half as well over one that matches fully.
 
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 DAY = 86400.0

@@ -3,8 +3,8 @@ import types
 
 import pytest
 
-from solus import cmdhist
-from solus.store import Store
+from stick import cmdhist
+from stick.store import Store
 
 
 class Fake:
@@ -167,7 +167,7 @@ def _ctx(tmp_path):
 
 
 def test_the_history_tool_returns_the_list(tmp_path):
-    from solus import tools
+    from stick import tools
     ctx = _ctx(tmp_path)
     cmdhist.record(ctx.store, "mkdir -p out/notes", DATA)
     out = _run(tools._command_history({"limit": 5}, ctx, None))
@@ -192,7 +192,7 @@ def test_the_helper_runs_after_another_file_emptied_the_loop(tmp_path):
     RuntimeError - so the four tests here passed alone and failed in a run
     that put that file first. It now makes its own loop, so order is moot."""
     import asyncio
-    from solus import tools
+    from stick import tools
 
     async def _nothing():
         return None
@@ -219,7 +219,7 @@ class _App:
 
 def test_repeat_command_cards_it_then_runs_the_exact_text(tmp_path,
                                                           monkeypatch):
-    from solus import tools
+    from stick import tools
     ctx = _ctx(tmp_path)
     cmdhist.record(ctx.store, "mkdir -p out/notes", DATA)
     ran = []
@@ -238,7 +238,7 @@ def test_repeat_command_cards_it_then_runs_the_exact_text(tmp_path,
 
 
 def test_repeat_command_does_not_run_when_he_says_no(tmp_path, monkeypatch):
-    from solus import tools
+    from stick import tools
     ctx = _ctx(tmp_path)
     cmdhist.record(ctx.store, "mkdir -p out/notes", DATA)
     ran = []
@@ -255,7 +255,7 @@ def test_repeat_command_does_not_run_when_he_says_no(tmp_path, monkeypatch):
 
 
 def test_repeat_command_refuses_a_redacted_row(tmp_path, monkeypatch):
-    from solus import tools
+    from stick import tools
     ctx = _ctx(tmp_path)
     cmdhist.record(ctx.store, "curl -H 'X-Token: ghp_abcdefghijklmnopqrst' x",
                    DATA)
@@ -273,7 +273,7 @@ def test_repeat_command_refuses_a_redacted_row(tmp_path, monkeypatch):
 
 def test_the_shell_records_what_it_ran(tmp_path, monkeypatch):
     """The choke point: every command that runs is recorded there."""
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert "cmdhist as _ch" in src
     assert "outcome=_ch.RAN if rc == 0 else _ch.FAILED" in src

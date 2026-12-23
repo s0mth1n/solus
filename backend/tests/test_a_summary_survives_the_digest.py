@@ -14,7 +14,7 @@ import json
 import re
 
 from test_core import make_app
-from solus import llm
+from stick import llm
 
 FILLER = ("so anyway i was walking past the market and thinking about the "
           "week ahead " * 40)

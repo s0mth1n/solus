@@ -81,14 +81,14 @@ def test_new_single_file_request_never_revises_an_old_task(tmp_path):
 
 
 def test_real_revision_of_a_finished_task_still_works(tmp_path):
-    from solus.agent import _NEW_FILE_ASK, _REFERS_BACK
+    from stick.agent import _NEW_FILE_ASK, _REFERS_BACK
     assert _NEW_FILE_ASK.search("make a text file notes.txt with the word world")
     assert not _NEW_FILE_ASK.search("make the Chera comparison include prices")
     assert _REFERS_BACK.search("make that file again with the word moon")
 
 
 def test_list_reply_is_delivered_whole_not_cut_mid_item():
-    from solus.agent import _report_reply, _answer_reply
+    from stick.agent import _report_reply, _answer_reply
     inline = ("Files found in Download: 1. 2026-12-07_06-17-02_813.hprof (51.06 MB) "
               "2. a.pdf (1 MB) 3. b.zip (3 MB) 4. c.jpg (2 MB) 5. d.txt (1 KB)")
     out = _report_reply(inline)
@@ -102,7 +102,7 @@ def test_list_reply_is_delivered_whole_not_cut_mid_item():
 
 
 def test_text_file_task_never_needs_a_pdf():
-    from solus.agent import _wants_pdf
+    from stick.agent import _wants_pdf
     assert not _wants_pdf("Make notes", "make notes.txt with the word world, then read it back and report the content")
     assert not _wants_pdf("Notes", "write a text file with a short report of the day")
     assert _wants_pdf("Brief", "make a pdf report of the monsoon")
@@ -110,6 +110,6 @@ def test_text_file_task_never_needs_a_pdf():
 
 
 def test_stale_bounce_is_not_a_failed_call_and_paraphrase_is_fine():
-    from solus.agent import _words, _GENERIC_BRIEF
+    from stick.agent import _words, _GENERIC_BRIEF
     for w in ("containing", "named", "return", "directory", "phone"):
         assert w in _GENERIC_BRIEF

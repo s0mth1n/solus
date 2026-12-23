@@ -8,8 +8,8 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import boxreport
-from solus.store import Store
+from stick import boxreport
+from stick.store import Store
 
 
 def _box(tmp_path, *, backup=True, bad_backup=False):
@@ -95,7 +95,7 @@ def test_the_exit_code_follows_the_worst_section(tmp_path):
 def test_the_sandbox_state_is_on_the_screen(tmp_path, monkeypatch):
     """A box running shell commands unconfined must say so here, in the one
     place the operator looks, not leave him to find out."""
-    from solus import shellrun
+    from stick import shellrun
     cfg = _box(tmp_path)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed", "reason":
@@ -122,7 +122,7 @@ def test_the_screen_says_which_file_it_could_not_read(tmp_path, monkeypatch):
     """A config that exists and cannot be read is not a config that says no,
     and the one line the operator reads must name it instead of naming a
     variable that was never set (main 12-16)."""
-    from solus import shellrun
+    from stick import shellrun
     cfg = _box(tmp_path)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed", "reason":
@@ -136,4 +136,4 @@ def test_the_screen_says_which_file_it_could_not_read(tmp_path, monkeypatch):
     sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
     assert "could not be read" in sec["line"]
     assert "refused rather than run unconfined" in sec["line"]
-    assert "SOLUS_REQUIRE_SANDBOX is set" not in sec["line"]
+    assert "STICK_REQUIRE_SANDBOX is set" not in sec["line"]

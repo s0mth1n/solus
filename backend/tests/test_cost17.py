@@ -4,8 +4,8 @@ import json
 import time
 import types
 
-from solus import usage
-from solus.store import Store
+from stick import usage
+from stick.store import Store
 from test_core import make_app, run
 
 

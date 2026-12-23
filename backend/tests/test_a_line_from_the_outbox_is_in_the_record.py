@@ -8,7 +8,7 @@ other side of the send.
 import asyncio
 
 from test_core import make_app
-from solus import telegram as T
+from stick import telegram as T
 
 
 def _rows(app):

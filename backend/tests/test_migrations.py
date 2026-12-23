@@ -15,8 +15,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import migrations as M
-from solus.store import Store, SCHEMA
+from stick import migrations as M
+from stick.store import Store, SCHEMA
 from test_core import turns_called  # noqa: E402
 
 OLD_SCHEMA = """
@@ -449,7 +449,7 @@ def test_a_turn_completes_on_the_store_the_older_build_wrote(tmp_path):
 
 
 def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
-    from solus import doctor as _doctor
+    from stick import doctor as _doctor
     from tests.test_core import make_app
     data = _copy_old_store(tmp_path)
     app, srv = make_app(data, [{"content": "ok"}])
@@ -550,7 +550,7 @@ def _added_clause(msg):
 
 
 def _doctor_schema_line(app):
-    from solus import doctor as _doctor
+    from stick import doctor as _doctor
     line = [c for c in _doctor.doctor(app)["checks"] if c["id"] == "schema"]
     assert line, "the doctor has no schema line"
     return line[0]
@@ -559,7 +559,7 @@ def _doctor_schema_line(app):
 def _probe_over(data):
     """`solus doctor` on a stopped instance: the read-only probe, which adds
     nothing, so what the store is missing stays missing."""
-    from solus.doctor import _Probe
+    from stick.doctor import _Probe
     from tests.test_core import make_cfg
     cfg = make_cfg(data, [])
     cfg.data_dir = str(data)          # the probe reads the dir it is given

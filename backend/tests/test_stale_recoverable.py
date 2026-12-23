@@ -11,8 +11,8 @@ import asyncio
 import time
 
 from test_core import make_app
-from solus import telegram as T
-from solus.store import Store
+from stick import telegram as T
+from stick.store import Store
 
 
 def test_an_old_message_is_stale_not_dead(tmp_path, monkeypatch):

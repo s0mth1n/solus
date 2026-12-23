@@ -15,9 +15,9 @@ delivery path that holds the payload.
 """
 from types import SimpleNamespace
 
-from solus import outgoing
-from solus.agent import Solus
-from solus.store import Store
+from stick import outgoing
+from stick.agent import Stick
+from stick.store import Store
 
 
 def _app(tmp_path):
@@ -28,7 +28,7 @@ def _app(tmp_path):
         cfg=SimpleNamespace(data_dir=str(tmp_path)),
         trace=lambda *a, **k: None,
         _delivering_result=False,
-        _front_acts=lambda mid: Solus._front_acts(real, mid))
+        _front_acts=lambda mid: Stick._front_acts(real, mid))
 
 
 def _say(app, text, mid=41):
@@ -46,7 +46,7 @@ def test_a_send_this_turn_has_no_row_for_is_corrected(tmp_path):
 def _would_be_dropped(text, kind):
     """The positive tests are only worth something if the sentence is a claim
     of that kind at all: an empty record must drop it."""
-    from solus import verify
+    from stick import verify
     _out, dropped, _e = verify.worker_result(text, acts=set(), files=(),
                                              only=(kind,))
     assert kind in dropped, (text, dropped)
@@ -181,7 +181,7 @@ def test_a_caption_naming_the_file_it_carries_is_left_alone(tmp_path):
     app.store.audit_add("front", "pdf", "msg=41", ok=True)
     text = "I've attached summary.txt."
     _would_be_dropped(text, "file")
-    assert Solus._caption(app, text, 41, files=("/tmp/x/summary.txt",)) == text
+    assert Stick._caption(app, text, 41, files=("/tmp/x/summary.txt",)) == text
 
 
 def test_a_caption_naming_a_file_it_does_not_carry_is_corrected(tmp_path):
@@ -190,7 +190,7 @@ def test_a_caption_naming_a_file_it_does_not_carry_is_corrected(tmp_path):
     could write, and it goes out over the wrong attachment."""
     app = _app(tmp_path)
     app.store.audit_add("front", "pdf", "msg=41", ok=True)
-    out = Solus._caption(app, "I've attached notes.md.", 41,
+    out = Stick._caption(app, "I've attached notes.md.", 41,
                          files=("/tmp/x/summary.txt",))
     assert "I've attached" not in out, out
     assert out.startswith("notes.md was not found"), out

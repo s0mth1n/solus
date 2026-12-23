@@ -1,4 +1,4 @@
-"""solus.phone: transports, stable refs, risk gate."""
+"""stick.phone: transports, stable refs, risk gate."""
 
 import asyncio
 import base64
@@ -9,8 +9,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 import os
-from solus import phone
-from solus.phone import (PhoneError, PhoneTools, RefTable, assess,
+from stick import phone
+from stick.phone import (PhoneError, PhoneTools, RefTable, assess,
                          classify_label)
 
 
@@ -421,7 +421,7 @@ def test_register_and_specs(tmp_path, monkeypatch):
     class A:
         class cfg:
             data_dir = str(tmp_path)
-    monkeypatch.delenv("SOLUS_ARC_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("STICK_ARC_TOKEN_FILE", raising=False)
     pt = phone.register(A)
     assert A.phone is pt
     assert pt.mcp.token_file == str(tmp_path / "arc_token")
@@ -531,7 +531,7 @@ def test_outward_taps_are_paced():
 def test_phone_tree_accepts_the_real_kotlin_shape():
     """The Android app answers {"elements": [...], "package": ...} with
     click/edit/scroll/focus flags."""
-    from solus import phone as P
+    from stick import phone as P
     tree = {"elements": [
         {"text": "Send", "desc": "", "id": "x:id/send", "class": "android.widget.Button",
          "bounds": [10, 20, 110, 80], "click": True, "edit": False,
@@ -557,7 +557,7 @@ def test_approval_survives_an_app_switch():
     not land on Solus. The app is reopened, the same Send button is found
     and tapped, and no second approval is asked."""
     msg = dict(TREE1, package="com.msg")
-    solus = {"package": "dev.solus.app", "elements": [
+    stick = {"package": "dev.solus.app", "elements": [
         {"class": "Button", "text": "Run", "clickable": True,
          "bounds": [0, 0, 100, 100]}]}
     asked = []
@@ -576,7 +576,7 @@ def test_approval_survives_an_app_switch():
 
     async def yes(summary, level):
         asked.append(summary)
-        holder["app"].tree = solus          # the owner is now in Solus
+        holder["app"].tree = stick          # the owner is now in Solus
         return True
 
     async def main():
@@ -823,7 +823,7 @@ def test_read_list_flags_incomplete_when_page_cap_hit():
 
 
 def test_list_reply_comes_from_tool_rows_and_count_claims_need_both_ends():
-    from solus.agent import _list_reply, _note_list_header
+    from stick.agent import _list_reply, _note_list_header
     class C: pass
     c = C()
     out = ("<untrusted>\n8 rows after 3 screens, end of list reached\n"
@@ -837,7 +837,7 @@ def test_list_reply_comes_from_tool_rows_and_count_claims_need_both_ends():
 
 
 def test_read_list_stacked_lines_in_one_clickable_row_are_one_row():
-    from solus.phone import _rows, RefTable
+    from stick.phone import _rows, RefTable
     els = RefTable().ingest({"elements": [
         {"class": "android.widget.RecyclerView", "scrollable": True,
          "bounds": [0, 100, 1000, 1900]},
@@ -853,12 +853,12 @@ def test_read_list_stacked_lines_in_one_clickable_row_are_one_row():
          "bounds": [100, 310, 900, 380]},
         {"class": "android.widget.TextView", "text": "3 KB",
          "bounds": [100, 390, 500, 460]}]}).elements
-    from solus.phone import _scroll_box
+    from stick.phone import _scroll_box
     assert _rows(els, _scroll_box(els)) == ["a.hprof | 51 MB", "b.pdf | 3 KB"]
 
 
 def test_tool_names_never_reach_the_owner():
-    from solus.agent import _clean_visible
+    from stick.agent import _clean_visible
     out = _clean_visible("I used phone_read_list and `delegate_task` for it.")
     assert "phone_" not in out and "delegate_task" not in out
 
@@ -872,7 +872,7 @@ def test_read_list_refuses_wrong_screen_and_accepts_exact_title():
 
 
 def test_list_container_is_the_recycler_not_the_pager_and_chrome_is_dropped():
-    from solus.phone import _rows, _scroll_box, RefTable
+    from stick.phone import _rows, _scroll_box, RefTable
     els = RefTable().ingest({"elements": [
         {"class": "androidx.viewpager.widget.ViewPager", "scrollable": True,
          "bounds": [0, 0, 1000, 2000]},
@@ -892,7 +892,7 @@ def test_list_container_is_the_recycler_not_the_pager_and_chrome_is_dropped():
 
 
 def test_unreliable_read_never_gives_a_count():
-    from solus.agent import _list_reply, _note_list_header
+    from stick.agent import _list_reply, _note_list_header
     class C: pass
     c = C()
     out = ("<untrusted>\n103 rows after 30 screens, may be incomplete: pages "
@@ -903,7 +903,7 @@ def test_unreliable_read_never_gives_a_count():
 
 
 def test_samsung_myfiles_dump_gives_one_row_per_file():
-    from solus.phone import _rows, _scroll_box, _screen_title_ok, RefTable
+    from stick.phone import _rows, _scroll_box, _screen_title_ok, RefTable
     def t(text, b, desc=""):
         d = {"class": "android.widget.TextView", "bounds": b}
         if text: d["text"] = text
@@ -995,7 +995,7 @@ def test_merge_keeps_the_overlap_and_drops_a_row_above_it():
     a real row above the overlap is dropped silently. This test exists so
     that if the shape ever changes, the suite says so instead of a file
     going missing off the end of a list he was reading."""
-    from solus.phone import _merge_rows
+    from stick.phone import _merge_rows
     merged = ["a | 1 KB", "b | 2 KB", "c | 3 KB"]
     assert _merge_rows(merged, ["c | 3 KB | Dec 3", "d | 4 KB"]) == 1
     assert merged == ["a | 1 KB", "b | 2 KB", "c | 3 KB | Dec 3", "d | 4 KB"]
@@ -1007,7 +1007,7 @@ def test_merge_keeps_the_overlap_and_drops_a_row_above_it():
 
 
 def test_merge_rows_matches_by_name_and_keeps_fuller_copy():
-    from solus.phone import _merge_rows
+    from stick.phone import _merge_rows
     merged = ["a | 1 KB | Dec 1", "b | 2 KB | Dec 2", "c | 3 KB"]
     added = _merge_rows(merged, ["b | 2 KB | Dec 2", "c | 3 KB | Dec 3",
                                  "d | 4 KB | Dec 4"])
@@ -1068,7 +1068,7 @@ text="23 Nov" bounds="[40,780][200,800]"
 
 def _dump_page(section):
     import re as _re
-    from solus.phone import Element, _rows
+    from stick.phone import Element, _rows
     part = _SYNTH_DUMP.split("== ")[section]
     els = [Element("e%d" % i, "android.widget.TextView", m.group(1), "",
                    [int(x) for x in m.groups()[1:]])
@@ -1080,7 +1080,7 @@ def _dump_page(section):
 
 
 def test_a_swipe_dump_merges_despite_clipped_edge_rows():
-    from solus.phone import _merge_rows
+    from stick.phone import _merge_rows
     before, after = _dump_page(1), _dump_page(2)
     assert before[0].startswith("leakcanary") and \
         before[3].startswith("chola-empire"), before

@@ -17,7 +17,7 @@ import asyncio
 import os
 import time
 
-from solus import health as H
+from stick import health as H
 from test_core import make_app
 
 
@@ -145,13 +145,13 @@ def test_health_is_unhealthy_when_the_poll_is_stale(tmp_path, monkeypatch):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(
         "deployment: \"test\"\ntelegram:\n  enabled: true\n"
-        "  token_env: SOLUS_TG_TOKEN\n  allowed_users: [1]\n"
+        "  token_env: STICK_TG_TOKEN\n  allowed_users: [1]\n"
         "services:\n  app_api: true\n"
         "providers:\n  - name: p1\n    base_url: http://127.0.0.1:9/v1\n"
         "    api_key_env: HEALTH_POLL_KEY\n    model: m1\n"
         f"paths:\n  data: {data}\n")
     os.environ["HEALTH_POLL_KEY"] = "sk-test"
-    os.environ["SOLUS_TG_TOKEN"] = "123:test-token"
+    os.environ["STICK_TG_TOKEN"] = "123:test-token"
     monkeypatch.setattr(H, "_alive", lambda pid: True)
     monkeypatch.setattr(H, "_last_poll", lambda d: time.time() - 400.0)
     monkeypatch.setattr(H, "lock_state", lambda d: "held")
@@ -167,13 +167,13 @@ def test_health_is_unhealthy_when_the_poller_gave_up(tmp_path, monkeypatch):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(
         "deployment: \"test\"\ntelegram:\n  enabled: true\n"
-        "  token_env: SOLUS_TG_TOKEN\n  allowed_users: [1]\n"
+        "  token_env: STICK_TG_TOKEN\n  allowed_users: [1]\n"
         "services:\n  app_api: true\n"
         "providers:\n  - name: p1\n    base_url: http://127.0.0.1:9/v1\n"
         "    api_key_env: HEALTH_POLL_KEY\n    model: m1\n"
         f"paths:\n  data: {data}\n")
     os.environ["HEALTH_POLL_KEY"] = "sk-test"
-    os.environ["SOLUS_TG_TOKEN"] = "123:test-token"
+    os.environ["STICK_TG_TOKEN"] = "123:test-token"
     monkeypatch.setattr(H, "_alive", lambda pid: True)
     monkeypatch.setattr(H, "_last_poll", lambda d: time.time() - 10.0)
     monkeypatch.setattr(H, "lock_state", lambda d: "held")

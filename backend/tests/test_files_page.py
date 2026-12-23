@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 
-from solus import appapi
+from stick import appapi
 from test_core import make_app
 
 

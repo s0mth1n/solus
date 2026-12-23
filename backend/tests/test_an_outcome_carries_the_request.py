@@ -13,7 +13,7 @@ creation rather than joined at read time, so it survives the chat being folded.
 WHAT THIS DOES NOT DO: it does not close an outcome, and it does not stop a
 part from closing. That is the second half of #313 and its own PR.
 """
-from solus.store import Store
+from stick.store import Store
 
 from test_core import make_app, run
 

@@ -17,7 +17,7 @@ knows how to write.
 
 import tempfile
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _store():

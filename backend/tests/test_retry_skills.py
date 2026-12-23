@@ -16,7 +16,7 @@ import asyncio
 import json
 import time as _t
 
-from solus import agent as ag
+from stick import agent as ag
 from test_core import make_app, run
 
 
@@ -112,7 +112,7 @@ def test_skills_lists_what_i_know_how_to_do(tmp_path):
     uses, so chat and tool cannot disagree."""
     import os
 
-    from solus import curator
+    from stick import curator
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     root = curator.approved_dir(app.cfg.data_dir)
     os.makedirs(root, exist_ok=True)

@@ -134,9 +134,9 @@ def test_the_reminder_backstop_swallows_a_passed_time(tmp_path):
     now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
     app, srv = _app(tmp_path, now)
     try:
-        with mock.patch("solus.agent._when_from_turn",
+        with mock.patch("stick.agent._when_from_turn",
                         return_value="today at 5pm"), \
-             mock.patch("solus.tools._reminder_asked",
+             mock.patch("stick.tools._reminder_asked",
                         return_value=True):
             asyncio.run(app._reminder_backstop("remind me to call at 5pm"))
         assert not getattr(app, "_reminder_acked", False)
@@ -149,7 +149,7 @@ def test_the_reschedule_target_helper_returns_none(tmp_path):
     """_move_due read the wall clock, so "today at 5pm" was a passed target
     only after 5pm - the test aged with the clock. It takes the caller's
     clock now, so the answer is the same at every real hour."""
-    from solus.agent import _move_due
+    from stick.agent import _move_due
     now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
     assert _move_due("today at 5pm", now.timestamp(), "Asia/Kolkata",
                      now=now.timestamp()) is None
@@ -203,7 +203,7 @@ def test_every_caller_of_parse_when_handles_the_reason():
     """The door counter, over both call shapes."""
     from pathlib import Path as _P
     src = (_P(__file__).resolve().parents[1]
-           / "solus" / "agent.py").read_text(encoding="utf-8")
+           / "stick" / "agent.py").read_text(encoding="utf-8")
     calls, missed = _parse_when_calls(src)
     assert len(calls) >= 4, (
         f"only {len(calls)} call sites found - did the parse move?")

@@ -4,7 +4,7 @@ import zipfile
 
 import pytest
 
-from solus import docread
+from stick import docread
 
 
 def _xlsx(path, sheets, shared):
@@ -65,8 +65,8 @@ def test_pdf_with_devanagari_builds_with_pinned_ttf(tmp_path, monkeypatch):
     the data dir, when its sha256 matches the pin."""
     pytest.importorskip("fpdf")
     import hashlib
-    import solus.docgen as dg
-    from solus import docgen
+    import stick.docgen as dg
+    from stick import docgen
     font = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Thin.ttf"
     if not os.path.isfile(font):
         pytest.skip("no Devanagari TTF on this box")
@@ -85,7 +85,7 @@ def test_pdf_with_devanagari_builds_with_pinned_ttf(tmp_path, monkeypatch):
 
 def test_font_with_wrong_sha256_is_ignored(tmp_path):
     """A file at the right name but not the pinned bytes is never used."""
-    import solus.docgen as dg
+    import stick.docgen as dg
     d = tmp_path / "data"
     d.mkdir()
     (d / dg.DEV_FONT_NAME).write_bytes(b"not the font" * 100)
@@ -96,35 +96,35 @@ def test_font_with_wrong_sha256_is_ignored(tmp_path):
 
 def test_font_env_var_is_honoured(tmp_path, monkeypatch):
     import hashlib
-    import solus.docgen as dg
+    import stick.docgen as dg
     f = tmp_path / "x.ttf"
     f.write_bytes(b"bytes")
     monkeypatch.setattr(dg, "DEV_FONT_SHA256",
                         hashlib.sha256(b"bytes").hexdigest())
-    monkeypatch.setenv("SOLUS_DEVANAGARI_FONT", str(f))
+    monkeypatch.setenv("STICK_DEVANAGARI_FONT", str(f))
     assert dg._dev_font(None) == str(f)
 
 
 def test_font_is_never_fetched_over_the_network(tmp_path, monkeypatch):
     """No silent runtime fetch: with no font present, no URL is opened."""
     import urllib.request
-    import solus.docgen as dg
+    import stick.docgen as dg
 
     def boom(*a, **k):
         raise AssertionError("network fetch attempted")
     monkeypatch.setattr(urllib.request, "urlopen", boom)
-    monkeypatch.delenv("SOLUS_DEVANAGARI_FONT", raising=False)
+    monkeypatch.delenv("STICK_DEVANAGARI_FONT", raising=False)
     assert dg._dev_font(str(tmp_path)) is None
 
 
 def test_pdf_without_font_falls_back_with_one_log_line(tmp_path):
     """Survey 9.2: no TTF and no network still builds; one log line."""
     pytest.importorskip("fpdf")
-    from solus import docgen
+    from stick import docgen
     d = tmp_path / "data"
     d.mkdir()
     lines = []
-    import solus.docgen as dg
+    import stick.docgen as dg
     orig = dg._dev_font
     dg._dev_font = lambda data_dir, log=print: None   # offline, no font
     try:
@@ -171,7 +171,7 @@ def test_scanned_pdf_says_so(tmp_path):
     # cannot open are two different problems for the person holding the
     # phone: one is answered with a note, the other with a refusal, and
     # neither may read as the other.
-    from solus import untrusted
+    from stick import untrusted
     broken = tmp_path / "broken.pdf"
     broken.write_bytes(b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >>")
     scan_text, scan_refusal = untrusted.extract(p)
@@ -188,7 +188,7 @@ def test_scanned_pdf_note_and_corrupt_pdf_refusal_are_different(tmp_path):
     open: one is returned as a note, the other as a refusal."""
     pytest.importorskip("pypdf")
     from pypdf import PdfWriter
-    from solus import untrusted
+    from stick import untrusted
 
     writer = PdfWriter()
     writer.add_blank_page(width=200, height=200)

@@ -6,9 +6,9 @@ the smoke test built its own config by hand. The one path nobody could
 rehearse was the one that had to work.
 
 ```sh
-cd backend && python3 -m solus --rehearse            # the real thing
-cd backend && python3 -m solus --rehearse --fast-venv # this python3, no pip
-cd backend && python3 -m solus --rehearse --keep     # leave the root to look at
+cd backend && python3 -m stick --rehearse            # the real thing
+cd backend && python3 -m stick --rehearse --fast-venv # this python3, no pip
+cd backend && python3 -m stick --rehearse --keep     # leave the root to look at
 ```
 
 It needs no root, no systemd and no network beyond loopback. It prints one
@@ -36,7 +36,7 @@ passes.
   not against a number remembered from an older run.
 - **What it writes:** a fresh temp root (`solus-rehearsal-*`, and
   `solus-upgrade-*` / `solus-rollback-*` for the other two, in the system temp
-  folder) that the installer is pointed at with `SOLUS_ROOT`, plus the two
+  folder) that the installer is pointed at with `STICK_ROOT`, plus the two
   stubs on loopback and the installer's own short-lived `mktemp` files.
   Nothing outside that root is installed or changed. The
   root is removed at the end unless `--keep` was given or a process was still
@@ -62,7 +62,7 @@ coming up and cannot be sped up):
    A ZFS root refuses one ("appears to have holes"), and under `set -e` that
    exited 255. A swapfile is a nicety: the install now says what the host said,
    removes the half-made file, and carries on without swap.
-2. **Step 9's preflight ran `python -m solus` from the installer's own working
+2. **Step 9's preflight ran `python -m stick` from the installer's own working
    directory**, so it died "No module named solus" on a box where the unit
    starts fine, because the unit sets `WorkingDirectory=/opt/solus/backend`.
    The preflight and the health line now run from `$PREFIX/backend`.
@@ -87,7 +87,7 @@ imported from its backend directory.
    `User=solus` / the preflight as `ExecStartPre`, `solus-ctl` with its modes,
    and the logrotate rule.
 3. **Preflight, start, health.** The three things systemd does, done the way
-   systemd does them: `--check`, then `python -m solus <config>` from the
+   systemd does them: `--check`, then `python -m stick <config>` from the
    backend dir with the env file, then wait for `solus up`, then `--health`.
    Health must say the process is up, holding the data-dir lock with a live
    pid, with the store opening.
@@ -103,7 +103,7 @@ imported from its backend directory.
 
 A Telegram Bot API stub and an OpenAI-compatible model stub, both on loopback,
 both inside the rehearsal process. Telegram is pointed at its stub by
-`SOLUS_TG_API`, which is the same switch the smoke test uses.
+`STICK_TG_API`, which is the same switch the smoke test uses.
 
 The model has no such switch, and a rehearsal box has no provider key, so the
 first answer runs against `etc/solus/config.rehearsal.yaml`: a copy of the
@@ -118,7 +118,7 @@ only ever decides where one model call goes.
 - **A real provider.** No key, no network to one. The deploy can be perfect and
   the provider still refuse; that is what `solus-ctl smoke` and the first real
   message are for.
-- **systemd.** A rehearsal box has none, so `SOLUS_NO_SYSTEMD=1` makes the
+- **systemd.** A rehearsal box has none, so `STICK_NO_SYSTEMD=1` makes the
   installer skip `daemon-reload` and `enable`, and step 9 starts the process
   itself. That the installer *does* call `enable` and `restart` is covered by
   `tests/test_install.py` with a recording `systemctl`; that the unit comes
@@ -140,7 +140,7 @@ only ever decides where one model call goes.
 ## The upgrade rehearsal
 
 ```sh
-cd backend && python3 -m solus --rehearse-upgrade
+cd backend && python3 -m stick --rehearse-upgrade
 ```
 
 Same idea, for the other path onto his box. It makes a bare origin carrying
@@ -160,7 +160,7 @@ carries one release so far. The code on both sides is real.
 ## The rollback rehearsal
 
 ```sh
-cd backend && python3 -m solus --rehearse-rollback
+cd backend && python3 -m stick --rehearse-rollback
 ```
 
 The upgrade rehearsal proved `.previous-version` is written; this runs the
@@ -172,7 +172,7 @@ newer one has already migrated.
 
 It needed one installer change to be runnable at all: the rollback called
 `systemctl` unconditionally, so it could only ever run on the VPS. With
-`SOLUS_NO_SYSTEMD=1` it stops the running instance and starts the old code
+`STICK_NO_SYSTEMD=1` it stops the running instance and starts the old code
 itself, the same way step 9 does.
 
 ## In the suite

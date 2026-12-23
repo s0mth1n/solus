@@ -27,8 +27,8 @@ import time
 
 import pytest
 
-from solus import browser as B
-from solus import consent, secrets, vaultgate
+from stick import browser as B
+from stick import consent, secrets, vaultgate
 
 PUBLIC = "https://solus.test"
 A = "https://a.example"

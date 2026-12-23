@@ -10,11 +10,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from test_core import FakeTG, make_cfg, run
 
-from solus.agent import CHAT_SESSION, Solus
-from solus.appapi import AppAPI
-from solus.config import Provider
-from solus.llm import LLM
-from solus.store import Store
+from stick.agent import CHAT_SESSION, Stick
+from stick.appapi import AppAPI
+from stick.config import Provider
+from stick.llm import LLM
+from stick.store import Store
 
 
 class DripLLM:
@@ -84,7 +84,7 @@ def make_stream_app(tmp_path, chunks, gap=0.1):
     cfg.require_search = False
     cfg.app_api = True
     cfg.app_port = 0                      # ephemeral: no clashes between tests
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     return app, srv
 
 

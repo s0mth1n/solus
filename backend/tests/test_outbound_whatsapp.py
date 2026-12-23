@@ -26,7 +26,7 @@ did.
 import asyncio
 import types
 
-from solus import outbound, people, tools
+from stick import outbound, people, tools
 from test_core import make_app
 
 
@@ -42,7 +42,7 @@ class _WA:
         self.sent = []
 
     async def send(self, text, reply_to=None, buttons=None):
-        from solus.whatsapp import WA_TO
+        from stick.whatsapp import WA_TO
         self.sent.append((WA_TO.get(), text))
         return 4242
 
@@ -81,7 +81,7 @@ def test_a_person_with_neither_says_which_channels_were_tried(tmp_path):
 def test_the_words_go_to_that_number_and_the_context_is_restored(tmp_path):
     app, _srv = make_app(tmp_path, [{"content": "ok"}])
     app.wa = _WA()
-    from solus.whatsapp import WA_TO
+    from stick.whatsapp import WA_TO
     before = WA_TO.get(None)
 
     sent = _run(outbound.deliver(app, "whatsapp", "919000000001", "running late"))

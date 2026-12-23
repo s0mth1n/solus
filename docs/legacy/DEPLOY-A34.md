@@ -22,7 +22,7 @@ same token: two pollers on one token steal each other's updates.
 
 - Stop Hermes fully (its run loop and watchdog) before starting Solus.
 - Copy the bot token from the Hermes config on the phone into
-  `~/.solus.env`: `export SOLUS_TG_TOKEN=...`
+  `~/.solus.env`: `export STICK_TG_TOKEN=...`
 - `chmod 600 ~/.solus.env`. Token never in chat, never in config.yaml.
 - To roll back: stop Solus, start Hermes. Same bot, no token churn.
 

@@ -2,7 +2,7 @@
 
 The disk guard warns before the disk is full. This is the other half: what
 happens at the moment a write fails anyway. Three rules in
-`backend/solus/diskfull.py`.
+`backend/stick/diskfull.py`.
 
 **1. Nothing is half-written.** sqlite's own transaction does this for the
 database: a failed INSERT rolls back and the row count does not move. A file

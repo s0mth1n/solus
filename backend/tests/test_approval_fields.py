@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus.agent import Solus, ApprovalTooLong
-from solus.appapi import AppAPI
-from solus.store import Store
+from stick.agent import Stick, ApprovalTooLong
+from stick.appapi import AppAPI
+from stick.store import Store
 
 
 def run(c):
@@ -18,7 +18,7 @@ def run(c):
 
 
 def agent(tmp_path):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     a.cfg = SimpleNamespace(timezone="UTC")
     a.pending_approvals = {}
@@ -151,7 +151,7 @@ def test_deny_reason_reaches_the_worker_and_the_event(tmp_path):
     a._denials = {}
     a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                             data_dir=str(tmp_path))
-    from solus import tools
+    from stick import tools
     ctx = tools.ToolContext(a.cfg, None)
     call = {"function": {"name": "shell", "arguments": json.dumps(
         {"command": "git push origin main"})}}
@@ -414,7 +414,7 @@ def test_deny_reason_is_cleared_for_non_shell_callers(tmp_path):
 
 
 def test_unsafe_commands_get_no_standing_key():
-    from solus.agent import shell_action_key
+    from stick.agent import shell_action_key
     probes = [
         'rm "-rf" x', "git push 'origin' \"-f\"", "git push origin +main",
         "git push origin :main", "rm --recursive d",
@@ -474,7 +474,7 @@ def test_session_allow_never_covers_a_force_push(tmp_path):
     a._denials = {}
     a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                             data_dir=str(tmp_path))
-    from solus import tools
+    from stick import tools
     ctx = tools.ToolContext(a.cfg, None)
     call = {"function": {"name": "shell", "arguments": json.dumps(
         {"command": "git push --force origin main"})}}
@@ -538,9 +538,9 @@ def test_the_verify_line_does_not_hide_what_ran(tmp_path):
     the one place we tell him what was actually run to check his task, and it
     quotes that command verbatim. A bidi override in it makes the line read as
     a different check than the one that ran."""
-    from solus.agent import Solus
-    from solus.store import Store
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    from stick.store import Store
+    a = object.__new__(Stick)
     a.store = Store(str(tmp_path))
     tid = a.store.task_create("Flights", "check the fare")
     a.store.task_event_add(tid, "verify", "echo safe \u202e; rm -rf /x\u202c",

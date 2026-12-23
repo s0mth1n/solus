@@ -11,7 +11,7 @@ import threading
 import time
 import types
 
-from solus import agent as agentmod
+from stick import agent as agentmod
 
 
 class _Fake:
@@ -24,7 +24,7 @@ class _Fake:
         self.tg = types.SimpleNamespace(_last_poll_ok=time.time() - 3)
 
     def _awaiting(self, task):
-        return agentmod.Solus._awaiting(self, task)
+        return agentmod.Stick._awaiting(self, task)
 
 
 def test_the_dump_names_a_task_parked_on_a_future(tmp_path):
@@ -46,7 +46,7 @@ def test_the_dump_names_a_task_parked_on_a_future(tmp_path):
     thread.start()
     try:
         assert parked.wait(5), "the parked task never started"
-        text = agentmod.Solus._dump_tasks(_Fake(tmp_path, loop), "test",
+        text = agentmod.Stick._dump_tasks(_Fake(tmp_path, loop), "test",
                                           loop=loop)
     finally:
         for t in tasks:

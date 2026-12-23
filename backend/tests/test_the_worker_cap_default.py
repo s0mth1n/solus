@@ -13,8 +13,8 @@ row cannot be re-opened by quoting a docstring again.
 """
 import os
 
-from solus import config as cfgmod
-from solus.agent import effective_workers
+from stick import config as cfgmod
+from stick.agent import effective_workers
 
 
 def _providers():

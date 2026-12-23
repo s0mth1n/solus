@@ -4,8 +4,8 @@ his word.
 import asyncio
 import time
 
-from solus import groups, tools
-from solus.telegram import Telegram
+from stick import groups, tools
+from stick.telegram import Telegram
 from test_core import make_app
 
 OWNER, RAHUL, STRANGER = 42, 77, 99

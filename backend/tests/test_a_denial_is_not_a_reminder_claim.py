@@ -136,7 +136,7 @@ def test_a_real_false_claim_is_still_corrected_and_whole(tmp_path):
     the correction is a whole sentence - not the fragment the echo removal
     used to leave. Driven at the guard, because the turn loop retries a
     corrected reply and the retry would hide which line was corrected."""
-    from solus import agent as ag
+    from stick import agent as ag
     false_claim = "Your reminder is now at 8:15 PM. I moved it this morning."
     app, srv = make_app(tmp_path, [])
     app.cfg.timezone = "Asia/Calcutta"
@@ -176,7 +176,7 @@ def test_a_send_the_app_took_is_not_read_as_a_refusal(tmp_path):
     bool() has a failing test beside it.
     """
     import asyncio
-    from solus.telegram import NullTG
+    from stick.telegram import NullTG
     app, srv = make_app(tmp_path, [])
     app.tg = NullTG()
 
@@ -195,7 +195,7 @@ def test_a_send_the_app_took_is_not_read_as_a_refusal(tmp_path):
 
 def test_the_pairs_splitter_refuses_a_denial_and_a_question():
     """THE TWO MISSES IN ONE FUNCTION, at the unit level."""
-    from solus.agent import _split_claim_pairs
+    from stick.agent import _split_claim_pairs
     sents = ["Nothing was set, the reminder tool says your message gives no "
              "time.", "What time should I set it for?"]
     assert _split_claim_pairs(sents) == [], _split_claim_pairs(sents)
@@ -213,7 +213,7 @@ def test_the_pairs_splitter_refuses_a_denial_and_a_question():
 def test_a_correction_never_leaves_the_line_without_a_sentence_end():
     """THE SPLICE, at the unit level. Removing an echo that sits inside a
     question must not leave "What time should" standing."""
-    from solus.agent import _correct_claims
+    from stick.agent import _correct_claims
     line = ("Nothing was set, the reminder tool says your message gives no "
             "time. What time should I set it for?")
     out = _correct_claims(line, ["Nothing was set, the reminder tool says "
@@ -238,7 +238,7 @@ DENIALS = [
 
 def _guard(tmp_path, reply, turn="remind me to call the plumber"):
     """One reply through the claim guard, with nothing in the store."""
-    from solus import agent as ag
+    from stick import agent as ag
     app, srv = make_app(tmp_path, [])
     app.cfg.timezone = "Asia/Calcutta"
     app._local_now = lambda ts=None: (NOW if ts is None

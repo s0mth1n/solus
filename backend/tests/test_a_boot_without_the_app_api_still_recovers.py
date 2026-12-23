@@ -51,7 +51,7 @@ def test_a_boot_without_an_outbox_skips_it_and_does_not_fail(tmp_path):
 
 
 def test_a_boot_with_an_outbox_reads_it(tmp_path):
-    from solus import appapi
+    from stick import appapi
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
         appapi.register(app).emit(

@@ -10,7 +10,7 @@ import os
 import time
 
 from tests.test_fixes import make_app, run
-from solus import doctor
+from stick import doctor
 
 
 def _ids(report, level=None):
@@ -97,7 +97,7 @@ def test_a_check_that_cannot_run_says_so_instead_of_passing(tmp_path):
 
 
 def test_a_fresh_box_reports_skip_not_fail_for_a_store_it_has_not_made(tmp_path):
-    from solus import doctor as d
+    from stick import doctor as d
     app, srv = _app(tmp_path)
     app.store.close()
     os.remove(os.path.join(app.cfg.data_dir, "solus.db"))

@@ -1,6 +1,6 @@
 import os
 
-from solus import conventions as cv
+from stick import conventions as cv
 
 CONV = '''# Conventions
 
@@ -113,7 +113,7 @@ def test_a_convention_finding_does_not_duplicate_a_review_finding(tmp_path):
 
 
 def test_the_tool_is_registered_and_read_only():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"review_conventions": _review_conventions' in src
     body = open(cv.__file__, encoding="utf-8").read()

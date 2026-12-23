@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from test_core import make_app, run
-from solus.agent import (_ask_only, _doc_ask, _explicit_doc_ask, _wants_file,
+from stick.agent import (_ask_only, _doc_ask, _explicit_doc_ask, _wants_file,
                          _wants_pdf, _wants_spreadsheet)
 
 ASK = "say good morning"

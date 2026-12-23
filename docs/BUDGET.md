@@ -1,13 +1,13 @@
 # Resource budget
 
-The box is cheap and stays cheap. `solus/budget.py` holds every store that
+The box is cheap and stays cheap. `stick/budget.py` holds every store that
 grows to one stated rule, and `enforce()` runs on a timer
 (`budget_minutes`, default 360, 0 turns it off) off the turn path.
 
 The numbers are on request, one short line each:
 
 ```sh
-python -m solus --budget /etc/solus/config.yaml     # or --json
+python -m stick --budget /etc/solus/config.yaml     # or --json
 sudo solus-ctl budget
 ```
 
@@ -89,4 +89,4 @@ turns a day, plus 500 days of usage rows, job output files and a log past
 its rotation point), runs the real `enforce()`, and asserts every store is
 under its bound, that what went is recorded, that a second pass has nothing
 to do, and that a fresh box does nothing. The idle measurement is behind
-`SOLUS_IDLE_TEST=1` because it sleeps a real minute.
+`STICK_IDLE_TEST=1` because it sleeps a real minute.

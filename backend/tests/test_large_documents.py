@@ -10,7 +10,7 @@ import os
 
 from fpdf import FPDF
 
-from solus import docread
+from stick import docread
 from test_core import FakeTG, make_app, run
 
 
@@ -159,7 +159,7 @@ def test_a_phrase_with_no_document_behind_it_is_an_ordinary_message(tmp_path):
     """"pages 31-60" with nothing behind it is an ordinary message. The test
     watches the read itself: no document was opened, no document state was
     kept, and the turn went to the model as the words he typed."""
-    from solus import docread
+    from stick import docread
     opened = []
     real = docread.read_document
 

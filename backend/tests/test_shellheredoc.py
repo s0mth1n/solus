@@ -1,6 +1,6 @@
 """The ported heredoc conjunction and quoted-newline masker (Hermes
 approval/detection/shell_heredoc.py and quoted_newlines.py at f5d5b38)."""
-from solus import shellquotes, shellshape
+from stick import shellquotes, shellshape
 
 
 def masked(cmd):

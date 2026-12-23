@@ -100,7 +100,7 @@ def test_a_question_is_not_a_statement_that_was_lost(tmp_path):
     you told me about 'What did I have for dinner on 14'. Say it again and I
     will."
     """
-    from solus.agent import _turn_is_a_question
+    from stick.agent import _turn_is_a_question
     assert _turn_is_a_question("What did I have for dinner on 14 March 2024")
     assert _turn_is_a_question("hmm, what did I have for dinner on 14 March")
     assert _turn_is_a_question("dinner on 14 March 2024?")

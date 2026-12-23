@@ -11,7 +11,7 @@ list of flights to delhi", and a brief carrying its own "me" doubled it:
 So these are read out loud rather than argued about: each case asserts the whole
 sentence, exactly.
 """
-from solus.agent import Solus
+from stick.agent import Stick
 
 REPLY = "Here it is."
 
@@ -53,7 +53,7 @@ CASES = [
 
 
 def _marked(brief):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a._last_answered_mid = 0
     a.trace = lambda *args, **kw: None
     a._tt = lambda: ({}, {1: brief})

@@ -11,7 +11,7 @@ import tempfile
 
 import pytest
 
-from solus import sandbox, shellrun
+from stick import sandbox, shellrun
 
 
 def _fake_launcher(directory: str, body: str) -> str:
@@ -105,7 +105,7 @@ def _no_ladder(monkeypatch):
     so the ladder has to be taken down: landlock and firejail are the other
     two rungs, and a box that has them is a box that confines.
     """
-    from solus import confinement, landlock, sandbox as sb
+    from stick import confinement, landlock, sandbox as sb
     monkeypatch.setattr(landlock, "probe",
                         lambda: {"available": False, "abi": 0, "why": ""})
     monkeypatch.setattr(confinement, "_run_landlock_probe",
@@ -181,7 +181,7 @@ def test_a_symlink_out_of_the_workspace_is_refused(monkeypatch):
         with open(os.path.join(outside, "secret"), "w", encoding="utf-8") as f:
             f.write("not yours")
         os.symlink(outside, os.path.join(ws, "link"))
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", ws)
+        monkeypatch.setenv("STICK_WORKSPACE_ROOT", ws)
         shellrun._STATE.clear()
         bad = shellrun.confine_cmd("cat link/secret", ws, confined=True)
         assert bad and bad[0][2] in ("outside", "unready")
@@ -227,7 +227,7 @@ def test_the_probe_checks_the_network_too():
     """A command that can still open a socket is not confined, whatever the
     filesystem binds say. The proof box passed this probe while a shell
     command reached the network, and the app then said "sandboxed"."""
-    from solus import sandbox
+    from stick import sandbox
     script = sandbox._probe_script("/tmp/canary")
     assert "create_connection" in script
     assert "1.1.1.1" in script
@@ -240,7 +240,7 @@ def test_the_probe_uses_the_real_workspace_and_checks_the_keys(tmp_path):
     proof box that passed while a real command in /var/lib/solus-work read the
     keys. The probe now runs the argv a real command gets, in the folder it
     gets, and reads the env file from inside."""
-    from solus import sandbox
+    from stick import sandbox
     src = open(sandbox.__file__).read()
     assert "os.path.realpath(workspace) if os.path.isdir(workspace)" in src
     script = sandbox._probe_script("/tmp/canary", "/etc/solus/solus.env")

@@ -14,7 +14,7 @@ import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from solus import agent as ag
+from stick import agent as ag
 from test_core import make_app, run
 
 

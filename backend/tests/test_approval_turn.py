@@ -65,7 +65,7 @@ def test_card_timeout_closes_without_turn_kill(tmp_path):
     app.cfg.front_timeout = 2
 
     async def stub(text, photo_id, reply_to, _queue=True):
-        import solus.agent as ag
+        import stick.agent as ag
         orig = ag.asyncio.wait_for
         # shrink the card's 600s clock for the test
         ag.asyncio.wait_for = lambda aw, timeout: orig(aw, timeout=0.3)

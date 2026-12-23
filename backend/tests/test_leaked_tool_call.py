@@ -11,7 +11,7 @@ mentions an identifier which is not a tool is left alone.
 """
 import asyncio
 
-from solus import leakguard
+from stick import leakguard
 from test_core import make_app, run
 
 TOOLS = {"search_memory", "shell", "remember"}

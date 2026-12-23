@@ -18,7 +18,7 @@ below is ours, written because the capability is real.
 
 
 def _apply(text, kind="text"):
-    from solus import outgoing
+    from stick import outgoing
     return outgoing.apply(text, kind=kind)
 
 
@@ -51,7 +51,7 @@ def test_a_card_is_not_rewritten():
 
 
 def test_the_narrating_opening_is_counted_when_the_turn_was_his():
-    from solus import outgoing
+    from stick import outgoing
     assert outgoing.third_person_opening(
         "He asked for the 6am one.", "i want the 6am one") == "He asked"
     # his message carries no first person, so "he" is somebody else

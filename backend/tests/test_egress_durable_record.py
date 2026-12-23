@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from solus import egress
+from stick import egress
 
 
 class _Page(BaseHTTPRequestHandler):

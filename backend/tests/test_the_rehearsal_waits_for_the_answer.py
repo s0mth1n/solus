@@ -21,7 +21,7 @@ it saw instead, so a wrong answer and a late one read differently.
 import json
 import time
 
-from solus import rehearsal, smoke
+from stick import rehearsal, smoke
 
 
 class _Tg:
@@ -204,16 +204,16 @@ def test_a_turn_stamped_in_the_future_is_not_live_for_ever(tmp_path):
 def test_the_turn_cap_is_the_products_own_rule():
     """Pinned to front_timeout + REAPER_GRACE_S so the two cannot drift."""
     import dataclasses
-    from solus.agent import Solus
-    from solus.config import Config
+    from stick.agent import Stick
+    from stick.config import Config
     default = {f.name: f.default for f in dataclasses.fields(Config)}
     assert rehearsal.TURN_CAP_S == float(default["front_timeout"]) \
-        + Solus.REAPER_GRACE_S
+        + Stick.REAPER_GRACE_S
 
 
 def test_the_digest_is_pinned_for_the_run(tmp_path):
     """The weekday stops deciding the rehearsal's result (12-20)."""
-    from solus import usage
+    from stick import usage
     d = _store_with_stamp(tmp_path, 100.0)
     assert rehearsal._pin_weekly_digest(d) is True
     conn = sqlite3.connect(str(tmp_path / "solus.db"))

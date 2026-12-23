@@ -1,7 +1,7 @@
 import json
 import os
 
-from solus import doctor
+from stick import doctor
 from test_appapi import make, req
 from test_core import make_app, run
 
@@ -99,7 +99,7 @@ def test_endpoints_and_diagnostics_have_no_secrets(tmp_path, monkeypatch):
 
 
 def test_redact_shapes():
-    from solus.redact import redact
+    from stick.redact import redact
     gh = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
     cases = {
         "https://user:hunter2pw@h.example/x": "hunter2pw",
@@ -205,7 +205,7 @@ def test_the_doctor_says_which_providers_declare_a_window(tmp_path):
     The system message is fitted to the window the provider declares; a zero
     is not a big number, it is no guard at all, and nothing said so.
     """
-    from solus import doctor
+    from stick import doctor
     from test_core import make_app
     app, srv = make_app(tmp_path, [])
     try:

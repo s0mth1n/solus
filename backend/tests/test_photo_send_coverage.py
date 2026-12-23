@@ -51,7 +51,7 @@ judgement that these write nothing should be a test, not my word.
 import asyncio
 
 from test_core import make_app
-import solus.agent as agent_mod
+import stick.agent as agent_mod
 
 
 def _rows(app):

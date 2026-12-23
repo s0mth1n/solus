@@ -17,7 +17,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import outgoing
+from stick import outgoing
 from test_core import make_app, run
 
 

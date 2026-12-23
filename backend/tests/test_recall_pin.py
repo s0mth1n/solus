@@ -14,7 +14,7 @@ match still wins, and the knob turns it off.
 
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _corpus(tmp_path):

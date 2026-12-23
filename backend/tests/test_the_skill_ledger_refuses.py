@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app, run          # noqa: E402
-from solus import tools, curator, skillledger   # noqa: E402
+from stick import tools, curator, skillledger   # noqa: E402
 
 
 def _body(path):

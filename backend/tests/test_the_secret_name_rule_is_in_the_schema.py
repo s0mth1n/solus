@@ -11,7 +11,7 @@ cannot promise something the validator refuses.
 """
 import pytest
 
-from solus import consent, secrets, tools
+from stick import consent, secrets, tools
 
 
 def _props(tool):

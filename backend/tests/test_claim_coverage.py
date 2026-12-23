@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus.store import Store  # noqa: E402
+from stick.store import Store  # noqa: E402
 from tests.test_cron_manage import bare_agent  # noqa: E402
 
 import tempfile  # noqa: E402

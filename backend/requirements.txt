@@ -14,7 +14,7 @@ duckduckgo-search>=6.0   # fallback keyless search (imported lazily in search.py
 edge-tts>=6.1            # spoken replies (imported lazily in tts.py)
 # optional: the local voice (no key, no network) - scripts/get_voice.py
 # fetches the model, and ffmpeg or opusenc encodes the ogg/opus note.
-sherpa-onnx>=2.0       # local TTS engine (solus/tts.py, Apache-2.0); the
+sherpa-onnx>=2.0       # local TTS engine (stick/tts.py, Apache-2.0); the
                         # voice model itself is fetched by scripts/get_voice.py
                         # into the data dir, never the repo
 # THE FLOOR IS A VERSION THAT RESOLVES OFF x86_64 (#316). Every 2.7.x release
@@ -23,20 +23,20 @@ sherpa-onnx>=2.0       # local TTS engine (solus/tts.py, Apache-2.0); the
 # be satisfied on the phone (or on Apple silicon, musl, armv7), and pip does
 # not skip the line: it stops the whole file there, and search, voice and the
 # local TTS below it never install. 2.3.117 is the newest release with a
-# py3-none-any wheel, its sanscript API is the one solus/translit.py calls,
+# py3-none-any wheel, its sanscript API is the one stick/translit.py calls,
 # all seven translit tests pass on it under 3.14, and pip still takes 2.7.x on
 # x86_64 where that wheel exists. A platform marker was rejected: it moves the
 # guess rather than removing it, and a wheel can be missing for glibc, ABI or
 # musl reasons that no marker names.
 indic-transliteration>=2.3.117   # Devanagari to Latin on the way into the
-                         # turn (solus/translit.py, MIT). Imported
+                         # turn (stick/translit.py, MIT). Imported
                          # lazily, so a box without it still boots - but
                          # every voice note then stays in Devanagari and
                          # the Latin parsers behind the turn go quiet, and
                          # solus doctor says so. This is a declared
                          # dependency, not an optional one: without it the
                          # Hinglish path does not work
-croniter>=2.0            # cron expressions for schedules (solus/cron.py;
+croniter>=2.0            # cron expressions for schedules (stick/cron.py;
                          # the stdlib-only matcher is the fallback)
 trafilatura>=2.0         # main-content extraction for web reading
                          # (webread.py; the stdlib Readability port
@@ -49,8 +49,8 @@ trafilatura>=2.0         # main-content extraction for web reading
 # sqlite-vec>=0.1     # loads vec0 into the store's connection (B3)
 cryptography>=42  # encrypts data/secrets.json at rest (secrets.py)
 
-# optional: MCP OAuth and server-initiated elicitation (solus/mcp_auth.py,
-# solus/mcp_sdk.py). The SDK does the protocol - discovery, registration,
+# optional: MCP OAuth and server-initiated elicitation (stick/mcp_auth.py,
+# stick/mcp_sdk.py). The SDK does the protocol - discovery, registration,
 # PKCE, refresh, elicitation routing - and Solus supplies only the token
 # store and the two chat hand-offs. Without it, a plain MCP server still
 # works through the hand-rolled clients in mcp.py.
@@ -60,7 +60,7 @@ cryptography>=42  # encrypts data/secrets.json at rest (secrets.py)
 # mcp>=2.3,<3
 snowballstemmer==3.2.1   # tool_search: the peer's Snowball stemmer, ported with its catalog (row 61)
 
-# The shell gate (solus/shellgate/) reads a command with the shell's own
+# The shell gate (stick/shellgate/) reads a command with the shell's own
 # grammar. Prebuilt wheels, no compiler, ~1 MB; the licence is MIT and the
 # provenance entry names what was ported from where.
 tree-sitter>=0.21

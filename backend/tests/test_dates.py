@@ -3,13 +3,13 @@ from datetime import date
 
 import pytest
 
-from solus import dates
+from stick import dates
 from tests.test_fixes import make_app
 
 WED = date(2026, 12, 9)
 
 # A MISSING PACKAGE IS NOT A FAILING TEST (12-16). The Hinglish half needs the
-# transliterator that solus/translit.py imports lazily, and on a box built
+# transliterator that stick/translit.py imports lazily, and on a box built
 # without requirements.txt it is simply absent - twelve failures that said
 # nothing about the code. The Latin half runs either way, which is why this is
 # a marker on the Hinglish tests rather than a skip at module scope.
@@ -61,7 +61,7 @@ def test_a_promised_check_back_is_built_from_the_clock_it_is_given():
     Wed 16 Dec 18:00, whatever the wall clock says when this runs."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus.agent import _check_back_due
+    from stick.agent import _check_back_due
     tz = "Asia/Calcutta"
     now = datetime(2026, 12, 15, 21, 0, tzinfo=ZoneInfo(tz)).timestamp()
     due = _check_back_due("tomorrow evening", tz, now=now)
@@ -120,7 +120,7 @@ def test_a_hinglish_when_schedules_in_his_zone():
     on the day "kal" means, in his zone, not the process one."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus.agent import _parse_when
+    from stick.agent import _parse_when
     tz = "Asia/Calcutta"
     now = datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo(tz)).timestamp()
     for phrase, want in [("कल दोपहर तीन बजे", "2026-12-10 15:00"),
@@ -138,7 +138,7 @@ def test_a_hinglish_when_schedules_in_his_zone():
 def test_a_hinglish_promise_check_back_lands_where_he_said():
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from solus.agent import _check_back_due
+    from stick.agent import _check_back_due
     tz = "Asia/Calcutta"
     now = datetime(2026, 12, 9, 21, 0, tzinfo=ZoneInfo(tz)).timestamp()
     due = _check_back_due("कल शाम पाँच बजे", tz, now=now)
@@ -164,7 +164,7 @@ def test_a_month_with_no_day_is_resolved():
     its own names the first of that month, and rolls to next year when it has
     passed."""
     import datetime
-    from solus import dates
+    from stick import dates
     today = datetime.date(2026, 12, 19)
     got = dates.resolve("we're going to goa in march", today)
     assert got and got[0][1] == datetime.date(2027, 3, 1), got

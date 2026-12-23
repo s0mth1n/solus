@@ -88,7 +88,7 @@ def test_a_sentence_that_is_not_a_list_of_facts_is_left_whole(tmp_path):
     """The split must not turn ordinary speech into fragments: "me and my
     brother went to pune" carries one fact and no split, and "me" is not a
     fact at all, so nothing fragmentary is stored for it."""
-    from solus import agent as A
+    from stick import agent as A
     assert A._fact_clauses("me and my brother went to pune") == [
         "me and my brother went to pune"]
     assert A._fact_clauses(THREE) == ["i live in kothrud",
@@ -108,7 +108,7 @@ def test_a_sentence_that_is_not_a_list_of_facts_is_left_whole(tmp_path):
 def test_a_row_that_cannot_succeed_reaches_a_terminal_state(tmp_path):
     """A pending row that neither completes nor fails must not sit silent:
     three attempts, then a state the heartbeat reports."""
-    from solus import heartbeat as hb
+    from stick import heartbeat as hb
     app, srv = _app(tmp_path)
     try:
         rid = app.store.intake_add("the thing that cannot be extracted", 5)
@@ -150,7 +150,7 @@ def test_a_sentence_carrying_one_fact_is_never_split_at_and():
     the memory fills with fragments. "the kids next week" is not a fact - it
     carries no verb - and a piece with no verb of its own is part of the
     sentence it came from."""
-    from solus import agent as A
+    from stick import agent as A
     whole = "i am going to goa with my wife and the kids next week"
     assert A._fact_clauses(whole) == [whole]
     for one in ("the kids next week", "with my wife", "next week"):

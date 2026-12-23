@@ -15,7 +15,7 @@ import asyncio
 import json
 import pathlib
 
-from solus import browser as B, tools
+from stick import browser as B, tools
 from test_browser import FakeBridge
 from test_core import make_app, run
 

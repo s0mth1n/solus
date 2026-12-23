@@ -1,6 +1,6 @@
 """The install.sh cases whose clock is load-bearing.
 
-test_an_install_with_no_working_channel_still_finishes pops SOLUS_TEST_FAST so
+test_an_install_with_no_working_channel_still_finishes pops STICK_TEST_FAST so
 step 9 runs for real, and the fake service needs actual seconds to come up.
 Shimming sleep to make it faster (measured 2026-12-16: scaled 50x, 2.76 s)
 makes install.sh report "the service is up and did not stay healthy" and exit 1,
@@ -91,8 +91,8 @@ exit 0
           'exec "$@"\n')
     unit_log = _shim_systemd_run(bin_dir, tmp_path)
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+    env.pop("STICK_TEST_FAST")            # step 9 runs for real
+    env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
     try:
         r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                            text=True, timeout=300)
@@ -143,8 +143,8 @@ exit 0
     _venv_shim(bin_dir)
     unit_log = _shim_systemd_run(bin_dir, tmp_path)
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+    env.pop("STICK_TEST_FAST")            # step 9 runs for real
+    env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
     try:
         r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                            text=True, timeout=300)
@@ -178,8 +178,8 @@ def test_a_failed_health_does_not_finish_as_success(tmp_path):
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST")
+    env["STICK_SOAK_SECONDS"] = "0"
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
     out = r.stdout + r.stderr
@@ -193,9 +193,9 @@ def _rehearsal_env(tmp_path, repo, bin_dir, **extra):
     It is the path the repo's own tests and any box without systemd take, and
     it used to judge the install on --health's exit code."""
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST", None)
-    env["SOLUS_NO_SYSTEMD"] = "1"
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST", None)
+    env["STICK_NO_SYSTEMD"] = "1"
+    env["STICK_SOAK_SECONDS"] = "0"
     env.update({k: str(v) for k, v in extra.items()})
     return env
 

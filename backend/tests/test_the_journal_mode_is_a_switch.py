@@ -13,8 +13,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import consent, store as store_mod
-from solus.store import Store, wanted_journal_mode
+from stick import consent, store as store_mod
+from stick.store import Store, wanted_journal_mode
 
 
 def test_the_default_is_still_wal(tmp_path, monkeypatch):

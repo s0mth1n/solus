@@ -16,7 +16,7 @@ import zipfile
 
 import pytest
 
-from solus import sandbox, untrusted
+from stick import sandbox, untrusted
 
 
 def _doc(tmp_path):

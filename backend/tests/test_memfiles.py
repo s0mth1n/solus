@@ -6,9 +6,9 @@ import threading
 
 import pytest
 
-from solus import memfiles as M
-from solus.store import Store
-from solus.tools import looks_secret
+from stick import memfiles as M
+from stick.store import Store
+from stick.tools import looks_secret
 
 
 @pytest.fixture

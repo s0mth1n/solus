@@ -1,0 +1,11 @@
+[project]
+name = "stick-agent"
+dynamic = ["version"]
+description = "Stick: a personal agent you talk to on Telegram"
+requires-python = ">=3.11"
+
+[tool.setuptools]
+packages = ["stick"]
+
+[tool.setuptools.dynamic]
+version = {attr = "stick.__version__"}

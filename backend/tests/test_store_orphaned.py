@@ -17,8 +17,8 @@ import os
 import sqlite3
 import time
 
-from solus import health
-from solus.store import Store
+from stick import health
+from stick.store import Store
 
 
 def _unlink_sides(data_dir):

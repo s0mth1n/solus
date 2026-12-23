@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from solus import mcp, mcp_auth, mcp_sdk, secrets
+from stick import mcp, mcp_auth, mcp_sdk, secrets
 
 
 def run(c):
@@ -39,7 +39,7 @@ def _mcp_or_skip():
 
     `pytest.importorskip("mcp")` skips only when the module is MISSING. When
     the package directory is on sys.path - pytest puts it there - the name
-    `mcp` resolves to the package's own `solus/mcp.py`, whose relative import
+    `mcp` resolves to the package's own `stick/mcp.py`, whose relative import
     raises `ImportError: attempted relative import with no known parent
     package`. A graceful skip then becomes a hard failure, which is how ten
     tests were red on CI while the SDK was installed.
@@ -60,9 +60,9 @@ def _mcp_or_skip():
     if spec is None:
         pytest.skip("the official MCP SDK is not installed")
     where = spec.origin or ""
-    if _os.path.basename(_os.path.dirname(where)) == "solus":
+    if _os.path.basename(_os.path.dirname(where)) == "stick":
         pytest.skip("the name 'mcp' resolves to the package's own "
-                    "solus/mcp.py because the package directory is on "
+                    "stick/mcp.py because the package directory is on "
                     "sys.path, so the SDK cannot be reached from here "
                     "(#266)")
     return importlib.import_module("mcp")
@@ -464,13 +464,13 @@ def test_the_skip_says_which_kind_of_absent_it_hit(monkeypatch):
         if name != "mcp":
             return real(name, *a, **k)
         here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "..", "solus", "mcp.py")
+                            "..", "stick", "mcp.py")
         return importlib.util.spec_from_file_location("mcp", here)
 
     monkeypatch.setattr(importlib.util, "find_spec", shadowed)
     with _pytest.raises(_pytest.skip.Exception) as caught:
         _self._mcp_or_skip()
-    assert "solus/mcp.py" in str(caught.value)
+    assert "stick/mcp.py" in str(caught.value)
 
     monkeypatch.setattr(importlib.util, "find_spec",
                         lambda name, *a, **k: None if name == "mcp"

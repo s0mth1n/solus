@@ -1,4 +1,4 @@
-"""The floor under a box with no wall: solus/unconfined.py.
+"""The floor under a box with no wall: stick/unconfined.py.
 
 It was written inert - unconfined_refuse defaulted False and nothing called
 it - so the first tests here used to be that it changed nothing. It is wired
@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import deny, unconfined
+from stick import deny, unconfined
 
 
 def _cfg(tmp_path, flag=True, **kw):
@@ -50,7 +50,7 @@ def test_with_the_flag_off_nothing_is_refused(tmp_path, cmd):
 def test_the_default_is_the_floor(monkeypatch, tmp_path):
     """Read out of the product, not off the flag's name: a Config built with
     nothing set refuses, and the loader with no key in the file agrees."""
-    from solus.config import Config
+    from stick.config import Config
 
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
                  data_dir=str(tmp_path))
@@ -60,7 +60,7 @@ def test_the_default_is_the_floor(monkeypatch, tmp_path):
 def test_a_box_that_proves_its_sandbox_is_never_refused(tmp_path, monkeypatch):
     """confined is what the probe proved, and will_be_confined is the only
     place that decides it: the setting alone must not clear the floor."""
-    from solus import shellrun
+    from stick import shellrun
 
     cfg = _cfg(tmp_path)
     monkeypatch.setattr(shellrun, "sandbox_state",
@@ -100,7 +100,7 @@ def test_the_private_keys_are_refused(tmp_path, cmd):
 def test_the_store_the_config_and_the_env_file_are_refused(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     env_file = str(tmp_path / "solus.env")
-    monkeypatch.setenv("SOLUS_ENV_FILE", env_file)
+    monkeypatch.setenv("STICK_ENV_FILE", env_file)
     assert unconfined.refusal("cat {0}/solus.db".format(cfg.data_dir), cfg)
     assert unconfined.refusal(f"cat {cfg._loaded_from}", cfg)
     assert unconfined.refusal(f"cat {env_file}", cfg)
@@ -220,9 +220,9 @@ def test_the_default_alone_refuses_at_the_shell_tool(tmp_path, monkeypatch):
     is the one that answers."""
     import asyncio
 
-    from solus import shellrun, tools
-    from solus.config import Config
-    from solus.store import Store
+    from stick import shellrun, tools
+    from stick.config import Config
+    from stick.store import Store
 
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
@@ -230,7 +230,7 @@ def test_the_default_alone_refuses_at_the_shell_tool(tmp_path, monkeypatch):
     # NO WALL EITHER (12-17): on a box with landlock the command runs inside
     # a filesystem wall and the floor's path arms stand down by design, so
     # this test is about the box that has neither - the floor alone.
-    from solus import landlock
+    from stick import landlock
     monkeypatch.setattr(landlock, "abi", lambda: 0)
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
                  data_dir=str(tmp_path), shell_timeout=10)
@@ -255,9 +255,9 @@ def test_the_default_alone_refuses_at_the_shell_tool(tmp_path, monkeypatch):
 def test_a_detached_job_is_refused_by_the_same_floor(tmp_path, monkeypatch):
     import asyncio
 
-    from solus import shellrun, tools
-    from solus.config import Config
-    from solus.store import Store
+    from stick import shellrun, tools
+    from stick.config import Config
+    from stick.store import Store
 
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
@@ -277,9 +277,9 @@ def test_a_snippet_is_refused_by_the_same_floor(tmp_path, monkeypatch):
     floor (12-17). It was named in the gap list as unwired."""
     import asyncio
 
-    from solus import shellrun, tools
-    from solus.config import Config
-    from solus.store import Store
+    from stick import shellrun, tools
+    from stick.config import Config
+    from stick.store import Store
 
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
@@ -300,9 +300,9 @@ def test_honest_code_is_not_refused_for_its_quoting(tmp_path, monkeypatch):
     string, and a floor that refuses it teaches people to route around it."""
     import asyncio
 
-    from solus import shellrun, tools
-    from solus.config import Config
-    from solus.store import Store
+    from stick import shellrun, tools
+    from stick.config import Config
+    from stick.store import Store
 
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the local voice for voice-note replies (solus/tts.py).
+"""Fetch the local voice for voice-note replies (stick/tts.py).
 
     python3 backend/scripts/get_voice.py                 # into <data>/tts
     python3 backend/scripts/get_voice.py --dir /some/dir
@@ -70,13 +70,13 @@ def main(argv=None) -> int:
     if not out:
         # <paths.data>/tts is where tts.local_dir() looks by default; the
         # config is read only from SOLUS_CONFIG, the path the service uses
-        cfg_path = os.environ.get("SOLUS_CONFIG", "")
+        cfg_path = os.environ.get("STICK_CONFIG", "")
         data = ""
         if cfg_path and os.path.exists(cfg_path):
             sys.path.insert(0, os.path.dirname(os.path.dirname(
                 os.path.abspath(__file__))))
             try:
-                from solus.config import load
+                from stick.config import load
                 data = getattr(load(cfg_path), "data_dir", "")
             except Exception:
                 data = ""

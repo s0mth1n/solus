@@ -26,16 +26,16 @@ import sqlite3
 import threading
 import time
 
-from solus import rehearsal, smoke
+from stick import rehearsal, smoke
 
 
 # ---------------------------------------------------- the poller's own limit
 def test_the_poll_limit_is_the_products_own_rule():
     """Pinned to the app's two rules so neither can drift back to 45s."""
-    from solus import health
-    from solus.agent import Solus
+    from stick import health
+    from stick.agent import Stick
     assert rehearsal.POLL_DEAF_LIMIT_S == health.POLL_DEAF_S
-    assert rehearsal.POLL_DEAF_LIMIT_S == Solus.POLL_STALL_S
+    assert rehearsal.POLL_DEAF_LIMIT_S == Stick.POLL_STALL_S
     assert rehearsal.POLL_STAMP_WAIT_S == rehearsal.POLL_DEAF_LIMIT_S
     assert rehearsal.POLL_AGE_LIMIT_S == rehearsal.POLL_DEAF_LIMIT_S
 

@@ -20,8 +20,8 @@ import sqlite3
 
 import pytest
 
-from solus import migrations
-from solus.store import SCHEMA
+from stick import migrations
+from stick.store import SCHEMA
 
 _CONSTRAINT_WORDS = ("PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT")
 

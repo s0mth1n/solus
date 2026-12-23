@@ -7,8 +7,8 @@ counted as one.
 """
 import json
 
-from solus import audit
-from solus.store import Store
+from stick import audit
+from stick.store import Store
 
 CARD = "4111 1111 1111 1111"          # Luhn-valid test number
 NOT_A_CARD = "4111 1111 1111 1112"    # same shape, fails Luhn

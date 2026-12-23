@@ -8,7 +8,7 @@ when nothing matched.
 
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 

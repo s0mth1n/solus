@@ -181,7 +181,7 @@ def test_a_result_that_claims_nothing_is_never_touched(tmp_path):
 
 # ---------- the check itself ----------
 
-from solus import verify as _vf
+from stick import verify as _vf
 
 
 def test_a_file_claim_with_no_file_names_the_file_that_was_not_found():

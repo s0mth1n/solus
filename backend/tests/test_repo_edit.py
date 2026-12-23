@@ -2,8 +2,8 @@ import os
 
 import pytest
 
-from solus import codepatch as cp
-from solus import repo
+from stick import codepatch as cp
+from stick import repo
 
 PY = '''def total(prices):
     out = 0

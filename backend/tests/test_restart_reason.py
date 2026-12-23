@@ -21,7 +21,7 @@ import json
 import os
 import time
 
-from solus import crashnote, unitrecord
+from stick import crashnote, unitrecord
 from test_core import make_app, run
 
 
@@ -216,7 +216,7 @@ def test_a_stalled_loop_says_what_it_was_waiting_on(tmp_path):
     # loop recorded goes in the same sentence, and is cleared by the next
     # beat so a stale one is never reported (main 12-16).
     import asyncio as _a
-    from solus import loops
+    from stick import loops
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
         app.__dict__.setdefault("_loop_beats", {})["schedule"] = (
@@ -243,7 +243,7 @@ def test_every_loop_that_waits_records_what_it_waits_on():
     # cannot say what it was doing - the exact defect this row is about. A
     # behavioural test of each would need to sit through its interval.
     import inspect
-    from solus import agent as agent_mod
+    from stick import agent as agent_mod
     src = inspect.getsource(agent_mod)
     for name in ("delivery", "schedule", "watch", "heartbeat", "poll"):
         assert f'self._loop_waiting("{name}"' in src, name

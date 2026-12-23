@@ -14,7 +14,7 @@ import asyncio
 import time
 from datetime import datetime
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _store(tmp_path):
@@ -68,7 +68,7 @@ def test_an_old_watch_is_dated_from_its_last_fire(tmp_path):
     """THE BOX THAT MATTERS (12-19): every watch armed before the column
     existed carries 0, so a guard that skipped 0 would skip exactly the stale
     watches this change is about. Migration 7 dates them."""
-    from solus import migrations
+    from stick import migrations
 
     store = _store(tmp_path)
     now = time.time()
@@ -85,7 +85,7 @@ def test_an_old_watch_is_dated_from_its_last_fire(tmp_path):
 def test_an_old_watch_that_never_fired_is_dated_from_the_upgrade(tmp_path):
     """The other half: no fire to date it from, so the upgrade is the only
     evidence there is. It is not ended on sight - it ends 14 days later."""
-    from solus import migrations
+    from stick import migrations
 
     store = _store(tmp_path)
     now = time.time()

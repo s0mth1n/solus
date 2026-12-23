@@ -10,8 +10,8 @@ import asyncio
 
 import pytest
 
-from solus import telegram as T
-from solus import whatsapp as W
+from stick import telegram as T
+from stick import whatsapp as W
 from test_whatsapp import creds
 
 

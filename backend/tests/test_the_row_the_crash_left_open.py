@@ -19,9 +19,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import telegram as tgmod  # noqa: E402
-from solus.store import Store  # noqa: E402
-from solus.telegram import OUTBOX_KEY, Telegram  # noqa: E402
+from stick import telegram as tgmod  # noqa: E402
+from stick.store import Store  # noqa: E402
+from stick.telegram import OUTBOX_KEY, Telegram  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

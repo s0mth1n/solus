@@ -27,12 +27,12 @@ from PIL import Image  # noqa: E402
 
 from test_core import FakeTG, make_cfg, wait_for_text  # noqa: E402
 
-from solus import llm as llm_mod  # noqa: E402
-from solus import vision  # noqa: E402
-from solus.agent import Solus  # noqa: E402
-from solus.config import Provider  # noqa: E402
-from solus.llm import LLM  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import llm as llm_mod  # noqa: E402
+from stick import vision  # noqa: E402
+from stick.agent import Stick  # noqa: E402
+from stick.config import Provider  # noqa: E402
+from stick.llm import LLM  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 # the one number in this file that came from the provider: a 400
 # "payload below 26214400 bytes" at 36 MB, measured on nim-vision 12-16
@@ -155,7 +155,7 @@ def _app_on(srv_url, tmp_path):
                     model="m1", vision=True, timeout=10)
     cfg = make_cfg(tmp_path, [prov])
     cfg.require_search = False
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     for p in app.cfg.providers:
         p.vision = True
     app.llm._eyes = {p.name: True for p in app.cfg.providers}

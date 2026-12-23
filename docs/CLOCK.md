@@ -1,6 +1,6 @@
 # A wrong clock must not misfire a schedule
 
-`backend/solus/clockskew.py` compares the wall clock against the monotonic
+`backend/stick/clockskew.py` compares the wall clock against the monotonic
 clock (which does not jump) and against the last reading kept in kv. The
 scheduler asks `allows_run()` before it fires anything: a clock that is wrong
 holds the schedule, says so once, and the schedule resumes when the clock

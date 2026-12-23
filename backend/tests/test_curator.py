@@ -5,8 +5,8 @@ import asyncio
 import json
 import os
 
-from solus import curator
-from solus.store import Store
+from stick import curator
+from stick.store import Store
 from test_appapi import make, req, run
 from test_core import make_app
 
@@ -158,7 +158,7 @@ def test_worker_run_drafts_a_skill_end_to_end(tmp_path):
            {"tool_calls": [("web_fetch", {"url": "https://b.example/p"})]},
            {"content": "Pick X - best value at 15999 rupees, verified on both pages. Sources: https://a.example/p (fetched 2026-12-07) and https://b.example/p (fetched 2026-12-07)."}]}
     app, srv = make_app(tmp_path, script)
-    from solus import tools as _t
+    from stick import tools as _t
     _t._IMPLS["web_search"] = lambda a, c, ap: "no results"
     _t._IMPLS["web_fetch"] = lambda a, c, ap: "page text"
 

@@ -3,8 +3,8 @@ import json
 import os
 import stat
 
-from solus.pairing import Pairing, MAX_PENDING, RATE, TTL, MAX_FAILS
-from solus.telegram import Telegram
+from stick.pairing import Pairing, MAX_PENDING, RATE, TTL, MAX_FAILS
+from stick.telegram import Telegram
 
 
 def run(c):
@@ -72,8 +72,8 @@ def test_unknown_user_gets_code_and_is_not_served(tmp_path, monkeypatch):
 
 
 def test_env_allowed_users_and_enable(tmp_path, monkeypatch):
-    from solus import config as C
-    monkeypatch.setenv("SOLUS_TG_ALLOWED_USERS", "5, 6,x")
+    from stick import config as C
+    monkeypatch.setenv("STICK_TG_ALLOWED_USERS", "5, 6,x")
     assert C._tg_users({"allowed_users": [5, 9]}) == [5, 9, 6]
     c = C.Config(telegram_token_env="TG_T", allowed_users=[], providers=[],
                  telegram_on=True)
@@ -284,7 +284,7 @@ def test_group_observe_reply_to_bot_also_gets_context():
 
 
 def test_group_observe_never_persisted_and_dm_unchanged(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     tg = Telegram("tok", [42], st)
     tg.bot_username = "solusbot"

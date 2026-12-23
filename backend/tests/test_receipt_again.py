@@ -10,7 +10,7 @@ second photo of the same bill is still one expense, not two.
 import json
 
 from test_core import make_app
-from solus import receipt, tools
+from stick import receipt, tools
 
 CLEAN = {
     "vendor": "Saffron Kitchen", "date": "14/12/2026", "currency": "INR",

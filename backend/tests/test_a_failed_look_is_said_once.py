@@ -121,7 +121,7 @@ def test_the_two_kinds_are_each_said_once_in_one_turn(tmp_path):
 # ---- the task boundary: one sentence in the report, not from the worker ----
 
 def test_the_report_line_covers_each_kind_and_both(tmp_path):
-    from solus import agent
+    from stick import agent
     assert agent._screen_look_report_line(set()) == ""
     assert agent._screen_look_report_line({"phone_tree"}) == (
         "I couldn't read your phone's screen on this run.")
@@ -134,7 +134,7 @@ def test_the_report_line_covers_each_kind_and_both(tmp_path):
 
 def test_a_worker_look_failure_is_recorded_for_the_report(tmp_path):
     """The worker does not speak to him; it records, and the report says it."""
-    from solus import tools
+    from stick import tools
     app, srv, said = _app(tmp_path, TREE_FAIL)
     ctx = tools.ToolContext(app.cfg, app.store)
     try:
@@ -148,7 +148,7 @@ def test_a_worker_look_failure_is_recorded_for_the_report(tmp_path):
 
 def test_the_report_carries_the_sentence_once(tmp_path):
     from types import SimpleNamespace
-    from solus import agent
+    from stick import agent
     ctx = SimpleNamespace(screen_look_failed={"phone_tree"})
     out = agent._with_screen_look_note("Done - the folder is empty.", ctx)
     assert out == ("Done - the folder is empty.\n(I couldn't read your phone's "

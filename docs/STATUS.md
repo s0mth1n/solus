@@ -3,7 +3,7 @@
 Every row before this answers one question. This asks them all at once:
 
 ```sh
-sudo solus-ctl report        # or: python -m solus --status /etc/solus/config.yaml
+sudo solus-ctl report        # or: python -m stick --status /etc/solus/config.yaml
 ```
 
 ```

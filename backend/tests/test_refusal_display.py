@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from solus import tools
+from stick import tools
 from test_core import make_app
 
 
@@ -90,7 +90,7 @@ def test_the_builder_on_its_own(tmp_path):
     person goes through is covered, and this proves the builder itself, so a
     branch no tool can reach is still exercised and a change to the class list
     shows up here rather than only in a sentence."""
-    from solus.carddisplay import escape_unsafe
+    from stick.carddisplay import escape_unsafe
     assert escape_unsafe("/etc/a\u202eb.conf") == "/etc/a\\u202eb.conf"
     assert escape_unsafe("/etc/a\u2028b") == "/etc/a\\u2028b"
     assert escape_unsafe("/etc/a\x00b") == "/etc/a\\x00b"   # NUL, pylint E2514
@@ -136,5 +136,5 @@ def test_the_prose_path_keeps_left_to_right_mark():
     """The other side of the decision: in prose LRM is part of the text and RTL
     scripts use it, so the reply pass leaves it alone while the path pass
     escapes it. Two rules, both named where they are made."""
-    from solus.carddisplay import sanitize_command_for_display as show
+    from stick.carddisplay import sanitize_command_for_display as show
     assert "\u200e" in show("a\u200eb", prose=True)

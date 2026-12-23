@@ -19,7 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.store import Store  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def _sql_of(store, fn):

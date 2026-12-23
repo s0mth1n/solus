@@ -156,7 +156,7 @@ finish. Everything from 521 to 565 is green.
 | --- | --- |
 | `test_hermes_core.py` (2 red) | `test_command_catalog_covers_every_handled_command` - the handled command `/ctx` is not in the catalog. `test_redact_keeps_pagination_oauth_and_ssh_user` - a `key` that should survive redaction does not |
 | `test_lane_blocks.py` | `test_his_blocks_are_defined_once` - `assert 4 == 3`, a block defined one more time than the test expects |
-| `test_mcp.py` | `test_child_does_not_inherit_agent_environment` - stale assertion, fixed on `solus/mcp-probe-is-not-a-secret`: the probe value was secret-shaped and the product redacted it before the test could see it, so expansion is now read through a plain value |
+| `test_mcp.py` | `test_child_does_not_inherit_agent_environment` - stale assertion, fixed on `stick/mcp-probe-is-not-a-secret`: the probe value was secret-shaped and the product redacted it before the test could see it, so expansion is now read through a plain value |
 | `test_offered_tools_trace.py` | `test_the_trace_names_the_tools_the_model_was_given` - the trace begins `inbound, handle_start, config_generation, turn_start, memory_step_skipped, effort_tier` and the expected event is not among them |
 | `test_phone_routing.py` | `test_phone_tools_offered_to_front_when_phone_on` - 1 failed, 24 passed |
 

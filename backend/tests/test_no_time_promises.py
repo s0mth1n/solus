@@ -19,11 +19,11 @@ from email.utils import format_datetime
 
 import httpx
 
-from solus import agent as A
-from solus import gauth
+from stick import agent as A
+from stick import gauth
 
 
-SRC = os.path.join(os.path.dirname(__file__), "..", "solus")
+SRC = os.path.join(os.path.dirname(__file__), "..", "stick")
 
 
 def _src(name):

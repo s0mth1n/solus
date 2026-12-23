@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import tools
-from solus.tools import front_call_allowed, run_tool, tool_allowed
+from stick import tools
+from stick.tools import front_call_allowed, run_tool, tool_allowed
 
 
 @pytest.fixture(autouse=True)
@@ -105,16 +105,16 @@ def test_the_config_carries_the_list_and_the_app_applies_it(tmp_path):
     """The list is read from tools.policy.deny and installed at startup, so
     a tool denied in the file is denied before the first turn."""
     from test_core import FakeTG, make_cfg
-    from solus.agent import Solus
-    from solus.config import Provider
-    from solus.llm import LLM
-    from solus.store import Store
+    from stick.agent import Stick
+    from stick.config import Provider
+    from stick.llm import LLM
+    from stick.store import Store
 
     cfg = make_cfg(tmp_path, [Provider(name="p1", base_url="http://127.0.0.1:9",
                                        api_key_env="K1", model="m1")],
                    tools_deny=["mcp__filesystem__*"])
     assert cfg.tools_deny == ["mcp__filesystem__*"]
-    Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     assert not tool_allowed("mcp__filesystem__read_file", ctx())
     assert tool_allowed("mcp__other__read_file", ctx())
 
@@ -123,7 +123,7 @@ def test_a_mistyped_tools_section_denies_nothing_and_does_not_stop_boot():
     """A config that puts something else under `tools:` was ignored before
     this key existed, and a typo must not be the reason the app will not
     start. One string where a list was meant is read as one entry."""
-    from solus.config import _deny_globs
+    from stick.config import _deny_globs
     assert _deny_globs(["not", "a", "mapping"]) == []
     assert _deny_globs({"policy": "deny: shell"}) == []
     assert _deny_globs(None) == []

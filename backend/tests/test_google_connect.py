@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gauth, redact, secrets
+from stick import gauth, redact, secrets
 
 
 def run(c):

@@ -11,7 +11,7 @@ import types
 
 import pytest
 
-from solus import asr
+from stick import asr
 from test_core import make_app
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
@@ -98,7 +98,7 @@ def test_a_transliterator_that_returns_nothing_keeps_the_words(
         return "kal paanch baje Suresh ko phone karna hai"
 
     app._transcribe = transcribe
-    from solus import translit
+    from stick import translit
     monkeypatch.setattr(translit, "to_latin", lambda t: "")
     seen = []
     real = app.trace
@@ -144,7 +144,7 @@ def test_a_transliterator_that_raises_is_traced(tmp_path, monkeypatch):
         return "kal paanch baje Suresh ko phone karna hai"
 
     app._transcribe = transcribe
-    from solus import translit
+    from stick import translit
 
     def boom(text):
         raise RuntimeError("transliterator is broken")
@@ -168,7 +168,7 @@ def test_a_language_detector_that_raises_is_traced(tmp_path, monkeypatch):
         return "kal paanch baje Suresh ko phone karna hai"
 
     app._transcribe = transcribe
-    from solus import tts
+    from stick import tts
 
     def boom(text):
         raise RuntimeError("tts import is broken")
@@ -215,7 +215,7 @@ def test_an_unreadable_group_sends_text(tmp_path, monkeypatch):
         return "what time is my flight"
 
     app._transcribe = transcribe
-    from solus import groups as _grp
+    from stick import groups as _grp
 
     def boom():
         raise RuntimeError("the group table is unreadable")

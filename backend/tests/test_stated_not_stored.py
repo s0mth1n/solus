@@ -8,7 +8,7 @@ holds, and records anything missing.
 
 import tempfile
 
-from solus.store import Store, gap_note
+from stick.store import Store, gap_note
 
 K2 = "mom's flight lands 6pm sunday"
 

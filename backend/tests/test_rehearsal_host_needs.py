@@ -20,7 +20,7 @@ import sys
 
 import pytest
 
-from solus import rehearsal
+from stick import rehearsal
 
 
 def _tiny_repo(path):

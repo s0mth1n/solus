@@ -10,9 +10,9 @@ import asyncio
 import json
 import sys
 
-from solus import appapi, config, mcp_auth, tools
-from solus.appapi import AppAPI
-from solus.store import Store
+from stick import appapi, config, mcp_auth, tools
+from stick.appapi import AppAPI
+from stick.store import Store
 
 KEY = "peer-key-for-tests-only"
 PIN = mcp_auth.pin_of(KEY)
@@ -29,7 +29,7 @@ class Cfg:
 
 
 def gateway(tmp_path, peers=None, cards=None, ran=None):
-    from solus import a2a
+    from stick import a2a
     cfg = Cfg()
     if peers is not None:
         cfg.a2a_peers = peers
@@ -93,9 +93,9 @@ def test_off_by_default_nothing_is_built_or_answered(tmp_path, monkeypatch):
     assert cfg.a2a_enabled is False and cfg.a2a_peers == []
     # the module is not even imported by a default register(): forget it
     # entirely first, or a `from . import a2a` would find the old attribute
-    import solus
-    monkeypatch.delitem(sys.modules, "solus.a2a", raising=False)
-    monkeypatch.delattr(solus, "a2a", raising=False)
+    import stick
+    monkeypatch.delitem(sys.modules, "stick.a2a", raising=False)
+    monkeypatch.delattr(stick, "a2a", raising=False)
     cfg.app_port = 0
 
     class App:
@@ -107,8 +107,8 @@ def test_off_by_default_nothing_is_built_or_answered(tmp_path, monkeypatch):
     app.cfg = cfg
     api = appapi.register(app)
     assert api.a2a is None
-    assert "solus.a2a" not in sys.modules
-    from solus import a2a
+    assert "stick.a2a" not in sys.modules
+    from stick import a2a
     assert a2a.build(cfg, app.store) is None
 
     async def go():
@@ -131,7 +131,7 @@ def test_the_flag_and_peers_load_from_config(tmp_path):
     cfg = load_cfg(tmp_path, a2a={"enabled": True, "peers": [
         {"name": "calbot", "pin": PIN}, {"name": "broken", "pin": "x"}]})
     assert cfg.a2a_enabled is True
-    from solus import a2a
+    from stick import a2a
     g = a2a.build(cfg, Store(str(tmp_path)))
     assert g is not None and g.peers == {"calbot": PIN}   # bad pin dropped
 
@@ -140,7 +140,7 @@ def test_the_flag_and_peers_load_from_config(tmp_path):
 
 def test_with_no_peer_pinned_every_request_is_refused_and_nothing_runs(
         tmp_path, monkeypatch):
-    from solus import a2a
+    from stick import a2a
     parsed = []
     monkeypatch.setattr(a2a, "parse_envelope",
                         lambda b: parsed.append(b) or {})
@@ -155,7 +155,7 @@ def test_with_no_peer_pinned_every_request_is_refused_and_nothing_runs(
 
 def test_an_unpinned_peer_is_refused_before_its_body_is_parsed(
         tmp_path, monkeypatch):
-    from solus import a2a
+    from stick import a2a
     parsed = []
     monkeypatch.setattr(a2a, "parse_envelope",
                         lambda b: parsed.append(b) or {})
@@ -202,7 +202,7 @@ def test_a_tool_the_chat_turn_door_hides_is_refused_before_any_card(tmp_path):
     shell with the switch off; the door run_tool reads for a model's call
     (tool_offered) says no. A peer must meet that door at submit, not after
     the owner has already been asked to approve something that cannot run."""
-    from solus import a2a
+    from stick import a2a
     ran, cards = [], []
     g = gateway(tmp_path, ran=ran, cards=cards)
     g.cfg.shell_enabled = False
@@ -315,7 +315,7 @@ async def req(api, method, path, body=None, token=None, headers=None):
 
 def test_over_loopback_a_peer_runs_a_read_and_his_card_gates_a_write(
         tmp_path):
-    from solus import a2a
+    from stick import a2a
 
     async def go():
         st = Store(str(tmp_path))

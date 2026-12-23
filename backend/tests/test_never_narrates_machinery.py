@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import style, telegram  # noqa: E402
+from stick import style, telegram  # noqa: E402
 
 #: Sentences that name our machinery at work. Each must be caught.
 CAUGHT = [

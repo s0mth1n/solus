@@ -13,7 +13,7 @@ not checked something he told us, and asks him for a live page that could not
 carry it. A value the user supplied in the conversation is his own record, and
 the guard must leave it alone.
 """
-import solus.lookup as lookup
+import stick.lookup as lookup
 
 TURN = ("[4 messages, one thought]\ni need a plan for\nthe weekend in pune\n"
         "with two friends\nand a budget of 5000")

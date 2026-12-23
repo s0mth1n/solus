@@ -8,25 +8,25 @@ deployment: "the owner's phone (Termux)"
 
 telegram:
   enabled: false                # master switch; Telegram is off unless true
-  token_env: SOLUS_TG_TOKEN     # env var holding the BotFather token
+  token_env: STICK_TG_TOKEN     # env var holding the BotFather token
   token_file: ""                # or a file to read the token from (0600).
-                                # SOLUS_TG_TOKEN_FILE in the environment wins
+                                # STICK_TG_TOKEN_FILE in the environment wins
   allowed_users: []                  # optional: your Telegram user ID(s). Empty: the bot gives you a pairing code, approve it in the app.
 
 # WhatsApp (Meta Cloud API). Off unless enabled, and it only starts when its
-# three credentials are in the secret store - SOLUS_WA_PHONE_NUMBER_ID,
-# SOLUS_WA_ACCESS_TOKEN, SOLUS_WA_APP_SECRET in the env file, or the Messaging
+# three credentials are in the secret store - STICK_WA_PHONE_NUMBER_ID,
+# STICK_WA_ACCESS_TOKEN, STICK_WA_APP_SECRET in the env file, or the Messaging
 # page's WhatsApp entry. Nothing about it lives in this file except the switch
 # and the allowlist. See docs/WHATSAPP.md.
 whatsapp:
   enabled: false
-  allowed_numbers: []           # E.164; SOLUS_WA_ALLOWED_NUMBERS adds to these
+  allowed_numbers: []           # E.164; STICK_WA_ALLOWED_NUMBERS adds to these
   host: 127.0.0.1               # loopback only: a TLS proxy or tunnel publishes it
   port: 8790
   path: /webhook
 
-# Inbound hooks (POST /hook/<name>): off until SOLUS_HOOK_SECRET is set in the
-# env file. Where the endpoint listens; SOLUS_HOOK_HOST and SOLUS_HOOK_PORT in
+# Inbound hooks (POST /hook/<name>): off until STICK_HOOK_SECRET is set in the
+# env file. Where the endpoint listens; STICK_HOOK_HOST and STICK_HOOK_PORT in
 # the environment override these. Keep it on loopback behind the TLS proxy.
 hook:
   host: 127.0.0.1
@@ -43,7 +43,7 @@ userbot:
   session: ""                   # e.g. userbot.session, relative to the data dir
 
 # Domain policy for every fetch and page open. Deny wins; a rule covers its
-# subdomains. Empty allow means any public host. SOLUS_NET_ALLOW / SOLUS_NET_DENY
+# subdomains. Empty allow means any public host. STICK_NET_ALLOW / STICK_NET_DENY
 # (comma lists) add to these.
 net:
   allow: []
@@ -53,7 +53,7 @@ net:
 # {"NAME": {"value": "...", "hosts": ["example.com"]}}. The model writes
 # {{secret:NAME}} in browser_fill or browser_type; the value is filled in code,
 # only on those hosts, and scrubbed from every reply.
-# His own mailbox over IMAP/SMTP (solus/mail.py): any provider, not just
+# His own mailbox over IMAP/SMTP (stick/mail.py): any provider, not just
 # Gmail. The password is NOT here - `secret` names a vault item, read when mail
 # is used. Gmail, Fastmail, iCloud and most work servers take an app password
 # (2FA on, then a one-time app password in the provider's security settings);
@@ -75,7 +75,7 @@ services:
   #   Copy mcp.example.json there to get the weather tools (open-meteo).
   #   Cost, measured: npx route ~190 MB resident (npm exec wrapper ~104 MB
   #   + server ~89 MB after a call); node route ~89 MB. The wrapper's own
-  #   children used to survive close() and leak the server; solus/mcp-pgroup
+  #   children used to survive close() and leak the server; stick/mcp-pgroup
   #   kills the process group, so the npx number is now a real cost and not
   #   a leak. Two of five servers we tried (nominatim, rss) never handshake.
   #   mcp.json has to be approved before its tools appear (see doctor).
@@ -90,12 +90,12 @@ consent_ttl_minutes: 15         # how long an unanswered link stays open
 # Every instance points its provider at this instead of holding the raw keys,
 # so parallel instances share one pool and one set of cooldowns instead of
 # each burning its own copy of the same per-account ceiling.
-#   cd backend && python3 -m solus.gateway --config config.yaml
+#   cd backend && python3 -m stick.gateway --config config.yaml
 gateway:
   enabled: false                 # true = serve the OpenAI-compatible key pool
   host: 127.0.0.1                # loopback; put a tunnel in front for another box
   port: 8788
-  token_env: SOLUS_GATEWAY_TOKEN # optional bearer the instances send
+  token_env: STICK_GATEWAY_TOKEN # optional bearer the instances send
   probe: true                    # ask each key which models it can call at start
   account_rpm: 40                # the published per-ACCOUNT ceiling, not per key
   account_rpd: 10000
@@ -260,7 +260,7 @@ providers:
     model: kilo-auto/free
     rpm: 3
 
-# Voice notes in (solus/asr.py). Nothing here is required: with a Groq key in
+# Voice notes in (stick/asr.py). Nothing here is required: with a Groq key in
 # the providers list above, voice notes are transcribed by Groq's free
 # whisper-large-v3 with no extra configuration. Set this block to use another
 # OpenAI-compatible /audio/transcriptions endpoint instead.
@@ -288,7 +288,7 @@ providers:
 # voice_max_mb: 25        # a bigger voice note is refused before it is uploaded
 # voice_max_seconds: 900  # and one longer than this
 
-# Voice notes out (solus/tts.py). The local voice needs no key and no account:
+# Voice notes out (stick/tts.py). The local voice needs no key and no account:
 # backend/scripts/get_voice.py fetches it into <data>/tts, and the host needs
 # the optional sherpa-onnx package plus ffmpeg for the ogg/opus encoder (see
 # docs/HOSTING.md). With no voice model the reply is text, as before.
@@ -304,7 +304,7 @@ providers:
 
 limits:
   # the sandbox launcher this box uses (bwrap, or a path to another one).
-  # Empty: the built-in choice. SOLUS_SANDBOX_LAUNCHER in the environment wins
+  # Empty: the built-in choice. STICK_SANDBOX_LAUNCHER in the environment wins
   sandbox_launcher: ""
   workers: 4            # default cap of 4 background tasks; 0 = no fixed cap. Set 1 or more to cap;
                         # extras queue behind the cap, never fail. If the phone gets hot or
@@ -324,9 +324,9 @@ limits:
   shell_timeout: 120
   shell_mem_mb: 128                          # per-command RAM ceiling: one job's shell can never OOM the Nano (512 MB)
   shell_network_unsandboxed: false          # true: a network command (curl, git pull) may run on a box with NO proven sandbox; false refuses it with a plain line instead of handing it the host's network
-  # shell_sandbox_required is gone: SOLUS_REQUIRE_SANDBOX is the one switch
+  # shell_sandbox_required is gone: STICK_REQUIRE_SANDBOX is the one switch
   # (systemd loads it and the installer writes it, so the env wins). Set
-  # SOLUS_REQUIRE_SANDBOX=1 and a shell command runs ONLY inside a proven
+  # STICK_REQUIRE_SANDBOX=1 and a shell command runs ONLY inside a proven
   # bubblewrap sandbox; with no sandbox it is refused instead of run
   # unconfined. Two switches that can disagree is how a box ends up
   # unconfined while looking configured.
@@ -347,7 +347,7 @@ paths:
   # a path; a tool call that names one is refused with the reason.
   deny: []
 
-# Optional, off by default: your own plugins (solus/plugins.py). A plugin is a
+# Optional, off by default: your own plugins (stick/plugins.py). A plugin is a
 # Python file at <data>/plugins/<name>.py (or <name>/__init__.py) with a
 # register(app) function, and NOTHING is imported unless its name is listed
 # here. A plugin runs with this process's privileges; its tools still go
@@ -371,7 +371,7 @@ memory:
   # vectors in sqlite-vec. Download the model once from HuggingFace
   # (sentence-transformers/all-MiniLM-L6-v2 -> onnx/model.onnx +
   # tokenizer.json) into ~/.local/share/solus/models/all-MiniLM-L6-v2,
-  # or set this path / SOLUS_EMBED_MODEL. Needs the optional
+  # or set this path / STICK_EMBED_MODEL. Needs the optional
   # onnxruntime + numpy packages plus sqlite-vec (pip install
   # sqlite-vec): vec0 is a loadable extension, and the store loads it
   # into its own connection on the first recall - a build that already
@@ -401,7 +401,7 @@ import:
   timezone: ""          # IANA zone the export's times are in (Asia/Kolkata); empty = server local
 # one poll loop for every recurring maintenance job (the nightly prune
 # lives here): catch-up after downtime, one coalesced run, overlap-guarded
-# Web research (solus/research.py): one call searches, reads the top pages
+# Web research (stick/research.py): one call searches, reads the top pages
 # and returns the passages that answer, each with the URL it came from. The
 # search chain is the keyless one above; nothing here needs an account.
 research:

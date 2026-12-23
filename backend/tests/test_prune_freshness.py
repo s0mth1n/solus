@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from test_core import make_app, run
 
 
-pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 def _app(tmp_path):
     return make_app(tmp_path, {"front": [], "worker": []})

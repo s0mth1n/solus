@@ -15,10 +15,10 @@ import socket
 
 import yaml
 
-from solus.agent import Solus
-from solus.config import Provider
-from solus.llm import LLM, _gateway_entry
-from solus.store import Store
+from stick.agent import Stick
+from stick.config import Provider
+from stick.llm import LLM, _gateway_entry
+from stick.store import Store
 from test_core import FakeTG, make_app, make_cfg, make_unimportable, run
 
 
@@ -45,13 +45,13 @@ def test_a_turn_completes_with_the_gateway_module_absent(tmp_path,
                                                          monkeypatch):
     """The default-off path: with the gateway module unimportable, an app
     builds and a whole front turn completes on the provider pool. If
-    anything on the turn path imported solus.gateway, this would raise
+    anything on the turn path imported stick.gateway, this would raise
     ModuleNotFoundError instead of answering."""
     # both halves of "not importable": sys.modules and the attribute
     # the import machinery leaves on the package (12-19)
-    make_unimportable(monkeypatch, "solus.gateway")
+    make_unimportable(monkeypatch, "stick.gateway")
     try:
-        from solus import gateway  # noqa: F401 - the import IS the test
+        from stick import gateway  # noqa: F401 - the import IS the test
         raised = False
     except Exception:
         raised = True
@@ -86,7 +86,7 @@ def test_an_enabled_gateway_that_cannot_start_leaves_turns_working(tmp_path):
         cfg = make_cfg(tmp_path, provs, gateway_enabled=True,
                        gateway_host="127.0.0.1", gateway_port=port,
                        gateway_probe=False)
-        app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+        app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
         assert app.gateway is not None           # built, but not serving
         run(app.gateway.serve_guarded(app))      # returns instead of raising
         assert "key gateway is off" in app.gateway_absent

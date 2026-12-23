@@ -7,7 +7,7 @@ back. These drive the three clear routes through the app control path, and the
 new-topic route as the guard that it keeps its versions.
 """
 
-from solus.appapi import AppAPI
+from stick.appapi import AppAPI
 from test_appapi import req
 from test_core import make_app, run
 

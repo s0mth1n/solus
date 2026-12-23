@@ -16,8 +16,8 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app  # noqa: E402
 
-from solus import lookup, prompts  # noqa: E402
-from solus.lookup import (  # noqa: E402
+from stick import lookup, prompts  # noqa: E402
+from stick.lookup import (  # noqa: E402
     ASK, ATTEMPT, BANDS, CLASSES, DATED, DATED_STATE, DECLARE, FETCH,
     HIS_WORD, ORIGINS, OUR_STORE, OWN, PAGE, PLAIN, UNKNOWN, VERIFIED,
     Proposition, back_claims, compose, decide, in_band, live_ask, may_mark,
@@ -313,7 +313,7 @@ def test_a_live_ask_never_enters_the_quick_lane():
 def test_a_quick_lane_reply_that_asserts_a_live_value_defers():
     """DEFER is the model's promise, not a check: a live value out of the
     tool-less lane is not sent, it takes its normal turn."""
-    from solus.agent import _QUICK_LOOKUP
+    from stick.agent import _QUICK_LOOKUP
     assert _QUICK_LOOKUP.match("28C in F")
     assert not _QUICK_LOOKUP.match("bitcoin price")
     assert not _QUICK_LOOKUP.match("diesel rate")
@@ -410,8 +410,8 @@ def test_the_label_is_the_search_tools_own_not_a_second_judgement():
     """The lane consumes the mark the search tool prints on its own output;
     it does not decide for itself whether a result was page text."""
     import inspect
-    from solus import agent as ag
-    from solus import tools
+    from stick import agent as ag
+    from stick import tools
     assert "unverified quotation" in tools.SEARCH_SNIPPETS_PRE
     assert "SEARCH_SNIPPETS_PRE" in inspect.getsource(ag)
 
@@ -660,7 +660,7 @@ def test_a_run_that_read_a_page_and_a_run_that_never_looked_differ(tmp_path):
     import tempfile
 
     from test_fixes import make_app, run
-    from solus.runstate import RunState
+    from stick.runstate import RunState
 
     reply = "The IndiGo fare on that route is Rs 4,999."
     ask = "what does the IndiGo fare cost"
@@ -702,7 +702,7 @@ def test_the_hedge_is_appended_so_the_original_is_a_prefix_in_all_three_states(t
     delivery path, which used to stand down and leave a claim with no state
     at all.
     """
-    from solus import lookup
+    from stick import lookup
 
     text = ("Free tiers: OpenRouter free models, Gemini free tier, Groq free "
             "tier. Shortest path: OpenRouter.")

@@ -9,9 +9,9 @@ answer.
 import asyncio
 import os
 
-from solus import filelinks
-from solus.appapi import AppAPI
-from solus.store import Store
+from stick import filelinks
+from stick.appapi import AppAPI
+from stick.store import Store
 from test_core import make_app
 
 LIMIT = 50 * 1024 * 1024

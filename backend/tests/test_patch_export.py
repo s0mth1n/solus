@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from solus import patchfile as pf
+from stick import patchfile as pf
 
 A = '''def total(prices):
     out = 0
@@ -201,7 +201,7 @@ def _run(coro):
 
 
 def test_the_tool_returns_the_command_the_files_and_the_path(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _tree(tmp_path)
     ctx = _Ctx(root)
     edits = [{"path": e["path"], "old": e["old"], "new": e["new"]}
@@ -216,7 +216,7 @@ def test_the_tool_returns_the_command_the_files_and_the_path(tmp_path):
 
 
 def test_the_tool_refuses_a_secret_and_writes_no_patch(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _tree(tmp_path)
     out = _run(tools._export_patch(
         {"edits": [{"path": os.path.join(root, "demo.py"),
@@ -228,6 +228,6 @@ def test_the_tool_refuses_a_secret_and_writes_no_patch(tmp_path):
 
 
 def test_the_tool_is_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"export_patch": _export_patch' in src

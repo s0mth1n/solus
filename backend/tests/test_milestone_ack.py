@@ -12,7 +12,7 @@ than a fragment of our synthesized title), but the merged text arrived with
 newlines and a trailing joining word, so the result was a four-line echo with
 ", researching" glued onto a dangling "and".
 """
-from solus.agent import _milestone_phrase
+from stick.agent import _milestone_phrase
 
 MERGED = ("i need a plan for\nthe weekend in pune\nwith two friends\n"
           "and a budget of 5000")

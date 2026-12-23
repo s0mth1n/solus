@@ -1,6 +1,6 @@
 """The four numbers of design 12-10 §6, computed from the run's own trace.
 
-Written from the definitions in solus/lookup_metrics.py, so a prediction can
+Written from the definitions in stick/lookup_metrics.py, so a prediction can
 be written before a run and scored afterwards without a judge.
 """
 import json
@@ -8,8 +8,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from solus import lookup_devset  # noqa: E402
-from solus import lookup_metrics as lm  # noqa: E402
+from stick import lookup_devset  # noqa: E402
+from stick import lookup_metrics as lm  # noqa: E402
 
 
 def _turn(text, live=False, retrieved=False, states=()):
@@ -115,7 +115,7 @@ def test_a_trace_line_that_is_not_json_is_skipped(tmp_path):
 
 
 def test_the_scorer_is_one_command(tmp_path, capsys):
-    """`python3 -m solus.lookup_metrics --trace RUN.log` prints the four
+    """`python3 -m stick.lookup_metrics --trace RUN.log` prints the four
     numbers and the counts behind them, with the built-in dev set."""
     p = tmp_path / "run.log"
     p.write_text("\n".join(json.dumps(e) for e in _turn("diesel rate",

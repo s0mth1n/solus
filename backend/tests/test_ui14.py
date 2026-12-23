@@ -2,7 +2,7 @@
 import json
 import time
 
-from solus import curator
+from stick import curator
 from test_appapi import make, req, run
 
 

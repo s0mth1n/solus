@@ -14,7 +14,7 @@ The negatives at the bottom are the pairs that have to stay two rows.
 """
 import time
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _live(st):

@@ -11,7 +11,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import incidents  # noqa: E402
+from stick import incidents  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 

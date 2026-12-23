@@ -14,7 +14,7 @@ plausible reply, so on a tree without the fix the sentence is answered by the
 model and the state is unchanged; `srv.requests == []` is the plain evidence
 that with the fix the words were answered by the code and not by a model.
 """
-from solus.agent import _gap_lines
+from stick.agent import _gap_lines
 from test_core import make_app, run
 
 #: What the model says if it is ever asked. Nothing the fix says.

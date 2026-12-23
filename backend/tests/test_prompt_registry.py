@@ -1,7 +1,7 @@
 """The front prompt describes the build it is running in (12-16).
 
 The tool, group and switch sentences are generated from the live registry
-(solus/tools.py) and the Config; the typed rules are behaviour only. These
+(stick/tools.py) and the Config; the typed rules are behaviour only. These
 tests are the guard: they fail when the typed text names a tool this build
 does not have, when a tool exists that the config switches off, and when
 the capability block stops matching the schema the model is actually given.
@@ -13,8 +13,8 @@ import re
 # passed or failed by whatever the machine had set.
 os.environ.setdefault("K1", "test-key")
 
-from solus import prompts, tools
-from solus.config import Config, Provider
+from stick import prompts, tools
+from stick.config import Config, Provider
 
 
 def _cfg(**kw):

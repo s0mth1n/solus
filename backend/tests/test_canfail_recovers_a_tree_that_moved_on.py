@@ -1,6 +1,6 @@
 """A killed run's journal puts the file back even when the tree has moved on.
 
-Observed 12-19: a canfail mutation was left in `backend/solus/agent.py` at
+Observed 12-19: a canfail mutation was left in `backend/stick/agent.py` at
 15:43 and stayed there for hours. The journal was there; the recovery refused
 it - "the journal is from a different commit" - because work had landed while
 the mutation sat in the working copy. Every run after that refused to measure
@@ -26,7 +26,7 @@ import pytest
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # backend/
 ROOT = os.path.dirname(HERE)
 SCRIPT = os.path.join(HERE, "scripts", "canfail.py")
-TARGET = os.path.join(HERE, "solus", "agent.py")
+TARGET = os.path.join(HERE, "stick", "agent.py")
 ONE = "the first line loses its hard cap"          # a fast entry, one line
 
 

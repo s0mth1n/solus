@@ -18,7 +18,7 @@ import tempfile
 import pytest
 
 from test_core import make_app
-from solus import prompts, sysprompt
+from stick import prompts, sysprompt
 
 
 def _app(full_tokens):

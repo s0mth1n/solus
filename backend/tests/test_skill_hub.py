@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from solus import curator, skillhub, skillimport, skillprovenance
+from stick import curator, skillhub, skillimport, skillprovenance
 
 HOST = "hub.example"
 GOOD = ("---\nname: pdf-fill\ndescription: Fill a PDF form step by step\n"
@@ -151,7 +151,7 @@ def test_search_matches_name_description_and_tags():
 # ---- the edge: the tool is what a turn calls -------------------------------
 
 def _ctx(tmp_path):
-    from solus import tools
+    from stick import tools
     from test_core import make_app
     app, _srv = make_app(tmp_path, [])
     return tools.ToolContext(app.cfg, app.store)
@@ -160,7 +160,7 @@ def _ctx(tmp_path):
 def test_the_tool_searches_and_installs_a_draft(tmp_path, monkeypatch):
     """Drives tools.run_tool, not skillhub.* - the wiring is what breaks."""
     from test_appapi import run as call
-    from solus import tools
+    from stick import tools
 
     serve(monkeypatch, index(entry()))
     ctx = _ctx(tmp_path)
@@ -177,7 +177,7 @@ def test_the_tool_searches_and_installs_a_draft(tmp_path, monkeypatch):
 
 def test_the_tool_refuses_a_malformed_catalogue(tmp_path, monkeypatch):
     from test_appapi import run as call
-    from solus import tools
+    from stick import tools
 
     serve(monkeypatch, json.dumps({"$schema": "someone-else/9", "skills": []}))
     out = call(tools.run_tool("skill_hub", {
@@ -223,7 +223,7 @@ def test_a_draft_with_no_record_is_reported_as_unmanaged(tmp_path, monkeypatch):
     """The crash window: the draft lands and the record does not. It must not
     look like a skill that never came from anywhere."""
     from test_appapi import run as call
-    from solus import tools
+    from stick import tools
 
     d = str(tmp_path)
     serve(monkeypatch, index(entry()))
@@ -240,7 +240,7 @@ def test_a_draft_with_no_record_is_reported_as_unmanaged(tmp_path, monkeypatch):
 
 def test_the_tool_reports_what_has_a_newer_version(tmp_path, monkeypatch):
     from test_appapi import run as call
-    from solus import tools
+    from stick import tools
 
     serve(monkeypatch, index(entry()))
     ctx = _ctx(tmp_path)
@@ -260,10 +260,10 @@ def test_the_tool_reports_what_has_a_newer_version(tmp_path, monkeypatch):
 
 def test_the_hub_fetch_goes_through_the_declared_client_and_records(
         tmp_path, monkeypatch):
-    """The record is the assertion, not the call: only solus/egress.py writes
+    """The record is the assertion, not the call: only stick/egress.py writes
     one, so a record for this URL means the hub's fetch went through it."""
     import socket
-    from solus import egress
+    from stick import egress
 
     def fake(host, port, *a, **kw):
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",

@@ -11,12 +11,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import agent as agent_mod
-from solus import config, gauth, secrets, tools
-from solus.store import Store
-from solus.tools import ToolContext, filter_tools, run_tool, tool_allowed
+from stick import agent as agent_mod
+from stick import config, gauth, secrets, tools
+from stick.store import Store
+from stick.tools import ToolContext, filter_tools, run_tool, tool_allowed
 
-Solus = agent_mod.Solus
+Stick = agent_mod.Stick
 
 
 def run(c):
@@ -136,10 +136,10 @@ def test_a_read_is_not_consequential_so_no_card_is_asked(tmp_path):
                            mcp=None, _CONSEQUENTIAL_PHONE=())
     for name in ("drive_search", "drive_read", "drive_list",
                  "docs_read", "docs_structure"):
-        assert not Solus._is_consequential(fake, name, {}), name
+        assert not Stick._is_consequential(fake, name, {}), name
 
 
-def test_the_google_gate_covers_only_what_leaves_solus():
+def test_the_google_gate_covers_only_what_leaves_stick():
     # the card exists for a send or an event write; a Drive or Docs read
     # never reaches it
     assert "drive_read" not in ("mail_send", "calendar_manage")

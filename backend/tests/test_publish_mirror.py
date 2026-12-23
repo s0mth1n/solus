@@ -21,9 +21,9 @@ def _git(cwd, *args, env=None):
 def _repo_with_a_moved_on_branch(tmp_path):
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
-    (repo / "backend" / "solus").mkdir(parents=True)
+    (repo / "backend" / "stick").mkdir(parents=True)
     (repo / "scripts" / "publish_mirror.sh").write_text(SCRIPT.read_text())
-    (repo / "backend" / "solus" / "agent.py").write_text("def f():\n    return 1\n")
+    (repo / "backend" / "stick" / "agent.py").write_text("def f():\n    return 1\n")
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                HOME=str(tmp_path))
@@ -107,9 +107,9 @@ def test_the_pointer_is_built_on_the_commit_it_was_given(tmp_path):
     assert _git(repo, "rev-parse", main_commit + "^", env=env) == trunk, (
         "the commit for main is not parented on the trunk the remote holds")
     # the gated source is byte-identical in the commit that goes to main
-    assert _git(repo, "rev-parse", main_commit + ":backend/solus/agent.py",
+    assert _git(repo, "rev-parse", main_commit + ":backend/stick/agent.py",
                 env=env) == _git(repo, "rev-parse",
-                                 code + ":backend/solus/agent.py", env=env)
+                                 code + ":backend/stick/agent.py", env=env)
     # and it differs from the code commit by the pointer and nothing else
     assert _git(repo, "diff", "--name-only", code, main_commit,
                 env=env) == "mirror/POINTER.json"

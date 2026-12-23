@@ -40,7 +40,7 @@ def test_a_claim_with_its_backing_still_there_passes(tmp_path):
     # checker's own example failed the checker's own uniqueness rule. A rule
     # whose examples do not pass it is the least convincing version of it.
     doc = _doc(tmp_path, "a line <!--claim: store | "
-                         "code=solus/store.py::def _owner_merge(self, "
+                         "code=stick/store.py::def _owner_merge(self, "
                          "live_row, new_text: str): -->\n")
     res = list(DT.check([doc]))
     assert _statuses(res) == {"store": "checked"}
@@ -48,7 +48,7 @@ def test_a_claim_with_its_backing_still_there_passes(tmp_path):
 
 def test_a_claim_whose_backing_is_gone_fails_and_says_what_went(tmp_path):
     doc = _doc(tmp_path, "a line <!--claim: store | "
-                         "code=solus/store.py::no_such_symbol_anywhere -->\n")
+                         "code=stick/store.py::no_such_symbol_anywhere -->\n")
     res = list(DT.check([doc]))
     assert res[0]["status"] == "failed"
     assert "no_such_symbol_anywhere" in res[0]["detail"]
@@ -122,7 +122,7 @@ def test_a_made_up_marker_kind_fails(tmp_path):
 
 def test_a_missing_marker_passes_while_the_thing_is_absent(tmp_path):
     doc = _doc(tmp_path, "a line <!--claim: gap | "
-                         "missing=solus/store.py::no_such_symbol_anywhere "
+                         "missing=stick/store.py::no_such_symbol_anywhere "
                          "-->" + NL)
     res = list(DT.check([doc]))
     assert _statuses(res) == {"gap": "checked"}
@@ -134,7 +134,7 @@ def test_a_missing_marker_is_stale_the_day_the_thing_appears(tmp_path):
     # sharing one with a broken claim: a red that means "someone shipped it"
     # is the red everybody learns to ignore.
     doc = _doc(tmp_path, "a line <!--claim: gap | "
-                         "missing=solus/store.py::superseded_by -->" + NL)
+                         "missing=stick/store.py::superseded_by -->" + NL)
     res = list(DT.check([doc]))
     assert res[0]["status"] == "stale"
     assert "re-score" in res[0]["detail"]
@@ -142,7 +142,7 @@ def test_a_missing_marker_is_stale_the_day_the_thing_appears(tmp_path):
 
 def test_a_missing_marker_with_no_needle_is_about_the_file_itself(tmp_path):
     doc = _doc(tmp_path, "a line <!--claim: gap | "
-                         "missing=solus/store.py:: -->" + NL)
+                         "missing=stick/store.py:: -->" + NL)
     res = list(DT.check([doc]))
     assert res[0]["status"] == "stale"
     assert "exists now" in res[0]["detail"]
@@ -164,8 +164,8 @@ def test_a_marker_written_for_a_table_row_parses(tmp_path):
     # and the needles have to come back whole or every row fails on a stray
     # backslash that was only ever there to protect the table
     doc = _doc(tmp_path, "| 9 | x | y | <!--claim: row_9 " + ESC + "| "
-                         "code=solus/store.py::superseded_by " + ESC + "| "
-                         "code=solus/store.py::def _owner_merge(self, live_row, "
+                         "code=stick/store.py::superseded_by " + ESC + "| "
+                         "code=stick/store.py::def _owner_merge(self, live_row, "
                          "new_text: str): --> |" + NL)
     res = list(DT.check([doc]))
     assert res[0]["status"] == "checked", res[0]["detail"]
@@ -187,7 +187,7 @@ def test_a_stale_marker_fails_the_process(tmp_path):
     code, because that is what a person or a pipeline reads.
     """
     doc = _doc(tmp_path, "a line <!--claim: gap | "
-                         "missing=solus/store.py::superseded_by -->" + NL)
+                         "missing=stick/store.py::superseded_by -->" + NL)
     res = list(DT.check([doc]))
     assert res[0]["status"] == "stale"
     assert DT.main(["--doc", str(doc)]) == 1
@@ -220,7 +220,7 @@ def test_a_moved_anchor_fails_as_changed_and_a_gone_one_as_missing(tmp_path):
 def _config_counts():
     """What the board's sentence has to say: the Config dataclass's own
     figures, counted the way the sentence counts them."""
-    from solus.config import Config
+    from stick.config import Config
     fields = dataclasses.fields(Config)
     return (len(fields),
             sum(1 for f in fields

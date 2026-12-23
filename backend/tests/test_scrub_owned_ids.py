@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
 
-from solus import outgoing
+from stick import outgoing
 from test_core import make_app, run
 
 
@@ -87,6 +87,6 @@ def test_the_boxes_own_ids_are_still_removed(tmp_path):
 def test_a_scrub_that_cannot_ask_lets_the_text_through():
     """Fail open: no store, no answer, no deletion. A bare "#12" in a reply is
     a small oddity; a deleted reference number is a reply he cannot act on."""
-    from solus.visible import scrub_ids
+    from stick.visible import scrub_ids
     assert scrub_ids("Order #4471 shipped.") == "Order #4471 shipped."
     assert scrub_ids("Booking (#8891).") == "Booking (#8891)."

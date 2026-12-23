@@ -10,8 +10,8 @@ import os
 
 import pytest
 
-from solus import config as cfgmod
-from solus import redact
+from stick import config as cfgmod
+from stick import redact
 
 
 def _write(tmp_path, env_map):

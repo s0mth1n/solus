@@ -24,8 +24,8 @@ import re
 
 import pytest
 
-from solus import tools as T
-from solus import world
+from stick import tools as T
+from stick import world
 
 NEW = ("weather", "convert", "date_math")
 # maps lives in the world group too and has its own file (tests/test_maps_tool.py);

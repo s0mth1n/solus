@@ -24,7 +24,7 @@ Written 2026-12-19 against main at b707d2b.
 **Why bubblewrap.** Every shell command and background job the model writes
 runs inside `bwrap`: a read-only host, no network, his folder
 (`/var/lib/solus-work`) bound read-write, and a separate `solus-shell` user
-that holds none of the keys. The installer writes `SOLUS_REQUIRE_SANDBOX=1`, so
+that holds none of the keys. The installer writes `STICK_REQUIRE_SANDBOX=1`, so
 without a working bwrap the shell and jobs are **refused**, not run unconfined,
 and the install ends `FAILED the sandbox proof` with a non-zero exit. On Ubuntu
 24.04 unprivileged user namespaces are restricted, so the installer loads
@@ -102,18 +102,18 @@ these classes:
 ### The live-folder hazard
 
 On a deployed box `/var/lib/solus-work` is the **live** shell workspace. Since
-0d60aa0 (12-19) `tests/conftest.py` pins `SOLUS_WORKSPACE_ROOT` for the whole
+0d60aa0 (12-19) `tests/conftest.py` pins `STICK_WORKSPACE_ROOT` for the whole
 session to a path that cannot be created, so most tests cannot reach it.
 PR #83 (merged 12-19) fixed the test that cleared the variable and created the
 folder as root, and added `tests/host_guard.py`, which fails any test that
 writes under `/var/lib/solus-work`, `/var/lib/solus`, `/opt/solus` or
-`/etc/solus`. One gap stays: conftest keeps a `SOLUS_WORKSPACE_ROOT` that is
+`/etc/solus`. One gap stays: conftest keeps a `STICK_WORKSPACE_ROOT` that is
 already set, so a shell that sourced `/etc/solus/solus.env` (which exports
 `/var/lib/solus-work`) points the suite at the live folder, and the guard then
 fails those tests instead of letting them write there.
 
 So: run the suite on a box where `/var/lib/solus-work` is not the live one (a
-spare VPS or a laptop), never as root, and with `SOLUS_WORKSPACE_ROOT` unset.
+spare VPS or a laptop), never as root, and with `STICK_WORKSPACE_ROOT` unset.
 
 ## Running the deploy rehearsal
 
@@ -126,7 +126,7 @@ loopback ([REHEARSAL.md](REHEARSAL.md)). From `backend/`:
 python3 -c 'from solus import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
 ```
 
-or the same as `python3 -m solus --rehearse --fast-venv --soak 20`. The module
+or the same as `python3 -m stick --rehearse --fast-venv --soak 20`. The module
 is `solus.rehearsal`; `from tests import rehearsal` is an ImportError.
 
 - Healthy is a last line `rehearsal passed: N/M checks` and exit 0. The count

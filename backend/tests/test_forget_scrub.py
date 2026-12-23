@@ -1,7 +1,7 @@
 """forget really forgets: archive, search, summaries, versions, files."""
 import asyncio, os
-from solus.store import Store
-from solus import tools, memfiles
+from stick.store import Store
+from stick import tools, memfiles
 
 
 def _plant(tmp_path):

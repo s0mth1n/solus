@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from solus import periods
+from stick import periods
 from test_core import make_app
 
 IST = ZoneInfo("Asia/Kolkata")

@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 
-from solus import providerenv as pe, redact
+from stick import providerenv as pe, redact
 from tests.test_approval_fields import make_api, req as areq
 
 KEY = "sk-or-v1-" + "abcdef0123456789" * 3

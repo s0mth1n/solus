@@ -9,7 +9,7 @@ fail there for a behavioural reason rather than an import.
 import os
 import stat
 
-from solus import privatefs
+from stick import privatefs
 
 
 def mode_of(path):

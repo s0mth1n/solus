@@ -2,7 +2,7 @@
 stub Telegram API and a mocked model. Message in -> model (mocked) -> reply
 out, and a stranger gets nothing.
 
-The work lives in solus/smoke.py so `python -m solus --smoke` runs the same
+The work lives in stick/smoke.py so `python -m stick --smoke` runs the same
 thing on a fresh VPS without a real token."""
 
 import os
@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.smoke import run_smoke
+from stick.smoke import run_smoke
 
 
 @pytest.mark.timeout(240)

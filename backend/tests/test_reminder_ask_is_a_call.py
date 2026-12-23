@@ -150,7 +150,7 @@ def test_a_bare_number_without_at_is_not_a_time():
     """The reader takes a bare hour only after "at", and only 0-23. With the
     "at" optional and the number unbounded, "every day 8 times" became 08:00
     and "every day 2 hours of study" became 02:00."""
-    from solus.agent import _recurrence_from_turn
+    from stick.agent import _recurrence_from_turn
     assert _recurrence_from_turn("remind me every day at 8 to check the box") \
         == "every day at 8"
     assert _recurrence_from_turn("daily at 8") == "daily at 8"

@@ -16,7 +16,7 @@ from tests.test_core import make_app
 
 
 def _names():
-    from solus import tools
+    from stick import tools
     return {t["function"]["name"] for t in tools.FRONT_TOOLS}
 
 
@@ -29,7 +29,7 @@ def _front_schema_names():
     after the front's default groups left people out; the assertion here was
     on the catalogue alone, which is the weaker of the two.
     """
-    from solus import tools
+    from stick import tools
 
     class C:
         is_worker = False
@@ -56,12 +56,12 @@ def test_pin_is_a_tool_and_review_is_a_command():
     # (F of the no-commands plan took the /memory command away, so the tool
     # is the only door), and the same renderer backs the memory_list tool for
     # a turn that switches the group on
-    from solus import tools as _t
+    from stick import tools as _t
     assert hasattr(_t, "memory_view")
 
 
 def test_a_fact_pinned_from_chat_is_kept_in_every_prompt(tmp_path):
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
@@ -82,7 +82,7 @@ def test_a_fact_pinned_from_chat_is_kept_in_every_prompt(tmp_path):
 
 
 def test_unpinning_lets_it_expire_again(tmp_path):
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
@@ -99,7 +99,7 @@ def test_unpinning_lets_it_expire_again(tmp_path):
         srv.stop()
 
 def test_the_review_lists_pinned_first_and_says_which_are_kept(tmp_path):
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
@@ -123,7 +123,7 @@ def test_the_review_lists_pinned_first_and_says_which_are_kept(tmp_path):
 def test_a_pinned_fact_goes_when_he_says_forget(tmp_path):
     """A pin he cannot revoke is a fact he cannot get rid of: when his own
     words ask for it, the pin does not protect the fact."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
@@ -149,7 +149,7 @@ def test_a_pin_survives_a_forget_the_owner_never_asked_for(tmp_path):
     """The protection the store's pinned filter exists for: a model that
     calls forget on its own, or a brief that says to forget, does not remove
     what he asked to keep. It asks him instead."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
@@ -178,7 +178,7 @@ def test_a_pin_goes_when_he_says_it_on_a_real_front_turn(tmp_path):
     his own "forget that" - with the reply telling him nothing matched."""
     import json as _json
     from tests.test_core import make_app
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 6,
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
@@ -213,7 +213,7 @@ def test_a_pin_goes_when_he_says_it_on_a_real_front_turn(tmp_path):
 def test_pinned_false_as_a_string_releases_instead_of_pinning(tmp_path):
     """bool("false") is True: a model sending the string pinned a fact it
     meant to release."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
@@ -266,7 +266,7 @@ def test_the_command_and_the_tool_render_the_same_bytes(tmp_path):
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(app.cfg, app.store)
         app.store.remember(kind="fact", text="mom's flight lands 6pm sunday",
                            source="owner", trust="owner")

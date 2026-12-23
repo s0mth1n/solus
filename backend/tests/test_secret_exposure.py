@@ -5,7 +5,7 @@ product's log, the store, the out folder and the backups.
 It must never print the value - that would put it in the very place the check
 looks - and a check that could not run is not a pass.
 """
-from solus import doctor
+from stick import doctor
 
 SECRET = "gsk_" + "k" * 40
 
@@ -37,7 +37,7 @@ def test_a_secret_in_the_log_is_reported_by_location_and_never_by_value(
 
 def test_a_command_line_in_the_journal_is_named_as_the_place(tmp_path,
                                                              monkeypatch):
-    monkeypatch.setenv("SOLUS_TG_TOKEN", "12345:" + "a" * 35)
+    monkeypatch.setenv("STICK_TG_TOKEN", "12345:" + "a" * 35)
     monkeypatch.setattr(doctor, "_journal_hits",
                         lambda *a, **k: ({"the journal: a command line": 2},
                                          "this boot"))
@@ -69,11 +69,11 @@ def test_a_journal_that_cannot_be_read_is_not_a_pass(tmp_path, monkeypatch):
 
 
 def test_nothing_to_look_for_is_said_plainly(tmp_path, monkeypatch):
-    for name in ("GROQ_API_KEY", "SOLUS_TG_TOKEN", "OPENROUTER_API_KEY"):
+    for name in ("GROQ_API_KEY", "STICK_TG_TOKEN", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(doctor, "_env_file", lambda: str(tmp_path / "none"))
-    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(tmp_path / "none-token"))
-    monkeypatch.setattr(doctor, "SOLUS_GIT_TOKEN_FILE", "", raising=False)
+    monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(tmp_path / "none-token"))
+    monkeypatch.setattr(doctor, "STICK_GIT_TOKEN_FILE", "", raising=False)
     rep = doctor.secret_exposure(_Cfg(str(tmp_path)))
     assert rep["level"] in ("skip", "ok", "warn"), rep
     assert SECRET not in rep["line"]

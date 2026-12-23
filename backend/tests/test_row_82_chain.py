@@ -21,8 +21,8 @@ import time
 
 import httpx
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 MSG = [{"role": "user", "content": "hi"}]
 
@@ -141,7 +141,7 @@ def test_a_permanent_4xx_is_not_retried_and_not_benched(tmp_path,
     # the contrast: a transient 5xx is retried once, then cooled
     (tmp_path / "b").mkdir()
     llm2, hits2 = _llm(tmp_path / "b", [_status(503), _ok("from p1")])
-    monkeypatch.setattr("solus.llm.asyncio.sleep", _no_sleep)
+    monkeypatch.setattr("stick.llm.asyncio.sleep", _no_sleep)
     out = asyncio.run(llm2.chat(MSG))
     assert out["content"] == "from p1"
     assert hits2 == {"p0": 2, "p1": 1}, hits2

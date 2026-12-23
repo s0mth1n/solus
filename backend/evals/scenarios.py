@@ -6,8 +6,8 @@ import os
 import re
 import time
 
-from solus import curator, skillimport
-from solus.phone import PhoneTools
+from stick import curator, skillimport
+from stick.phone import PhoneTools
 
 from .env import FakePhoneSock, Skip
 
@@ -237,7 +237,7 @@ async def history_delete_and_undo(env):
     # and the delete removes nothing. The zone is spelled out rather than read
     # from cfg because this scenario talks to the box over HTTP and has no
     # config object; the harness runs the app on its default, which is
-    # Asia/Calcutta (solus/config.py), so the literal is the configured zone
+    # Asia/Calcutta (stick/config.py), so the literal is the configured zone
     # by construction - if the harness ever sets a different one, this must
     # read it from the app instead.
     from datetime import datetime as _dt
@@ -258,7 +258,7 @@ async def budget_pauses_background_not_owner(env):
     """At the daily cap, an unowned task ends 'paused' without calling the
     model, and the owner's own chat still gets answered."""
     try:
-        from solus import usage
+        from stick import usage
     except ImportError:
         raise Skip("this build has no usage module (feat/usage not merged)")
     app = env.build([{"content": "owner still served"}])
@@ -403,8 +403,8 @@ async def telegram_owner_and_pairing(env):
     owner; a stranger gets a code only while no owner exists, is declined
     after, and cannot tap approval buttons. Pairing needs the owner's code."""
     import os
-    from solus.pairing import Pairing
-    from solus.telegram import Telegram
+    from stick.pairing import Pairing
+    from stick.telegram import Telegram
     env.build([])
     pr = Pairing(os.path.join(env.tmp, "telegram_pairing.json"))
     tg = Telegram("tok", [], store=env.app.store, pairing=pr)
@@ -730,7 +730,7 @@ async def shell_risk_tiers(env):
     (a no runs nothing), catastrophic commands are refused outright with no
     card, and a command touching a protected file asks every time."""
     import os
-    from solus import shellrun as _sr0
+    from stick import shellrun as _sr0
     # THIS SCENARIO NEEDS THE BOX A NETWORK CARD EXISTS ON (main 12-19). The
     # force-push rows are a card for a command that wants the network, and
     # since 12-16 a network command is carded AND confined: on a box that
@@ -750,8 +750,8 @@ async def shell_risk_tiers(env):
     # for a command that can genuinely run either way. Before this, the marker
     # was outside anything bwrap bound, and the row only passed because the
     # product would have lied about a delete that never happened.
-    _old_ws = os.environ.get("SOLUS_WORKSPACE_ROOT")
-    os.environ["SOLUS_WORKSPACE_ROOT"] = env.tmp
+    _old_ws = os.environ.get("STICK_WORKSPACE_ROOT")
+    os.environ["STICK_WORKSPACE_ROOT"] = env.tmp
     app = env.build([])
     await env.start()
     marker = os.path.join(env.tmp, "ran.txt")
@@ -783,7 +783,7 @@ async def shell_risk_tiers(env):
     scratch = os.path.join(env.tmp, "scratch")
     os.makedirs(scratch)
     out, asked = await run(f"rm -rf {scratch}")
-    from solus import shellrun as _sr
+    from stick import shellrun as _sr
     # the sandbox mounts the host read-only, so the delete only lands when
     # there is no bwrap; either way no card (5e77cf2)
     assert asked == 0 and (_sr.bwrap_available()
@@ -816,9 +816,9 @@ async def shell_risk_tiers(env):
     # the folder setting is process-wide: put it back so the next scenario is
     # not judged against this one's tmp dir
     if _old_ws is None:
-        os.environ.pop("SOLUS_WORKSPACE_ROOT", None)
+        os.environ.pop("STICK_WORKSPACE_ROOT", None)
     else:
-        os.environ["SOLUS_WORKSPACE_ROOT"] = _old_ws
+        os.environ["STICK_WORKSPACE_ROOT"] = _old_ws
 
 
 @scenario
@@ -826,7 +826,7 @@ async def mcp_config_change_is_locked_until_approved(env):
     """An unapproved or changed mcp.json loads no servers until the owner
     approves it; approving re-pins and loads it."""
     import os
-    from solus.mcp import McpManager
+    from stick.mcp import McpManager
     path = os.path.join(env.tmp, "mcp.json")
     one = '{"servers": {"alpha": {"command": "true"}}}'
     open(path, "w").write(one)
@@ -882,7 +882,7 @@ async def restart_marks_running_tasks_and_tells_owner_once(env):
 def _stub_shell(env):
     """Replace the shell implementation so a gate that fails open cannot
     touch the machine; returns the list of commands that 'ran'."""
-    from solus import tools as T
+    from stick import tools as T
     ran = []
 
     async def fake(args, ctx, app):
@@ -927,12 +927,12 @@ def _no_network_card_here(cmd: str) -> bool:
     network and the sandbox cannot be proven (main 12-16, 12-19). The gate
     scenarios were written on a box with bubblewrap and read that refusal as a
     missing gate; on any other box it is the product being right."""
-    from solus import shellrun as _sr
+    from stick import shellrun as _sr
     return _sr.wants_network(cmd) and _sr.network_needs_a_sandbox()
 
 
 async def _run_gate_cases(env, cmds, sandbox=True):
-    from solus import tools as T
+    from stick import tools as T
     env.build([])
     # THE MODE IS SET HERE, PER SCENARIO (main 12-12): the gate scenarios
     # describe a PHONE, where there is no sandbox and every path is reachable,

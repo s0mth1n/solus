@@ -7,7 +7,7 @@ capability that exists. Removed, and this holds it removed (12-16)."""
 import json
 import pathlib
 
-from solus import config as C
+from stick import config as C
 
 
 def _cfg(tmp_path, tg):

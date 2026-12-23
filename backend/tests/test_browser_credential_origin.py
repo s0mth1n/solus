@@ -28,10 +28,10 @@ import threading
 
 import pytest
 
-from solus import browser as B
-from solus import secrets
+from stick import browser as B
+from stick import secrets
 
-CHROME = (os.environ.get("SOLUS_CHROME") or shutil.which("google-chrome")
+CHROME = (os.environ.get("STICK_CHROME") or shutil.which("google-chrome")
           or shutil.which("chromium") or shutil.which("chromium-browser"))
 
 VALUE = "origin-policy-4417"

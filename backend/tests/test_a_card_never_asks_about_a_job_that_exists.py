@@ -212,7 +212,7 @@ def test_the_carry_line_does_not_count_a_card_for_a_job_that_exists(
             "summary": "schedule: every day at 15:59 -> say good night",
             "card": {"id": "ap-x", "text": CARD_BODY},
             "granted": False, "answered": False}
-        from solus import brief
+        from stick import brief
         text = brief.build(app)
         assert "approval" not in text.lower(), text
         assert "Waiting on you" not in text, text
@@ -241,7 +241,7 @@ def test_the_guard_broken_brings_the_card_back(tmp_path, monkeypatch):
         await app._flush_held()
         after = [str(b) for _k, b in app.tg.sent[sent_before:]]
         assert any("Okay to run this?" in b for b in after), after
-        from solus import brief
+        from stick import brief
         text = brief.build(app)
         assert "1 approval waiting on you" in text, text
 

@@ -17,7 +17,7 @@ that failed, with nothing loaded after it, still gets the failure line.
 """
 import json
 
-from solus import browser as B, tools
+from stick import browser as B, tools
 from test_browser import FakeBridge, _CLEARTEXT
 from test_core import make_app, run
 

@@ -11,7 +11,7 @@ opening would pass the first half and ruin every reply.
 
 import pytest
 
-from solus.style import clean_reply
+from stick.style import clean_reply
 
 # (what he asked, what the model wrote, what he should read)
 RESTATED = [

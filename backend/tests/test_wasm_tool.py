@@ -6,7 +6,7 @@ it can do, and it runs inside the same sandbox a shell command gets.
 """
 import os
 
-from solus import tools, wasm
+from stick import tools, wasm
 from test_egress import _ctx, _tool
 
 ADD_WASM = bytes([

@@ -14,8 +14,8 @@ Environment=PYTHONUNBUFFERED=1
 # the preflight systemd runs before every start: config parses, the token and
 # at least one provider key are set, the data dir is writable, the allowlist
 # is not empty. A broken config stops here instead of crash-looping.
-ExecStartPre=/opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
-ExecStart=/opt/solus/venv/bin/python -m solus /etc/solus/config.yaml
+ExecStartPre=/opt/solus/venv/bin/python -m stick --check /etc/solus/config.yaml
+ExecStart=/opt/solus/venv/bin/python -m stick /etc/solus/config.yaml
 Restart=always
 RestartSec=5
 # A START THAT CANNOT RECOVER MUST STOP, NOT FLAP (main 12-17). The config

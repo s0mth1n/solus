@@ -14,10 +14,10 @@ from html.parser import HTMLParser
 
 import pytest
 
-from solus import appapi, usage
-from solus.appapi import AppAPI
-from solus.config import Provider
-from solus.store import Store
+from stick import appapi, usage
+from stick.appapi import AppAPI
+from stick.config import Provider
+from stick.store import Store
 
 
 @pytest.fixture(autouse=True)
@@ -145,7 +145,7 @@ def seeded(tmp_path, **kw):
 
 
 def test_dashboard_off_by_default(tmp_path):
-    from solus import config
+    from stick import config
     import os
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg = config.load(os.path.join(here, "config.example.yaml"))

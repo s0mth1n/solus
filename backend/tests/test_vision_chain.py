@@ -24,11 +24,11 @@ from PIL import Image, ImageDraw
 
 from test_core import FakeTG, MockLLMServer, make_cfg, wait_for_text
 
-from solus import receipt
-from solus.agent import Solus
-from solus.config import Provider
-from solus.llm import LLM
-from solus.store import Store
+from stick import receipt
+from stick.agent import Stick
+from stick.config import Provider
+from stick.llm import LLM
+from stick.store import Store
 
 MODES = {
     "image_refused": [{"status": 400, "content": "image not supported"}] * 4,
@@ -55,7 +55,7 @@ def _app(tmp_path, mode):
                     vision=True, timeout=3, first_byte_timeout=3)
     cfg = make_cfg(tmp_path, [prov])
     cfg.require_search = False
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     for p in app.cfg.providers:
         p.vision = True
     app.llm._eyes = {p.name: True for p in app.cfg.providers}

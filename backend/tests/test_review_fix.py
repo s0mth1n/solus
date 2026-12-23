@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from solus import review, reviewfix as rf
+from stick import review, reviewfix as rf
 
 MAKEDIRS = '''import os
 
@@ -250,7 +250,7 @@ def _run(coro):
 
 
 def test_the_tool_cards_the_diff_then_fixes_and_re_reviews(tmp_path):
-    from solus import tools
+    from stick import tools
     p = _write(tmp_path, "a.py", MAKEDIRS)
     app = _App()
     out = _run(tools._fix_finding({"target": p, "which": "1",
@@ -263,7 +263,7 @@ def test_the_tool_cards_the_diff_then_fixes_and_re_reviews(tmp_path):
 
 
 def test_the_tool_writes_nothing_when_he_says_no(tmp_path):
-    from solus import tools
+    from stick import tools
     p = _write(tmp_path, "a.py", MAKEDIRS)
     out = _run(tools._fix_finding({"target": p}, _Ctx(str(tmp_path)),
                                   _App(grant=False)))
@@ -272,7 +272,7 @@ def test_the_tool_writes_nothing_when_he_says_no(tmp_path):
 
 
 def test_the_tool_reports_a_finding_it_cannot_fix_mechanically(tmp_path):
-    from solus import tools
+    from stick import tools
     p = _write(tmp_path, "d.py", LEAK)
     out = _run(tools._fix_finding({"target": p}, _Ctx(str(tmp_path)),
                                   _App()))
@@ -283,6 +283,6 @@ def test_the_tool_reports_a_finding_it_cannot_fix_mechanically(tmp_path):
 
 
 def test_the_tool_is_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"fix_finding": _fix_finding' in src

@@ -51,7 +51,7 @@ A test declares what it must exercise with a marker; a test that declares
 nothing is skipped by the check and COUNTED in the summary, because that
 number is the real finding about the suite:
 
-    @pytest.mark.greencheck_targets("solus/store.py")
+    @pytest.mark.greencheck_targets("stick/store.py")
     def test_the_key_keeps_its_label(): ...
 
 Set GREENCHECK_REPORT=<path> to also write the findings as JSON.
@@ -195,7 +195,7 @@ def pytest_runtest_call(item):
     if os.environ.get("GREENCHECK_DEBUG"):
         print("GC-DEBUG", item.nodeid, "want", want, "touched", sorted(sink),
               file=sys.stderr)
-        print("GC-SEEN", [f for f in sorted(tr.seen) if "solus" in f][:8],
+        print("GC-SEEN", [f for f in sorted(tr.seen) if "stick" in f][:8],
               file=sys.stderr)
 
 

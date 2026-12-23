@@ -6,7 +6,7 @@ events arrive on the same webhook path (webhook_mcp_events.py). Neither was
 here: every delivery became its own task, so a provider that retries a push
 five times in a second woke the agent five times.
 
-These drive the real wiring - solus/hooks.py building solus/hook.HookServer
+These drive the real wiring - stick/hooks.py building stick/hook.HookServer
 over a socket - because the thing being tested is where the coalescing sits:
 after the signature, before the turn.
 """
@@ -19,8 +19,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import hooks  # noqa: E402
-from solus.hook import sign_body  # noqa: E402
+from stick import hooks  # noqa: E402
+from stick.hook import sign_body  # noqa: E402
 
 SECRET = "test-secret"
 
@@ -70,10 +70,10 @@ async def _post(port, path, body: bytes, headers=None):
 
 
 def _env(monkeypatch, **kw):
-    monkeypatch.setenv("SOLUS_HOOK_SECRET", SECRET)
-    monkeypatch.setenv("SOLUS_HOOK_NAMES", "github")
+    monkeypatch.setenv("STICK_HOOK_SECRET", SECRET)
+    monkeypatch.setenv("STICK_HOOK_NAMES", "github")
     # Any free port, so the tests can run side by side under -n 4.
-    monkeypatch.setenv("SOLUS_HOOK_PORT", "0")
+    monkeypatch.setenv("STICK_HOOK_PORT", "0")
     for k, v in kw.items():
         monkeypatch.setenv(k, str(v))
 
@@ -81,7 +81,7 @@ def _env(monkeypatch, **kw):
 def test_five_deliveries_inside_the_window_make_one_turn_in_order(monkeypatch):
     """The ask in #148, literally: five deliveries, one turn, all five payloads
     in the order they arrived."""
-    _env(monkeypatch, SOLUS_HOOK_COALESCE_WINDOW=60)
+    _env(monkeypatch, STICK_HOOK_COALESCE_WINDOW=60)
 
     async def go():
         app = App()
@@ -109,7 +109,7 @@ def test_five_deliveries_inside_the_window_make_one_turn_in_order(monkeypatch):
 
 def test_the_window_flushes_without_a_shutdown(monkeypatch):
     """A batch goes out on its own timer, not only when the agent stops."""
-    _env(monkeypatch, SOLUS_HOOK_COALESCE_WINDOW=0.05)
+    _env(monkeypatch, STICK_HOOK_COALESCE_WINDOW=0.05)
 
     async def go():
         app = App()
@@ -135,7 +135,7 @@ def test_the_window_flushes_without_a_shutdown(monkeypatch):
 def test_an_unsigned_delivery_is_refused_and_never_coalesced(monkeypatch):
     """The signature runs before the queue, so a stranger's body cannot ride
     along in the turn a real delivery starts."""
-    _env(monkeypatch, SOLUS_HOOK_COALESCE_WINDOW=60)
+    _env(monkeypatch, STICK_HOOK_COALESCE_WINDOW=60)
 
     async def go():
         app = App()
@@ -166,8 +166,8 @@ def test_a_full_queue_refuses_and_the_refused_delivery_is_not_recorded(
         monkeypatch):
     """An honest refusal: 503 means the sender retries, so the delivery must
     not be marked seen - a 200 duplicate on the retry would lose it."""
-    _env(monkeypatch, SOLUS_HOOK_COALESCE_WINDOW=60,
-         SOLUS_HOOK_COALESCE_QUEUE=1)
+    _env(monkeypatch, STICK_HOOK_COALESCE_WINDOW=60,
+         STICK_HOOK_COALESCE_QUEUE=1)
 
     async def go():
         app = App()
@@ -201,7 +201,7 @@ def test_an_mcp_event_is_404_while_the_bridge_is_off(monkeypatch):
     """Off by default means the route does not exist, the same way no secret
     means no endpoint at all."""
     _env(monkeypatch)
-    monkeypatch.delenv("SOLUS_HOOK_MCP", raising=False)
+    monkeypatch.delenv("STICK_HOOK_MCP", raising=False)
     assert "mcp" not in hooks.names()
 
     async def go():
@@ -227,7 +227,7 @@ def test_an_mcp_event_is_404_while_the_bridge_is_off(monkeypatch):
 def test_an_mcp_event_reaches_the_same_coalescing_path(monkeypatch):
     """With the bridge on, a server's events arrive at POST /hook/mcp and are
     batched like any other delivery - the same queue, the same one turn."""
-    _env(monkeypatch, SOLUS_HOOK_COALESCE_WINDOW=60, SOLUS_HOOK_MCP=1)
+    _env(monkeypatch, STICK_HOOK_COALESCE_WINDOW=60, STICK_HOOK_MCP=1)
     assert "mcp" in hooks.names()
 
     async def go():

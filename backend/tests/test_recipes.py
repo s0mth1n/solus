@@ -14,8 +14,8 @@ import asyncio
 
 import pytest
 
-from solus import recipes, tools
-from solus.store import Store
+from stick import recipes, tools
+from stick.store import Store
 
 from test_core import make_app  # noqa: E402 - the suite's harness
 

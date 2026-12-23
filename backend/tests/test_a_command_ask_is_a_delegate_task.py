@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import prompts, tools  # noqa: E402
+from stick import prompts, tools  # noqa: E402
 
 
 def _cfg(shell_on: bool):

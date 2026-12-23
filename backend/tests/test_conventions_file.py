@@ -2,8 +2,8 @@ import os
 
 import pytest
 
-from solus import conventions as cv
-from solus import conventionsfile as cf
+from stick import conventions as cv
+from stick import conventionsfile as cf
 
 GOOD = '''import os
 import subprocess
@@ -127,7 +127,7 @@ def test_the_written_file_is_read_by_the_conventions_checker(tmp_path):
 
 
 def test_the_tool_is_registered_and_writes_only_the_one_file(tmp_path):
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"propose_conventions": _propose_conventions' in src
     root = _tree(tmp_path, {"a.py": GOOD})

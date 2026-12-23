@@ -23,7 +23,7 @@ from PIL import Image, PngImagePlugin  # noqa: E402
 
 from test_core import make_app, run  # noqa: E402
 
-from solus import vision  # noqa: E402
+from stick import vision  # noqa: E402
 
 GPS = {1: "N", 2: (18.0, 31.0, 12.0), 3: "E", 4: (73.0, 51.0, 4.0)}
 

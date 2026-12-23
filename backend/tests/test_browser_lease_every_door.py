@@ -18,10 +18,10 @@ import asyncio
 import pathlib
 import warnings
 
-from solus import tools
+from stick import tools
 from test_core import make_app, run
 
-SOLUS = pathlib.Path(__file__).resolve().parents[1] / "solus"
+STICK = pathlib.Path(__file__).resolve().parents[1] / "stick"
 
 
 def _app(tmp_path):
@@ -102,7 +102,7 @@ def test_nothing_outside_the_lease_calls_browser_run():
     _browser_call (under the lease) and in tools._browser_runner, whose
     fallback is for an app with no lease. A new direct use is a new B06."""
     uses = set()
-    for path in SOLUS.glob("*.py"):
+    for path in STICK.glob("*.py"):
         with warnings.catch_warnings():    # an escape in a docstring
             warnings.simplefilter("ignore", SyntaxWarning)
             tree = ast.parse(path.read_text())

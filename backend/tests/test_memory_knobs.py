@@ -1,7 +1,7 @@
 import pytest
-from solus.config import Config, Provider, load
-from solus import dream, memfiles
-from solus.store import Store
+from stick.config import Config, Provider, load
+from stick import dream, memfiles
+from stick.store import Store
 
 
 def _c():
@@ -63,7 +63,7 @@ def test_nightly_due_rules_via_jobs_table(tmp_path):
     red was the wiring, not the default - corrected here.)"""
     from datetime import datetime
     from test_core import make_app
-    from solus import cron as cronmod
+    from stick import cron as cronmod
     app, srv = make_app(tmp_path, [])
     # a fixed LOCAL noon, never the wall clock: with the real clock between
     # 23:00 and 03:00 the gap since the last 03:00 slot is past the 20-hour

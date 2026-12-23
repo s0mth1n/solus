@@ -6,7 +6,7 @@ the delivery read nothing and fell back to the worker's own shrug: a run that
 ran out of steps reached him as "something broke on my side". The record is
 kept in this process too, the same shape as a lost delivered mark.
 """
-from solus.store import StoreOrphaned
+from stick.store import StoreOrphaned
 from test_core import make_app, run
 
 

@@ -18,7 +18,7 @@ import json
 import os
 
 from test_core import make_app, run, turns_called
-import solus.tools as T
+import stick.tools as T
 
 # a real 1x1 JPEG, so the test writes the same kind of bytes the provider does
 _JPEG = base64.b64decode(

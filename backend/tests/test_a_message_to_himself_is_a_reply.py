@@ -13,8 +13,8 @@ anyone else still raises its card, so the fix cannot be "never ask".
 """
 import asyncio
 
-from solus import agent as ag
-from solus import people, tools
+from stick import agent as ag
+from stick import people, tools
 from test_core import make_app
 
 PEOPLE_ON = sorted(tools.front_default_toolsets() | {"people"})
@@ -199,7 +199,7 @@ def test_a_second_allowed_whatsapp_number_is_not_him(tmp_path):
     (#357 review). With two allowed numbers, `to` is whoever wrote last, so
     a send to them would have been read as a message to himself."""
     from types import SimpleNamespace
-    from solus import outbound as ob
+    from stick import outbound as ob
 
     app, srv = make_app(tmp_path, {"front": []})
     try:

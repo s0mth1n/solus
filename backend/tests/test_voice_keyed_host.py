@@ -11,7 +11,7 @@ import asyncio
 import sys
 import types
 
-from solus import tts
+from stick import tts
 
 
 class _Endpoint:

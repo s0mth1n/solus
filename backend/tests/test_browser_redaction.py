@@ -20,10 +20,10 @@ import threading
 
 import pytest
 
-from solus import browser as B
-from solus import redact as R
+from stick import browser as B
+from stick import redact as R
 
-CHROME = (os.environ.get("SOLUS_CHROME") or shutil.which("google-chrome")
+CHROME = (os.environ.get("STICK_CHROME") or shutil.which("google-chrome")
           or shutil.which("chromium") or shutil.which("chromium-browser"))
 
 SECRET = "sekrit-value-9f3a1c"     # long enough to clear the redactor's floor

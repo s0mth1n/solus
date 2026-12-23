@@ -95,7 +95,7 @@ def test_a_checkpoint_for_another_task_is_refused(tmp_path):
         tid = app.store.task_create("Write to Priya", "say hi to priya")
     finally:
         srv.stop()
-    from solus import checkpoint
+    from stick import checkpoint
     saved = json.dumps(checkpoint.build(tid + 99, _tree(tid + 99)))
     got = _refused(tmp_path, tid, saved)
     _assert_refused(got, "another task's checkpoint")
@@ -110,7 +110,7 @@ def test_a_tool_result_answering_a_call_that_is_not_there_is_refused(tmp_path):
         tid = app.store.task_create("Write to Priya", "say hi to priya")
     finally:
         srv.stop()
-    from solus import checkpoint
+    from stick import checkpoint
     msgs = _tree(tid)
     msgs.append({"role": "tool", "tool_call_id": "c9", "content": "sent"})
     saved = json.dumps(checkpoint.build(tid, msgs))
@@ -128,7 +128,7 @@ def test_an_inflight_field_the_tree_does_not_support_is_refused(tmp_path):
         tid = app.store.task_create("Write to Priya", "say hi to priya")
     finally:
         srv.stop()
-    from solus import checkpoint
+    from stick import checkpoint
     ck = checkpoint.build(tid, _tree(tid))
     ck["inflight"] = []
     got = _refused(tmp_path, tid, json.dumps(ck))
@@ -143,7 +143,7 @@ def test_an_inflight_field_naming_a_call_the_tree_does_not_hold_is_refused(
         tid = app.store.task_create("Write to Priya", "say hi to priya")
     finally:
         srv.stop()
-    from solus import checkpoint
+    from stick import checkpoint
     msgs = _tree(tid)
     msgs.append({"role": "tool", "tool_call_id": "c1", "content": "sent"})
     ck = checkpoint.build(tid, msgs)
@@ -158,7 +158,7 @@ def test_a_version_this_build_does_not_read_is_refused(tmp_path):
         tid = app.store.task_create("Write to Priya", "say hi to priya")
     finally:
         srv.stop()
-    from solus import checkpoint
+    from stick import checkpoint
     ck = checkpoint.build(tid, _tree(tid))
     ck["version"] = 2
     got = _refused(tmp_path, tid, json.dumps(ck))
@@ -171,7 +171,7 @@ def test_a_checkpoint_that_checks_out_still_resumes(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
         tid = app.store.task_create("Write to Priya", "say hi to priya")
-        from solus import checkpoint
+        from stick import checkpoint
         app.store.kv_set(f"task_ckpt_{tid}",
                          json.dumps(checkpoint.build(tid, _tree(tid))))
         seen = []
@@ -190,7 +190,7 @@ def test_the_checkpoint_carries_the_fields_the_resume_reads(tmp_path):
     """The structure itself: version, task, step, when, what was in flight,
     and the tree. A field the resume reads but the checkpoint does not carry
     is a field nothing can check."""
-    from solus import checkpoint
+    from stick import checkpoint
     ck = checkpoint.build(7, _tree(7), step=12)
     assert ck["version"] == checkpoint.VERSION
     assert ck["task_id"] == 7
@@ -265,7 +265,7 @@ def _over_bound_cases(tid):
     Built from a checkpoint that checks out, then mutated, because `build`
     truncates a body to the bound and so cannot produce an over-bound one.
     """
-    from solus import checkpoint
+    from stick import checkpoint
     good = checkpoint.build(tid, _tree(tid))
 
     def case(mutate):
@@ -327,7 +327,7 @@ def test_a_field_over_its_bound_is_refused_and_the_reason_names_the_rule(
         tid = app.store.task_create("Write to Priya", "say hi to priya")
     finally:
         srv.stop()
-    from solus import checkpoint
+    from stick import checkpoint
     cases = _over_bound_cases(tid)
     assert len(cases) == 7, len(cases)
     for why, mutate, expect in cases:
@@ -346,7 +346,7 @@ def test_the_worker_stops_when_a_field_is_over_its_bound(tmp_path):
         tid = app.store.task_create("Write to Priya", "say hi to priya")
     finally:
         srv.stop()
-    from solus import checkpoint
+    from stick import checkpoint
     ck = checkpoint.build(tid, _tree(tid))
     ck["messages"][0]["content"] = "x" * (checkpoint.MAX_CONTENT + 1)
     # the reader first, so a reader that stopped holding the bound fails here

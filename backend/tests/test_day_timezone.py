@@ -15,7 +15,7 @@ import contextlib
 import datetime as _dt
 
 from test_core import make_app
-from solus.agent import Solus  # noqa: F401  (keeps the import path honest)
+from stick.agent import Stick  # noqa: F401  (keeps the import path honest)
 
 IST = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
 
@@ -82,7 +82,7 @@ def _system_of(tmp_path, zone, monkeypatch, host="Etc/UTC"):
     `host=None` leaves the real reading in place, for the tests that are about
     what a box with no zone of its own does."""
     from test_core import run
-    import solus.agent as _A
+    import stick.agent as _A
     if host is not None:
         monkeypatch.setattr(_A, "_host_zone", lambda: host)
     app, srv = _app(tmp_path, zone)
@@ -129,7 +129,7 @@ def test_a_box_that_states_no_zone_does_not_call_his_zone_inferred(
     model to ask him which zone he is in about the zone he had set: the
     golden capture caught it and only on that box.
     """
-    from solus import firstrun
+    from stick import firstrun
     monkeypatch.setattr(firstrun, "_ZONE_FILE", str(tmp_path / "no-timezone"))
     monkeypatch.delenv("TZ", raising=False)
     system = _system_of(tmp_path, "Asia/Calcutta", monkeypatch, host=None)

@@ -23,13 +23,13 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus.agent import Solus
+from stick.agent import Stick
 
 FROZEN = ['/start', '/help']
 
 
 def test_no_command_was_added():
-    names = {c[0] for c in Solus.COMMANDS}
+    names = {c[0] for c in Stick.COMMANDS}
     added = sorted(names - set(FROZEN))
     assert not added, (
         "a command was added: %s. VISION.md says Solus has no commands and "
@@ -38,7 +38,7 @@ def test_no_command_was_added():
 
 
 def test_a_removed_command_tightens_the_ratchet():
-    names = {c[0] for c in Solus.COMMANDS}
+    names = {c[0] for c in Stick.COMMANDS}
     gone = sorted(set(FROZEN) - names)
     assert not gone, (
         "these commands are gone (%s): shrink FROZEN in this file so the "

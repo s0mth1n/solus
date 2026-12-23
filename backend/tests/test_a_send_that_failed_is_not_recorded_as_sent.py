@@ -45,7 +45,7 @@ def test_a_refused_brief_does_not_spend_the_day(tmp_path, monkeypatch):
     """THE DAY IS SPENT WHEN THE BRIEF ARRIVED (12-17). brief_last was stamped
     before the send, so a refused brief was never retried that day and the
     trace still said brief_sent."""
-    from solus import brief as _brief
+    from stick import brief as _brief
     app, srv = make_app(tmp_path, {})
     seen = _traced(app)
     monkeypatch.setattr(_brief, "build", lambda _app, _now=None: "the brief")
@@ -151,7 +151,7 @@ def test_an_empty_delivery_that_went_is_traced_as_told(tmp_path):
 
 
 def _consent(app):
-    from solus import consent
+    from stick import consent
     app.cfg.public_base_url = "https://solus.test"
     consent.configure(app.cfg.data_dir, "https://solus.test", 900)
 

@@ -9,12 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import agent as agent_mod
-from solus import gauth, secrets, tools
-from solus.store import Store
-from solus.tools import ToolContext, filter_tools, run_tool, tool_allowed
+from stick import agent as agent_mod
+from stick import gauth, secrets, tools
+from stick.store import Store
+from stick.tools import ToolContext, filter_tools, run_tool, tool_allowed
 
-Solus = agent_mod.Solus
+Stick = agent_mod.Stick
 
 
 def run(c):
@@ -119,7 +119,7 @@ def test_the_groups_gate_the_tools(ctx):
 
 
 def test_a_mail_turn_is_recognised():
-    assert Solus and agent_mod._google_ask("check my gmail for the invoice")
+    assert Stick and agent_mod._google_ask("check my gmail for the invoice")
     assert agent_mod._google_ask("any mail from Ana?")
     assert agent_mod._google_ask("what is on my calendar tomorrow")
     assert agent_mod._google_ask("move the dentist appointment")
@@ -150,7 +150,7 @@ class Gate:
 
 def gate(name, args, grant=True, mode="smart"):
     g = Gate(grant=grant, mode=mode)
-    out = run(Solus._google_gate(g, name, args, 7))
+    out = run(Stick._google_gate(g, name, args, 7))
     return out, g
 
 
@@ -215,11 +215,11 @@ def test_nothing_is_asked_when_approvals_are_off():
 def test_the_consequential_set_covers_sends_and_writes(tmp_path):
     fake = SimpleNamespace(cfg=SimpleNamespace(data_dir=str(tmp_path)), mcp=None,
                            _CONSEQUENTIAL_PHONE=())
-    assert Solus._is_consequential(fake, "mail_send", {})
-    assert Solus._is_consequential(fake, "calendar_manage",
+    assert Stick._is_consequential(fake, "mail_send", {})
+    assert Stick._is_consequential(fake, "calendar_manage",
                                    {"action": "create"})
-    assert not Solus._is_consequential(fake, "mail_search", {})
-    assert not Solus._is_consequential(fake, "calendar_list", {})
+    assert not Stick._is_consequential(fake, "mail_search", {})
+    assert not Stick._is_consequential(fake, "calendar_list", {})
 
 
 # ---------- the no-mailbox refusal ----------

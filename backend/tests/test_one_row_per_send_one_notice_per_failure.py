@@ -28,7 +28,7 @@ import json
 import os
 import time
 
-from solus import mirror
+from stick import mirror
 from test_core import make_app, run
 
 APOLOGY = "cannot tell whether one result reached you"

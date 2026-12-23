@@ -16,8 +16,8 @@ import sqlite3
 
 import pytest
 
-from solus import migrations as M
-from solus.store import Store
+from stick import migrations as M
+from stick.store import Store
 
 # the memory table exactly as ac553206 (the build before the column) wrote it
 BEFORE_THE_COLUMN = """

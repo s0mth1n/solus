@@ -30,8 +30,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app  # noqa: E402
-from solus import redact  # noqa: E402
-from solus.store import Store, gap_fields, gap_note  # noqa: E402
+from stick import redact  # noqa: E402
+from stick.store import Store, gap_fields, gap_note  # noqa: E402
 
 # his own shape: the first two groups of the card, as the gap check listed them
 HIS = "4111,1111"
@@ -90,7 +90,7 @@ def test_the_turn_that_reports_a_gap_never_passes_the_values():
     audit table. This holds the call site itself: the event splats the fields
     helper, and the audit row is built by the note helper."""
     import ast
-    path = os.path.join(os.path.dirname(__file__), "..", "solus", "agent.py")
+    path = os.path.join(os.path.dirname(__file__), "..", "stick", "agent.py")
     with open(path, encoding="utf-8") as f:
         src = f.read()
     seen = 0

@@ -23,7 +23,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus.store import Store  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def test_a_blocked_write_lands_and_does_not_interleave(tmp_path):

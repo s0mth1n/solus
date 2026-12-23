@@ -11,8 +11,8 @@ these assertions are on the words he would see, not on row counts.
 """
 import time
 
-from solus import tools
-from solus.store import Store
+from stick import tools
+from stick.store import Store
 from test_core import make_app, run
 
 HOUR = 3600

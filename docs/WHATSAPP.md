@@ -11,7 +11,7 @@ the Telegram poller produces (text, `photo_file_id`, `voice_file_id`,
 `document_file_id`, `callback_id`) and goes to `agent.handle`, the shared
 front door. Burst merge, fragment stitching, the claim guard, memory, workers,
 approvals and every reply rule are the code that already runs for Telegram.
-`solus/whatsapp.py` is the only new file; `agent.py` gets two small blocks
+`stick/whatsapp.py` is the only new file; `agent.py` gets two small blocks
 (build the channel, run its listener) and the transport wrapper.
 
 Media goes where Telegram's media goes: an image to the vision lane, a voice
@@ -30,16 +30,16 @@ note to ASR, a document to `docread`.
    a free Cloudflare Tunnel, or Caddy with a domain in front. The URL is
    `https://<host>/webhook`.
 4. **A verify token**: any string he makes up. He types the same string into
-   Meta's webhook setup and into `SOLUS_WA_VERIFY_TOKEN`; Meta sends it back
+   Meta's webhook setup and into `STICK_WA_VERIFY_TOKEN`; Meta sends it back
    on the subscription check and the channel refuses a mismatch.
 
 ## The three values that go in the secret store
 
 | value | where Meta shows it | env name |
 |---|---|---|
-| Phone number ID | WhatsApp > API Setup | `SOLUS_WA_PHONE_NUMBER_ID` |
-| Access token | API Setup (a temporary 24h one is shown first; make a **permanent** one through a System User) | `SOLUS_WA_ACCESS_TOKEN` |
-| App secret | App settings > Basic | `SOLUS_WA_APP_SECRET` |
+| Phone number ID | WhatsApp > API Setup | `STICK_WA_PHONE_NUMBER_ID` |
+| Access token | API Setup (a temporary 24h one is shown first; make a **permanent** one through a System User) | `STICK_WA_ACCESS_TOKEN` |
+| App secret | App settings > Basic | `STICK_WA_APP_SECRET` |
 
 Put them in `/etc/solus/solus.env` (the systemd EnvironmentFile, 0600) or in
 the app's Messaging page (data/messaging.json, 0600, write-only fields). Never
@@ -47,7 +47,7 @@ in `config.yaml`, never in the repo, never in chat. `solus-ctl health` prints
 `set` or `missing` per field and never a value.
 
 The allowlist is the owner's numbers, E.164, from `config.yaml`
-`whatsapp.allowed_numbers`, `SOLUS_WA_ALLOWED_NUMBERS`, or the Messaging page.
+`whatsapp.allowed_numbers`, `STICK_WA_ALLOWED_NUMBERS`, or the Messaging page.
 An unknown number gets nothing and one log line with the number and the time,
 never the text - the same shape as Telegram's stranger line.
 
@@ -75,7 +75,7 @@ never the text - the same shape as Telegram's stranger line.
 - **Formatting.** Cloud API has no markdown: a reply goes out in its own
   small markup (**bold** becomes *bold*, a heading loses its hashes, a
   link keeps its label and URL). Long replies split on the same rules as
-  every other door (solus/msgshape.py): paragraphs, then lines, then list
+  every other door (stick/msgshape.py): paragraphs, then lines, then list
   items, then sentences, then words, never inside a URL or a code fence.
 - **No typing indicator, no reactions, no edits** in the Cloud API shape used
   here. Approvals still work: up to three short buttons are sent as real
@@ -120,9 +120,9 @@ config.yaml:  whatsapp.enabled: true
 env file:     the three values (+ verify token)
 ```
 
-`python -m solus --check` prints the number of allowlist entries parsed and
+`python -m stick --check` prints the number of allowlist entries parsed and
 the webhook address, and fails the preflight when a credential is missing.
-`python -m solus --health` adds a `whatsapp` block: credentials set or
+`python -m stick --health` adds a `whatsapp` block: credentials set or
 missing, allowlist size, webhook address, and how long since Meta last
 reached it. Boot logs one line: `[whatsapp] ready: N number(s) allowed` or
 `[whatsapp] not started: missing ...`.

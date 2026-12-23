@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from test_fixes import make_app, run  # noqa: E402
 
-from solus import usage  # noqa: E402
+from stick import usage  # noqa: E402
 
 
 def test_usage_in_chat_answers_with_the_digest_and_no_model_call(tmp_path):

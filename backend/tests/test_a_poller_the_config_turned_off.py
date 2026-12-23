@@ -24,7 +24,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import loops as loopsmod  # noqa: E402
+from stick import loops as loopsmod  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 
@@ -201,7 +201,7 @@ def test_a_stall_before_the_first_round_trip_is_a_stall_not_a_crash(
     # generation and the read tolerates its absence; what comes out of a
     # stalled generation is PollStalled, the exception the supervisor's ladder
     # is built for.
-    from solus.agent import PollStalled
+    from stick.agent import PollStalled
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     _on(app, monkeypatch)
 

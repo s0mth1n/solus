@@ -23,9 +23,9 @@ import os
 
 import httpx
 
-import solus.llm as L
-from solus.config import Config, Provider
-from solus.llm import LLM
+import stick.llm as L
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 # every field _apply_reasoning can write; a provider that takes no reasoning
 # setting must see none of them

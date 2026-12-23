@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from solus import usage
-from solus.config import Provider
-from solus.llm import AllProvidersDown, BudgetPaused, LLM
-from solus.store import Store
+from stick import usage
+from stick.config import Provider
+from stick.llm import AllProvidersDown, BudgetPaused, LLM
+from stick.store import Store
 from test_appapi import make, req
 from test_core import make_cfg, run
 from test_core import MockLLMServer

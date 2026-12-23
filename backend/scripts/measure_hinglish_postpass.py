@@ -13,7 +13,7 @@ it should be one command away instead of a re-run of the same afternoon
 Two vocabularies are measured:
 
   - GENEROUS, 191 words: deliberately sixteen times the size of
-    solus/asr_hinglish_vocab.txt and deliberately containing most of the words
+    stick/asr_hinglish_vocab.txt and deliberately containing most of the words
     the recording actually says. That is the point - it is the answer handed to
     the rewriter, the most favourable input a post-pass could ever get. It
     would fail tests/test_asr_hint_leak.py if it were a runtime hint, which is
@@ -32,7 +32,7 @@ import sys
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VOCAB_FILE = os.path.join(HERE, os.pardir, "solus", "asr_hinglish_vocab.txt")
+VOCAB_FILE = os.path.join(HERE, os.pardir, "stick", "asr_hinglish_vocab.txt")
 
 # what the fixture says, and what the two engines heard for it
 SAID = ("Kal shaam ko paanch baje Suresh ko phone karna hai, aur usko invoice "

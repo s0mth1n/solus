@@ -15,7 +15,7 @@ import json
 import os
 import sys
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 DAY = 86400.0
@@ -149,7 +149,7 @@ def test_hinglish_filler_is_not_searched(tmp_path):
 
 
 def test_the_edit_distance_counts_a_transposition_as_one_slip():
-    from solus.store import _edits
+    from stick.store import _edits
     assert _edits("recieve", "receive", 1) == 1
     assert _edits("dentst", "dentist", 1) == 1
     assert _edits("dental", "dentist", 1) == 2      # gave up past the bound

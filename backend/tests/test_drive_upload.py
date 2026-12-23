@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gauth, gdrive, secrets
+from stick import gauth, gdrive, secrets
 
 READ_SCOPE = ("https://www.googleapis.com/auth/documents.readonly "
               "https://www.googleapis.com/auth/drive.readonly")

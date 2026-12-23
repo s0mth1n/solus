@@ -24,9 +24,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from solus.cron import cadence_words
-from solus.store import Store
-from solus.tools import ToolContext, run_tool
+from stick.cron import cadence_words
+from stick.store import Store
+from stick.tools import ToolContext, run_tool
 from test_core import make_app
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -186,7 +186,7 @@ def test_a_skip_says_how_many_runs_went_by(tmp_path):
         sid = app.store.schedule_add(3600, now - 3.5 * 3600, "check the boiler")
         row = app.store.schedule_get(sid)
         assert app._missed_slots(row, now) == 4
-        from solus import backonline
+        from stick import backonline
         line = backonline.missed_line("check the boiler", "06:30", "11:00",
                                       n=4)
         assert "4 of its runs" in line, line

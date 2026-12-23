@@ -26,7 +26,7 @@ import collections
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PKG = os.path.join(HERE, "..", "solus")
+PKG = os.path.join(HERE, "..", "stick")
 TESTS = HERE
 
 #: The duplicates that exist in the tests tree today, recorded when this guard

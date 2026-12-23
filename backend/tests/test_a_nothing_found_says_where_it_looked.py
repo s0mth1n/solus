@@ -8,7 +8,7 @@ newest messages were looked at.
 """
 import asyncio
 
-from solus import mail
+from stick import mail
 
 
 class _FakeIMAP:

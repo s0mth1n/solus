@@ -10,7 +10,7 @@ found" and exit 128, before the venv existed.
 Every case here runs the real deploy/install.sh as a subprocess against a
 throwaway repo, the way test_install_vps_defects.py does, with one difference:
 the script is started from a checkout whose HEAD is detached, which is a state
-no other install test puts it in. SOLUS_BRANCH is removed from the environment
+no other install test puts it in. STICK_BRANCH is removed from the environment
 in all of them, because the ref is what the script is supposed to work out for
 itself here.
 
@@ -63,7 +63,7 @@ def _install(tmp_path, src, repo):
     env = _env(tmp_path, repo, bin_dir)
     # nothing names the ref: the script has to read it off the checkout it is
     # running in, which is the whole subject of this file
-    env.pop("SOLUS_BRANCH", None)
+    env.pop("STICK_BRANCH", None)
     return subprocess.run(["bash", str(src / "deploy" / "install.sh")],
                           env=env, capture_output=True, text=True,
                           timeout=300)

@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from solus import agent  # noqa: E402
+from stick import agent  # noqa: E402
 
 HIS_REF = "deploy check 8b996b40"
 SHRUG = f'I do not know what "{HIS_REF}" refers to. Say the word and I\'ll try again.'

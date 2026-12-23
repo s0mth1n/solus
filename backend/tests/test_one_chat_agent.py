@@ -29,8 +29,8 @@ import pytest
 
 from clockpin import IST, pin_both
 from test_core import make_app, run
-from solus import tools
-from solus.agent import Solus
+from stick import tools
+from stick.agent import Stick
 
 
 # ---- the whole file is off the command surface -------------------------
@@ -47,7 +47,7 @@ def _no_command_path(monkeypatch):
         raise AssertionError(
             f"_command was reached with {cmd!r}: this job has no command path")
 
-    monkeypatch.setattr(Solus, "_command", _boom)
+    monkeypatch.setattr(Stick, "_command", _boom)
 
 
 def _texts(app):
@@ -152,7 +152,7 @@ def test_one_silence_is_marked_once(tmp_path, monkeypatch):
 
 def test_the_gap_is_a_setting_and_zero_turns_it_off(tmp_path, monkeypatch):
     """`topic_gap_hours` is the setting the spec names, default 6, 0 = off."""
-    from solus.config import Config
+    from stick.config import Config
     import dataclasses
     field = [f for f in dataclasses.fields(Config)
              if f.name == "topic_gap_hours"]
@@ -203,7 +203,7 @@ def test_a_subject_change_the_model_notices_marks_one_topic(
 
 def test_a_job_never_marks_a_topic_in_his_chat(tmp_path):
     """The marker is a chat act: a worker's call is refused, not run."""
-    from solus.tools import _mark_new_topic
+    from stick.tools import _mark_new_topic
 
     class Ctx:
         is_worker = True

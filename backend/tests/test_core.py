@@ -11,12 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from solus import egress, reacts
-from solus.agent import Solus, _clean, _first_line
-from solus.config import Config, Provider
-from solus.llm import LLM, AllProvidersDown
-from solus.store import Store
-from solus import tools
+from stick import egress, reacts
+from stick.agent import Stick, _clean, _first_line
+from stick.config import Config, Provider
+from stick.llm import LLM, AllProvidersDown
+from stick.store import Store
+from stick import tools
 
 
 # ---- one turn's answers, keyed by the message that turn answers (12-17) ----
@@ -295,7 +295,7 @@ class FakeTG:
 
     async def send(self, text, reply_to=None, buttons=None, chat_id=None):
         """The real send grew a chat target for a group reply."""
-        from solus.redact import redact_literals   # mirror Telegram.send
+        from stick.redact import redact_literals   # mirror Telegram.send
         self.sent.append(("text", redact_literals(text)))
         self.chat_targets.append(chat_id)
         return len(self.sent)
@@ -459,10 +459,10 @@ def make_unimportable(monkeypatch, name):
     the module yet and silently did nothing on a box where something had:
     tests/test_a_degraded_shell_gate_says_so.py passed alone and reds after
     tests/test_classifying_a_command_does_not_open_the_store.py, which imports
-    solus.shellgate.tiers. The attribute is dropped for the length of the
+    stick.shellgate.tiers. The attribute is dropped for the length of the
     stub, and monkeypatch puts both back afterwards, so the order the files
     run in stops mattering. tests/test_gated_card_paths.py does this by hand
-    for solus.secondfactor; this is the same thing with the restore spelled
+    for stick.secondfactor; this is the same thing with the restore spelled
     once.
     """
     import sys as _sys
@@ -486,7 +486,7 @@ def make_app(tmp_path, script, two_providers=False):
     os.environ["K1"] = "test"
     cfg = make_cfg(tmp_path, provs)
     cfg.require_search = False      # search guard has its own tests
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     APPS.append(app)
     key_every_call_to_its_turn(app)
     if not isinstance(script, dict):
@@ -838,7 +838,7 @@ def test_clean_kills_em_dash():
 
 
 def test_pdf_builds(tmp_path):
-    from solus import docgen
+    from stick import docgen
     out = docgen.build_pdf(
         "Test Brief", "## Section\n- point one\n\n| A | B |\n|---|---|\n| 1 | 2 |",
         str(tmp_path / "t.pdf"), pick="Option A",
@@ -878,7 +878,7 @@ def test_note_task_dispatch(tmp_path):
 # ---------- nod-port features ----------
 
 def test_risky_shell_gate_and_standing_rule(tmp_path):
-    from solus.agent import is_risky_shell, shell_action_key
+    from stick.agent import is_risky_shell, shell_action_key
     assert is_risky_shell("git push origin main")
     assert is_risky_shell("pip install numpy")
     assert not is_risky_shell("ls -la")
@@ -947,7 +947,7 @@ def test_approval_flow(tmp_path):
 
 
 def test_schedule_parse_and_fire_skip(tmp_path):
-    from solus.agent import _parse_when
+    from stick.agent import _parse_when
     every, due, cron = _parse_when("in 10 minutes", "Asia/Calcutta")
     assert every is None and due > 0 and cron is None
     every, due, cron = _parse_when("every 6 hours", "x")
@@ -1014,13 +1014,13 @@ def test_history_search(tmp_path):
 
 
 def test_split_hard_wrap():
-    from solus.telegram import _split
+    from stick.telegram import _split
     chunks = _split("x" * 9000)
     assert len(chunks) == 3 and all(len(c) <= 4000 for c in chunks)
 
 
 def test_offset_persisted(tmp_path):
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
     app, srv = make_app(tmp_path, [])
     tg = Telegram("x", [1], app.store)
     tg._offset = 55
@@ -1319,7 +1319,7 @@ def test_user_turn_keeps_the_main_model(tmp_path):
              Provider(name="fast", base_url=srv.url, api_key_env="K1",
                       model="m-fast", light=True)]
     cfg = make_cfg(tmp_path, provs)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     # J: a trivial "hi" may go fast; a real question keeps the main model
     run(app.handle({"text": "what is a good way to learn rust over the next month or so",
                     "message_id": 1}))
@@ -1350,7 +1350,7 @@ def test_heavy_request_skips_light(tmp_path):
              Provider(name="fast", base_url=srv.url, api_key_env="K1",
                       model="m-fast", light=True)]
     cfg = make_cfg(tmp_path, provs)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     # a start-anchored work verb fast-delegates in code now (no model
     # call at all); the provider-order pin needs a heavy ask that still
     # reaches the model
@@ -1553,10 +1553,10 @@ def test_default_worker_cap_four_queues_the_extras(tmp_path):
     """subagent-pool survey: default limits.workers is 4; six concurrent
     tasks queue two, each queued task emits one notice (title, no ids),
     and all six complete."""
-    from solus.config import Config, Provider
-    from solus.agent import Solus, effective_workers
-    from solus.store import Store
-    from solus.llm import LLM
+    from stick.config import Config, Provider
+    from stick.agent import Stick, effective_workers
+    from stick.store import Store
+    from stick.llm import LLM
     srv = MockLLMServer([])
     provs = [Provider(name="p1", base_url=srv.url, api_key_env="K1",
                       model="m1")]
@@ -1569,7 +1569,7 @@ def test_default_worker_cap_four_queues_the_extras(tmp_path):
                  web_search_ddgs_enabled=False,
                  web_search_keenable_url="")
     assert effective_workers(cfg) == 4        # the shipped default
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     events = []
     app._emit_app = lambda kind, **kw: events.append((kind, kw))
 
@@ -1630,7 +1630,7 @@ def test_drifty_loop_capped_and_delivers(tmp_path):
     app, srv = make_app(tmp_path, script)
     app.cfg.worker_max_steps = 8
     # the drifty-loop mechanics, not live search latency, are under test
-    from solus import tools as _tools
+    from stick import tools as _tools
     _tools._IMPLS["web_search"] = lambda a, c, ap: "no results"
 
     async def go():
@@ -1720,7 +1720,7 @@ def test_turn_timeout_speaks(tmp_path):
                     api_key_env="K1", model="m1", timeout=300)
     cfg = make_cfg(tmp_path, [prov])
     cfg.front_timeout = 1
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     run(app.handle({"text": "hi", "message_id": 1}))
     assert any("too long" in b for k, b in app.tg.sent if k == "text")
     lsock.close()
@@ -1758,7 +1758,7 @@ def test_front_turn_drip_is_dropped_and_socket_closed(tmp_path):
     # seconds. Measured at 8s: the test took 12.6s of the file's time.
     cfg.front_timeout = 3
     cfg.front_stall_notice = 1
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     t0 = time.monotonic()
     try:
         run(app.handle({"text": "tell me a story", "message_id": 1}))
@@ -1808,12 +1808,12 @@ def test_docread_txt_and_docx(tmp_path):
 
 
 def tools_docread_text(path):
-    from solus import docread
+    from stick import docread
     return docread.extract_text(path)
 
 
 def test_docread_pdf(tmp_path):
-    from solus import docgen, docread
+    from stick import docgen, docread
     pytest.importorskip("pypdf")
     p = os.path.join(str(tmp_path), "r.pdf")
     docgen.build_pdf("Test Title", "## Section\n- point one\n- point two", p)
@@ -1837,7 +1837,7 @@ def test_attachment_text_enters_turn(tmp_path):
 
 
 def test_natural_reminders(tmp_path):
-    from solus.agent import _parse_when
+    from stick.agent import _parse_when
     every, due, _cron = _parse_when("in 2 hours", "UTC")
     assert every is None and due > time.time() + 7000
     every, due, _cron = _parse_when("tomorrow 9am", "UTC")
@@ -1970,7 +1970,7 @@ def test_generic_ack_suppressed_after_delegate(tmp_path):
 
 
 def test_pdf_renders_bold_not_markers(tmp_path):
-    from solus import docgen, docread
+    from stick import docgen, docread
     pytest.importorskip("pypdf")
     p = os.path.join(str(tmp_path), "b.pdf")
     docgen.build_pdf("T", "- **Vaultwarden**: lightweight\n- plain", p)
@@ -1980,7 +1980,7 @@ def test_pdf_renders_bold_not_markers(tmp_path):
 
 
 def test_pdf_sources_get_access_date(tmp_path):
-    from solus import docgen, docread
+    from stick import docgen, docread
     pytest.importorskip("pypdf")
     p = os.path.join(str(tmp_path), "s.pdf")
     docgen.build_pdf("T", "body", p,
@@ -1990,9 +1990,9 @@ def test_pdf_sources_get_access_date(tmp_path):
 
 
 def test_pdf_heading_not_orphaned(tmp_path):
-    from solus import docgen
+    from stick import docgen
     pytest.importorskip("pypdf")
-    from solus import docread
+    from stick import docread
     # filler pushes ## Late Section near the page end
     filler = "\n".join(f"- filler line {i} with some text to fill the page"
                        for i in range(45))
@@ -2008,7 +2008,7 @@ def test_pdf_heading_not_orphaned(tmp_path):
 # ---------- port batch: redact, audit, archive, retry ----------
 
 def test_redact_scrubs_secrets():
-    from solus.redact import redact
+    from stick.redact import redact
     assert "nvapi-" not in redact("NVIDIA_API_KEY=nvapi-AbCdEfGh123456789xYz")
     assert "[redacted]" in redact("password = hunter2hunter2")
     assert "Bearer [redacted]" in redact("Authorization: Bearer abc0123456789")
@@ -2028,7 +2028,7 @@ def test_llm_retries_transient_500(tmp_path):
 
 
 def test_audit_trail(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.audit_add("front", "web_search", '{"q":"x"}', True)
     st.audit_add("worker#3", "shell", "rm -rf out", False)
@@ -2040,7 +2040,7 @@ def test_audit_trail(tmp_path):
 
 def test_session_archive_survives_new(tmp_path):
     """/new must not lose the conversation: archive keeps it searchable."""
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.add_message("chat", "user", "compare bitwarden and vaultwarden please")
     st.add_message("chat", "assistant", "vaultwarden, it keeps your keys")
@@ -2110,15 +2110,15 @@ def test_watch_action_starts_task(tmp_path, private_page_ok):
 # ---------- smoke-fix batch ----------
 
 def test_outgoing_text_strips_markdown():
-    from solus.telegram import _plain
+    from stick.telegram import _plain
     assert _plain("**Report: Restic vs Borg**") == "Report: Restic vs Borg"
     assert _plain("## Heading\nsome `code` here") == "Heading\nsome code here"
     assert _plain("plain text") == "plain text"
 
 
 def test_pdf_filename_no_double_ext(tmp_path):
-    from solus import tools
-    from solus.store import Store
+    from stick import tools
+    from stick.store import Store
     cfg = make_cfg(tmp_path, [])
     ctx = tools.ToolContext(cfg, Store(cfg.data_dir))
     out = tools._pdf({"kind": "prose", "title": "Backup tools", "body": "x",
@@ -2129,8 +2129,8 @@ def test_pdf_filename_no_double_ext(tmp_path):
 
 
 def test_pdf_comparison_requires_one_pick(tmp_path):
-    from solus import tools
-    from solus.store import Store
+    from stick import tools
+    from stick.store import Store
     cfg = make_cfg(tmp_path, [])
     cfg.require_search = False
     ctx = tools.ToolContext(cfg, Store(cfg.data_dir))
@@ -2168,7 +2168,7 @@ def test_correction_gets_steering_reaction(tmp_path):
 
 def test_conversation_never_ended_by_bot():
     """The 'lol dead' -> 'Talk later.' failure: prompt must forbid it."""
-    from solus import prompts
+    from stick import prompts
     assert "talk later" in prompts.FRONT
     assert "goodbye" in prompts.FRONT
 
@@ -2176,7 +2176,7 @@ def test_conversation_never_ended_by_bot():
 def test_worker_follow_up_schedules(tmp_path):
     """A worker can schedule its own wake-style follow-up (with the
     owner's approval, since it fires unattended)."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, [])
     asked = []
 
@@ -2303,8 +2303,8 @@ def test_long_task_gets_one_progress_line(tmp_path):
         await asyncio.sleep(5)
     app, srv = make_app(tmp_path, [])
     app.progress_after = 0.05
-    orig = Solus._worker_run
-    Solus._worker_run = slow
+    orig = Stick._worker_run
+    Stick._worker_run = slow
     try:
         async def go():
             await app.delegate("slow task", "brief")
@@ -2315,7 +2315,7 @@ def test_long_task_gets_one_progress_line(tmp_path):
             raise AssertionError("no progress line")
         run(asyncio.wait_for(go(), timeout=30))
     finally:
-        Solus._worker_run = orig
+        Stick._worker_run = orig
     assert len([1 for k, b in app.tg.sent if "Still on it" in b]) == 1
     srv.stop()
 
@@ -2332,7 +2332,7 @@ def test_tasks_command_shows_elapsed(tmp_path):
 
 
 def test_memory_dedup(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.remember("pref", "Likes aisle seats")
     st.remember("pref", "likes aisle seats")
@@ -2374,7 +2374,7 @@ def test_no_two_meanings_share_a_primary_emoji():
 
 
 def test_forget_removes_facts(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     st.remember("pref", "Lives in Exampletown near FC Road")
     st.remember("pref", "Likes aisle seats")
@@ -2388,7 +2388,7 @@ def test_forget_tool_via_front(tmp_path):
     and the reply says how many went. The wording of that reply is not the
     rule - it was reworded in 38753d88 ("forgotten: removed 1 fact(s) about
     ...") - so this asserts the count and the topic, never the phrase."""
-    from solus import tools
+    from stick import tools
     app, srv = make_app(tmp_path, [])
     app.store.remember("pref", "Old address in Delhi")
     ctx = tools.ToolContext(app.cfg, app.store)
@@ -2444,7 +2444,7 @@ def test_eyes_on_delegation_not_arrival(tmp_path):
 def test_emoji_never_sent_as_reply_text(tmp_path):
     """The cause of '👀 in chat': an emoji-only ack passed the filler filter.
     Now stripped; after a delegation an emoji ack sends nothing."""
-    from solus.agent import _strip_edge_emoji, _is_generic_ack
+    from stick.agent import _strip_edge_emoji, _is_generic_ack
     assert _strip_edge_emoji("👀") == ""
     assert _strip_edge_emoji("👀 Sure, one sec ✅") == "Sure, one sec"
     assert _strip_edge_emoji("Pick Bitwarden. It is free.") == \
@@ -2501,7 +2501,7 @@ def test_correction_steers_single_running_task(tmp_path):
 def test_reminder_completion_reacts_done(tmp_path):
     app, srv = make_app(tmp_path, [])
     app._current_msg_id = 42
-    from solus import tools
+    from stick import tools
     ctx = tools.ToolContext(app.cfg, app.store)
     run(tools.run_tool("set_reminder", {"minutes": 1, "text": "call Ravi"},
                        ctx, app=app))
@@ -2512,8 +2512,8 @@ def test_reminder_completion_reacts_done(tmp_path):
 
 
 def test_pdf_rejects_multi_choose_branches(tmp_path):
-    from solus import tools
-    from solus.store import Store
+    from stick import tools
+    from stick.store import Store
     cfg = make_cfg(tmp_path, [])
     ctx = tools.ToolContext(cfg, Store(cfg.data_dir))
     ctx.rec_asked = True
@@ -2805,7 +2805,7 @@ def test_tasks_shows_elapsed_for_running(tmp_path):
 # ---------- path scrubbing ----------
 
 def test_clean_visible_strips_paths():
-    from solus.agent import _clean_visible
+    from stick.agent import _clean_visible
     out = _clean_visible(
         "saved at /data/data/com.termux/files/home/solus/data/out/x.pdf "
         "(7,336 bytes)")
@@ -2875,7 +2875,7 @@ def test_ratelimit_retries_silently(tmp_path):
 # ---------- backend hardening ----------
 
 def test_config_validate_catches_bad(tmp_path):
-    from solus.config import Config, Provider
+    from stick.config import Config, Provider
     p = Provider(name="p", base_url="http://x", api_key_env="K", model="m")
     cfg = make_cfg(tmp_path, [p])
     cfg.validate()  # sane config passes
@@ -3137,7 +3137,7 @@ def test_tasks_shows_only_running(tmp_path):
 
 
 def test_send_retries_and_never_raises(tmp_path):
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
     tg = Telegram("token", [], None)
     tg.chat_id = 1
     calls = {"n": 0}
@@ -3176,7 +3176,7 @@ def test_send_retries_and_never_raises(tmp_path):
 
 
 def test_task_ids_never_reach_user():
-    from solus.agent import _clean_visible
+    from stick.agent import _clean_visible
     assert _clean_visible("Task #24 is running - Goa trip") == \
         "your task is running - Goa trip"
 
@@ -3284,7 +3284,7 @@ def test_tokens_per_minute_cap_skips_provider(tmp_path):
 
 
 def test_example_config_loads_and_validates():
-    from solus.config import load
+    from stick.config import load
     cfg = load("config.example.yaml")
     by = {p.name: p for p in cfg.providers}
     # 12-09 topology: stealth/tinsel-alpha was withdrawn (404, confirmed
@@ -3308,13 +3308,13 @@ def test_example_config_loads_and_validates():
 
 def test_keyless_provider_serves_without_key(tmp_path):
     srv = MockLLMServer([{"content": "anon works"}])
-    from solus.config import Provider
+    from stick.config import Provider
     p = Provider(name="kilo", base_url=srv.url, api_key_env="NO_SUCH_ENV_VAR",
                  model="m", keyless=True)
     import os
     os.environ.pop("NO_SUCH_ENV_VAR", None)
     cfg = make_cfg(tmp_path, [p])
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     m = run(app.llm.chat([{"role": "user", "content": "hi"}]))
     srv.stop()
     assert m["content"] == "anon works"     # not skipped for a missing key
@@ -3332,7 +3332,7 @@ def test_retry_after_header_sets_cooldown(tmp_path):
 
 def test_concurrency_cap_serializes_provider(tmp_path):
     srv = MockLLMServer([{"content": "a"}, {"content": "b"}])
-    from solus.config import Provider
+    from stick.config import Provider
     p = Provider(name="zai", base_url=srv.url, api_key_env="K1",
                  model="m", max_inflight=1)
     import os
@@ -3392,7 +3392,7 @@ def test_status_grounded_in_task_table(tmp_path):
 
 
 def test_supervise_clean_shutdown():
-    from solus.__main__ import amain  # import smoke
+    from stick.__main__ import amain  # import smoke
     import asyncio as _a
 
     class FakeApp:
@@ -3477,7 +3477,7 @@ def test_status_block_marks_queued(tmp_path):
 
 
 def test_workers_autoscale_with_nim_pool(tmp_path, monkeypatch):
-    from solus.agent import effective_workers
+    from stick.agent import effective_workers
     # provider-breadth (12-16): an entry with no key is not capacity, so the
     # pool below must have its keys in the environment to count at all
     for k in ("K1", "K2", "K3"):
@@ -3567,7 +3567,7 @@ def test_two_empty_completions_in_a_row_stop_the_chain(tmp_path):
     sentence instead of going quiet. The chain still stops where it did:
     each provider is asked, and an empty is boosted once before it counts.
     """
-    from solus.llm import AllProvidersDown
+    from stick.llm import AllProvidersDown
     app, srv = make_app(tmp_path, [{"content": ""}] * 4, two_providers=True)
     with pytest.raises(AllProvidersDown) as _raised:
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
@@ -4048,7 +4048,7 @@ def test_a_bare_followup_is_answered_from_the_conversation(tmp_path):
 
 
 def test_named_question_reads_the_delivered_revision_not_a_same_name_copy(tmp_path):
-    from solus.agent import _premise_correction
+    from stick.agent import _premise_correction
 
     app, srv = make_app(tmp_path, {})
     # quiet hours off: this asserts a file is delivered, and the hold depends on

@@ -12,7 +12,7 @@ import asyncio
 import pytest
 
 from test_core import make_app
-from solus import telegram as T
+from stick import telegram as T
 
 T0 = 1_000_000.0
 

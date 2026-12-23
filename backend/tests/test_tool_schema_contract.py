@@ -19,7 +19,7 @@ Three entries added to the current contract are deliberate, not schema drift:
 already start one task, and `mark_new_topic` (12-21, D of the no-commands
 work) is how the front marks a change of subject in the one continuous chat
 without a word typed - it takes one optional `subject` and nothing else. The
-reasons are documented beside their schema and gate in `solus/tools.py`.
+reasons are documented beside their schema and gate in `stick/tools.py`.
 Revisit those decisions rather than blindly copying live output when this
 fixture changes.
 """
@@ -27,7 +27,7 @@ fixture changes.
 import json
 import pathlib
 
-from solus import tools as T
+from stick import tools as T
 from test_prompt_registry import _cfg
 
 CONTRACT = (pathlib.Path(__file__).resolve().parent / "fixtures"

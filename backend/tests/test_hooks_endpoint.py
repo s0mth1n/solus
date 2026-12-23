@@ -19,8 +19,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import hooks  # noqa: E402
-from solus.hook import HookServer, github_event, sign_body  # noqa: E402
+from stick import hooks  # noqa: E402
+from stick.hook import HookServer, github_event, sign_body  # noqa: E402
 
 SECRET = "test-secret"
 
@@ -156,7 +156,7 @@ def test_the_payload_reaches_the_task_wrapped_as_untrusted():
 
 
 def test_no_secret_means_no_endpoint(monkeypatch):
-    monkeypatch.delenv("SOLUS_HOOK_SECRET", raising=False)
+    monkeypatch.delenv("STICK_HOOK_SECRET", raising=False)
 
     class App:
         store = None

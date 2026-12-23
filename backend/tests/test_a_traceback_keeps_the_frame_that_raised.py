@@ -5,7 +5,7 @@ caught it (issue #302).
 passed 1400 characters. A `turn_error`'s `tb` is a traceback, and its tail is
 where the exception was raised: the log kept
 
-    File ".../backend/solus/agent.py", line 25680, in _front_turn_body
+    File ".../backend/stick/agent.py", line 25680, in _front_turn_body
 
 which is the frame that called the code, and dropped the eight frames below
 it. Finding the real one took a phone install and a hand-written probe.
@@ -22,7 +22,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app  # noqa: E402
 
-from solus import agent as A  # noqa: E402
+from stick import agent as A  # noqa: E402
 
 
 def _long_tb(frames: int = 25) -> str:

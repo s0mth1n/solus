@@ -13,8 +13,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import budget as B
-from solus.store import Store
+from stick import budget as B
+from stick.store import Store
 
 DAY = 86400.0
 
@@ -176,8 +176,8 @@ def test_the_report_is_one_short_line_per_store(tmp_path):
         store.close()
 
 
-@pytest.mark.skipif(os.environ.get("SOLUS_IDLE_TEST") != "1",
-                    reason="sleeps a real minute; run with SOLUS_IDLE_TEST=1")
+@pytest.mark.skipif(os.environ.get("STICK_IDLE_TEST") != "1",
+                    reason="sleeps a real minute; run with STICK_IDLE_TEST=1")
 def test_idle_cost_over_a_real_minute(tmp_path):
     """The idle numbers, taken from /proc over a real idle period rather than
     estimated. The process holds the store open and runs the budget pass

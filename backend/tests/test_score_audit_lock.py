@@ -22,7 +22,7 @@ sys.path.insert(0, BACKEND)
 
 import pytest  # noqa: E402
 
-from solus import scoreboard  # noqa: E402
+from stick import scoreboard  # noqa: E402
 
 SCRIPT = os.path.join(BACKEND, "scripts", "score_audit.py")
 

@@ -36,7 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus import agent as A  # noqa: E402
+from stick import agent as A  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 DENTIST = "Cancel the reminder that says to call the dentist"
@@ -130,7 +130,7 @@ def test_a_cancel_with_nothing_to_cancel_says_so_and_creates_nothing(
 def _tool(ask, name, args, app, tmp_path):
     """One tool call as the model would make it, with his message as the
     turn's text - the same context the front path runs it in."""
-    from solus import tools as T
+    from stick import tools as T
     ctx = T.ToolContext(app.cfg, app.store)
     ctx.is_worker = False
     tok = A._TURN_TEXT.set(ask)
@@ -234,7 +234,7 @@ def test_a_memory_that_reads_like_a_reminder_is_labelled_not_reported(
     """His store holds "daily reminder at 12:30 am to check the box" from
     before the rule. Read as a plain fact it becomes "Your active reminders
     right now: ..."; read with the label it cannot."""
-    from solus import sysprompt as S
+    from stick import sysprompt as S
     app, srv = make_app(tmp_path, [])
     app.cfg.timezone = "Asia/Calcutta"
     app.store.memory_dump = lambda limit=40, now=None: [

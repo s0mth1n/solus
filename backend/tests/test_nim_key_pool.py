@@ -12,8 +12,8 @@ import time
 
 import httpx
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 
 def _llm(tmp_path, monkeypatch, n=3):
@@ -92,7 +92,7 @@ def test_a_pin_covers_every_key_under_the_same_model(tmp_path, monkeypatch):
 
 def test_a_pin_never_covers_a_different_model_or_endpoint(tmp_path,
                                                          monkeypatch):
-    from solus.config import Config, Provider
+    from stick.config import Config, Provider
     provs = [
         Provider(name="k1", base_url="http://k1.local/v1",
                  api_key_env="K_1", model="m1"),
@@ -122,7 +122,7 @@ def test_all_keys_cooling_fails_fast_with_the_wait_it_knows(tmp_path,
     the wait it knows about, so the caller can say something instead of
     hanging. It does not sleep and retry a third time."""
     import pytest
-    from solus.llm import AllProvidersDown
+    from stick.llm import AllProvidersDown
     llm = _llm(tmp_path, monkeypatch)
     hits = []
 
@@ -155,7 +155,7 @@ def test_nim_gets_its_own_thinking_switch(tmp_path, monkeypatch):
     away: key 1 was tried first on nine turns and never served. The model's
     documented switch goes with it, on the NIM host only."""
     llm = _llm(tmp_path, monkeypatch)
-    from solus import llm as _lm
+    from stick import llm as _lm
     _lm.FRONT_REASONING.set("")
     _lm.WORKER_LEVEL.set(None)
     _lm.LIGHT_TURN.set(False)

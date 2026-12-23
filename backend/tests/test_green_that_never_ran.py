@@ -90,7 +90,7 @@ def test_an_unarmed_instrument_fails_instead_of_reporting_clean(tmp_path):
 
 
 def test_a_path_with_dotdot_is_the_same_file(tmp_path):
-    # /backend/tests/../solus/x.py is the same file as /backend/solus/x.py.
+    # /backend/tests/../solus/x.py is the same file as /backend/stick/x.py.
     # Comparing raw filenames made the check report that the code under test
     # never ran, which is this row's own defect, so it is pinned.
     r, rep = _run(tmp_path, armed=True, cache=tmp_path / "cache")

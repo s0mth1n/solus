@@ -11,7 +11,7 @@ note cannot be edited after it is sent.
 import asyncio
 
 from test_core import make_app, run
-from solus import tts as TTS
+from stick import tts as TTS
 
 ASK = "reply to me as a voice note please"
 RAW = "Task #42 is done. The project scores 52 out of 100."
@@ -145,8 +145,8 @@ def test_the_speak_tool_speaks_guarded_words(tmp_path, monkeypatch):
     monkeypatch.setattr(TTS, "synthesize", fake)
     _engine(monkeypatch)
     app, srv, state = _app(tmp_path)
-    from solus import agent as AG
-    from solus import tools as T
+    from stick import agent as AG
+    from stick import tools as T
     tok = AG._TURN_TEXT.set(ASK)
     try:
         res = run(T._speak({"text": RAW}, None, app))
@@ -164,8 +164,8 @@ def test_the_whatsapp_door_speaks_guarded_words(tmp_path, monkeypatch):
     that door so a Telegram-only fix cannot look done."""
     import asyncio as _a
 
-    from solus import whatsapp as W
-    from solus.whatsapp import CHANNEL, ChannelTG
+    from stick import whatsapp as W
+    from stick.whatsapp import CHANNEL, ChannelTG
 
     heard = []
 

@@ -1,6 +1,6 @@
 # What a walled command may read, and why
 
-The landlock wall (`solus/landlock.py`) is an allowlist: where it is armed, a
+The landlock wall (`stick/landlock.py`) is an allowlist: where it is armed, a
 command sees the paths named in `allow_list()` and nothing else. That makes
 every line below a decision, and the list is written here so the next person
 changes it in one place with a reason rather than adding a path each time a
@@ -22,7 +22,7 @@ read-write. `allow_list()` refuses such a folder with `UnsafeWorkspace`, and
 bwrap cannot refuse it, so `shellrun.bwrap_argv()` calls the same predicate
 (`landlock.covers_store()`) before it builds the argv and refuses the command.
 Measured 12-17 with bwrap passing and the wall not armed:
-`SOLUS_WORKSPACE_ROOT` at the data dir made `cat solus.db` return the store
+`STICK_WORKSPACE_ROOT` at the data dir made `cat solus.db` return the store
 through the shell tool.
 
 The rule that decides it: **allow the config files a tool needs to RUN; never
@@ -125,7 +125,7 @@ out, and handling it would break every local server a command starts.
 | UDP `sendto` | **SENT** | landlock has no UDP rule at ABI 4 |
 | local `bind` + `listen` | **BOUND** | bind is not handled |
 
-`python3 -m solus.landlock --net-proof host:port ...` prints exactly that table
+`python3 -m stick.landlock --net-proof host:port ...` prints exactly that table
 for the box it runs on, and exits non-zero unless every TCP target is denied.
 
 ## Who is NOT behind this wall
@@ -134,7 +134,7 @@ The wall applies to a **tool command** - the shell tool, execute_code, and a
 detached `start_command` job - and nothing else. The product's own network work
 runs outside it, on purpose:
 
-- `solus/update.py` runs `git fetch` and the installer with `subprocess.run`
+- `stick/update.py` runs `git fetch` and the installer with `subprocess.run`
   directly, not through `shellrun.run`, so a self-update is unaffected.
 - `deploy/install.sh` runs as root from systemd, before or outside the app.
 - a `pip install` during an upgrade is run by the installer, not by a tool.

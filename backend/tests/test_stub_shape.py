@@ -31,7 +31,7 @@ import ast
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SRC = ROOT / "solus"
+SRC = ROOT / "stick"
 TESTS = ROOT / "tests"
 
 

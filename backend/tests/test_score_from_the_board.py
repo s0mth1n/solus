@@ -24,8 +24,8 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from solus import scoreboard  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import scoreboard  # noqa: E402
+from stick.store import Store  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

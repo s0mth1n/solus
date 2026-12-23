@@ -25,7 +25,7 @@ import asyncio
 import pytest
 
 from test_core import make_app, run
-from solus import agent as A
+from stick import agent as A
 
 REFUSAL = "Keep PINs and codes out of chat. I won't save that."
 

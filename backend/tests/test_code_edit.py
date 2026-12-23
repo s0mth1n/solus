@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from solus import codepatch as cp
+from stick import codepatch as cp
 
 SRC = '''def add(a, b):
     return a - b
@@ -227,7 +227,7 @@ def test_no_git_write_verb_is_issued_anywhere_on_this_path():
 # ---- the tool: one file, a card, then the edit ---------------------------
 
 def test_the_tool_shows_the_diff_before_writing(tmp_path):
-    from solus import tools
+    from stick import tools
     p = _file(tmp_path)
     app = _App(grant=True)
     out = _run(tools._edit_code({"path": p, "old": "    return a - b\n",
@@ -240,7 +240,7 @@ def test_the_tool_shows_the_diff_before_writing(tmp_path):
 
 
 def test_the_tool_writes_nothing_when_he_says_no(tmp_path):
-    from solus import tools
+    from stick import tools
     p = _file(tmp_path)
     out = _run(tools._edit_code({"path": p, "old": "    return a - b\n",
                                  "new": "    return a + b\n"},
@@ -250,7 +250,7 @@ def test_the_tool_writes_nothing_when_he_says_no(tmp_path):
 
 
 def test_the_tool_refuses_a_region_that_is_not_there(tmp_path):
-    from solus import tools
+    from stick import tools
     p = _file(tmp_path)
     out = _run(tools._edit_code({"path": p, "old": "nope", "new": "x"},
                                 _ctx(tmp_path), _App()))
@@ -259,7 +259,7 @@ def test_the_tool_refuses_a_region_that_is_not_there(tmp_path):
 
 
 def test_several_files_are_refused_with_a_message(tmp_path):
-    from solus import tools
+    from stick import tools
     a = _file(tmp_path, name="a.py")
     b = _file(tmp_path, name="b.py")
     out = _run(tools._edit_code({"paths": [a, b], "old": "x", "new": "y"},
@@ -272,7 +272,7 @@ def test_several_files_are_refused_with_a_message(tmp_path):
 
 
 def test_the_tool_is_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"edit_code": _edit_code' in src
     assert "never commits, stages or pushes" in src

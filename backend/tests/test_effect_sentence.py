@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from solus import effect, risk
+from stick import effect, risk
 
 
 def _data(tmp_path):
@@ -132,7 +132,7 @@ def test_the_card_call_site_passes_the_command(tmp_path):
     """The sentence is only as good as the argument: _ask_approval must
     hand risk.plain the command it is about."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(here, "solus", "agent.py"), encoding="utf-8").read()
+    src = open(os.path.join(here, "stick", "agent.py"), encoding="utf-8").read()
     m = re.search(r"risk\.plain\(([^)]*)\)", src)
     assert m, "agent.py no longer calls risk.plain"
     args = m.group(1)

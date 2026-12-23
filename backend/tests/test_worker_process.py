@@ -9,10 +9,10 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import MockLLMServer, FakeTG, run  # noqa: E402
 
-from solus import config as configmod  # noqa: E402
-from solus.agent import Solus  # noqa: E402
-from solus.llm import LLM  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import config as configmod  # noqa: E402
+from stick.agent import Stick  # noqa: E402
+from stick.llm import LLM  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def _proc_app(tmp_path, script, mode="on"):
@@ -25,7 +25,7 @@ def _proc_app(tmp_path, script, mode="on"):
         f"  data: {tmp_path}",
         "telegram:",
         "  enabled: true",
-        "  token_env: SOLUS_TG_TOKEN_TEST",
+        "  token_env: STICK_TG_TOKEN_TEST",
         "  allowed_users: [1]",
         "providers:",
         "  - name: p1",
@@ -37,10 +37,10 @@ def _proc_app(tmp_path, script, mode="on"):
         f"  worker_process_mode: {mode}",
     ]) + "\n")
     os.environ["K1"] = "test"
-    os.environ["SOLUS_TG_TOKEN_TEST"] = "test"
+    os.environ["STICK_TG_TOKEN_TEST"] = "test"
     cfg = configmod.load(str(cfg_path))
     cfg.require_search = False
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     return app, srv
 
 
@@ -127,7 +127,7 @@ def test_worker_subprocess_timeout_kills_the_group(tmp_path):
 
 def test_worker_process_mode_auto_derivation(tmp_path, monkeypatch):
     app, srv = _proc_app(tmp_path, {"worker": []}, mode="auto")
-    import solus.agent as agent_mod
+    import stick.agent as agent_mod
     monkeypatch.setattr(agent_mod, "_mem_total_mb", lambda: 512)
     assert not app._worker_proc_on()       # the Nano: stays in-process
     monkeypatch.setattr(agent_mod, "_mem_total_mb", lambda: 2048)
@@ -214,7 +214,7 @@ def test_worker_process_mode_yaml_bools(tmp_path):
               data: {tmp_path}
             telegram:
               enabled: true
-              token_env: SOLUS_TG_TOKEN_TEST
+              token_env: STICK_TG_TOKEN_TEST
               allowed_users: [1]
             providers:
               - name: p1
@@ -465,14 +465,14 @@ def test_write_file_result_never_carries_a_host_path(tmp_path):
     """D916: the model quotes tool results, so write_file answers with a
     data-root-relative path and the visible layer strips the data dir
     from anything the owner can read."""
-    from solus import visible
+    from stick import visible
     script = {"worker": [{"content": "?"}]}
     app, srv = _proc_app(tmp_path, script)
     tid = app.store.task_create("t", "b")
-    from solus.tools import ToolContext
+    from stick.tools import ToolContext
     ctx = ToolContext(cfg=app.cfg, store=app.store)
     ctx.task_id, ctx.is_worker = tid, True
-    from solus import tools as tmod
+    from stick import tools as tmod
     out = tmod._write_file({"path": "notes.txt", "content": "X"}, ctx, app)
     assert str(tmp_path) not in out, out
     assert out == f"wrote out/w{tid}/notes.txt", out
@@ -504,10 +504,10 @@ def test_config_data_dir_is_absolute(tmp_path):
     """A worker subprocess runs with cwd = the scratch: a relative data
     dir would re-resolve against it and double the scratch (out/w1/w1)."""
     p = tmp_path / "rel.yaml"
-    os.environ["SOLUS_TG_TOKEN_TEST"] = "test"
+    os.environ["STICK_TG_TOKEN_TEST"] = "test"
     p.write_text("paths:\n  data: ./rel_data\n"
                      "telegram:\n  enabled: true\n"
-                     "  token_env: SOLUS_TG_TOKEN_TEST\n"
+                     "  token_env: STICK_TG_TOKEN_TEST\n"
                      "  allowed_users: [1]\nproviders:\n"
                      "  - name: p1\n    base_url: http://x/v1\n"
                      "    api_key_env: K1\n    model: m1\n")
@@ -618,7 +618,7 @@ def test_setpriv_keeps_the_parent_death_signal_across_the_drop(monkeypatch):
     """The kernel clears the parent-death signal on a uid change, so on a box
     that drops to the shell user setpriv has to set it again - and an old
     setpriv that does not know the flag is left alone."""
-    from solus import shellrun
+    from stick import shellrun
     drop = ["setpriv", "--reuid=997", "--regid=997", "--clear-groups",
             "--ambient-caps=-all", "--inh-caps=-all", "--", "/bin/sh", "-c",
             "x"]

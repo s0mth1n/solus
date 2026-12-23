@@ -24,8 +24,8 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import budget  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import budget  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 def _refs(st, source):

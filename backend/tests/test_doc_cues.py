@@ -14,7 +14,7 @@ answered with a file is the same defect from the other side.
 """
 import pytest
 
-from solus import photo_doc, photo_pdf
+from stick import photo_doc, photo_pdf
 
 # phrase -> the lane it must reach: "docx", "pdf", or "scan" (photo_pdf)
 ASKS = {

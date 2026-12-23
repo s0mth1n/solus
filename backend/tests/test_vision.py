@@ -17,7 +17,7 @@ import base64
 import json
 
 from test_core import make_app, run, TINY_PNG, _tiny_png
-from solus import vision
+from stick import vision
 
 
 def _wired(tmp_path, script, **svc):
@@ -109,7 +109,7 @@ def test_a_screenshot_sent_as_a_file_is_routed_to_the_vision_lane(tmp_path):
     screenshot, and every one of those arrived as a document, went to
     docread, and came back "unsupported file type" - the pixels never
     reached the model. The mime type decides the lane."""
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
     tg = Telegram("123:abc", [7])
     upd = {"update_id": 1, "message": {
         "message_id": 5, "chat": {"id": 7, "type": "private"},
@@ -321,7 +321,7 @@ def test_the_images_of_the_turn_being_answered_are_never_pruned(tmp_path):
     """Ten photos in an album are one message. A count that kept two would
     silently cut eight frames of the thing he just sent, so the current turn
     sits outside the budget while older screenshots are bounded by it."""
-    from solus.llm import _prune_old_results
+    from stick.llm import _prune_old_results
     _img = {"type": "image_url",
             "image_url": {"url": "data:image/png;base64,AAAA"}}
     old_turn = {"role": "user", "content": [{"type": "text", "text": "first"}]
@@ -338,7 +338,7 @@ def test_the_images_of_the_turn_being_answered_are_never_pruned(tmp_path):
 
 
 def test_a_very_old_image_past_the_byte_budget_is_replaced(tmp_path):
-    from solus.llm import _prune_old_results
+    from stick.llm import _prune_old_results
     big = "data:image/png;base64," + "A" * 2_000_000
     msgs = [{"role": "user", "content": [
         {"type": "text", "text": "one"},

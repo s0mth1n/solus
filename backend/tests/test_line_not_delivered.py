@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
-from solus.agent import Solus, CHAT_SESSION  # noqa: E402
+from stick.agent import Stick, CHAT_SESSION  # noqa: E402
 
 
 def _rows(app, text):
@@ -60,7 +60,7 @@ def test_no_task_is_marked_delivered_after_a_send_nobody_checked():
     a guard on what that send answered. Tested by removing a guard: with
     `if self._went_ok(_mid_sweep1)` replaced by `if True`, this reds."""
     src = []
-    for fn in (Solus._silence_sweep, Solus._say_edit_end, Solus._worker):
+    for fn in (Stick._silence_sweep, Stick._say_edit_end, Stick._worker):
         src += inspect.getsource(fn).split("\n")
     bare = []
     for i, line in enumerate(src):

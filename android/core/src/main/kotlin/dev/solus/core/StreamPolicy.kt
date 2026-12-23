@@ -13,7 +13,7 @@ package dev.solus.core
  * so nothing is lost.
  */
 object StreamPolicy {
-    /** The agent's keepalive interval (backend/solus/appapi.py KEEPALIVE). */
+    /** The agent's keepalive interval (backend/stick/appapi.py KEEPALIVE). */
     const val KEEPALIVE_SECONDS = 15L
 
     /** Silence after which the stream counts as dead: three missed keepalives. */

@@ -6,7 +6,7 @@ import stat
 
 import pytest
 
-from solus import secrets
+from stick import secrets
 
 CANARY = "enc-c4n4ry-31ad-77bd-90cc-value"
 

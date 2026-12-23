@@ -11,7 +11,7 @@ the grant), so the artifact is the manifest and no separate file is invented.
 """
 import os
 
-from solus import shellrun, wasm
+from stick import shellrun, wasm
 
 
 def _uleb(n):

@@ -15,7 +15,7 @@ import time
 import pytest
 import yaml
 
-from solus import rehearsal, smoke
+from stick import rehearsal, smoke
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
@@ -78,7 +78,7 @@ def test_a_poll_that_stops_completing_is_caught_by_the_poll_age(tmp_path):
         # loader reads paths.get("data", "./data") (config.py:556), so a
         # probe that sets data_dir alone writes nowhere it is looking
         "paths": {"data": str(datadir)},
-        "telegram": {"enabled": True, "token_env": "SOLUS_TG_TOKEN",
+        "telegram": {"enabled": True, "token_env": "STICK_TG_TOKEN",
                      "allowed_users": [smoke.OWNER_ID]},
         "providers": [{"name": "stub", "base_url": model.url,
                        "api_key_env": "STUB_KEY", "model": "stub-model"}],
@@ -86,11 +86,11 @@ def test_a_poll_that_stops_completing_is_caught_by_the_poll_age(tmp_path):
     }
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg))
-    env = dict(os.environ, SOLUS_TG_API=tg.url,
-               SOLUS_TG_TOKEN="123456:TESTTOKEN", STUB_KEY="x")
+    env = dict(os.environ, STICK_TG_API=tg.url,
+               STICK_TG_TOKEN="123456:TESTTOKEN", STUB_KEY="x")
     log = tmp_path / "agent.log"
     logf = open(log, "w")
-    proc = subprocess.Popen([sys.executable, "-u", "-m", "solus",
+    proc = subprocess.Popen([sys.executable, "-u", "-m", "stick",
                              str(cfg_path)], cwd=BACKEND, env=env,
                             stdout=logf, stderr=subprocess.STDOUT)
     try:

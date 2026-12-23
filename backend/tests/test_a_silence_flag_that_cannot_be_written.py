@@ -7,7 +7,7 @@ same shape as the delivery claim, and the same answer: no flag, no words.
 """
 import time
 
-from solus.store import StoreOrphaned
+from stick.store import StoreOrphaned
 from test_core import make_app, run
 
 ANSWER = "The three lines are milk, eggs and butter, and bread."

@@ -13,7 +13,7 @@ import pytest
 
 from types import SimpleNamespace
 
-from solus import agent as A
+from stick import agent as A
 
 
 @pytest.fixture

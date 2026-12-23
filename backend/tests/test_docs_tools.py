@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gauth, gdocs, netpolicy, secrets
-from solus.store import Store
-from solus.tools import ToolContext
+from stick import gauth, gdocs, netpolicy, secrets
+from stick.store import Store
+from stick.tools import ToolContext
 
 
 def run(c):

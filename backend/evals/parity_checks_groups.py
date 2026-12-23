@@ -10,7 +10,7 @@ import asyncio
 import time
 
 from evals.behaviour import Door
-from solus import groups, tools
+from stick import groups, tools
 
 OWNER, MEMBER, STRANGER = 42, 77, 99
 A, B = -1001111, -1002222
@@ -100,7 +100,7 @@ async def l5_an_uninvited_group_is_not_answered():
     Somebody else adds it to a group. It says so to him once and does
     nothing there: no reply to a member, no fact, no task, no note.
     """
-    from solus.telegram import Telegram
+    from stick.telegram import Telegram
     async with Door({"front": [{"content": "should never be asked"}],
                      "worker": []}) as d:
         d.app.tg.owner_id = OWNER

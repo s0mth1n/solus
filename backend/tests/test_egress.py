@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from solus import egress, shellrun, tools
+from stick import egress, shellrun, tools
 from test_core import make_app, run
 
 
@@ -51,7 +51,7 @@ class RedirectServer:
 
 
 def _ctx(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     from types import SimpleNamespace
     cfg = SimpleNamespace(data_dir=str(tmp_path), timezone="UTC",
                           shell_timeout=20, shell_sandbox=True,
@@ -114,7 +114,7 @@ def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
     ctx = _ctx(tmp_path)
     out = _tool("shell", {"command": "curl -s https://example.com"}, ctx)
     assert "refused" in out and "cannot prove its sandbox" in out
@@ -129,7 +129,7 @@ def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(
     # nothing around it and the note says so, which is the difference between
     # a product that works and one that refuses every command on a box with
     # no bubblewrap, landlock or firejail.
-    from solus import confinement, landlock, sandbox as _sb
+    from stick import confinement, landlock, sandbox as _sb
     monkeypatch.setattr(landlock, "probe",
                         lambda: {"available": False, "abi": 0, "why": ""})
     monkeypatch.setattr(confinement, "_run_landlock_probe",
@@ -153,7 +153,7 @@ def test_the_order_of_the_two_refusals_is_the_product_order(
     instead. Each refusal names its own reason and never the other's, so
     swapping the order reds here rather than reading fine in review.
     """
-    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
 
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
@@ -367,12 +367,12 @@ def test_the_card_sites_ask_before_they_card(monkeypatch):
     the path where no card was approved - which is the test's path, not his.
     Both card sites call the one helper, and this drives that helper.
     """
-    from solus import agent as agent_mod, shellrun
+    from stick import agent as agent_mod, shellrun
 
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
     line = agent_mod._network_without_a_sandbox("curl -s https://example.com")
     assert line.startswith("I didn't run that"), line
     assert "cannot prove its sandbox" in line and "web_fetch" in line
@@ -390,7 +390,7 @@ def test_both_card_sites_use_the_helper():
     """A source check, because the two sites are deep inside the turn loops:
     if either builds its own sentence again, one of them will drift."""
     import inspect
-    from solus import agent as agent_mod
+    from stick import agent as agent_mod
     src = inspect.getsource(agent_mod)
     assert src.count("_network_without_a_sandbox(") >= 3, \
         "the helper and its two call sites"
@@ -434,7 +434,7 @@ def test_the_fetch_path_cannot_reach_loopback_by_declaring_itself():
     returned 200 with the body, because the path passed the URL's own host as
     the declaration that exempts a private address. The exemption is for a host
     a tool names; a URL the model chose is not a tool naming anything."""
-    from solus.egress import EgressRefused
+    from stick.egress import EgressRefused
     page = _Page()
     try:
         assert "private" in egress.check(page.url), egress.check(page.url)

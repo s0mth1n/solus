@@ -1,7 +1,7 @@
 """Pinned: C2 changed fact supersedes the old row (regressed @026844a)."""
 import tempfile
-from solus.store import Store
-from solus.agent import _keep_owner_currency
+from stick.store import Store
+from stick.agent import _keep_owner_currency
 
 
 def test_c2_time_change_with_extra_words_supersedes():
@@ -71,7 +71,7 @@ def test_c2_exact_dogfood_texts_correction_cue(tmp_path):
     tool (agent trust): his "no wait, 7pm not 6" still retires the stale
     row (dogfood C2 @400ac2d)."""
     import asyncio
-    from solus.agent import _TURN_TEXT
+    from stick.agent import _TURN_TEXT
     from tests.test_fixes import make_app, run
     app, srv = make_app(tmp_path, {"front": [], "memory": [],
                                    "supersede": [{"content": "NONE"}]})

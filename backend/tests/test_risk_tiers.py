@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import risk, tools
-from solus.store import Store
+from stick import risk, tools
+from stick.store import Store
 
 
 def _data(tmp_path):
@@ -150,7 +150,7 @@ def test_the_table_matches_what_the_shell_does(tmp_path):
 
 # ---- his words, not the table's ----------------------------------------
 
-# the sentence now comes from the command (solus/effect.py), so these say
+# the sentence now comes from the command (stick/effect.py), so these say
 # what the command names rather than what its tier means
 @pytest.mark.parametrize("command,want", [
     ("rm -rf out/scratch", "deletes out/scratch"),

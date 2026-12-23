@@ -5,8 +5,8 @@ import time
 import httpx
 import pytest
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 from test_failure_paths import make, ok, run
 
 
@@ -120,7 +120,7 @@ def test_bad_pace_config_is_refused(tmp_path):
 
 
 def test_local_servers_are_not_paced_until_they_429(tmp_path):
-    from solus.llm import _is_local, _OPEN
+    from stick.llm import _is_local, _OPEN
     for u in ("http://127.0.0.1:8080/v1", "http://localhost:11434/v1",
               "http://192.168.1.5/v1", "http://[::1]:9/v1"):
         assert _is_local(u)

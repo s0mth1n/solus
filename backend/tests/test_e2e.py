@@ -6,11 +6,11 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from solus.agent import Solus
-from solus.config import Config, Provider
-from solus.llm import LLM
-from solus.store import Store
-from solus.telegram import Telegram
+from stick.agent import Stick
+from stick.config import Config, Provider
+from stick.llm import LLM
+from stick.store import Store
+from stick.telegram import Telegram
 
 from test_core import MockLLMServer  # noqa
 
@@ -71,7 +71,7 @@ class MockTelegramServer:
 
 
 def test_full_loop(tmp_path, monkeypatch):
-    import solus.telegram as tgmod
+    import stick.telegram as tgmod
     llm_srv = MockLLMServer([
         {"content": "Hey. What do you need?"},   # reply to "hi"
     ])
@@ -90,7 +90,7 @@ def test_full_loop(tmp_path, monkeypatch):
                                      api_key_env="K1", model="m")],
                  data_dir=str(tmp_path), reminder_poll=1,
                  burst_debounce=0.2, chain_hold=0.1)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg),
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg),
                Telegram("x", [42]))
 
     async def go():
@@ -114,7 +114,7 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
     """Smoke: one owner message travels the whole core - poll, front turn,
     delegate, worker, PDF build, delivery - against mock servers. Must stay
     under a minute so CI can run it on every push."""
-    import solus.telegram as tgmod
+    import stick.telegram as tgmod
     llm_srv = MockLLMServer([
         {"tool_calls": [("delegate_task", {"title": "Goa trip PDF",
                                            "brief": "3-day Goa trip plan"})]},
@@ -142,7 +142,7 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
                                      api_key_env="K1", model="m")],
                  data_dir=str(tmp_path), reminder_poll=1, auto_memory=False,
                  heartbeat_minutes=0, burst_debounce=0.2, chain_hold=0.1)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg),
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg),
                Telegram("x", [42]))
 
     def _goa_rows():
@@ -198,7 +198,7 @@ def test_app_api_opens_before_boot_recovery(tmp_path):
     """A slow or stuck boot recovery / queued-turn replay must not keep
     the app API from opening."""
     import os
-    from solus.appapi import AppAPI
+    from stick.appapi import AppAPI
     os.environ["K1"] = "x"
     os.environ["TG"] = "x"
     # THE SWITCH IS WHAT STARTS A POLLER (issue #295): these cases drive the
@@ -211,7 +211,7 @@ def test_app_api_opens_before_boot_recovery(tmp_path):
                  data_dir=str(tmp_path), reminder_poll=1,
                  burst_debounce=0.2, chain_hold=0.1)
     st = Store(cfg.data_dir)
-    app = Solus(cfg, st, LLM(cfg), Telegram("x", [42]))
+    app = Stick(cfg, st, LLM(cfg), Telegram("x", [42]))
     api = AppAPI(st, str(tmp_path), token="tok", port=0,
                  on_message=lambda item: None)
     app.appapi = api

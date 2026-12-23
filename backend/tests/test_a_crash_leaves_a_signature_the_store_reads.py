@@ -13,7 +13,7 @@ crash is exactly when the app has to keep answering.
 """
 import os
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _closed_store(tmp_path):
@@ -41,7 +41,7 @@ def test_the_pair_the_crashes_left_is_named_at_open(tmp_path):
     Red on main (cfd12fb8): nothing reads the pair, so the store opens, works,
     and says nothing at all about the process that died.
     """
-    from solus.store import crash_signature
+    from stick.store import crash_signature
     _closed_store(tmp_path)
     db = os.path.join(str(tmp_path), "solus.db")
     with open(db + "-wal", "wb"):
@@ -62,7 +62,7 @@ def test_the_pair_the_crashes_left_is_named_at_open(tmp_path):
 
 def test_a_clean_stop_has_no_signature(tmp_path):
     """The other half of the measurement: a clean stop leaves neither file."""
-    from solus.store import crash_signature
+    from stick.store import crash_signature
     _closed_store(tmp_path)
     assert crash_signature(str(tmp_path)) == {}, (
         "a clean stop was reported as a crash")
@@ -73,7 +73,7 @@ def test_a_clean_stop_has_no_signature(tmp_path):
 
 def test_a_wal_with_frames_in_it_is_not_the_crash_footprint(tmp_path):
     """A populated -wal is the opposite case: writes nobody has checkpointed."""
-    from solus.store import crash_signature
+    from stick.store import crash_signature
     _closed_store(tmp_path)
     db = os.path.join(str(tmp_path), "solus.db")
     with open(db + "-wal", "wb") as fh:

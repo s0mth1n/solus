@@ -10,7 +10,7 @@ So: the frame is dropped before the match, what is left is ranked by how many
 of its words a row carries rather than requiring all of them, and a query whose
 only words are frame still searches instead of matching everything.
 """
-from solus import tools as T
+from stick import tools as T
 from test_core import make_app, run
 
 PLUMBER = ("the plumber quoted 1800 for the kitchen tap and he comes "

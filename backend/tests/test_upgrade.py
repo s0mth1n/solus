@@ -66,7 +66,7 @@ def _commit_version(src, bare, version, migration_ok=True):
     """A release commit: VERSION bumped, and one more migration."""
     with open(src / "VERSION", "w") as f:
         f.write(version + "\n")
-    mig = src / "backend" / "solus" / "migrations.py"
+    mig = src / "backend" / "stick" / "migrations.py"
     text = mig.read_text()
     n = int(text.split("CURRENT = ", 1)[1].split()[0]) + 1
     if migration_ok:
@@ -121,7 +121,7 @@ def ticks(pid):
     return raw[raw.rindex(")") + 2:].split()[19]
 
 try:
-    with open(os.path.join(prefix, "backend/solus/BUILD")) as f:
+    with open(os.path.join(prefix, "backend/stick/BUILD")) as f:
         build = f.read().strip()[:12]
 except OSError:
     build = "unknown"
@@ -187,12 +187,12 @@ def _fakebin(tmp_path):
             alive && kill "$pid" 2>/dev/null
             rm -f {pidfile}
             sleep 0.1
-            nohup python3 {stub} "$SOLUS_ROOT/var/lib/solus/data" \\
-              "$SOLUS_ROOT/opt/solus" {pidfile} >/dev/null 2>&1 &
+            nohup python3 {stub} "$STICK_ROOT/var/lib/solus/data" \\
+              "$STICK_ROOT/opt/solus" {pidfile} >/dev/null 2>&1 &
             echo $! > {pidfile}
             i=0
             while [ $i -lt 100 ]; do
-              [ -f "$SOLUS_ROOT/var/lib/solus/data/.running-build" ] && break
+              [ -f "$STICK_ROOT/var/lib/solus/data/.running-build" ] && break
               sleep 0.05; i=$((i+1))
             done
             exit 0 ;;
@@ -208,10 +208,10 @@ def _fakebin(tmp_path):
 def _env(tmp_path, repo, fakebin):
     e = dict(os.environ)
     e.update({"PATH": f"{fakebin}:{e['PATH']}",
-              "SOLUS_ROOT": str(tmp_path / "root"),
-              "SOLUS_REPO": str(repo), "SOLUS_BRANCH": "main",
-              "SOLUS_TEST_FAST": "1",
-              "SOLUS_TG_TOKEN": "123:fake", "SOLUS_TG_USER_ID": "424242",
+              "STICK_ROOT": str(tmp_path / "root"),
+              "STICK_REPO": str(repo), "STICK_BRANCH": "main",
+              "STICK_TEST_FAST": "1",
+              "STICK_TG_TOKEN": "123:fake", "STICK_TG_USER_ID": "424242",
               "OPENROUTER_API_KEY": "sk-or-test"})
     return e
 
@@ -452,7 +452,7 @@ def test_a_real_upgrade_restarts_once_and_the_process_is_on_the_new_sha(box):
     assert _pid(box) != before_pid
     assert _running_build(box) == new_head[:12]
     # the stamp it loaded agrees, so the two cannot drift apart quietly
-    assert (box["root"] / "opt/solus/backend/solus/BUILD").read_text() \
+    assert (box["root"] / "opt/solus/backend/stick/BUILD").read_text() \
         .strip() == new_head[:12]
     # and the migration really ran on his data, so this was an upgrade and not
     # a reinstall

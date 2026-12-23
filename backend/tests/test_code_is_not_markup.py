@@ -6,8 +6,8 @@ as `def __init__(self, kwargs)` and "2**8 = 256" as "28 = 256" on every
 channel, and the plain fallback turned `__init__` into `init` (12-16).
 """
 
-from solus.agent import _clean_visible
-from solus.telegram import _plain
+from stick.agent import _clean_visible
+from stick.telegram import _plain
 
 CODE = (
     "Fixed it. **bold** prose still loses its markers.\n"

@@ -78,7 +78,7 @@ name - ordinary small errors rather than the meaning being gone.
 Two limits on that claim: one Hinglish fixture is not a corpus, and the
 generic vocabulary was chosen by someone who had already seen the failure, so
 a second, unseen Hinglish recording is needed before the hint is called done.
-The prompt in `solus/asr.py` is unchanged in this commit: swapping it breaks
+The prompt in `stick/asr.py` is unchanged in this commit: swapping it breaks
 four assertions in `test_asr.py` and six in `test_voice_in.py` that pin the
 old text, and a red branch is worth less than a measured one.
 

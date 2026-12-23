@@ -105,7 +105,7 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         deployment: "x"
         telegram:
           enabled: false
-          token_env: SOLUS_TG_TOKEN
+          token_env: STICK_TG_TOKEN
           allowed_users: []
         paths:
           data: ./data
@@ -115,7 +115,7 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
           app_api: false
     """))
     if with_package:
-        pkg = src / "backend" / "solus"
+        pkg = src / "backend" / "stick"
         pkg.mkdir()
         (pkg / "__init__.py").write_text("")
         # AN UPDATE-PATH CASE NEEDS solus.releases AT THE FIRST COMMIT (main
@@ -165,9 +165,9 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         # be a second copy of the order it reads things in.
         import shutil as _shutil
         for _name in ("buildinfo.py", "releases.py"):
-            _real = os.path.join(HERE, "solus", _name)
+            _real = os.path.join(HERE, "stick", _name)
             if os.path.exists(_real):
-                _shutil.copy(_real, src / "backend" / "solus" / _name)
+                _shutil.copy(_real, src / "backend" / "stick" / _name)
         # AN UPDATE-PATH CASE NEEDS releases AT THE FIRST COMMIT: install.sh
         # records the version being replaced before it moves the checkout, and
         # releases.info() reads VERSION from the repo root.
@@ -191,14 +191,14 @@ def _env(tmp_path, repo, bin_dir, **extra):
     if not swaps.exists():
         swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n")
     env.update({
-        "SOLUS_SWAPS_FILE": str(swaps),
+        "STICK_SWAPS_FILE": str(swaps),
         "PATH": f"{bin_dir}:{env['PATH']}",
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": str(repo),
-        "SOLUS_BRANCH": "main",
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_TG_TOKEN": "123:fake",
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": str(repo),
+        "STICK_BRANCH": "main",
+        "STICK_TEST_FAST": "1",
+        "STICK_TG_TOKEN": "123:fake",
+        "STICK_TG_USER_ID": "424242",
         "OPENROUTER_API_KEY": "sk-or-test",
         "PYTHONPATH": "",
     })

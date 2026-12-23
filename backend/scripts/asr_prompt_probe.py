@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
 sys.path.insert(0, BACKEND)
 
-from solus import asr  # noqa: E402
+from stick import asr  # noqa: E402
 from scripts.asr_accuracy import word_errors  # noqa: E402
 
 FIX = os.path.join(BACKEND, "tests", "fixtures", "voice")

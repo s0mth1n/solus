@@ -219,7 +219,7 @@ def test_a_message_that_is_not_a_redirect_is_still_answered_in_order(
 # Regression cases for request fragments that were incorrectly split into
 # their own turns by the two-full-asks rule.
 def test_incomplete_openers_and_middle_fragments_stay_one_group():
-    from solus.agent import _burst_groups
+    from stick.agent import _burst_groups
 
     examples = [
         ["i need", "a pdf comparing", "restic and borg"],

@@ -23,9 +23,9 @@ import time
 
 import httpx
 
-from solus.config import Config, Provider
-from solus.llm import LLM
-from solus.store import Store
+from stick.config import Config, Provider
+from stick.llm import LLM
+from stick.store import Store
 
 KEY1 = "Bearer key-1"
 
@@ -130,10 +130,10 @@ def test_a_restarted_app_reads_the_pool_back_at_boot(tmp_path, monkeypatch):
     """The read happens where the store is attached, in Solus.__init__, not
     only when a test calls load_pool_state itself."""
     from test_core import APPS, FakeTG, make_cfg
-    from solus.agent import Solus
+    from stick.agent import Stick
     provs = _cfg(tmp_path, monkeypatch).providers
     cfg = make_cfg(tmp_path, provs)
-    first = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    first = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     APPS.append(first)
     seen = []
     _wire(first.llm, seen)
@@ -141,7 +141,7 @@ def test_a_restarted_app_reads_the_pool_back_at_boot(tmp_path, monkeypatch):
     deadline = first.llm._down_until["k1"]
 
     cfg2 = make_cfg(tmp_path, _cfg(tmp_path, monkeypatch).providers)
-    second = Solus(cfg2, Store(cfg2.data_dir), LLM(cfg2), FakeTG())
+    second = Stick(cfg2, Store(cfg2.data_dir), LLM(cfg2), FakeTG())
     APPS.append(second)
     assert abs(second.llm._down_until.get("k1", 0) - deadline) < 2, (
         "a restarted app forgot which key was cooling", second.llm._down_until)

@@ -9,7 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from solus import configguard  # noqa: E402
+from stick import configguard  # noqa: E402
 
 GOOD = """
 telegram:
@@ -42,7 +42,7 @@ def test_a_good_config_is_snapshotted(tmp_path):
 
 def test_a_bad_edit_puts_the_last_good_config_back_and_keeps_the_rejected_one(
         tmp_path):
-    from solus import config as config_mod
+    from stick import config as config_mod
     data = tmp_path / "data"
     data.mkdir()
     good = GOOD.format(data=data)
@@ -85,8 +85,8 @@ def test_the_restore_is_attempted_once_and_a_bad_snapshot_still_fails(
     """Bounded: if the snapshot itself will not load, the start fails and
     nothing loops. This is the failure mode that turns offline-and-silent
     into offline-and-flapping."""
-    from solus import config as config_mod
-    from solus.__main__ import check
+    from stick import config as config_mod
+    from stick.__main__ import check
     data = tmp_path / "data"
     data.mkdir()
     # broken in a way that still names its data dir, which is the common

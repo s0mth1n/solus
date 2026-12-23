@@ -24,7 +24,7 @@ is what reds when someone narrows what counts as a claim.
 """
 import pytest
 
-from solus import verify
+from stick import verify
 
 CHAT_REFERENCES = [
     # main's recipient hypothesis (12-18) is what put these two here: neither

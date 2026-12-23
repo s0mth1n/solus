@@ -1,8 +1,8 @@
 """One door for "why", answered from what the turn actually did.
 
-"Why did you say that" is about a statement and solus/why.py's record behind
+"Why did you say that" is about a statement and stick/why.py's record behind
 the line answers it. "Why did you do that" is about an action and
-solus/receipts.py answers it. He will not keep the two apart, so the entry
+stick/receipts.py answers it. He will not keep the two apart, so the entry
 point chooses on what the turn did rather than on the verb he used: changes
 get the receipts, words alone get the line's record, both get both with the
 receipts first.
@@ -10,7 +10,7 @@ receipts first.
 Nothing here is written by a model at answer time, and the case with no record
 of a reason says so instead of guessing one.
 """
-from solus import receipts
+from stick import receipts
 from test_core import make_app, run
 
 

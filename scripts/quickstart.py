@@ -9,8 +9,8 @@ Steps, in the order the README gives them:
 
   1 install   the real deploy/install.sh into a temp root (no systemd, no
               packages, no system user: those need a host)
-  2 health    python -m solus --health on the config that install wrote
-  3 answer    python -m solus --smoke: a real process, a message in, a reply
+  2 health    python -m stick --health on the config that install wrote
+  3 answer    python -m stick --smoke: a real process, a message in, a reply
               out. The model is a local stub, because there is no key here,
               and the step says so rather than implying a real model call
   4 failures  the five things a fresh box actually hits, reproduced, each
@@ -40,7 +40,7 @@ CONFIG = """\
 deployment: "quickstart (temp root)"
 telegram:
   enabled: true
-  token_env: SOLUS_TG_TOKEN
+  token_env: STICK_TG_TOKEN
   allowed_users: [{owner}]
   unknown_senders: silent
 services:
@@ -93,13 +93,13 @@ def step_install(tmp: str) -> dict:
         '#!/bin/sh\nshift 2\nexec "$@"\n')
     for f in ("systemctl", "runuser"):
         os.chmod(os.path.join(fakebin, f), 0o755)
-    env = {"SOLUS_ROOT": root, "SOLUS_TEST_FAST": "1",
+    env = {"STICK_ROOT": root, "STICK_TEST_FAST": "1",
            "PATH": fakebin + os.pathsep + os.environ.get("PATH", ""),
-           "SOLUS_TG_TOKEN": "123456:quickstart-not-a-real-token",
-           "SOLUS_TG_USER_ID": "424242",
-           "SOLUS_REPO": os.path.join(tmp, "origin.git"),
-           "SOLUS_BRANCH": "main",
-           "SOLUS_GIT_TOKEN": ""}
+           "STICK_TG_TOKEN": "123456:quickstart-not-a-real-token",
+           "STICK_TG_USER_ID": "424242",
+           "STICK_REPO": os.path.join(tmp, "origin.git"),
+           "STICK_BRANCH": "main",
+           "STICK_GIT_TOKEN": ""}
     # a local origin shaped like the repo, so the clone step is real
     src = os.path.join(tmp, "src")
     if not os.path.isdir(os.path.join(tmp, "origin.git")):
@@ -155,8 +155,8 @@ def step_install(tmp: str) -> dict:
 
 
 def step_health(config: str, data: str) -> dict:
-    r, secs = _run([PY, "-m", "solus", "--health", config],
-                   env={"SOLUS_TG_TOKEN": "123456:quickstart-not-a-real-token",
+    r, secs = _run([PY, "-m", "stick", "--health", config],
+                   env={"STICK_TG_TOKEN": "123456:quickstart-not-a-real-token",
                         "OPENROUTER_API_KEY": ""})
     text = (r.stdout or r.stderr).strip()
     if "status:" not in text:
@@ -165,7 +165,7 @@ def step_health(config: str, data: str) -> dict:
 
 
 def step_answer() -> dict:
-    r, secs = _run([PY, "-m", "solus", "--smoke"], timeout=180)
+    r, secs = _run([PY, "-m", "stick", "--smoke"], timeout=180)
     text = (r.stdout or "") + (r.stderr or "")
     reply = ""
     for line in text.splitlines():
@@ -191,8 +191,8 @@ def step_failures(tmp: str) -> dict:
     # a provider that needs a key, with none in the environment
     open(cfg, "w").write(CONFIG.format(owner=424242, data=data)
                          .replace("    keyless: true\n", ""))
-    r, _s = _run([PY, "-m", "solus", "--health", cfg],
-                 env={"SOLUS_TG_TOKEN": "1:x", "OPENROUTER_API_KEY": ""})
+    r, _s = _run([PY, "-m", "stick", "--health", cfg],
+                 env={"STICK_TG_TOKEN": "1:x", "OPENROUTER_API_KEY": ""})
     line = next((ln for ln in r.stdout.splitlines()
                  if ln.startswith("problem:") and "provider" in ln), "")
     cases.append({"case": "no model key", "prints": line.strip(),
@@ -202,12 +202,12 @@ def step_failures(tmp: str) -> dict:
     # 2. no bot token
     cfg2 = os.path.join(tmp, "f-notoken.yaml")
     open(cfg2, "w").write(CONFIG.format(owner=424242, data=data))
-    r, _s = _run([PY, "-m", "solus", "--check", cfg2],
-                 env={"SOLUS_TG_TOKEN": ""})
+    r, _s = _run([PY, "-m", "stick", "--check", cfg2],
+                 env={"STICK_TG_TOKEN": ""})
     line = next((ln for ln in (r.stdout + r.stderr).splitlines()
-                 if "SOLUS_TG_TOKEN" in ln or "token" in ln.lower()), "")
+                 if "STICK_TG_TOKEN" in ln or "token" in ln.lower()), "")
     cases.append({"case": "no bot token", "prints": line.strip(),
-                  "fix": "set SOLUS_TG_TOKEN (BotFather) in "
+                  "fix": "set STICK_TG_TOKEN (BotFather) in "
                          "/etc/solus/solus.env"})
 
     # 3. a second process against the same data dir
@@ -218,8 +218,8 @@ def step_failures(tmp: str) -> dict:
     open(cfg3, "w").write(CONFIG.format(owner=424242, data=d2))
     lock = open(os.path.join(d2, "solus.lock"), "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
-    r, _s = _run([PY, "-m", "solus", cfg3], timeout=60,
-                 env={"SOLUS_TG_TOKEN": "1:x", "OPENROUTER_API_KEY": ""})
+    r, _s = _run([PY, "-m", "stick", cfg3], timeout=60,
+                 env={"STICK_TG_TOKEN": "1:x", "OPENROUTER_API_KEY": ""})
     lock.close()
     line = next((ln for ln in (r.stdout + r.stderr).splitlines()
                  if "already holds" in ln), "")
@@ -250,8 +250,8 @@ def step_failures(tmp: str) -> dict:
     except OSError:
         bound = False
     if bound:
-        r, _s = _run([PY, "-m", "solus", "--health", cfg4],
-                     env={"SOLUS_TG_TOKEN": "1:x", "OPENROUTER_API_KEY": ""})
+        r, _s = _run([PY, "-m", "stick", "--health", cfg4],
+                     env={"STICK_TG_TOKEN": "1:x", "OPENROUTER_API_KEY": ""})
         line = next((ln for ln in r.stdout.splitlines()
                      if ln.startswith("channel:")), "")
     else:
@@ -265,7 +265,7 @@ def step_failures(tmp: str) -> dict:
 
     # 5. a box too small for a browser
     sys.path.insert(0, BACKEND)
-    from solus.browser import contexts_budget
+    from stick.browser import contexts_budget
     small = contexts_budget(512, 0)
     big = contexts_budget(2048, 0)
     cases.append({"case": "a box too small for the browser",

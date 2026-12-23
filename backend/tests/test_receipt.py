@@ -11,7 +11,7 @@ import os
 import re
 
 from test_core import make_app
-from solus import receipt, tools
+from stick import receipt, tools
 
 CLEAN = {
     "vendor": "Saffron Kitchen",

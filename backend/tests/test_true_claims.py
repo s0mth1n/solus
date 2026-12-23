@@ -22,7 +22,7 @@ path - the defect was in the seams between them, not in any one of them.
 """
 import json
 
-from solus import consent
+from stick import consent
 
 from test_core import make_app, run
 
@@ -83,7 +83,7 @@ def test_request_secret_is_not_advertised_where_it_cannot_run(tmp_path):
     `use_toolsets`, which cannot help because no group contains it. It is
     out of the front's schema now - the front delegates a secret ask - and
     always allowed, so the worker lane that advertises it can run it."""
-    from solus import tools as T
+    from stick import tools as T
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
         fc = T.ToolContext(app.cfg, app.store)

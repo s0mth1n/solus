@@ -7,7 +7,7 @@ key, so "keyless": "false" would call a provider that has no credential.
 """
 import pytest
 
-from solus.config import Provider
+from stick.config import Provider
 
 
 def _prov(**kw):

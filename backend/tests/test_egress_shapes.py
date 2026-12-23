@@ -7,7 +7,7 @@ what an API token usually is - went to the provider untouched. The same
 label in JSON ({"token": "..."}) missed even that, because the pattern
 wanted the separator straight after the label and JSON puts a quote there.
 """
-from solus.redact import redact_egress, scrub_messages
+from stick.redact import redact_egress, scrub_messages
 
 
 def test_a_lowercase_hex_token_under_a_label_is_scrubbed():

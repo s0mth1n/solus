@@ -14,7 +14,7 @@ is left exactly as it is, or every honest answer grows a second sentence.
 import asyncio
 
 from test_core import make_app, run
-from solus import tools as tools_mod
+from stick import tools as tools_mod
 
 
 def _texts(app):
@@ -217,8 +217,8 @@ def test_a_workers_send_refusal_inside_a_turn_is_recorded_and_appended(tmp_path)
     the behaviour, chosen deliberately: nothing went out, he may believe it did
     because the worker wrote the words, and a later row that decides otherwise
     has to change this test (main 12-16)."""
-    from solus import outgoing
-    from solus.store import TURN_SEQ
+    from stick import outgoing
+    from stick.store import TURN_SEQ
 
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     ctx = tools_mod.ToolContext(app.cfg, app.store)

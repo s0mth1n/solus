@@ -1,6 +1,6 @@
 """Every loop is registered once, and every registered loop beats.
 
-solus/loops.py had "selfmon" and "budget" defined twice, with different
+stick/loops.py had "selfmon" and "budget" defined twice, with different
 labels and different stale limits. Python keeps the last key, so the first
 pair never ran and its labels never appeared - a report about "selfmon"
 could have been about the one that never runs, and nothing could tell which
@@ -13,7 +13,7 @@ import ast
 import asyncio
 from pathlib import Path
 
-from solus import loops
+from stick import loops
 from test_core import make_app, run
 
 SRC = Path(loops.__file__)

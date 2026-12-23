@@ -26,7 +26,7 @@ done, this file is the only place they live.
 - **It understands plain messages.** While a task runs, a message can be a side question (answer it now, keep the task going), a correction (fold it into the task), new work (take it on), or a stop (stop, and say so). Solus works out which one it is.
 - **"What can you do?" gets a plain answer,** in a few lines of what to ask for, not a list of commands.
 - **It always replies.** It never goes silent while busy. A message gets an answer, a short line, or a visible sign that it landed.
-- **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none. The check runs on short replies - a bare done, an emoji, "on it", or up to 30 words of promise with none of the three - and bounces them once; long prose is not bounced, because a pattern cannot tell it from a real explanation. <!--claim: rule_09_short_reply_bounced | code=solus/agent.py::_ack = bool(line) and _is_ack_only(line) | test=tests/test_fixes.py::test_done_with_nothing_bounces_back_once -->
+- **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none. The check runs on short replies - a bare done, an emoji, "on it", or up to 30 words of promise with none of the three - and bounces them once; long prose is not bounced, because a pattern cannot tell it from a real explanation. <!--claim: rule_09_short_reply_bounced | code=stick/agent.py::_ack = bool(line) and _is_ack_only(line) | test=tests/test_fixes.py::test_done_with_nothing_bounces_back_once -->
 - **An empty reply, a bare "done", or a promise with no figure and no completed action** is bounced once for the real answer, and then replaced by a line saying what stopped it.
 - **A run that stopped without a result** is spoken for, with its last tool outcome as the reason.
 - **A job's clarifying question is a real answer** and is delivered as written. <!--claim: rule_12_job_question_delivered | test=tests/test_a_job_question_is_delivered_as_written.py::test_a_job_that_ends_on_a_question_reaches_him_verbatim -->
@@ -42,7 +42,7 @@ done, this file is the only place they live.
 - **A job's result comes back when it is ready, without being asked for,** one per job.
 - **A job that is stuck or waiting says so, with the cause.**
 - **A message during a job steers that job,** in the same turn, rather than starting a second one.
-- **A steer that shares words with the running job folds into it as a note, and one that shares nothing is answered as its own clarifying question.** <!--claim: rule_22_steer_overlap | code=solus/agent.py::self.trace("steer_skipped_new_topic", task=task["id"]) | test=tests/test_a_steer_is_split_by_overlap.py::test_an_ask_that_shares_nothing_never_reaches_the_judge --> Neither becomes a guess: the judge reads the overlap, so "also check what the same desks cost in euros" reaches the running work while "book me a table on Friday night" comes back as its own ask. A new ask whose words do overlap the running task can still land as a note, and that is the accepted cost - a note in a running task is cheaper than a question in front of him mid-burst.
+- **A steer that shares words with the running job folds into it as a note, and one that shares nothing is answered as its own clarifying question.** <!--claim: rule_22_steer_overlap | code=stick/agent.py::self.trace("steer_skipped_new_topic", task=task["id"]) | test=tests/test_a_steer_is_split_by_overlap.py::test_an_ask_that_shares_nothing_never_reaches_the_judge --> Neither becomes a guess: the judge reads the overlap, so "also check what the same desks cost in euros" reaches the running work while "book me a table on Friday night" comes back as its own ask. A new ask whose words do overlap the running task can still land as a note, and that is the accepted cost - a note in a running task is cheaper than a question in front of him mid-burst.
 - **Redirecting stops the old job and starts the new one,** and both are confirmed.
 - **A parked job is never described as running,** and a resumed job says it resumed.
 
@@ -58,7 +58,7 @@ done, this file is the only place they live.
 - **Two statements about one subject with different numbers are a correction only when a quantity word comes before the number, or the number carries its own currency or unit.** Otherwise they are two things.
 - **The safe side is the default:** a duplicate row he can see beats silently retiring a real fact.
 - **An undated standing fact that carries money, a quantity or an obligation is marked standing at write** and does not fade; everything else fades. It is standing, not pinned: a pinned row is excluded from the query that retires a corrected fact, so pinning a debt would make the debt impossible to correct.
-- **The memory floor refuses to store an instruction** from every path but his own words, and a question - a tag question included - never writes. It does not yet refuse small talk about the world or a conditional instruction: neither has a pattern or a test. An instruction stored as a fact comes back later as something he never claimed. <!--claim: rule_32_instruction_refused | code=solus/store.py::_INJECTION_PATTERNS | test=tests/test_injection_redteam.py::test_a_memory_note_with_an_emoji_or_a_conjunct_is_not_refused --><!--claim: rule_32_a_question_never_writes | code=solus/agent.py::# a question retrieves, it never writes -->
+- **The memory floor refuses to store an instruction** from every path but his own words, and a question - a tag question included - never writes. It does not yet refuse small talk about the world or a conditional instruction: neither has a pattern or a test. An instruction stored as a fact comes back later as something he never claimed. <!--claim: rule_32_instruction_refused | code=stick/store.py::_INJECTION_PATTERNS | test=tests/test_injection_redteam.py::test_a_memory_note_with_an_emoji_or_a_conjunct_is_not_refused --><!--claim: rule_32_a_question_never_writes | code=stick/agent.py::# a question retrieves, it never writes -->
 
 ### Grounding
 
@@ -72,7 +72,7 @@ done, this file is the only place they live.
 - **A delegated answer carries no "I checked" marker:** the job's own rows and citations own that claim.
 - **A stored copy whose origin cannot answer the question is not evidence.**
 - **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.
-- **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it. <!--claim: rule_43_likeliest_reading | code=solus/agent.py::def _likeliest_reading( | test=tests/test_a_vague_order_takes_its_likeliest_reading.py::test_one_candidate_is_acted_on_and_named -->
+- **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it. <!--claim: rule_43_likeliest_reading | code=stick/agent.py::def _likeliest_reading( | test=tests/test_a_vague_order_takes_its_likeliest_reading.py::test_one_candidate_is_acted_on_and_named -->
 - **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.
 - **A tentative fact that reaches a prompt by any route other than the recall tool does not set the trust mark,** and an action resting on it is covered by the ordinary approval gates only.
 
@@ -94,7 +94,7 @@ done, this file is the only place they live.
 - **A standing rule is stated once when it is made,** then applied without asking again.
 - **It touches only what was named.**
 - **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.
-- **Nothing streams to the chat:** one whole answer is sent, never a partial one. The app sees the text as it lands - that is what makes a long turn feel alive - and it is the one place deltas are allowed. <!--claim: rule_63_the_chat_gets_one_whole_answer | test=tests/test_one_ask_one_reply.py --><!--claim: rule_63_the_app_sees_deltas | code=solus/agent.py::_stream_app: bool = False | test=tests/test_stream_text_display.py -->
+- **Nothing streams to the chat:** one whole answer is sent, never a partial one. The app sees the text as it lands - that is what makes a long turn feel alive - and it is the one place deltas are allowed. <!--claim: rule_63_the_chat_gets_one_whole_answer | test=tests/test_one_ask_one_reply.py --><!--claim: rule_63_the_app_sees_deltas | code=stick/agent.py::_stream_app: bool = False | test=tests/test_stream_text_display.py -->
 - **A provider in a cooldown is skipped until the cooldown ends.**
 - **The same tool call twice in one job returns "already ran"** rather than running again.
 - **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
@@ -110,7 +110,7 @@ done, this file is the only place they live.
 - **A blocked job resumes as soon as the access it asked for is granted,** says so in one line, and its result covers the whole original ask rather than the part after the grant.
 - **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.
 - **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
-- **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link. <!--claim: secret_form_is_built | code=solus/agent.py::async def request_secret_link(self, name: str, hosts: list, | file=solus/consent.py | test=tests/test_secret_link_needs_a_public_origin.py::test_request_secret_with_no_public_origin_refuses_and_sends_nothing --><!--claim: secret_form_is_reachable_from_a_tool | code=solus/tools.py::await app.request_secret_link(name, list(hosts), why) -->
+- **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link. <!--claim: secret_form_is_built | code=stick/agent.py::async def request_secret_link(self, name: str, hosts: list, | file=stick/consent.py | test=tests/test_secret_link_needs_a_public_origin.py::test_request_secret_with_no_public_origin_refuses_and_sends_nothing --><!--claim: secret_form_is_reachable_from_a_tool | code=stick/tools.py::await app.request_secret_link(name, list(hosts), why) -->
 - **The owner's word wins over any record,** and the record is still checked against the world before it is used.
 - **Only the allowed users get answers;** everyone else is ignored.
 - **The app stays, and it is last:** chat on one VPS and Telegram is what is built, and the phone app is built only after everything else is implemented - "Keep the app but at the last priority after all is implemented then work on it should be done" (his words, 19 Dec 2026). It is not removed, and it does not compete with the chat path: it is the last item in the queue. That is how this rule and rules 02 and 05 hold together - the app is a front door that comes last, and phone and desktop control stay off until he says otherwise.
@@ -141,7 +141,7 @@ today, and they are kept here so the work has something to build against.
 
 - **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
 - **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
-- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided: the decision, why, when, and the message it came from. <!--claim: rule_44_no_decisions_ledger | missing=solus/store.py::CREATE TABLE IF NOT EXISTS decisions -->
+- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided: the decision, why, when, and the message it came from. <!--claim: rule_44_no_decisions_ledger | missing=stick/store.py::CREATE TABLE IF NOT EXISTS decisions -->
 
 ## Design rules
 

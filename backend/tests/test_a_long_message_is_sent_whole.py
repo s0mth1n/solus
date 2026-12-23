@@ -16,10 +16,10 @@ number, and a card that cannot be shown at all says so in words.
 """
 import asyncio
 
-from solus import agent as ag
-from solus import outbound as ob
-from solus import people, tools
-from solus import telegram as T
+from stick import agent as ag
+from stick import outbound as ob
+from stick import people, tools
+from stick import telegram as T
 from test_core import make_app, run
 
 PEOPLE_ON = sorted(tools.front_default_toolsets() | {"people"})
@@ -96,7 +96,7 @@ def test_a_long_message_gets_a_card_and_is_sent_whole(tmp_path):
         assert "not only the part shown" in card, card[-400:]
         # the excerpt is not the message
         assert words not in card
-        assert len(card) <= ag.Solus.APPROVAL_MAX, len(card)
+        assert len(card) <= ag.Stick.APPROVAL_MAX, len(card)
         assert str(res).startswith("Sent to Priya on Telegram"), res
         # and what left is every one of his characters, once
         assert app.tg.outbound == [(PRIYA[1], words)], app.tg.outbound
@@ -121,7 +121,7 @@ def test_the_boundary_between_a_full_card_and_an_excerpt(tmp_path):
     try:
         whole = _words(3889)
         res, card = _send(app, whole)
-        assert len(card) == ag.Solus.APPROVAL_MAX, len(card)
+        assert len(card) == ag.Stick.APPROVAL_MAX, len(card)
         assert "start of them" not in card
         assert whole in card, "a message that fits must be shown in full"
         assert app.tg.outbound == [(PRIYA[1], whole)]
@@ -154,8 +154,8 @@ def test_the_card_counts_the_messages_the_transport_really_sends(tmp_path):
     # with a send path. WhatsApp splits this same message in two at its own
     # limit (whatsapp.TEXT_LIMIT); a card that said "one message" there would
     # be the same unaccountable figure on the other channel (#337 review).
-    from solus import whatsapp as W
-    from solus.msgshape import split as _shape_split
+    from stick import whatsapp as W
+    from stick.msgshape import split as _shape_split
     assert ob.messages_for("whatsapp", words) == (
         len(_shape_split(words, W.TEXT_LIMIT)),
         len(_shape_split(words, W.TEXT_LIMIT)))

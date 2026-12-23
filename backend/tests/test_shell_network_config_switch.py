@@ -2,7 +2,7 @@
 (main 12-19).
 
 The card gate asked shellrun.network_when_unsandboxed(), which read only
-SOLUS_SHELL_NETWORK_UNSANDBOXED. A deployment that set the documented config
+STICK_SHELL_NETWORK_UNSANDBOXED. A deployment that set the documented config
 switch alone was refused at the card with "cannot prove its sandbox" while
 the runner, handed the config value, would have run the command. These pin
 that the config switch and the variable mean the same thing at the gate, and
@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import agent, shellrun, tools
-from solus.store import Store
+from stick import agent, shellrun, tools
+from stick.store import Store
 
 CURL = "curl -s --max-time 2 https://api.github.com/zen"
 
@@ -33,7 +33,7 @@ def _no_proven_sandbox(monkeypatch):
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
 
 
 def test_the_config_switch_alone_opens_the_gate(tmp_path):
@@ -65,7 +65,7 @@ def test_with_neither_set_the_gate_still_refuses(tmp_path):
 
 
 def test_the_variable_still_opens_it_without_a_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", "1")
+    monkeypatch.setenv("STICK_SHELL_NETWORK_UNSANDBOXED", "1")
     assert shellrun.network_needs_a_sandbox() is False
     assert shellrun.network_needs_a_sandbox(_cfg(str(tmp_path), False)) \
         is False

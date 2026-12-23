@@ -16,7 +16,7 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from solus import installcheck      # noqa: E402
+from stick import installcheck      # noqa: E402
 
 
 class _Api:
@@ -75,7 +75,7 @@ def _config(tmp_path, port):
     p = tmp_path / "config.yaml"
     p.write_text(
         "deployment: x\n"
-        "telegram:\n  enabled: false\n  token_env: SOLUS_TG_TOKEN\n"
+        "telegram:\n  enabled: false\n  token_env: STICK_TG_TOKEN\n"
         "  allowed_users: []\n"
         "providers:\n  - name: p\n    base_url: http://127.0.0.1:1/v1\n"
         "    api_key_env: OPENROUTER_API_KEY\n    model: m\n"

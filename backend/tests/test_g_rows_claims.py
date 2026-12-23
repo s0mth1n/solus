@@ -24,8 +24,8 @@ import os
 import httpx
 import pytest
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 MSG = [{"role": "user", "content": "hi"}]
 

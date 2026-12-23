@@ -6,8 +6,8 @@ the fix at the level that matters - the store and the tool's own reply - and
 the promise that a forgotten fact does not come back by itself.
 """
 
-from solus import tools
-from solus.store import Store
+from stick import tools
+from stick.store import Store
 
 
 class Ctx:

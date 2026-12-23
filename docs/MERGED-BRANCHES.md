@@ -13,7 +13,7 @@ branch head that went in; the merge commit is on `main`.
 | Branch | Head | What it closed |
 | --- | --- | --- |
 | solus/lift-voice, lift-shell, lift-browser, lift-secrets, lift-mail | merged in the behaviour set | the five "lift" rows: voice, shell, browser, secrets, mail |
-| solus/gateway | be45c53 | provider gateway and key pool, optional and off by default |
+| stick/gateway | be45c53 | provider gateway and key pool, optional and off by default |
 | solus/provider-breadth | bc44c82 | free provider breadth |
 | solus/memory-recall, deploy-ready, burst-redirect, web-research | merged in the behaviour set | recall, deploy, burst redirect, web research |
 | solus/ask-first | 2a43353 | the ask-first referent |
@@ -34,7 +34,7 @@ branch head that went in; the merge commit is on `main`.
 | solus/test-approval-label | beb2da5 | the approval card names what the action does, not the risk table's word |
 | solus/test-order | 13d464d | the order dependence in test_command_history |
 | solus/code-chain-6 | 3ab3d07 | the docs gate cannot be missing from main |
-| solus/review-qualified-claims | 507fb42 | a review claim says how qualified it is |
+| stick/review-qualified-claims | 507fb42 | a review claim says how qualified it is |
 | solus/sheet-create | 44407e8 | create a Sheet and upload to Drive (stubbed against Google) |
 | solus/sheets-read-update | 0cf7b33 | read a range and update cells (stubbed against Google) |
 | solus/front-trim | 915a1c6 | the front block back under the pin at 4887 bytes |
@@ -48,7 +48,7 @@ branch head that went in; the merge commit is on `main`.
 | Branch | Head | Waiting on |
 | --- | --- | --- |
 | solus/ctl-update | eee522f | docs/COMPARISON.md row_101 still says `/update` is missing; the claims lane is re-scoring it. Installer rows and the upgrade rehearsal are already proven. |
-| solus/expense-report, solus/receipt-again | 0ad0faf, e521d26 | the vision lane's live sheet off the gated head |
+| solus/expense-report, stick/receipt-again | 0ad0faf, e521d26 | the vision lane's live sheet off the gated head |
 
 ## Accepted, not gated yet
 
@@ -63,12 +63,12 @@ branch head that went in; the merge commit is on `main`.
 | solus/retry-command | 43a434b |
 | solus/compress-command | ff2350b |
 | solus/parity-runner | ee88ba4 |
-| solus/people-due | a059dc1 |
+| stick/people-due | a059dc1 |
 | solus/operator-token | 9fb7736 |
 | solus/reach-target | 81aafb7 |
 | solus/setup-code-hygiene | b1b847e |
 | solus/prompt-cache | 51dd743 |
-| solus/kanban-board | 0103ab4 |
+| stick/kanban-board | 0103ab4 |
 | solus/test-wait-flake | 70a716c |
 | solus/security chain | guard-model 49f5840, guard-tiers bddf173, guard-doc 2ad7c8d, redaction-formats 75b38e1, shell-parse-policy 7f46551, 70a7ac4, egress-identifiers 01dfb95 |
 | solus/code-chain-7, -8 | 2e01d3e, 136d18d |

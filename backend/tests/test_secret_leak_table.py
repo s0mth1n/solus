@@ -25,10 +25,10 @@ import string
 
 import pytest
 
-from solus import agent as A
-from solus import redact as R
-from solus import tools
-from solus.store import Store
+from stick import agent as A
+from stick import redact as R
+from stick import tools
+from stick.store import Store
 
 _RNG = random.Random(1219)
 A62 = string.ascii_letters + string.digits
@@ -194,7 +194,7 @@ BENIGN = [
     "md5 d41d8cd98f00b204e9800998ecf8427e",
     "your order #112-3456789-1234567 shipped, tracking 1Z999AA10123456784",
     "ULID 01ARZ3NDEKTSV4RRFFQ69G5FAV",
-    "https://github.com/s0mth1n/solus/blob/main/backend/solus/redact.py",
+    "https://github.com/s0mth1n/solus/blob/main/backend/stick/redact.py",
     "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     "the image: data:image/png;base64," + _PNG,
     '<img src="data:image/png;base64,' + _PNG + '" alt="chart">',

@@ -26,8 +26,8 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from solus.config import Provider
-from solus.llm import AllProvidersDown, LLM
+from stick.config import Provider
+from stick.llm import AllProvidersDown, LLM
 
 from test_core import make_cfg
 

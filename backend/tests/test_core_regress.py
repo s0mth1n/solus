@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from solus import reacts  # noqa: F401
+from stick import reacts  # noqa: F401
 from tests.test_core import make_app, run, ordered_workers  # noqa: F401
 
 
@@ -149,7 +149,7 @@ def test_deny_blocks_command_and_task_still_ends(tmp_path, monkeypatch):
     # bound would be refused before the card and the test would be asserting a
     # card for a command that cannot run. tmp_path is his folder here; the
     # assertion is untouched.
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
     marker = tmp_path / "ran.txt"
     app, srv = make_app(
         tmp_path, _approval_script(f"git push origin main; touch {marker}"))
@@ -342,7 +342,7 @@ def _watch(app, monkeypatch):
       approval held the command back.
     - it does not tap a key it has not read from the live dict.
     """
-    from solus import shellrun
+    from stick import shellrun
     events = []
     orig_run = shellrun.run
 

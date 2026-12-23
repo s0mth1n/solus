@@ -18,7 +18,7 @@ import time
 
 import pytest
 
-from solus.store import StoreOrphaned
+from stick.store import StoreOrphaned
 from test_core import make_app, run
 
 REPORT = "Install check 5a2e5c verified successfully."

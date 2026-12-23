@@ -45,7 +45,7 @@ def _is_ack(text) -> bool:
 def _drive(monkeypatch, refuse: bool):
     async def go():
         async def inner(env, app):
-            from solus.agent import _TURN_TEXT
+            from stick.agent import _TURN_TEXT
 
             orig = app._say
             sent = []

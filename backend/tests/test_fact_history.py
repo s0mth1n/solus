@@ -7,7 +7,7 @@ unless he remembered saying the first thing.
 """
 import os
 
-from solus.tools import run_tool
+from stick.tools import run_tool
 from test_core import make_app, run
 
 
@@ -143,7 +143,7 @@ def test_a_front_turn_can_read_the_chain(tmp_path):
     front schema now, and the line it costs is argued in
     tests/test_prompt_registry.py.
     """
-    from solus import tools
+    from stick import tools
     app, srv = _app(tmp_path)
     c = _ctx(app)
     c.front_admin_gate = True                    # a real front turn (12-18)

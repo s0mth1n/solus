@@ -1,8 +1,8 @@
-"""Plan tracking and repeat detection (solus/plan.py)."""
+"""Plan tracking and repeat detection (stick/plan.py)."""
 
 import pytest
 
-from solus.plan import Plan, RepeatGuard
+from stick.plan import Plan, RepeatGuard
 
 
 def test_plan_walks_steps():
@@ -71,8 +71,8 @@ def test_identical_failing_browser_action_still_caught():
 import asyncio
 import json
 
-from solus.agent import Solus, _plan_note
-from solus.plan import Plan as _P
+from stick.agent import Stick, _plan_note
+from stick.plan import Plan as _P
 
 
 def test_plan_note_only_for_multi_step():
@@ -84,15 +84,15 @@ def test_plan_note_only_for_multi_step():
 
 
 def _app_ctx(tmp_path):
-    from solus import tools as _tools
-    from solus.config import Config, Provider
-    from solus.store import Store
+    from stick import tools as _tools
+    from stick.config import Config, Provider
+    from stick.store import Store
 
     cfg = Config(telegram_token_env="X", allowed_users=[1],
                  providers=[Provider(name="p", base_url="http://x",
                                      api_key_env="K_PLAN", model="m")],
                  data_dir=str(tmp_path))
-    app = Solus.__new__(Solus)
+    app = Stick.__new__(Stick)
     app.cfg = cfg
     ctx = _tools.ToolContext(cfg, Store(str(tmp_path)))
     app.store = ctx.store

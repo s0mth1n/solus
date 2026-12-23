@@ -17,8 +17,8 @@ out/ and refuses rm, so the real shell is used only where it can run here.
 import json
 import os
 
-from solus import checkpoints, tools
-from solus.tools import run_tool
+from stick import checkpoints, tools
+from stick.tools import run_tool
 from test_core import make_app, run
 
 
@@ -281,7 +281,7 @@ def test_a_command_that_names_a_file_in_his_workspace(tmp_path, monkeypatch):
     notes, other = ws / "proj" / "notes.txt", ws / "proj" / "other.txt"
     notes.write_text("his notes\n")
     other.write_text("other\n")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     app, srv, outd = mk(str(tmp_path / "data"), {})
 
     def body(args):

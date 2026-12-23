@@ -45,7 +45,7 @@ def _have_git():
 def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal
+    from stick import rehearsal
 
     # the soak runs at a scale a test can afford (the CLI default is 120s);
     # the hang keeps its default, a poll that never answers at all, because
@@ -73,7 +73,7 @@ def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
 def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     """The planted failure: no bot token, so the preflight must refuse."""
     pytest.importorskip("yaml")
-    from solus import rehearsal
+    from stick import rehearsal
 
     # THE REF COMES FROM ONE PLACE (12-19). This test resolved its own branch
     # with the same `rev-parse --abbrev-ref HEAD` that rehearsal._source()
@@ -85,13 +85,13 @@ def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": src,
-        "SOLUS_BRANCH": branch,
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_NO_SYSTEMD": "1",
-        "SOLUS_TG_TOKEN": "",            # the failure being planted
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": src,
+        "STICK_BRANCH": branch,
+        "STICK_TEST_FAST": "1",
+        "STICK_NO_SYSTEMD": "1",
+        "STICK_TG_TOKEN": "",            # the failure being planted
+        "STICK_TG_USER_ID": "424242",
         "NVIDIA_API_KEY": "not-a-key",
     })
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
@@ -116,7 +116,7 @@ def test_a_caller_that_says_head_gets_the_commit_it_stands_on(tmp_path):
     existed. That cost the three tests above their assertions on the 12-19
     sweep.
 
-    This asks the way that caller asked: SOLUS_BRANCH=HEAD, explicitly. The
+    This asks the way that caller asked: STICK_BRANCH=HEAD, explicitly. The
     planted empty token stops the run at the preflight, so the step measured
     here is the clone; before the fix the run never reached the preflight.
     """
@@ -124,13 +124,13 @@ def test_a_caller_that_says_head_gets_the_commit_it_stands_on(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": REPO,
-        "SOLUS_BRANCH": "HEAD",          # exactly what a detached caller says
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_NO_SYSTEMD": "1",
-        "SOLUS_TG_TOKEN": "",            # stops the run at the preflight
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": REPO,
+        "STICK_BRANCH": "HEAD",          # exactly what a detached caller says
+        "STICK_TEST_FAST": "1",
+        "STICK_NO_SYSTEMD": "1",
+        "STICK_TG_TOKEN": "",            # stops the run at the preflight
+        "STICK_TG_USER_ID": "424242",
         "NVIDIA_API_KEY": "not-a-key",
     })
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
@@ -153,7 +153,7 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     honest; the held lock is the only lie in that picture."""
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal, smoke
+    from stick import rehearsal, smoke
 
     tg = smoke.TelegramStub(initial=False)
     src, branch, _head, _dirty = rehearsal._source()
@@ -162,14 +162,14 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
-        "SOLUS_NO_SYSTEMD": "1",
-        "SOLUS_SOAK_SECONDS": "30",
-        "SOLUS_TG_TOKEN": rehearsal.FAKE_TOKEN,
-        "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
-        "SOLUS_TG_API": tg.url,
+        "STICK_ROOT": str(root), "STICK_REPO": src, "STICK_BRANCH": branch,
+        "STICK_NO_SYSTEMD": "1",
+        "STICK_SOAK_SECONDS": "30",
+        "STICK_TG_TOKEN": rehearsal.FAKE_TOKEN,
+        "STICK_TG_USER_ID": str(rehearsal.OWNER_ID),
+        "STICK_TG_API": tg.url,
         "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
-        "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+        "STICK_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
     })
     log = tmp_path / "install.log"
     with open(log, "wb") as f:
@@ -244,7 +244,7 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
     """
     pytest.importorskip("yaml")
     pytest.importorskip("httpx")
-    from solus import rehearsal, smoke
+    from stick import rehearsal, smoke
 
     tg = smoke.TelegramStub(initial=False)
     src, branch, _head, _dirty = rehearsal._source()
@@ -253,14 +253,14 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
-        "SOLUS_NO_SYSTEMD": "1", "SOLUS_TEST_FAST": "1",
-        "SOLUS_SOAK_SECONDS": "0",
-        "SOLUS_TG_TOKEN": rehearsal.FAKE_TOKEN,
-        "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
-        "SOLUS_TG_API": tg.url,
+        "STICK_ROOT": str(root), "STICK_REPO": src, "STICK_BRANCH": branch,
+        "STICK_NO_SYSTEMD": "1", "STICK_TEST_FAST": "1",
+        "STICK_SOAK_SECONDS": "0",
+        "STICK_TG_TOKEN": rehearsal.FAKE_TOKEN,
+        "STICK_TG_USER_ID": str(rehearsal.OWNER_ID),
+        "STICK_TG_API": tg.url,
         "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
-        "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+        "STICK_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
         "PYTHONUNBUFFERED": "1",
     })
     # to a FILE, not a pipe: on the broken code a leftover installer holds the
@@ -301,7 +301,7 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
                 cmd = f.read().decode("utf-8", "replace").replace("\0", " ")
         except OSError:
             continue
-        if str(root) in cmd and "-m solus" in cmd:
+        if str(root) in cmd and "-m stick" in cmd:
             try:
                 os.kill(int(pid), 9)
             except OSError:

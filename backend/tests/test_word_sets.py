@@ -18,7 +18,7 @@ import json
 import time
 
 from test_core import make_app, run
-from solus.agent import CHAT_SESSION, Solus
+from stick.agent import CHAT_SESSION, Stick
 
 
 def _app(tmp_path, front=3):

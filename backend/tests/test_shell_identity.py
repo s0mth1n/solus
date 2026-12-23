@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
 
-from solus import boxreport, shellrun
+from stick import boxreport, shellrun
 
 
 def _box(tmp_path):
@@ -44,7 +44,7 @@ paths:
 
 def test_with_no_shell_user_it_says_it_runs_as_the_key_holding_user(monkeypatch,
                                                                    tmp_path):
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
     cfg, data = _box(tmp_path)
     ident = shellrun.shell_identity(data, cfg)
     assert ident["set"] is False
@@ -56,7 +56,7 @@ def test_with_no_shell_user_it_says_it_runs_as_the_key_holding_user(monkeypatch,
 
 def test_a_shell_user_that_is_not_on_the_box_is_not_claimed_as_working(
         monkeypatch, tmp_path):
-    monkeypatch.setenv("SOLUS_SHELL_USER", "no-such-user-here")
+    monkeypatch.setenv("STICK_SHELL_USER", "no-such-user-here")
     cfg, data = _box(tmp_path)
     ident = shellrun.shell_identity(data, cfg)
     assert ident["set"] is True
@@ -74,7 +74,7 @@ def test_a_real_user_that_cannot_be_dropped_to_is_not_called_isolated(
         pwd.getpwnam("nobody")
     except KeyError:
         pytest.skip("no nobody user")
-    monkeypatch.setenv("SOLUS_SHELL_USER", "nobody")
+    monkeypatch.setenv("STICK_SHELL_USER", "nobody")
     cfg, data = _box(tmp_path)
     os.chmod(data, 0o700)
     ident = shellrun.shell_identity(data, cfg)
@@ -84,7 +84,7 @@ def test_a_real_user_that_cannot_be_dropped_to_is_not_called_isolated(
 
 def test_a_shell_command_never_claims_a_drop_it_did_not_do(monkeypatch,
                                                            tmp_path):
-    monkeypatch.setenv("SOLUS_SHELL_USER", "no-such-user-here")
+    monkeypatch.setenv("STICK_SHELL_USER", "no-such-user-here")
     out = tmp_path / "out.txt"
     with open(out, "w") as f:
         rc, note = shellrun.run("printf hello", str(tmp_path), 20, f,
@@ -98,7 +98,7 @@ def test_a_shell_command_never_claims_a_drop_it_did_not_do(monkeypatch,
 
 def test_the_box_report_says_which_user_shell_runs_as(monkeypatch, tmp_path):
     cfg, data = _box(tmp_path)
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
     r = boxreport.collect(cfg)
     sec = [s for s in r["sections"] if s["name"] == "shell"][0]
     assert sec["ok"] is False
@@ -162,7 +162,7 @@ def test_a_sandboxed_command_drops_first_then_clears_caps(monkeypatch):
     the prefix is on a box that can drop and has not been seen to fail at it,
     so it says that here instead of inheriting whichever one ran before it.
     """
-    from solus import sandbox
+    from stick import sandbox
     monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
     monkeypatch.setattr(sandbox, "_DROP_WHY", "", raising=False)
     prefix = shellrun._exec_prefix({"can_drop": True, "uid": 997, "gid": 997})
@@ -180,7 +180,7 @@ def test_a_sandboxed_command_drops_first_then_clears_caps(monkeypatch):
 def test_the_probe_runs_the_same_argv_a_command_gets(monkeypatch, tmp_path):
     """A probe without the prefix measured a process bwrap never sees, which
     is how a box with the caps and a dead sandbox read as PASS."""
-    from solus import sandbox
+    from stick import sandbox
     seen = {}
 
     def fake(argv, cwd, canary, inside, timeout):
@@ -209,7 +209,7 @@ def test_the_scratch_is_shared_with_the_shell_user(monkeypatch, tmp_path):
     names = sorted(mine)
     if not names:
         pytest.skip("this process is in no secondary group to share with")
-    monkeypatch.setenv("SOLUS_SHELL_USER", names[0])
+    monkeypatch.setenv("STICK_SHELL_USER", names[0])
     d = tmp_path / "out" / "w1"
     shellrun.make_scratch(str(d))
     st = os.stat(d)
@@ -226,7 +226,7 @@ def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
     scrubbed. Doctor reports the count in its normal output and never the
     names: this output can be captured or forwarded and the name of a secret
     is itself information (main 12-16)."""
-    from solus import doctor, secrets
+    from stick import doctor, secrets
     secrets.configure(str(tmp_path))
     # 8 is the length at which redaction is reliable in every process: 4-7
     # are masked only by a process that opened the store, 1-3 never (main

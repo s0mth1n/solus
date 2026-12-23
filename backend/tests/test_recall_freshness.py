@@ -6,7 +6,7 @@ stale price as a bare current fact, with no date and no warning, so the reply
 could serve it as though it were true today.
 """
 
-from solus.store import Store
+from stick.store import Store
 
 NOW = 1_800_000_000.0
 DAY = 86400.0

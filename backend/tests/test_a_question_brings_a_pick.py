@@ -18,7 +18,7 @@ file that was named back to him.
 """
 import asyncio
 
-from solus.agent import _referent_which_line, _which_one_line, _with_a_pick
+from stick.agent import _referent_which_line, _which_one_line, _with_a_pick
 
 from test_core import make_app, run
 

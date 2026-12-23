@@ -28,7 +28,7 @@ def _repo(tmp_path):
         deployment: "x"
         telegram:
           enabled: false
-          token_env: SOLUS_TG_TOKEN
+          token_env: STICK_TG_TOKEN
           allowed_users: []
         paths:
           data: ./data
@@ -75,12 +75,12 @@ def _env(tmp_path, repo, fakebin):
     env = dict(os.environ)
     env.update({
         "PATH": f"{fakebin}:{env['PATH']}",
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": str(repo),
-        "SOLUS_BRANCH": "main",
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_TG_TOKEN": "123:fake",
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": str(repo),
+        "STICK_BRANCH": "main",
+        "STICK_TEST_FAST": "1",
+        "STICK_TG_TOKEN": "123:fake",
+        "STICK_TG_USER_ID": "424242",
         "OPENROUTER_API_KEY": "sk-or-test",
     })
     return env
@@ -166,7 +166,7 @@ def test_a_broken_config_stops_at_the_preflight_instead_of_looping():
     pre = _directive(unit, "ExecStartPre")
     assert len(start) == 1 and len(pre) == 1, (start, pre)
     python, *_, config = start[0].split()
-    assert pre[0].split() == [python, "-m", "solus", "--check", config], pre
+    assert pre[0].split() == [python, "-m", "stick", "--check", config], pre
     assert _directive(unit, "Type") == ["simple"]
     assert _directive(unit, "StartLimitIntervalSec") \
         and _directive(unit, "StartLimitBurst"), unit
@@ -276,7 +276,7 @@ def test_a_dry_run_changes_nothing(tmp_path):
     repo = _repo(tmp_path)
     fakebin, _ = _fakebin(tmp_path)
     env = _env(tmp_path, repo, fakebin)
-    env["SOLUS_DRY_RUN"] = "1"
+    env["STICK_DRY_RUN"] = "1"
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=120)
     assert r.returncode == 0
@@ -290,17 +290,17 @@ def test_the_secrets_can_come_from_a_file_instead_of_the_command_line(
     repo = _repo(tmp_path)
     fakebin, log = _fakebin(tmp_path)
     secrets = tmp_path / "solus-secrets"
-    secrets.write_text("SOLUS_TG_TOKEN=999:from-file\nSOLUS_TG_USER_ID=777\n"
+    secrets.write_text("STICK_TG_TOKEN=999:from-file\nSTICK_TG_USER_ID=777\n"
                        "OPENROUTER_API_KEY=sk-or-from-file\n", encoding="utf-8")
     os.chmod(secrets, 0o600)
     env = {k: v for k, v in _env(tmp_path, repo, fakebin).items()
-           if k not in ("SOLUS_TG_TOKEN", "SOLUS_TG_USER_ID",
+           if k not in ("STICK_TG_TOKEN", "STICK_TG_USER_ID",
                         "OPENROUTER_API_KEY")}
     r = subprocess.run(["bash", SCRIPT, "--secrets", str(secrets)], env=env,
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     body = (_root(tmp_path) / "etc/solus/solus.env").read_text()
-    assert "SOLUS_TG_TOKEN=999:from-file" in body
+    assert "STICK_TG_TOKEN=999:from-file" in body
     assert "OPENROUTER_API_KEY=sk-or-from-file" in body
     cfg = (_root(tmp_path) / "etc/solus/config.yaml").read_text()
     assert "allowed_users: [777]" in cfg
@@ -313,12 +313,12 @@ def test_a_secret_on_the_command_line_is_called_out(tmp_path):
     repo = _repo(tmp_path)
     fakebin, log = _fakebin(tmp_path)
     env = {k: v for k, v in _env(tmp_path, repo, fakebin).items()
-           if k not in ("SOLUS_TG_TOKEN", "SOLUS_TG_USER_ID",
+           if k not in ("STICK_TG_TOKEN", "STICK_TG_USER_ID",
                         "OPENROUTER_API_KEY")}
     # the assignment sits on the PARENT's command line, the way it does under
     # `sudo SOLUS_TG_TOKEN=... bash install.sh`: the parent stays alive as the
     # script's parent, which is exactly what systemd records
-    line = (f"SOLUS_TG_TOKEN=123:fake SOLUS_TG_USER_ID=424242 "
+    line = (f"STICK_TG_TOKEN=123:fake STICK_TG_USER_ID=424242 "
             f"OPENROUTER_API_KEY=sk-or-test bash {SCRIPT}; :")
     r = subprocess.run(["bash", "-c", line], env=env, capture_output=True,
                        text=True, timeout=120)
@@ -340,7 +340,7 @@ def test_the_env_file_names_a_host_workspace(tmp_path):
     root = _root(tmp_path)
     env = (root / "etc/solus/solus.env").read_text()
     line = next((ln for ln in env.splitlines()
-                 if ln.startswith("SOLUS_WORKSPACE_ROOT=")), "")
+                 if ln.startswith("STICK_WORKSPACE_ROOT=")), "")
     assert line, f"the env file names no workspace:\n{env}"
     value = line.split("=", 1)[1].strip()
     assert value.endswith("/var/lib/solus-work"), value

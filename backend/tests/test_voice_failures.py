@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from solus import asr
+from stick import asr
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
 NOTHING = "This must never be sent."
@@ -134,7 +134,7 @@ def test_an_empty_file_is_not_sent_anywhere_and_says_so(tmp_path, monkeypatch):
 def test_a_failed_voice_reply_still_arrives_as_text(tmp_path, monkeypatch):
     """The reply side: a voice reply that cannot be spoken must not be a
     reply that does not arrive."""
-    from solus import tts
+    from stick import tts
     app, srv = _app(tmp_path, monkeypatch, reply="Your flight is at six.")
     _stub(monkeypatch, [("body", {"text": "what time is my flight"})])
 

@@ -1,8 +1,8 @@
 """No module in the package takes a stdlib name (#263).
 
-`backend/solus/secrets.py` has the same name as the stdlib `secrets` module.
+`backend/stick/secrets.py` has the same name as the stdlib `secrets` module.
 Inside the package that is invisible: every use is `from . import secrets` or
-`import solus.secrets`. It stops being invisible the moment the package
+`import stick.secrets`. It stops being invisible the moment the package
 directory is on `sys.path` ahead of the stdlib, because then a plain
 `import secrets` - and `agent.py` has one - finds the project file and dies
 on its relative import:
@@ -23,11 +23,11 @@ import os
 import sys
 
 PKG_DIR = os.path.join(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))), "solus")
+    os.path.abspath(__file__))), "stick")
 
 KNOWN_SHADOWS = {
     "secrets":
-        "solus/secrets.py shadows the stdlib module secrets. The rename is "
+        "stick/secrets.py shadows the stdlib module secrets. The rename is "
         "deliberately deferred until the open-PR queue is empty (#263), and "
         "until then #262 keeps the package directory off every child's path.",
 }

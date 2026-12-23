@@ -13,7 +13,7 @@ healthy.
 
 import subprocess
 
-from solus import doctor
+from stick import doctor
 
 
 def _git(repo, *args):

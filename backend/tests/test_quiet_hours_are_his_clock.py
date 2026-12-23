@@ -13,10 +13,10 @@ import time
 
 import pytest
 
-from solus import goals as goalsmod  # noqa: E402
-from solus import heartbeat as hbmod  # noqa: E402
-from solus import quiet, watch as watchmod  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick import goals as goalsmod  # noqa: E402
+from stick import heartbeat as hbmod  # noqa: E402
+from stick import quiet, watch as watchmod  # noqa: E402
+from stick.store import Store  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

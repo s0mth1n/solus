@@ -1,6 +1,6 @@
 """The mechanism RUNS, in a file that can fail on a tree without it.
 
-Every test in tests/test_sysprompt.py imports solus.sysprompt at module scope,
+Every test in tests/test_sysprompt.py imports stick.sysprompt at module scope,
 so on a tree without that module the whole file errors at collection - which
 is not the same thing as a test going red, and it is why a branch can merge
 clean with its tests passing and nothing showing that the agent now goes
@@ -17,7 +17,7 @@ from test_core import make_app
 def test_the_turn_actually_goes_through_this_module(tmp_path):
     """THE MECHANISM RUNS, not merely exists.
 
-    Every other test here imports solus.sysprompt, so on a tree without it
+    Every other test here imports stick.sysprompt, so on a tree without it
     they fail at import and on a tree with it they pass whether or not the
     agent calls it - the dead-mechanism shape: a new module, green tests, no
     evidence the product uses it. This one builds the message the turn hands
@@ -29,11 +29,11 @@ def test_the_turn_actually_goes_through_this_module(tmp_path):
     come from the builder.
     """
     try:
-        from solus import sysprompt as _sp
+        from stick import sysprompt as _sp
     except ImportError:
         _sp = None
     assert _sp is not None, (
-        "the front turn's message does not come from solus.sysprompt: the "
+        "the front turn's message does not come from stick.sysprompt: the "
         "module is not here, so nothing can be building the message through "
         "it")
 
@@ -59,7 +59,7 @@ def test_the_turn_actually_goes_through_this_module(tmp_path):
         _sp.assemble = real
     srv.stop()
     assert calls, ("the front turn built its system message without calling "
-                   "solus.sysprompt.assemble: the message did not come from "
+                   "stick.sysprompt.assemble: the message did not come from "
                    "the builder")
     assert calls[0] > 5, "the builder was called with almost no blocks"
     assert "You are Solus" in system

@@ -19,7 +19,7 @@ import sys
 import time
 import uuid
 
-from solus import bgjob, procs
+from stick import bgjob, procs
 
 
 def _unsettled_row(tmp_path):

@@ -1,6 +1,6 @@
 """A sandboxed command a test leaves behind is found and reaped (12-20, #255).
 
-tests/host_guard.py finds a leftover by reading SOLUS_TEST_PROCESS_TAG out of
+tests/host_guard.py finds a leftover by reading STICK_TEST_PROCESS_TAG out of
 /proc/<pid>/environ, and the autouse guard in conftest.py reaps by that tag
 after every test. The sandboxed child's environment is built by
 shellrun.scrub_env from an allowlist, and the allowlist did not carry that
@@ -28,7 +28,7 @@ import time
 import pytest
 
 import host_guard
-from solus import shellrun
+from stick import shellrun
 
 
 def _proven_box():

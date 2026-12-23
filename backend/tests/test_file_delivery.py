@@ -14,14 +14,14 @@ import os
 
 import pytest
 
-from solus.agent import (Solus, _attach_failed_line, _display_name,
+from stick.agent import (Stick, _attach_failed_line, _display_name,
                          _file_limits_note, _no_paths)
 from test_core import make_app, run
 
 
 def _unit_app():
     """The delivery method alone: no store, no model, no loop."""
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     a._file_settle = 0
     sent = []
@@ -371,7 +371,7 @@ def test_a_delivered_file_states_what_is_not_backed(tmp_path):
 # ---------- 8. the worker subprocess keeps the name ----------
 
 def test_a_worker_document_keeps_its_name_across_the_pipe(tmp_path):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.trace = lambda *x, **k: None
     got = []
 
@@ -388,7 +388,7 @@ def test_a_worker_document_keeps_its_name_across_the_pipe(tmp_path):
 
 
 def test_the_worker_process_emits_the_name(capsys):
-    from solus.workerd import LineTG
+    from stick.workerd import LineTG
     run(LineTG().send_document("/tmp/x/output.pdf", caption="Bose.pdf",
                                name="Bose vs Sony.pdf"))
     import json
@@ -413,7 +413,7 @@ def test_a_send_that_did_not_land_names_no_party_it_did_not_hear_from():
     """send_photo and send_album return False both when the channel refused
     and when there was no channel at all, so "Telegram wouldn't take it" was
     an attribution the return value never carried."""
-    from solus.agent import _attach_not_sent
+    from stick.agent import _attach_not_sent
 
     class NoChannel:
         chat_id = None

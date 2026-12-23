@@ -136,14 +136,14 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 |---|------|--------|
 | G1 | Shell isolation: env allowlist, rlimits, group kill, bwrap no-net, tokenised risk gate, DESIGN fixed | done (5e77cf2) |
 | G2 | WhatsApp: README/DESIGN say Telegram only, kept as a documented gap | done (5e77cf2) |
-| G3 | C9 date arithmetic in code (solus/dates.py) | done (345dd06) |
+| G3 | C9 date arithmetic in code (stick/dates.py) | done (345dd06) |
 | G4 | Wider redaction (headers, connection strings, JSON/env keys, prefixes, partial keys) | done (4179f84) |
 | G5 | Cron: precheck gate, run history, per-job delivery | done (e09bb19) |
 | G6 | Mid-loop summarising compaction | done (9a0c856) |
 | G7a | Recall ranking: RRF + recency + trust | done (9e52cd0) |
 | G7b | Multiple keys per provider (api_key_envs) | done (this batch) |
 | G7c | Verify step before DONE | done (already built: _verify_kind, verify_step) |
-| G8 | WhatsApp Cloud API channel (webhook + signature, allowlist, media in/out, no channel without credentials, 17 tests, docs/WHATSAPP.md) | done (solus/whatsapp) |
+| G8 | WhatsApp Cloud API channel (webhook + signature, allowlist, media in/out, no channel without credentials, 17 tests, docs/WHATSAPP.md) | done (stick/whatsapp) |
 | G9 | One conversation across Telegram and WhatsApp (one session id and memory, delivery to the door he is on, cross-door approvals, edit parity, Telegram unchanged when WhatsApp is off; test_one_conversation.py) | done (solus/one-conversation) |
 | G10 | Message shape on every door (one splitter: paragraphs, lines, list items, sentences, words, never a URL or a fence; WhatsApp gets its own markup, a plain fallback for the rest; test_message_shape.py) | done (solus/message-shape) |
 | G11 | Newline integrity: the answer reaches storage and every door with the shape it was written in (lookup.back_claims keeps each sentence's separator; the false-secret guard tidies only inside a line; test_newline_integrity.py) | done (solus/newline-integrity) |

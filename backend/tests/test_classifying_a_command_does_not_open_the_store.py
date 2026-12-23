@@ -17,7 +17,7 @@ import sqlite3
 
 import pytest
 
-from solus.store import Store
+from stick.store import Store
 
 
 def _gate():
@@ -32,7 +32,7 @@ def _gate():
     them apart.
     """
     try:
-        from solus.shellgate import tiers
+        from stick.shellgate import tiers
     except ImportError as e:          # a box without the parser
         pytest.skip(f"the gate's parser is not installed here: {e}")
     return tiers

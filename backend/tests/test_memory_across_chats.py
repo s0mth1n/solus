@@ -12,7 +12,7 @@ older row, a summary, a worker note) says nothing rather than guessing.
 import sqlite3
 import tempfile
 
-from solus.store import SCHEMA, Store
+from stick.store import SCHEMA, Store
 
 
 def _store():
@@ -140,7 +140,7 @@ def test_an_existing_store_gains_the_chat_columns(tmp_path, monkeypatch):
     only thing that can bring the columns - and the version number is
     asserted too, because the version is what adoption never touches and the
     migration always does."""
-    from solus import migrations as _M
+    from stick import migrations as _M
     monkeypatch.setattr(_M, "add_missing_columns", lambda *a, **k: [])
     st = Store(_store_from_before(tmp_path))
     try:
@@ -168,7 +168,7 @@ def test_adoption_has_nothing_left_to_do_once_the_migration_has_run(tmp_path):
     moves the version, so adoption finds nothing missing. A store that only
     looked right because adoption covered for a missing migration would show
     these columns in adoption's list instead."""
-    from solus import migrations as _M
+    from stick import migrations as _M
     data = _store_from_before(tmp_path)
     st = Store(data)
     try:

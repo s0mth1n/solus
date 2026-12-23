@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import tools
+from stick import tools
 
-from solus.telegram import Telegram, NullTG, _md_to_html, _rich, _plain
+from stick.telegram import Telegram, NullTG, _md_to_html, _rich, _plain
 
 
 def run(c):
@@ -281,7 +281,7 @@ def test_arithmetic_and_globs_are_not_italic():
 def test_a_reply_past_the_burst_cap_is_kept_not_truncated():
     """Ten messages go out now and the rest follows: nothing is dropped and
     the owner is never told a part of his answer does not exist (12-16)."""
-    from solus.telegram import MAX_CHUNKS, _rendered_split
+    from stick.telegram import MAX_CHUNKS, _rendered_split
     head, rest = _rendered_split("word " * 9000)      # ~45k chars
     assert len(head) == MAX_CHUNKS and rest, (len(head), len(rest))
     joined = " ".join(h for h, _ in head)
@@ -315,8 +315,8 @@ def test_oversized_single_photo_goes_as_document(tmp_path):
 
 
 def test_approval_refused_when_text_too_long():
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     # _ask_approval looks for a card for this command before it refuses a
     # command too long to show (034e793f), so a partial object needs the
@@ -324,14 +324,14 @@ def test_approval_refused_when_text_too_long():
     # below already sets it; this one and the denial test were missed.
     a.pending_approvals = {}
     import pytest
-    from solus.agent import ApprovalTooLong
+    from stick.agent import ApprovalTooLong
     with pytest.raises(ApprovalTooLong):
         run(a._ask_approval(1, "x" * 5000, ""))
 
 
 def test_approval_shows_full_command_and_grants():
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     a._emit_app = lambda *a_, **k: None
     a.pending_approvals = {}
@@ -362,13 +362,13 @@ def test_approval_shows_full_command_and_grants():
 
 
 def test_album_failure_message_names_every_file(tmp_path):
-    from solus.agent import Solus
+    from stick.agent import Stick
     paths = []
     for i in range(3):
         p = tmp_path / f"shot{i}.png"
         p.write_bytes(b"\x89PNG")
         paths.append(str(p))
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     sent = []
 
@@ -391,8 +391,8 @@ def test_approval_card_is_raw_and_labelled_exact(tmp_path):
     # backticks, __a__, ** globs and a leading # must reach the owner as
     # they will run (no marker stripping), under an "exact command:" line
     tg, calls = _tg_with_script(lambda m, kw: {"message_id": 3})
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     a._emit_app = lambda *a_, **k: events.append((a_, k))
     a.pending_approvals = {}
@@ -423,8 +423,8 @@ def test_approval_card_is_raw_and_labelled_exact(tmp_path):
 
 def test_approval_card_quotes_a_fence_spoofing_command(tmp_path):
     tg, calls = _tg_with_script(lambda m, kw: {"message_id": 3})
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     a._emit_app = lambda *a_, **k: None
     a.pending_approvals = {}
@@ -460,8 +460,8 @@ def test_approval_card_quotes_a_fence_spoofing_command(tmp_path):
 
 def test_3899_char_command_arrives_in_one_message_with_buttons():
     tg, calls = _tg_with_script(lambda m, kw: {"message_id": 3})
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     a._emit_app = lambda *a_, **k: None
     a.pending_approvals = {}
@@ -484,8 +484,8 @@ def test_3899_char_command_arrives_in_one_message_with_buttons():
 
 @pytest.mark.usefixtures("proven_sandbox")
 def test_too_long_command_is_not_a_denial(tmp_path):
-    from solus.agent import Solus
-    a = object.__new__(Solus)
+    from stick.agent import Stick
+    a = object.__new__(Stick)
     a.trace = lambda *a_, **k: None
     a._denials = {}
     # the card lookup _ask_approval now does first needs the registry the
@@ -538,7 +538,7 @@ def test_a_table_past_the_phone_edge_becomes_labelled_lines():
 
 
 def test_the_boundary_is_thirty_six_columns():
-    from solus.telegram import PRE_TABLE_COLS
+    from stick.telegram import PRE_TABLE_COLS
 
     def table(width):
         # 20 columns, then a gutter, then the rest of the width
@@ -573,7 +573,7 @@ def test_the_plain_fallback_carries_the_same_rows():
 
 
 def test_structure_is_idempotent():
-    from solus.telegram import _structure
+    from stick.telegram import _structure
     once = _structure(NARROW)
     assert _structure(once) == once
 

@@ -30,7 +30,7 @@ from clockpin import IST, pin_clock
 from test_core import make_app, run
 
 
-pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 # 2026-12-21 00:15 HIS TIME = 2026-12-20 18:45Z. The box's clock (UTC, which is
 # what the live box runs) says the 20th; his says the 21st. This is the window

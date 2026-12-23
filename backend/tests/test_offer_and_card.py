@@ -10,7 +10,7 @@ import asyncio
 import json
 import time
 
-from solus.agent import _CARD_YES
+from stick.agent import _CARD_YES
 from test_core import make_app, run
 
 

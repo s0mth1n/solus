@@ -5,8 +5,8 @@ import struct
 import sys
 import types
 
-from solus import embedding as embed
-from solus.store import Store
+from stick import embedding as embed
+from stick.store import Store
 
 
 def setup_function(_):
@@ -14,7 +14,7 @@ def setup_function(_):
 
 
 def test_unavailable_without_model_or_runtime(tmp_path, monkeypatch):
-    monkeypatch.delenv("SOLUS_EMBED_MODEL", raising=False)
+    monkeypatch.delenv("STICK_EMBED_MODEL", raising=False)
     monkeypatch.setattr(embed, "_model_dir", lambda data_dir=None: None)
     assert not embed.available(str(tmp_path))
     assert embed.embed(["hello"], str(tmp_path)) is None

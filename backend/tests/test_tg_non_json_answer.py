@@ -14,8 +14,8 @@ import asyncio
 
 import httpx
 
-from solus import telegram
-from solus.telegram import Telegram
+from stick import telegram
+from stick.telegram import Telegram
 
 HTML_502 = (b"<html><head><title>502 Bad Gateway</title></head><body>"
             b"<center><h1>502 Bad Gateway</h1></center><hr>"

@@ -9,8 +9,8 @@ import os
 import tempfile
 
 from test_core import make_app, run
-from solus.appapi import AppAPI
-from solus.store import Store
+from stick.appapi import AppAPI
+from stick.store import Store
 
 
 def _deliver(app, name, body=b"hello", sub="w1"):

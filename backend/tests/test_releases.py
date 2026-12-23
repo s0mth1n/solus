@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from solus import releases as R
+from stick import releases as R
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -116,8 +116,8 @@ def test_the_release_command_bumps_and_reports():
 
 
 def test_health_and_status_carry_the_version(tmp_path):
-    from solus import health
-    from solus.store import Store as RealStore
+    from stick import health
+    from stick.store import Store as RealStore
 
     data = tmp_path / "data"
     os.makedirs(data / "backups")
@@ -150,7 +150,7 @@ providers:
 
 
 def test_the_web_page_header_carries_the_version():
-    from solus import appapi
+    from stick import appapi
     page = appapi._consent_page("Approve", "<p>body</p>").decode()
     assert f"solus {R.version()}" in page
     assert page.index(f"solus {R.version()}") < page.index("body</p>")

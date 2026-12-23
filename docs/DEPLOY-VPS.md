@@ -8,18 +8,18 @@ anything.
 ## 1. The one command
 
 ```sh
-sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<bot token> SOLUS_TG_USER_ID=<your id> \
+sudo STICK_GIT_TOKEN=<pat> STICK_TG_TOKEN=<bot token> STICK_TG_USER_ID=<your id> \
   bash deploy/install.sh
 ```
 
 Run it from a checkout of this repo (`git clone` it anywhere first, for
-example `/root/solus`). `SOLUS_GIT_TOKEN` is the classic PAT with `repo`; it
+example `/root/solus`). `STICK_GIT_TOKEN` is the classic PAT with `repo`; it
 is used only for the clone and is never written into the tree or passed in
 argv.
 
-Optional: `SOLUS_BRANCH` (default: the branch the script runs from),
+Optional: `STICK_BRANCH` (default: the branch the script runs from),
 `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, `GROQ_API_KEY`,
-`ZAI_API_KEY`. Preview without changing anything: `SOLUS_DRY_RUN=1`.
+`ZAI_API_KEY`. Preview without changing anything: `STICK_DRY_RUN=1`.
 
 What it does, printing a step line for each:
 
@@ -90,7 +90,7 @@ Nothing grows without bound.
 
 ## The operator command
 
-Before deploying, rehearse it: `cd backend && python3 -m solus --rehearse`
+Before deploying, rehearse it: `cd backend && python3 -m stick --rehearse`
 runs this same installer into an empty root with no root or systemd needed, then
 proves the preflight, the start, a first answer and a restart
 (docs/REHEARSAL.md). It rehearses the committed tree, so commit first.
@@ -121,7 +121,7 @@ and fails if they disagree.
 
 ```sh
 sudo solus-ctl health
-sudo -u solus /opt/solus/venv/bin/python -m solus --health /etc/solus/config.yaml --json
+sudo -u solus /opt/solus/venv/bin/python -m stick --health /etc/solus/config.yaml --json
 ```
 
 It answers four things and exits non-zero if any is wrong:
@@ -214,8 +214,8 @@ are in HOSTING.md.
 
 ## Sandbox is required in production
 
-Run the cloud profile with `SOLUS_REQUIRE_SANDBOX=1`. The path guardrail in
-`solus/shellrun.py` (confine / confine_cmd) is a guardrail, not the boundary:
+Run the cloud profile with `STICK_REQUIRE_SANDBOX=1`. The path guardrail in
+`stick/shellrun.py` (confine / confine_cmd) is a guardrail, not the boundary:
 it refuses traversals, symlinks out of his folder, variable-built paths, writes
 to system roots and the bare root, and it cannot confine an arbitrary
 interpreter (`python3 -c "open(chr(47)+chr(101)).read()"` passes it). The
@@ -225,7 +225,7 @@ app refuses to start unsandboxed when this is set.
 Secrets at rest: data/secrets.json is encrypted with data/secrets.key
 (0600). Back the key up with the data dir or the stored secrets are
 unreadable after a restore; never copy the key into the repo, a chat or a
-snapshot you share. `solus doctor` flags either file if its mode loosens; `python -m solus doctor /etc/solus/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `solus.pid` left by a killed process.
+snapshot you share. `solus doctor` flags either file if its mode loosens; `python -m stick doctor /etc/solus/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `solus.pid` left by a killed process.
 
 ## Recompute after the merge, never before
 

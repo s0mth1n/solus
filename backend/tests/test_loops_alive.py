@@ -13,10 +13,10 @@ import time
 
 import pytest
 
-from solus import loops
+from stick import loops
 from test_core import make_app, run
 
-ROOT = "solus"
+ROOT = "stick"
 
 
 def _app(tmp_path, monkeypatch):
@@ -38,13 +38,13 @@ def test_every_loop_in_the_code_is_registered():
     # given a function satisfied - the hole gate 3 found on 12-17. The table
     # is the thing that starts a loop, so the table is what is checked.
     import inspect
-    from solus import agent as agentmod
-    src = inspect.getsource(agentmod.Solus._loop_functions)
+    from stick import agent as agentmod
+    src = inspect.getsource(agentmod.Stick._loop_functions)
     for name, spec in loops.LOOPS.items():
         if not spec.get("wrapped"):
             continue
         assert f'"{name}":' in src, name
-    run_src = inspect.getsource(agentmod.Solus.run_forever)
+    run_src = inspect.getsource(agentmod.Stick.run_forever)
     assert "_loop_table_or_raise(self._loop_functions())" in run_src
     assert "self._loop_supervisor" in run_src
     assert "self._loop_stall_watch" in run_src

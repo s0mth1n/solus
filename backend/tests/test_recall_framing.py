@@ -19,7 +19,7 @@ moved literal as a vanished behaviour.
 """
 import tempfile
 
-from solus import sysprompt as S
+from stick import sysprompt as S
 from test_core import make_app
 
 

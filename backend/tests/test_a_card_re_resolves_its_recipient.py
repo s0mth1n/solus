@@ -21,8 +21,8 @@ passes with the bug still there for the edit.
 """
 import asyncio
 
-from solus import agent as ag
-from solus import people, tools
+from stick import agent as ag
+from stick import people, tools
 
 from test_outbound import PEOPLE_ON, _app, _person
 

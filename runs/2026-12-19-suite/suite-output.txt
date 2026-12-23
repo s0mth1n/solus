@@ -1230,7 +1230,7 @@ E         PASS  the start reached "solus up" (the process polled)
 E         PASS  the bot token was never printed (not in the install output)
 E         [2/7] what it put where
 E         PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
-E         PASS  the venv imports the package (/home/runner/work/solus/solus/backend/solus/__init__.py)
+E         PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
 E         PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
 E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
 E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)
@@ -1325,7 +1325,7 @@ PASS  the start reached "solus up" (the process polled)
 PASS  the bot token was never printed (not in the install output)
 [2/7] what it put where
 PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
-PASS  the venv imports the package (/home/runner/work/solus/solus/backend/solus/__init__.py)
+PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
 PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
 PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
 PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)
@@ -5477,7 +5477,7 @@ tests/test_git_global_options.py:178: AssertionError
 ______________ test_no_top_level_name_is_defined_twice[agent.py] _______________
 [gw0] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
-path = '/home/runner/work/solus/solus/backend/solus/agent.py'
+path = '/home/runner/work/solus/solus/backend/stick/agent.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -5932,28 +5932,28 @@ tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:73: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:85: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:98: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
   /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:109: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    @pytest.mark.greencheck_targets("solus/agent.py")
+    @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
@@ -5967,47 +5967,47 @@ tests/test_note_label.py:31
 tests/test_note_label.py:31
 tests/test_note_label.py:31
   /home/runner/work/solus/solus/backend/tests/test_note_label.py:31: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/store.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/store.py')
 
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
   /home/runner/work/solus/solus/backend/tests/test_prune_freshness.py:21: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
   /home/runner/work/solus/solus/backend/tests/test_unschedule_state.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py', 'solus/store.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py', 'stick/store.py')
 
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
   /home/runner/work/solus/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
   /home/runner/work/solus/solus/backend/tests/test_watches_label.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
-    pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+    pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
-solus/shellresolve.py:1
+stick/shellresolve.py:1
 tests/test_module_constants_defined.py::test_no_constant_is_swallowed_by_a_docstring
 tests/test_module_constants_defined.py::test_every_constant_a_module_uses_is_bound_at_module_scope
 tests/test_module_hygiene.py::test_no_top_level_name_is_defined_twice[shellresolve.py]
-  /home/runner/work/solus/solus/backend/solus/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
+  /home/runner/work/solus/solus/backend/stick/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
     """Resolve a shell command to the binary each simple command actually runs.
 
 tests/test_core.py::test_pdf_comparison_requires_one_pick
 tests/test_access_manifest.py::test_stall_notice_names_the_work
 tests/test_diskfull.py::test_a_message_that_cannot_be_written_is_held_not_lost
-  /home/runner/work/solus/solus/backend/solus/store.py:1031: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/runner/work/solus/solus/backend/stick/store.py:1031: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     cur = self._raw.execute(sql, *args)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6029,7 +6029,7 @@ tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
     """Resolve a shell command to the binary each simple command actually runs.
 
 tests/test_a_store_that_cannot_write_is_visible.py::test_the_trace_is_written_at_the_edges_not_on_every_failure
-  /home/runner/work/solus/solus/backend/solus/agent.py:3725: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
+  /home/runner/work/solus/solus/backend/stick/agent.py:3725: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
     self.trace("store_line_unsaid", err=type(e).__name__)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6040,7 +6040,7 @@ tests/test_failure_paths.py::test_fast_blip_still_retries_in_place
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/test_dg3_fixes.py::test_overlapping_work_request_stays_serial
-  /home/runner/work/solus/solus/backend/solus/generations.py:39: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/runner/work/solus/solus/backend/stick/generations.py:39: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     values = {k: getattr(cfg, k, None) for k in _POLICY_KEYS}
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6196,7 +6196,7 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
   PASS  the bot token was never printed (not in the install output)
   [2/7] what it put where
   PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
-  PASS  the venv imports the package (/home/runner/work/solus/solus/backend/solus/__init__.py)
+  PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
   PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
   PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
   PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)

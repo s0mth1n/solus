@@ -9,7 +9,7 @@ import ast
 import inspect
 import os
 
-from solus import sandbox, shellrun
+from stick import sandbox, shellrun
 
 
 def _umask_calls(fn):

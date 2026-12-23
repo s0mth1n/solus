@@ -1,4 +1,4 @@
-"""solus.vision: a page whose text is too small to read is refused, not
+"""stick.vision: a page whose text is too small to read is refused, not
 guessed at.
 
 Measured 12-17 through a full agent turn on the real vision model: the same
@@ -13,7 +13,7 @@ import io
 
 import pytest
 
-from solus import vision
+from stick import vision
 
 
 def page(scale: float = 1.0, px: int = 12) -> bytes:

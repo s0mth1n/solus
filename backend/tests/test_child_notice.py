@@ -12,7 +12,7 @@ and the notification is the platform's job, not each worker's.
 import json
 
 def test_a_failed_child_is_not_reported_as_finished():
-    from solus.store import child_end_note
+    from stick.store import child_end_note
     note = child_end_note(7, "flights to delhi", "failed", "no fares found")
     assert "#7" in note and "flights to delhi" in note
     assert "FAILED" in note and "NOT done" in note
@@ -20,7 +20,7 @@ def test_a_failed_child_is_not_reported_as_finished():
 
 
 def test_a_killed_child_is_not_reported_as_finished():
-    from solus.store import child_end_note
+    from stick.store import child_end_note
     for status in ("cancelled", "interrupted"):
         note = child_end_note(8, "the pdf", status)
         assert "KILLED" in note and "NOT done" in note
@@ -28,14 +28,14 @@ def test_a_killed_child_is_not_reported_as_finished():
 
 
 def test_a_done_child_says_finished():
-    from solus.store import child_end_note
+    from stick.store import child_end_note
     assert child_end_note(9, "the pdf", "done").endswith("finished.")
 
 
 def test_the_parent_gets_the_notice_when_the_child_ends(tmp_path):
     """Read straight from the table, so this measures the notice and not an
     accessor that arrived in the same commit."""
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     parent = st.task_create("parent job", "b", depth=1)
     child = st.task_create("child job", "b", depth=2, parent_id=parent)
@@ -50,7 +50,7 @@ def test_the_parent_gets_the_notice_when_the_child_ends(tmp_path):
 
 
 def test_a_task_with_no_parent_writes_no_notice(tmp_path):
-    from solus.store import Store
+    from stick.store import Store
     st = Store(str(tmp_path))
     tid = st.task_create("owner job", "b", depth=1)
     st.task_finish(tid, "failed", "boom", [])

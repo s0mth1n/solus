@@ -13,7 +13,7 @@ The cap the splitter is given stays 4000, so the parts now cost at most 4000
 units and sit under Telegram's 4096 with room for the markup the renderer adds.
 """
 
-from solus import msgshape, telegram
+from stick import msgshape, telegram
 
 CAP = 4000
 

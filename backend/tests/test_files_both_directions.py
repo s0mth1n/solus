@@ -12,9 +12,9 @@ import zipfile
 
 from test_core import make_app, run
 from test_whatsapp import creds
-from solus import docread
-from solus import whatsapp as wa
-from solus.telegram import Telegram
+from stick import docread
+from stick import whatsapp as wa
+from stick.telegram import Telegram
 
 PDF = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
        b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"

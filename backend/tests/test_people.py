@@ -5,8 +5,8 @@ ambiguous name asks, a correction wins, and a worker cannot read it.
 import asyncio
 import types
 
-from solus import agent as ag
-from solus import people, tools
+from stick import agent as ag
+from stick import people, tools
 from test_core import make_app
 
 

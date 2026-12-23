@@ -10,7 +10,7 @@ recovery (main 12-16).
 import asyncio
 import time
 
-from solus import loops
+from stick import loops
 from test_core import make_app, run
 
 

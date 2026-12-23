@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from solus import agent as A
+from stick import agent as A
 
 TZ = "Asia/Calcutta"
 BUNDLED = ("remind me at 5 to call the plumber and note that the boiler is "

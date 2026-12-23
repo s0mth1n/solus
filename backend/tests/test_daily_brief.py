@@ -4,7 +4,7 @@ there is nothing to say, one short message, capped.
 import asyncio
 from datetime import datetime
 
-from solus import brief
+from stick import brief
 from test_core import make_app
 
 TZ = None

@@ -6,9 +6,9 @@ plugins {
 }
 
 // One stable CI signing key for both debug and release so device updates install in place.
-// Set through the SOLUS_KEYSTORE/SOLUS_STORE_PASSWORD/SOLUS_KEY_ALIAS/SOLUS_KEY_PASSWORD env vars (repo secrets in CI);
+// Set through the STICK_KEYSTORE/STICK_STORE_PASSWORD/STICK_KEY_ALIAS/STICK_KEY_PASSWORD env vars (repo secrets in CI);
 // local builds without them fall back to the default debug key.
-val ciKeystore = providers.environmentVariable("SOLUS_KEYSTORE").orNull?.takeIf { it.isNotEmpty() }
+val ciKeystore = providers.environmentVariable("STICK_KEYSTORE").orNull?.takeIf { it.isNotEmpty() }
 
 android {
     namespace = "dev.solus.app"
@@ -32,9 +32,9 @@ android {
         if (ciKeystore != null) {
             create("ci") {
                 storeFile = file(ciKeystore!!)
-                storePassword = providers.environmentVariable("SOLUS_STORE_PASSWORD").orNull
-                keyAlias = providers.environmentVariable("SOLUS_KEY_ALIAS").orNull
-                keyPassword = providers.environmentVariable("SOLUS_KEY_PASSWORD").orNull
+                storePassword = providers.environmentVariable("STICK_STORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("STICK_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("STICK_KEY_PASSWORD").orNull
             }
         }
     }
@@ -68,15 +68,15 @@ tasks.matching { it.name.endsWith("PythonSources") || it.name.endsWith("PythonRe
 // fpdf2 needs 3.11 or newer. The default is whatever `python3` is on PATH, so
 // on a box whose system Python is 3.10 the build dies inside pip with
 //   ERROR: Package 'fpdf2' requires a different Python: 3.10.12 not in '>=3.11'
-// which never says where the interpreter came from. Point SOLUS_BUILD_PYTHON
+// which never says where the interpreter came from. Point STICK_BUILD_PYTHON
 // at a 3.11+ interpreter to choose it; a wrong one fails here, with the reason,
 // instead of there with a pip trace. Unset is fine and is what CI does: it
 // keeps the default and prints what that default needs.
-val buildPythonPath = providers.environmentVariable("SOLUS_BUILD_PYTHON").orNull
+val buildPythonPath = providers.environmentVariable("STICK_BUILD_PYTHON").orNull
 val buildPythonChecked: String? = buildPythonPath?.let { path ->
     if (!file(path).canExecute()) {
         throw GradleException(
-            "SOLUS_BUILD_PYTHON=$path is not an executable file. Point it at " +
+            "STICK_BUILD_PYTHON=$path is not an executable file. Point it at " +
                 "a Python 3.11+ interpreter: Chaquopy runs the build-time pip " +
                 "with it and fpdf2 requires 3.11+.")
     }
@@ -91,18 +91,18 @@ val buildPythonChecked: String? = buildPythonPath?.let { path ->
     val minor = shown.substringAfter('.', "").toIntOrNull() ?: 0
     if (rc != 0 || major < 3 || (major == 3 && minor < 11)) {
         throw GradleException(
-            "SOLUS_BUILD_PYTHON=$path is Python $shown, and Chaquopy's " +
+            "STICK_BUILD_PYTHON=$path is Python $shown, and Chaquopy's " +
                 "build-time pip needs 3.11 or newer because fpdf2 requires " +
-                "it. Unset SOLUS_BUILD_PYTHON to use the python3 on PATH, or " +
+                "it. Unset STICK_BUILD_PYTHON to use the python3 on PATH, or " +
                 "point it at a 3.11+ interpreter.")
     }
     path
 }
 if (buildPythonChecked == null) {
     logger.lifecycle(
-        "chaquopy: SOLUS_BUILD_PYTHON is unset, so the host pip uses the " +
+        "chaquopy: STICK_BUILD_PYTHON is unset, so the host pip uses the " +
             "python3 on PATH. That interpreter must be 3.11+ or newer " +
-            "(fpdf2 requires it); set SOLUS_BUILD_PYTHON to choose one.")
+            "(fpdf2 requires it); set STICK_BUILD_PYTHON to choose one.")
 }
 
 chaquopy {

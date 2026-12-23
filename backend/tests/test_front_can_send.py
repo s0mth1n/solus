@@ -16,7 +16,7 @@ so 10251 and 37% more on every front call.
 import asyncio
 
 from test_core import make_app, run
-from solus import tools as tools_mod
+from stick import tools as tools_mod
 
 
 def _front_ctx():

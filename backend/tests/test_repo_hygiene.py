@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from solus import hygiene
+from stick import hygiene
 
 
 def _tree(tmp_path, files: dict) -> str:
@@ -200,7 +200,7 @@ def _run(coro):
 
 
 def test_the_sweep_tool_returns_the_report(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _tree(tmp_path, {"a.py": DEAD})
     out = _run(tools._hygiene_sweep({"path": root}, _Ctx(root), _App()))
     assert "I swept" in out
@@ -208,7 +208,7 @@ def test_the_sweep_tool_returns_the_report(tmp_path):
 
 
 def test_a_finding_is_fixed_through_the_existing_path(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _tree(tmp_path, {"a.py":
                             "def f(fn):\n    try:\n        return fn()\n"
                             "    except Exception:\n        pass\n"})
@@ -222,7 +222,7 @@ def test_a_finding_is_fixed_through_the_existing_path(tmp_path):
 
 
 def test_a_dead_function_says_what_the_change_would_be(tmp_path):
-    from solus import tools
+    from stick import tools
     root = _tree(tmp_path, {"a.py": DEAD})
     out = _run(tools._hygiene_fix({"path": root, "which": "never called"},
                                   _Ctx(root), _App()))
@@ -232,7 +232,7 @@ def test_a_dead_function_says_what_the_change_would_be(tmp_path):
 
 
 def test_the_tools_are_registered():
-    from solus import tools
+    from stick import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"hygiene_sweep": _hygiene_sweep' in src
     assert '"hygiene_fix": _hygiene_fix' in src

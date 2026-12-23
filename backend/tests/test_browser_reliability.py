@@ -4,7 +4,7 @@ that prefix) never reads a failed click/type/wait as a success."""
 
 import pytest
 
-from solus import browser as B
+from stick import browser as B
 
 
 def run(c):

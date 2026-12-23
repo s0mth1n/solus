@@ -2,8 +2,8 @@
 import asyncio
 import json
 
-from solus import rollup, usage
-from solus.store import Store
+from stick import rollup, usage
+from stick.store import Store
 from test_core import make_app, run
 
 
@@ -80,7 +80,7 @@ def test_rollup_prune_drops_old_days(tmp_path):
 
 
 def test_real_events_feed_the_rollup_and_doctor_shows_it(tmp_path):
-    from solus import doctor
+    from stick import doctor
     app, srv = make_app(tmp_path, [])
     app.trace("turn_start", text="x")
     app.trace("task_finish", id=1, status="failed")
@@ -120,7 +120,7 @@ def test_killed_boot_names_the_cause_the_record_gives(tmp_path, monkeypatch):
     # THE CAUSE COMES FROM THE RECORD (main 12-17): this used to say "the
     # host" on the strength of a missing note, which is not evidence. Here
     # systemd has the core dump, so the line says what the record says.
-    from solus import unitrecord
+    from stick import unitrecord
     monkeypatch.setattr(unitrecord, "read", lambda *a, **k: {
         "ok": True, "result": "core-dump", "code": "dumped", "status": 7,
         "why": ""})
@@ -132,7 +132,7 @@ def test_killed_boot_names_the_cause_the_record_gives(tmp_path, monkeypatch):
 
 def test_killed_boot_with_no_readable_record_names_no_cause(tmp_path,
                                                             monkeypatch):
-    from solus import unitrecord
+    from stick import unitrecord
     monkeypatch.setattr(unitrecord, "read", lambda *a, **k: {
         "ok": False, "result": "", "code": "", "status": None,
         "why": "systemctl is not on this box"})

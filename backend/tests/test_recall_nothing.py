@@ -10,7 +10,7 @@ rows, so anything that counts or measures memory is unaffected.
 
 import time
 
-from solus.store import Store, render_recall_why
+from stick.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 
@@ -94,7 +94,7 @@ def test_the_reason_still_reports_what_it_searched(tmp_path):
 
 
 def test_the_recall_tool_prints_the_line_not_a_blank(tmp_path):
-    from solus import tools
+    from stick import tools
     st = Store(str(tmp_path))
     _add(st, "shoot is on 14 december", days=2)
 

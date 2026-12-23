@@ -18,8 +18,8 @@ import asyncio
 import json
 import os
 
-from solus.config import Config, Provider
-from solus.llm import LLM
+from stick.config import Config, Provider
+from stick.llm import LLM
 
 SYSTEM = "You are Solus, his agent."
 TOOLS = [{"type": "function", "function": {

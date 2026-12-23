@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from solus import gauth, netpolicy, secrets
+from stick import gauth, netpolicy, secrets
 
 
 def run(c):

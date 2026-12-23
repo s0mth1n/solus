@@ -4,14 +4,14 @@ A correction becomes ONE tentative preference carrying the message it came
 from; small talk proposes nothing; a proposal resting on words he never said is
 refused; a slow or failing review cannot delay, change or break anything; and a
 cooling light model costs zero calls. Every one of these is red on main, where
-solus/turnreview.py does not exist.
+stick/turnreview.py does not exist.
 """
 
 import asyncio
 import time
 
-from solus import turnreview
-from solus.store import Store
+from stick import turnreview
+from stick.store import Store
 
 
 class Fake:

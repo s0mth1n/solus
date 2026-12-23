@@ -13,7 +13,7 @@ does not state, passed through with a warning about how many pages said it.
 tools._web_research prints that block to the model as the claim check.
 
 THE FIX. A claim's figures are compared with the figures of the pages that
-carry it, by value and unit rather than by spelling (solus/figures.py), and a
+carry it, by value and unit rather than by spelling (stick/figures.py), and a
 figure no cited page states refuses the claim with both numbers named.
 
 SHAPES COVERED, each a case below: a currency by symbol ($) and by code
@@ -31,7 +31,7 @@ import types
 
 import pytest
 
-from solus import figures, research
+from stick import figures, research
 
 
 def _brief(pages):
@@ -149,7 +149,7 @@ def test_a_figure_the_page_states_differently_refuses_the_claim(claim, page,
 def test_the_tool_hands_the_refusal_to_the_model(tmp_path, monkeypatch):
     """The path, not the function: tools._web_research must print the refusal
     where it used to print a carried claim."""
-    from solus import tools
+    from stick import tools
     from test_core import make_app
 
     app, _srv = make_app(tmp_path, [{"content": "ok"}])

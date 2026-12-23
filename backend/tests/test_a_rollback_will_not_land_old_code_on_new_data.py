@@ -20,8 +20,8 @@ import os
 
 import pytest
 
-from solus import migrations, upgrade
-from solus.store import Store
+from stick import migrations, upgrade
+from stick.store import Store
 
 
 def _dir_with_store(tmp_path):

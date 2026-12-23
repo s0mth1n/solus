@@ -13,7 +13,7 @@ fails here rather than in a reader's hands.
 import ast
 import pathlib
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "solus"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "stick"
 
 
 def _raises():

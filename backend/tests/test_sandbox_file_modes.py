@@ -20,7 +20,7 @@ import os
 import tempfile
 import stat
 
-from solus import codeexec, privatefs, shellrun
+from stick import codeexec, privatefs, shellrun
 
 
 def _mode(path):

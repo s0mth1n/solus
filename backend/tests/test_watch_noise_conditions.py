@@ -19,8 +19,8 @@ import time
 
 import pytest
 
-from solus import egress
-from solus.agent import _watch_diff
+from stick import egress
+from stick.agent import _watch_diff
 from test_core import make_app, run
 
 
@@ -72,7 +72,7 @@ def _app(tmp_path):
 
 def _arm(app, args):
     """The watch tool itself, as the front turn calls it."""
-    from solus import tools
+    from stick import tools
     ctx = type("Ctx", (), {"store": app.store})()
     return run(tools._watch_add(args, ctx, app))
 
@@ -137,7 +137,7 @@ def test_an_older_row_whose_page_has_a_clock_does_not_refire(tmp_path, page):
     """A row written by the old build holds the hash of the raw text. The
     first check after the upgrade must read the same page as the same."""
     app = _app(tmp_path)
-    from solus.agent import _page_text
+    from stick.agent import _page_text
     body = _shop()
     raw = _page_text(body)
     wid = app.store.watch_add("https://shop.example/k", "changed", None,
@@ -364,7 +364,7 @@ def test_ignore_and_focus_are_bounded(tmp_path, page):
 def test_news_that_looks_like_noise_is_kept():
     """A departure time, an event date and a stock count are news; only the
     page's own stamp, a clock with seconds, 'ago' and viewers are masked."""
-    from solus import pagewatch as P
+    from stick import pagewatch as P
     for kept in ("Departs 14:05", "Concert moved to 5 Jan 2027",
                  "Only 2 left in stock", "Price Rs. 1,999"):
         assert P.mask(kept) == kept, kept
@@ -387,7 +387,7 @@ def test_news_that_looks_like_noise_is_kept():
     ("the sale has started", None),
 ])
 def test_his_words_as_a_rule(words, want):
-    from solus import pagewatch as P
+    from stick import pagewatch as P
     r = P.rule(words)
     if want is None:
         assert r is None
@@ -398,6 +398,6 @@ def test_his_words_as_a_rule(words, want):
 
 
 def test_a_model_number_is_not_read_as_the_price():
-    from solus import pagewatch as P
+    from stick import pagewatch as P
     r = P.rule("iphone under rs 60k")
     assert P.judge(r, "iPhone 15 Pro\nRs. 59,999")["value"] == "59,999"

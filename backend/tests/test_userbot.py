@@ -12,11 +12,11 @@ import os
 import pytest
 import yaml
 
-from solus import userbot
-from solus.agent import Solus
-from solus.config import Config, Provider, load
-from solus.llm import LLM
-from solus.store import Store
+from stick import userbot
+from stick.agent import Stick
+from stick.config import Config, Provider, load
+from stick.llm import LLM
+from stick.store import Store
 from test_core import APPS, FakeTG, make_cfg, make_unimportable, run
 
 
@@ -72,7 +72,7 @@ def _provs():
 
 def _app(tmp_path, **kw):
     cfg = make_cfg(tmp_path, _provs(), **kw)
-    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     APPS.append(app)
     return app
 
@@ -117,14 +117,14 @@ def test_with_no_session_nothing_loads_and_no_client_is_built(tmp_path,
     # and the agent never even imports the module unless the flag and the
     # session are both set: with it unimportable, a flag-off agent builds
     # and nothing tried to load it
-    make_unimportable(monkeypatch, "solus.userbot")
+    make_unimportable(monkeypatch, "stick.userbot")
     events = []
-    real = Solus.trace
+    real = Stick.trace
 
     def rec(self, event, **kw):
         events.append(event)
         return real(self, event, **kw)
-    monkeypatch.setattr(Solus, "trace", rec)
+    monkeypatch.setattr(Stick, "trace", rec)
     for sub, kw in (("c", {}), ("d", {"userbot_session": "u.session"}),
                     ("e", {"userbot_on": True})):
         app = _app(tmp_path / sub, **kw)
@@ -150,7 +150,7 @@ def test_the_session_is_never_the_bot_token_file(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="userbot.session"):
             cfg.validate()
     tok = tmp_path / "bot.tok"
-    monkeypatch.setenv("SOLUS_TG_TOKEN_FILE", str(tok))
+    monkeypatch.setenv("STICK_TG_TOKEN_FILE", str(tok))
     cfg = make_cfg(tmp_path, _provs(), userbot_on=True,
                    userbot_session="bot.tok")
     with pytest.raises(ValueError, match="bot token"):
@@ -163,7 +163,7 @@ def test_the_session_is_never_the_bot_token_file(tmp_path, monkeypatch):
                        "api_key_env": "K1", "model": "m1"}],
         "paths": {"data": str(tmp_path)},
         "userbot": {"enabled": True, "session": "me.session"}}))
-    monkeypatch.delenv("SOLUS_TG_TOKEN_FILE")
+    monkeypatch.delenv("STICK_TG_TOKEN_FILE")
     c = load(str(p))
     assert c.userbot_on is True
     assert c.userbot_session_path == os.path.realpath(
@@ -302,7 +302,7 @@ def test_the_session_check_cannot_be_walked_around(tmp_path, monkeypatch):
     """Links and odd names do not get the userbot onto the bot's files or
     the store: a symlink resolves to its target, a hard link is the same
     file, and anything that is not a *.session file is refused."""
-    monkeypatch.delenv("SOLUS_TG_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("STICK_TG_TOKEN_FILE", raising=False)
     tok = tmp_path / "telegram_token"
     tok.write_text("123:abc")
     (tmp_path / "solus.db").write_text("")

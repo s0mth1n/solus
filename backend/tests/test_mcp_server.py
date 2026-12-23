@@ -21,9 +21,9 @@ import types
 
 import pytest
 
-from solus import appapi, tools
-from solus import mcp_server as ms
-from solus.config import Provider
+from stick import appapi, tools
+from stick import mcp_server as ms
+from stick.config import Provider
 from test_core import make_app, make_cfg, run
 
 

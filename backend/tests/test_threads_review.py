@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from solus import people, threads  # noqa: E402
+from stick import people, threads  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 DAY = 86400

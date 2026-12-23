@@ -5,8 +5,8 @@ import base64
 import json
 import os
 
-from solus.appapi import AppAPI, load_token, safe_name
-from solus.store import Store
+from stick.appapi import AppAPI, load_token, safe_name
+from stick.store import Store
 
 
 async def req(api, method, path, body=None, token="tok", headers=None,
@@ -51,7 +51,7 @@ def test_health_and_auth(tmp_path):
         # a literal: it was "1" until the release number became 1.0.0 on
         # 12-16 and this assertion did not move with it. Compared against the
         # file, so the next bump does not turn this red again.
-        from solus import releases
+        from stick import releases
         assert s == 200 and h["ok"] and h["build"]
         assert h["version"] == releases.version(), (h["version"],
                                                     releases.version())
@@ -348,7 +348,7 @@ def test_safe_name():
 
 
 def test_outbox_pruned(tmp_path, monkeypatch):
-    from solus import appapi
+    from stick import appapi
     monkeypatch.setattr(appapi, "MAX_OUTBOX", 5)
     api, _ = make(tmp_path)
     for i in range(12):
@@ -358,7 +358,7 @@ def test_outbox_pruned(tmp_path, monkeypatch):
 
 
 def test_register_hook(tmp_path):
-    from solus import appapi
+    from stick import appapi
 
     class Cfg:
         data_dir = str(tmp_path)
@@ -416,7 +416,7 @@ def test_tool_hook_runs_browser_tools_without_a_model(tmp_path):
         assert s == 200 and json.loads(b) == {"ok": True, "result": "page text"}
         assert seen == [("browser_open", {"url": "https://x.example"})]
         seen.clear()
-        from solus.browser import Fail
+        from stick.browser import Fail
         for txt in ("Browser error: x", "FAILED #n (not found)",
                     "ok a\nFAILED b (x)", Fail("Nothing matched to click.")):
             async def bad(name, args, txt=txt):
@@ -435,7 +435,7 @@ def test_tool_hook_runs_browser_tools_without_a_model(tmp_path):
 
 
 def test_health_reports_build(tmp_path, monkeypatch):
-    monkeypatch.setenv("SOLUS_BUILD", "abc1234def")
+    monkeypatch.setenv("STICK_BUILD", "abc1234def")
 
     async def go():
         api, _ = make(tmp_path)
@@ -623,13 +623,13 @@ def test_delta_events_flow_through_outbox(tmp_path):
 
 def _trace_tool_capture():
     from types import SimpleNamespace
-    from solus.agent import Solus
+    from stick.agent import Stick
     sent = []
     fake = SimpleNamespace(
         _emit_app=lambda type_, **kw: sent.append((type_, kw)),
         trace=lambda *a, **kw: None,
     )
-    return Solus._trace_tool, fake, sent
+    return Stick._trace_tool, fake, sent
 
 
 def test_tool_call_event_carries_redacted_summaries():
@@ -682,16 +682,16 @@ def test_skill_read_is_emitted_as_skill_load_with_title():
 
 def test_started_event_has_ok_null_and_same_call_id(tmp_path):
     from types import SimpleNamespace
-    from solus.agent import Solus
+    from stick.agent import Stick
 
     async def go():
         api, _ = make(tmp_path)
         await api.start()
         fake = SimpleNamespace(
             _emit_app=lambda t, **kw: api.emit(t, **kw))
-        cid = Solus._tool_started(fake, {"name": "shell", "arguments":
+        cid = Stick._tool_started(fake, {"name": "shell", "arguments":
                                          '{"command": "echo hi"}'})
-        Solus._trace_tool(SimpleNamespace(
+        Stick._trace_tool(SimpleNamespace(
             _emit_app=fake._emit_app, trace=lambda *a, **k: None),
             {"name": "shell", "arguments": '{"command": "echo hi"}'},
             "exit 0\nhi", True, 1, 3, cid)
@@ -845,7 +845,7 @@ def test_history_search_clear_and_backfill(tmp_path):
 
 
 def test_secret_endpoint_is_write_only(tmp_path):
-    from solus import secrets
+    from stick import secrets
     secrets.configure(str(tmp_path))
 
     async def go():
@@ -1006,7 +1006,7 @@ def test_history_delete_day_works_without_a_tz_database(tmp_path, monkeypatch):
 def test_live_state_ask_streams_no_text_before_a_tool_ran():
     import asyncio
     from types import SimpleNamespace
-    from solus.agent import Solus
+    from stick.agent import Stick
     sent = []
 
     async def inner(msgs, **kw):
@@ -1017,10 +1017,10 @@ def test_live_state_ask_streams_no_text_before_a_tool_ran():
         appapi=object(), llm=SimpleNamespace(fast=False),
         _chat_inner=inner, _hold_front_text=True,
         _front_live_tool=False, _delegated_this_turn=False)
-    asyncio.run(Solus._chat(fake, [], _stream_app=True))
+    asyncio.run(Stick._chat(fake, [], _stream_app=True))
     assert not [e for e in sent if e[0] == "delta"]
     fake._hold_front_text = False       # any other ask still streams
-    asyncio.run(Solus._chat(fake, [], _stream_app=True))
+    asyncio.run(Stick._chat(fake, [], _stream_app=True))
     assert [e for e in sent if e[0] == "delta"]
 
 
@@ -1044,7 +1044,7 @@ def test_pause_with_paused_false_resumes(tmp_path):
 
 
 def test_react_event_names_the_owner_message_not_an_agent_bubble(tmp_path):
-    from solus.mirror import MirrorTG
+    from stick.mirror import MirrorTG
 
     class Real:
         async def react(self, mid, emoji):
@@ -1076,7 +1076,7 @@ def test_react_event_names_the_owner_message_not_an_agent_bubble(tmp_path):
 
 def test_turn_events_carry_ms_timestamps_and_turn_ms():
     from types import SimpleNamespace
-    from solus.agent import Solus
+    from stick.agent import Stick
     sent = []
 
     async def inner(item):
@@ -1084,25 +1084,25 @@ def test_turn_events_carry_ms_timestamps_and_turn_ms():
     fake = SimpleNamespace(
         _emit_app=lambda t, **kw: sent.append((t, kw)),
         _front_tasks=set(), _stopped_tasks=set(), _handle_inner=inner,
-        _hist_of=lambda m: None, _end_turn=lambda o, t0: Solus._end_turn(fake, o, t0),
+        _hist_of=lambda m: None, _end_turn=lambda o, t0: Stick._end_turn(fake, o, t0),
         # the real key function, not a stub: _end_turn calls it before
         # it can emit anything, so a fake without it failed on an
         # AttributeError instead of on the events it is about
-        _origin_key=Solus._origin_key,
+        _origin_key=Stick._origin_key,
         cfg=SimpleNamespace(_loaded_from=""),
         trace=lambda *a, **kw: None,
         store=SimpleNamespace(open_tasks_of=lambda o: []))
     # the config-generation boundary _turn now opens on (row 104), the real
     # methods rather than stubs: a fake without them failed on AttributeError
     # instead of on the events this test is about
-    fake._generation_open = lambda item: Solus._generation_open(fake, item)
-    fake._generation_close = lambda: Solus._generation_close(fake)
+    fake._generation_open = lambda item: Stick._generation_open(fake, item)
+    fake._generation_close = lambda: Stick._generation_close(fake)
     # the post-turn review spawn _end_turn now ends on (row 17), the real
     # method: with no auto_memory on this fake config it spawns nothing
-    fake._spawn_turn_review = lambda: Solus._spawn_turn_review(fake)
+    fake._spawn_turn_review = lambda: Stick._spawn_turn_review(fake)
 
     async def go():
-        await Solus._turn(fake, {"text": "hi"})
+        await Stick._turn(fake, {"text": "hi"})
     run(go())
     (t0, a), (t1, b) = sent
     assert (t0, t1) == ("turn_start", "turn_end")
@@ -1114,7 +1114,7 @@ def test_events_of_one_owner_message_carry_its_msg_id(tmp_path):
     """turn_start/turn_end/tool_call/reasoning inside a turn, and the
     worker's tool calls for a task that message started, share msg_id."""
     from types import SimpleNamespace
-    from solus import agent as A
+    from stick import agent as A
 
     async def go():
         api, got = make(tmp_path)
@@ -1125,28 +1125,28 @@ def test_events_of_one_owner_message_carry_its_msg_id(tmp_path):
         mid = got[0]["message_id"]
         fake = SimpleNamespace(appapi=api, _front_tasks=set(),
                                _stopped_tasks=set())
-        fake._emit_app = lambda t, **kw: A.Solus._emit_app(fake, t, **kw)
-        fake._hist_of = lambda m: A.Solus._hist_of(fake, m)
+        fake._emit_app = lambda t, **kw: A.Stick._emit_app(fake, t, **kw)
+        fake._hist_of = lambda m: A.Stick._hist_of(fake, m)
         fake.store = api.store
-        fake._end_turn = lambda o, t0: A.Solus._end_turn(fake, o, t0)
+        fake._end_turn = lambda o, t0: A.Stick._end_turn(fake, o, t0)
         # _end_turn's first call is the origin key; a fake without it
         # failed on AttributeError, not on the msg_id it is about
-        fake._origin_key = A.Solus._origin_key
+        fake._origin_key = A.Stick._origin_key
         # the config-generation boundary, the real methods (row 104)
-        fake._generation_open = lambda item: A.Solus._generation_open(fake, item)
-        fake._generation_close = lambda: A.Solus._generation_close(fake)
+        fake._generation_open = lambda item: A.Stick._generation_open(fake, item)
+        fake._generation_close = lambda: A.Stick._generation_close(fake)
         fake.cfg = SimpleNamespace(_loaded_from="")
         fake.trace = lambda *a, **kw: None
         # the real post-turn review spawn (row 17); no auto_memory here, so
         # it spawns nothing and the events are the only thing under test
-        fake._spawn_turn_review = lambda: A.Solus._spawn_turn_review(fake)
+        fake._spawn_turn_review = lambda: A.Stick._spawn_turn_review(fake)
 
         async def inner(item):
             fake._emit_app("tool_call", name="shell", ok=True)
             fake._emit_app("reasoning", text="thinking")
             fake._emit_app("reply", text="done")
         fake._handle_inner = inner
-        await A.Solus._turn(fake, {"text": "list files", "message_id": mid})
+        await A.Stick._turn(fake, {"text": "list files", "message_id": mid})
         rows = [(r[0], json.loads(r[1])) for r in api.store.db.execute(
             "SELECT type, payload FROM app_outbox ORDER BY seq")]
         by = {t: p for t, p in rows}

@@ -5,7 +5,7 @@ PARITY C9 says "a weekday is computed, never guessed" and its check sends
 On main 70fa5dde that check fails with "nothing was stored": the composer that
 writes a dated fact in code (agent._day_fact) reads "<subject> is <weekday>"
 and "<subject> is on <weekday>", so the modifier in front of the weekday made
-the sentence invisible to it. solus/dates.py resolved the phrase correctly the
+the sentence invisible to it. stick/dates.py resolved the phrase correctly the
 whole time - the front prompt carried the date - but nothing composed a fact
 for it to pin, so nothing was kept.
 
@@ -22,8 +22,8 @@ import datetime
 import re
 
 from evals.behaviour import Door
-from solus import usage
-from solus.agent import _next_weekday_on
+from stick import usage
+from stick.agent import _next_weekday_on
 
 
 def _today():
@@ -194,7 +194,7 @@ def test_a_duration_he_gave_is_stored_as_the_date_it_lands_on():
     """12-19: "the rent is due in two weeks" stored nothing at all.
 
     The composer's phrase list knew weekdays, "tomorrow" and "next week", so a
-    duration had no path - while solus/dates.py had read "in N weeks" all
+    duration had no path - while stick/dates.py had read "in N weeks" all
     along. The row now carries the date it falls on, and the word he used
     ("due") stays in the sentence rather than being dropped for the day.
     """

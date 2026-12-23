@@ -16,8 +16,8 @@ _window_of that ignored the provider and returned a minute would fail.
 import time
 
 from test_core import make_cfg
-from solus.llm import LLM
-from solus.config import Provider
+from stick.llm import LLM
+from stick.config import Provider
 
 
 def _llm(tmp_path, **kw):
@@ -92,7 +92,7 @@ def _pin_clock(monkeypatch, hour, minute=0):
     sentence with no day in it. The test demanded a day word anyway. Both
     sides are pinned here so neither can drift with the clock again."""
     from datetime import datetime, timedelta, timezone
-    from solus import dates, llm as llm_mod
+    from stick import dates, llm as llm_mod
     IST = timezone(timedelta(hours=5, minutes=30))
     pinned = datetime(2026, 12, 17, hour, minute, tzinfo=IST).timestamp()
     monkeypatch.setattr(llm_mod.time, "time", lambda: pinned)
@@ -151,7 +151,7 @@ def test_three_refusals_then_an_answer_on_the_next_attempt(tmp_path):
     """
     import pytest as _pytest
     from test_core import make_app, run
-    from solus.llm import AllProvidersDown
+    from stick.llm import AllProvidersDown
 
     app, srv = make_app(tmp_path, [
         {"status": 429, "headers": {"Retry-After": "60"}},

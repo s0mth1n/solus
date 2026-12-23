@@ -8,7 +8,7 @@ the composer cannot be fixed in one place and bypassed in another.
 import asyncio
 
 from test_core import make_app, run
-from solus.agent import _next_weekday_on
+from stick.agent import _next_weekday_on
 import datetime
 
 

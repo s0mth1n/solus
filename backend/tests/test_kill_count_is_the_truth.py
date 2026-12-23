@@ -13,7 +13,7 @@ and one whose kill cannot be confirmed is not counted and is named instead.
 import asyncio
 import os
 
-from solus import shellrun
+from stick import shellrun
 
 
 def run(coro):

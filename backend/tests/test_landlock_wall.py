@@ -13,9 +13,9 @@ import pathlib
 
 import pytest
 
-from solus import landlock, shellrun, tools
-from solus.config import Config
-from solus.store import Store
+from stick import landlock, shellrun, tools
+from stick.config import Config
+from stick.store import Store
 
 
 def _app(tmp_path, monkeypatch):
@@ -116,7 +116,7 @@ def test_a_detached_job_gets_the_wall_too(tmp_path, monkeypatch, wall):
     registry and log."""
     import time
 
-    from solus import bgjob
+    from stick import bgjob
 
     cfg, ctx, data = _app(tmp_path, monkeypatch)
     out = _shell_start(ctx, "python3 -c \"print(open(" + _built(
@@ -147,7 +147,7 @@ def test_the_proc_arm_stays_even_with_the_wall_up():
     filesystem arms stand down when a wall is up; this one must not."""
     from types import SimpleNamespace
 
-    from solus import unconfined
+    from stick import unconfined
 
     cfg = SimpleNamespace(unconfined_refuse=True, data_dir="/tmp",
                           deny_paths=[])

@@ -15,15 +15,15 @@ import os
 import sqlite3
 import types
 
-from solus import health as H
-from solus.agent import Solus
-from solus.store import Store
+from stick import health as H
+from stick.agent import Stick
+from stick.store import Store
 
 CONFIG = """\
 deployment: "test"
 telegram:
   enabled: false
-  token_env: SOLUS_TG_TOKEN
+  token_env: STICK_TG_TOKEN
   allowed_users: []
 services:
   app_api: true
@@ -159,10 +159,10 @@ def test_a_registry_that_is_not_the_shape_expected_does_not_raise(tmp_path):
 def _stub(store):
     stub = types.SimpleNamespace(store=store, _stopping=False)
     stub.trace = lambda *a, **k: None
-    stub._loops_state_write = lambda: Solus._loops_state_write(stub)
-    stub._task_stopped = lambda name, task, oneshot=False: Solus._task_stopped(
+    stub._loops_state_write = lambda: Stick._loops_state_write(stub)
+    stub._task_stopped = lambda name, task, oneshot=False: Stick._task_stopped(
         stub, name, task, oneshot)
-    stub.LOOPS_STATE_MAX = Solus.LOOPS_STATE_MAX
+    stub.LOOPS_STATE_MAX = Stick.LOOPS_STATE_MAX
     return stub
 
 
@@ -175,7 +175,7 @@ def test_a_held_task_is_written_as_running_and_its_end_as_stopped(tmp_path):
     stub = _stub(st)
 
     async def scenario():
-        task = Solus._hold_task(stub, "loop:alive", _forever())
+        task = Stick._hold_task(stub, "loop:alive", _forever())
         state = json.loads(st.kv_get("loops_state"))
         assert "loop:alive" in state["running"]
         task.cancel()
@@ -203,7 +203,7 @@ def test_a_task_that_returns_is_recorded_as_returned(tmp_path):
         loop.run_until_complete(task)
     finally:
         loop.close()
-    Solus._task_stopped(stub, "loop:poll", task)
+    Stick._task_stopped(stub, "loop:poll", task)
     state = json.loads(st.kv_get("loops_state"))
     assert state["ended"]["loop:poll"]["how"] == "returned"
     assert state["ended"]["loop:poll"]["at"] > 0
@@ -249,11 +249,11 @@ def test_a_replacement_started_before_the_old_task_ends_keeps_it_running(tmp_pat
     health says STOPPED about a loop that is running."""
     st = Store(str(tmp_path))
     stub = _stub(st)
-    stub.LOOPS_STATE_MAX = Solus.LOOPS_STATE_MAX
+    stub.LOOPS_STATE_MAX = Stick.LOOPS_STATE_MAX
 
     async def scenario():
-        old = Solus._hold_task(stub, "loop:watch", _forever())
-        new = Solus._hold_task(stub, "loop:watch", _forever())
+        old = Stick._hold_task(stub, "loop:watch", _forever())
+        new = Stick._hold_task(stub, "loop:watch", _forever())
         old.cancel()
         try:
             await old
@@ -279,10 +279,10 @@ def test_a_replacement_started_before_the_old_task_ends_keeps_it_running(tmp_pat
 def test_an_end_that_lands_before_a_restart_is_cleared_by_the_start(tmp_path):
     st = Store(str(tmp_path))
     stub = _stub(st)
-    stub.LOOPS_STATE_MAX = Solus.LOOPS_STATE_MAX
+    stub.LOOPS_STATE_MAX = Stick.LOOPS_STATE_MAX
 
     async def scenario():
-        old = Solus._hold_task(stub, "loop:watch", _forever())
+        old = Stick._hold_task(stub, "loop:watch", _forever())
         old.cancel()
         try:
             await old
@@ -291,7 +291,7 @@ def test_an_end_that_lands_before_a_restart_is_cleared_by_the_start(tmp_path):
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert "loop:watch" in json.loads(st.kv_get("loops_state"))["ended"]
-        new = Solus._hold_task(stub, "loop:watch", _forever())
+        new = Stick._hold_task(stub, "loop:watch", _forever())
         state = json.loads(st.kv_get("loops_state"))
         assert "loop:watch" in state["running"]
         assert "loop:watch" not in state["ended"]
@@ -316,7 +316,7 @@ def test_the_write_guard_swallows_a_store_that_raises_anything(tmp_path):
         raise RuntimeError("the store is gone")
 
     st.kv_set = boom
-    Solus._loops_state_write(stub)          # must not raise
+    Stick._loops_state_write(stub)          # must not raise
     assert [e for e, _ in traced] == ["loops_state_unsaved"]
     assert traced[0][1]["err"] == "RuntimeError"
 
@@ -331,7 +331,7 @@ def test_a_state_that_will_not_fit_is_said_not_cut(tmp_path):
     stub.__dict__["_loop_ends"] = {
         "loop:l%02d" % i: {"at": 1797460000.0 + i, "how": "returned",
                            "err": ""} for i in range(30)}
-    Solus._loops_state_write(stub)
+    Stick._loops_state_write(stub)
     state = json.loads(st.kv_get("loops_state"))     # it is still json
     assert state.get("overflow")
     h = H.health(_cfg(tmp_path, tmp_path), probe_telegram=False)
@@ -356,7 +356,7 @@ def test_a_oneshot_startup_step_that_finishes_is_not_a_stopped_loop(tmp_path):
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        task = Solus._hold_task(stub, "startup:mcp", startup(), oneshot=True)
+        task = Stick._hold_task(stub, "startup:mcp", startup(), oneshot=True)
         loop.run_until_complete(task)
     finally:
         loop.close()

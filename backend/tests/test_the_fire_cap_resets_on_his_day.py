@@ -12,8 +12,8 @@ import time
 
 import pytest
 
-from solus import dates
-from solus.store import Store
+from stick import dates
+from stick.store import Store
 
 
 @pytest.fixture(autouse=True)

@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from solus import doctor
+from stick import doctor
 from test_core import make_app, run
 
 

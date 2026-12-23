@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
-from solus.store import Store  # noqa: E402
+from stick.store import Store  # noqa: E402
 from test_core import turns_called  # noqa: E402
 
 
@@ -91,7 +91,7 @@ def test_sb1_login_job_routes_through_manifest_no_android_pointer(tmp_path):
     the access manifest and names the missing hdfc login; no owner-facing
     text mentions Android or an accessibility service (there is no
     Android app)."""
-    from solus import prompts
+    from stick import prompts
     for block in (prompts.PHONE_OFF, prompts.PHONE_ON, prompts.WORKER_PHONE):
         assert "accessibility service" not in block
         assert "Android settings" not in block or "never point him" in block

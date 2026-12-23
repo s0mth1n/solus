@@ -12,8 +12,8 @@ import asyncio
 import tempfile
 
 from test_whatsapp import creds
-from solus import whatsapp as W
-from solus.store import Store
+from stick import whatsapp as W
+from stick.store import Store
 
 T0 = 1_000_000.0
 
@@ -105,8 +105,8 @@ def test_a_stated_window_is_never_undercut(monkeypatch):
 def test_telegram_drops_a_window_longer_than_it_holds(monkeypatch):
     """Same rule on the door he actually uses: a refusal of an hour against a
     one-hour deadline is a drop, not a wait at the cap."""
-    from solus import telegram as T
-    from solus.store import Store
+    from stick import telegram as T
+    from stick.store import Store
     clock = Clock()
     monkeypatch.setattr(T.time, "time", clock)
     tg = T.Telegram(token="t", allowed_users=[1],

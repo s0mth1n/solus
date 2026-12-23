@@ -15,7 +15,7 @@ first line of something.
 import asyncio
 import os
 
-from solus import doctor as _doctor
+from stick import doctor as _doctor
 from test_core import make_app, run
 
 HEADER = "A self-check failed at boot."

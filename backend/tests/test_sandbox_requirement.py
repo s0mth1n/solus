@@ -12,8 +12,8 @@ import types
 
 import pytest
 
-from solus import shellrun, tools
-from solus.store import Store
+from stick import shellrun, tools
+from stick.store import Store
 
 
 def _ctx(tmp_path, required):
@@ -44,7 +44,7 @@ def test_a_required_box_refuses_when_no_rung_can_confine_it(monkeypatch,
     (12-19). Landlock counts as confinement, so the ladder has to be taken
     down entirely before this refusal is the answer - which is the box this
     test is about."""
-    from solus import confinement, landlock, sandbox
+    from stick import confinement, landlock, sandbox
     monkeypatch.setattr(landlock, "probe",
                         lambda: {"available": False, "abi": 0, "why": ""})
     monkeypatch.setattr(confinement, "_run_landlock_probe",
@@ -72,7 +72,7 @@ def test_a_box_with_no_rung_left_runs_and_says_nothing_confined_it(monkeypatch,
     names all three rungs and says what running unconfined means. The refusal
     is the required box's answer, tested above.
     """
-    from solus import confinement, landlock, sandbox
+    from stick import confinement, landlock, sandbox
     monkeypatch.setattr(landlock, "probe",
                         lambda: {"available": False, "abi": 0,
                                  "why": "no landlock here"})
@@ -97,7 +97,7 @@ def test_an_optional_box_with_a_wall_says_the_wall_is_what_confines_it(
     other direction - and the network half of it is not withheld by a wall
     either, so the note has to say which one it has.
     """
-    from solus import landlock
+    from stick import landlock
     if not landlock.probe()["available"]:
         # THE SENTENCE THIS TEST ASSERTS NEEDS A KERNEL THAT CAN BUILD THE
         # WALL. Forcing the probe to say yes on a kernel with no landlock
@@ -106,7 +106,7 @@ def test_an_optional_box_with_a_wall_says_the_wall_is_what_confines_it(
         # be measuring this box's kernel rather than the code.
         pytest.skip("no landlock on this kernel: the wall cannot be built "
                     "here, so this box cannot produce the sentence")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
     (tmp_path / "Solus-live").mkdir()
     (tmp_path / "out").mkdir(exist_ok=True)
     monkeypatch.setattr(landlock, "probe",

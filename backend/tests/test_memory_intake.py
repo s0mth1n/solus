@@ -8,8 +8,8 @@ nothing, and a drop is visible instead of being found by a wrong answer.
 
 import tempfile
 
-from solus import heartbeat
-from solus.store import Store
+from stick import heartbeat
+from stick.store import Store
 
 TEXT = "mom's flight lands 6pm sunday"
 

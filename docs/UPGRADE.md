@@ -3,7 +3,7 @@
 An upgrade is the same command as the install:
 
 ```sh
-sudo SOLUS_GIT_TOKEN=<pat> bash deploy/install.sh
+sudo STICK_GIT_TOKEN=<pat> bash deploy/install.sh
 ```
 
 It keeps the data directory, the config and the keys, brings the schema
@@ -16,7 +16,7 @@ the previous version back, with the data it had.
    `origin/<branch>`, it says `already current: 1.0.1 (2b8039a), nothing to
    do` and stops. No restart for a no-op.
 2. **Preflight the migrations on a copy.** The new revision is staged in a
-   temporary git worktree, and `python -m solus --upgrade-check` runs its
+   temporary git worktree, and `python -m stick --upgrade-check` runs its
    migrations against a *copy* of the live database. Nothing in the data
    directory is touched by this step. If a migration cannot run, the install
    stops here, still on the old version and still running:
@@ -26,7 +26,7 @@ the previous version back, with the data it had.
    release number, the build, the revision, the schema version, and later the
    pre-migration backup. A rollback needs all five to be honest.
 4. **Check out the new revision, then migrate his data** with
-   `python -m solus --migrate <config>`. The data migration takes a verified
+   `python -m stick --migrate <config>`. The data migration takes a verified
    backup first (`data/backups/pre-migration-v<N>-<stamp>.db`), and its path
    goes into the record. An upgrade either finishes migrated or says why not.
 5. **The rest of the install**: venv topped up, config and keys left alone,
@@ -35,7 +35,7 @@ the previous version back, with the data it had.
 ## What a rollback does
 
 ```sh
-sudo SOLUS_GIT_TOKEN=<pat> bash deploy/install.sh --rollback
+sudo STICK_GIT_TOKEN=<pat> bash deploy/install.sh --rollback
 ```
 
 It reads `.previous-version` and decides between two real cases, saying which
@@ -97,8 +97,8 @@ working tree and a second release commit on top:
 ## The commands this relies on
 
 ```sh
-python -m solus --upgrade-check /etc/solus/config.yaml   # would the migrations run?
-python -m solus --migrate /etc/solus/config.yaml         # bring the data up now
+python -m stick --upgrade-check /etc/solus/config.yaml   # would the migrations run?
+python -m stick --migrate /etc/solus/config.yaml         # bring the data up now
 ```
 
 `--upgrade-check` runs the migrations on a copy and touches nothing.

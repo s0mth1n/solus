@@ -6,7 +6,7 @@ argued:
 1. IT WROTE TO LIVE PATHS. shellrun.workspace_root() defaults to
    /var/lib/solus-work, which on the deployed box is the agent's real shell
    workspace, and it appeared within the first minute of a root run. conftest
-   pins SOLUS_WORKSPACE_ROOT to a path that cannot exist, but a test that
+   pins STICK_WORKSPACE_ROOT to a path that cannot exist, but a test that
    clears the variable, or a code path that falls back to the default, still
    reached the real one - and as root nothing stops it. So the suite process
    carries an audit hook: any write, create, delete, chmod, rename or child cwd
@@ -125,7 +125,7 @@ def _audit(event, args):
                 traceback.print_stack(file=sys.stderr)
             raise PermissionError(
                 f"the test suite may not touch the live path {hit} ({event}); "
-                "set SOLUS_WORKSPACE_ROOT or a tmp path for this test")
+                "set STICK_WORKSPACE_ROOT or a tmp path for this test")
 
 
 def arm() -> None:
@@ -139,13 +139,13 @@ def arm() -> None:
     """
     if not getattr(sys, "_solus_host_guard", False):
         sys.addaudithook(_audit)
-        sys._solus_host_guard = True
+        sys._stick_host_guard = True
     _ARMED[0] = True
     arm_tasks()
 
 
 # ------------------------------------------------------------- processes
-TAG_VAR = "SOLUS_TEST_PROCESS_TAG"
+TAG_VAR = "STICK_TEST_PROCESS_TAG"
 _SEQ = [0]
 
 
@@ -353,7 +353,7 @@ def _record(loop, context) -> None:
     the test with the exception's own text". A loop context with no exception
     is a different thing: `Task was destroyed but it is pending!` is what the
     product's own fire-and-forget receipt task reports when a test's loop is
-    torn down under it (solus/agent.py:36350, measured: test_word_sets.py and
+    torn down under it (stick/agent.py:36350, measured: test_word_sets.py and
     test_turn_review.py, 29 passed with the arms off and reds with them on),
     and the test did not leak that task - it is the app being torn down. A
     task still running at teardown is the snapshot arm's job, and it judges
@@ -543,7 +543,7 @@ def arm_tasks() -> None:
                 _remember(self)
             except Exception:       # noqa: BLE001
                 pass
-        _init._solus_watch_tasks = True
+        _init._stick_watch_tasks = True
         _be.BaseEventLoop.__init__ = _init
     set_loop = asyncio.set_event_loop
     if not getattr(set_loop, "_solus_watch_tasks", False):
@@ -554,7 +554,7 @@ def arm_tasks() -> None:
                     _remember(loop)
                 except Exception:   # noqa: BLE001
                     pass
-        _set._solus_watch_tasks = True
+        _set._stick_watch_tasks = True
         asyncio.set_event_loop = _set
     try:
         _remember(asyncio.get_running_loop())

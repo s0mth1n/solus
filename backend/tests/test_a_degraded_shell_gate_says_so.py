@@ -12,7 +12,7 @@ and not a warning on every turn.
 """
 import sys
 
-from solus import doctor
+from stick import doctor
 from test_core import make_app, make_unimportable
 
 
@@ -25,8 +25,8 @@ def test_a_whole_box_says_the_gate_is_whole(tmp_path, monkeypatch):
     stub stands in for the wheels so the positive branch is pinned on a box
     that may not have them."""
     import types
-    monkeypatch.setitem(sys.modules, "solus.shellgate",
-                        types.ModuleType("solus.shellgate"))
+    monkeypatch.setitem(sys.modules, "stick.shellgate",
+                        types.ModuleType("stick.shellgate"))
     app, srv = make_app(tmp_path, [])
     try:
         report = doctor.doctor(app)
@@ -45,10 +45,10 @@ def test_a_box_without_the_parser_says_the_gate_is_degraded(tmp_path,
         # Both halves of that - sys.modules and the attribute the import
         # machinery left on the package - or the stub is bypassed on a box
         # where another file has already imported the gate (12-19).
-        make_unimportable(monkeypatch, "solus.shellgate")
+        make_unimportable(monkeypatch, "stick.shellgate")
         report = doctor.doctor(app)
         try:
-            from solus import shellgate  # noqa: F401
+            from stick import shellgate  # noqa: F401
             raised = False
         except Exception:
             raised = True

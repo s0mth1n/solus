@@ -6,7 +6,7 @@ and... is taking longer than usual." The notice spliced his own message into
 the middle of a fixed sentence, so it read as garbled text rather than as
 "still working". The user's turn text is never a name for what is running.
 """
-from solus.agent import _stall_notice_text
+from stick.agent import _stall_notice_text
 
 
 def test_a_plain_stall_line_never_repeats_the_users_own_text():

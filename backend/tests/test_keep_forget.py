@@ -12,16 +12,16 @@ of it.
 import asyncio
 import time
 
-from solus import budget
-from solus.agent import Solus
-from solus.store import Store
-from solus.llm import LLM
+from stick import budget
+from stick.agent import Stick
+from stick.store import Store
+from stick.llm import LLM
 from test_core import FakeTG, make_cfg
 
 
 def _app(tmp_path, **kw):
     cfg = make_cfg(tmp_path, [], **kw)
-    return Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    return Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
 
 
 def _pre(app, text, msg_id=1):

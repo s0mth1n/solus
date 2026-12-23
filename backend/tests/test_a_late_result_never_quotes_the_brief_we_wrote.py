@@ -18,7 +18,7 @@ its first clause, because the rest of that sentence is the shape he asked for
 ("and give me a table"). A brief the app wrote with no such part gets no label
 at all, and the marker falls back to naming the message it answers.
 """
-from solus.agent import Solus, _REC_BRIEF
+from stick.agent import Stick, _REC_BRIEF
 
 REPLY = "Three laptop: 3 rows."
 HIS_ASK = ("compare three laptops under 60000 rupees and give me a table "
@@ -27,7 +27,7 @@ BRIEF = _REC_BRIEF + "\n\nHis question: " + HIS_ASK
 
 
 def _marked(brief, his_text=""):
-    a = object.__new__(Solus)
+    a = object.__new__(Stick)
     a._last_answered_mid = 0
     a.trace = lambda *args, **kw: None
     a._tt = lambda: ({}, {1: his_text} if his_text else {})

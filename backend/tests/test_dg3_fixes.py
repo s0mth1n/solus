@@ -144,7 +144,7 @@ def test_event_fallback_never_stores_corrections_or_requests(tmp_path):
     as live facts ('write a file with 5 city names', 'actually it lands
     at 7pm') and the junk row superseded the canonical one. Only plain
     dated statements may be kept as written."""
-    from solus.agent import _event_sentences
+    from stick.agent import _event_sentences
     assert _event_sentences("actually it lands at 7pm") == []
     assert _event_sentences("write a file with 5 city names") == []
     assert _event_sentences("remind me to call the bank at 5pm") == []
@@ -406,7 +406,7 @@ def test_sb4b_parked_turn_surfaces_and_never_lost(tmp_path, monkeypatch):
     minutes. A long park names the wait at once; when no model frees up
     the surfacing note lands; and a parked turn that breaks for another
     reason becomes a resumable dropped turn, never a silent loss."""
-    import solus.agent as A
+    import stick.agent as A
     real_sleep = asyncio.sleep
 
     async def fast(t, *a, **k):
@@ -526,8 +526,8 @@ def test_a_single_provider_retry_says_it_is_still_rate_limited(tmp_path,
     to recover the moment the limit clears, but it must not be silent: a
     retry that runs past a couple of seconds says the same thing the park
     path says, once for the wait, and says nothing once it succeeds."""
-    import solus.llm as L
-    import solus.agent as A
+    import stick.llm as L
+    import stick.agent as A
     real_sleep = asyncio.sleep
 
     async def fast(t, *a, **k):
