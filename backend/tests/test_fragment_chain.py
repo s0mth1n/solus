@@ -7,6 +7,16 @@ from test_core import make_app, run, turns_called
 from stick.agent import _chain_open
 
 
+
+async def _until(cond, cap):
+    """Return as soon as cond() is truthy, or after cap seconds. A fixed sleep
+    before an assert is what made these tests fail on a loaded runner (main
+    CI, 3 of 22 runs); the assert after it still decides."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + cap
+    while not cond() and loop.time() < end:
+        await asyncio.sleep(0.05)
+
 def test_chain_open_shape():
     mk = lambda *t: [{"text": x} for x in t]
     assert _chain_open(mk("my gate code is"))                 # short, no end
@@ -72,7 +82,12 @@ def test_chain_held_and_answered_once(tmp_path):
         assert _calls_with(srv, "gate code") == []
         await app._route({"text": "save that as a fact please.",
                           "message_id": 3})
-        await asyncio.sleep(1.0)
+        # WAIT FOR THE ANSWER, NOT FOR A FIXED SECOND (12-23): on a loaded
+        # CI runner the stitched turn could take longer than 1.0 s and the
+        # test saw nothing sent. Then wait a little more, so a second answer
+        # would still be caught.
+        await _until(lambda: app.tg.sent, 15)
+        await asyncio.sleep(0.6)
     run(go())
     calls = _calls_with(srv, "gate code")
     # one turn: the retry re-asks the SAME stitched turn, never a fragment of
@@ -99,7 +114,9 @@ def test_complete_request_not_held(tmp_path):
     async def go():
         await app._route({"text": "what is the time in tokyo now?",
                           "message_id": 1})
-        await asyncio.sleep(0.4)           # one debounce, no hold
+        # one debounce, no hold; waited for rather than slept for (12-23)
+        await _until(lambda: _calls_with(srv, "tokyo"), 15)
+        await asyncio.sleep(0.4)
     run(go())
     assert len(_calls_with(srv, "tokyo")) == 1
     srv.stop()
@@ -413,7 +430,8 @@ def test_the_overflow_flush_has_its_own_handle(tmp_path):
             await app._route({"text": f"fragment {i} of one thought",
                               "message_id": 300 + i})
             await asyncio.sleep(0.05)
-        await asyncio.sleep(0.6)          # the capped flush has run
+        # the capped flush has run: waited for rather than slept for (12-23)
+        await _until(lambda: getattr(app, "_burst_overflow", None), 15)
 
     run(go())
     srv.stop()
