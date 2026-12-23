@@ -343,7 +343,9 @@ def test_z5_history_search_hardened(tmp_path):
     the test holds, and what it is named for, is that the `%` matches nothing
     of its own and that the row with both words ranks first (20 Dec, #187).
     """
-    from stick.store import UNTRUSTED_PRE
+    # his own chat carries the past-chat label (#294 follow-up)
+    from stick.labels import label_for, PAST_CHAT
+    UNTRUSTED_PRE = label_for(PAST_CHAT)
     st = Store(str(tmp_path))
     st.add_message("chat", "user", "I am 100% sure about this")
     st.add_message("chat", "user", "count to 1000 sure thing")
@@ -366,7 +368,7 @@ def test_z5_history_search_hardened(tmp_path):
     st.add_message("chat", "user", "ramble " + "x" * 500)
     hit = st.history_search("ramble")[0]
     assert hit.startswith(UNTRUSTED_PRE)
-    quote = hit[len(UNTRUSTED_PRE):].split(": ", 1)[1]
+    quote = hit[len(UNTRUSTED_PRE):].split(": ", 1)[1]  # after "[day] role #id"
     assert len(quote) <= 300, len(quote)
     assert quote.count("x") <= 300, quote.count("x")
 

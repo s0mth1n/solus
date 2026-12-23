@@ -2244,6 +2244,10 @@ class Stick:
         _vis.set_owner(lambda n: _out._owns_number(store, n))
         self.llm = llm
         try:
+            llm.on_key_out = self._key_out_soon
+        except Exception:
+            pass
+        try:
             cfg.apply_tuning()
         except Exception:
             pass
@@ -6921,10 +6925,13 @@ class Stick:
         # WHAT THE KILL ACTUALLY CUT OFF (#297): this counted only background
         # tasks, so a hard kill during a chat turn wrote interrupted: 0 over
         # a turn row the same boot was about to close as interrupted.
+        # ONE LIST, ITS LENGTH IS THE COUNT (#297 follow-up): this counted
+        # every open turn, so a reply the record showed had landed, and a turn
+        # too old to name, were counted as cut off beside a line that never
+        # named them. Now the count is the turns this boot names to him.
         _turns_cut = 0
         try:
             for row in self.store.turns_open():
-                _turns_cut += 1
                 if row["stage"] == "sending":
                     # ASK THE RECORD, DO NOT GUESS (12-17). This used to close
                     # the row as "answered" on the assumption that a reply
@@ -6960,6 +6967,7 @@ class Stick:
                         except Exception:       # noqa: BLE001
                             pass
                         await self._say(_line)
+                        _turns_cut += 1
                         self.trace("turn_sending_unknown_said", id=row["id"])
                     continue
                 _age = max(0.0, time.time() - float(row["ts"] or 0))
@@ -7002,8 +7010,10 @@ class Stick:
                     except Exception:       # noqa: BLE001
                         pass
                     await self._say(_line)
+                    _turns_cut += 1
                     continue
                 cut.append((row["text"] or "").strip())
+                _turns_cut += 1
                 self.store.turn_close(row["id"], "interrupted")
                 self.trace("turn_interrupted", id=row["id"],
                            text=(row["text"] or "")[:60], tries=_tries)
@@ -7035,6 +7045,17 @@ class Stick:
                 await self._say(line, repeat_ok=True)
             self.trace("turn_interrupted_notice", n=len(cut),
                        too_old=too_old, gave_up=gave_up)
+            if len(cut) > 3:
+                # past three the rest are counted, so the count is still the
+                # list he was given
+                _more = len(cut) - 3
+                _ml = (f"{_more} more {'ask was' if _more == 1 else 'asks were'}"
+                       " cut off the same way. Say retry and I'll run them.")
+                try:
+                    self.store.add_message(CHAT_SESSION, "assistant", _ml)
+                except Exception:       # noqa: BLE001
+                    pass
+                await self._say(_ml, repeat_ok=True)
         # A PARK THE LAST PROCESS LEFT BEHIND (12-20): the models were down,
         # the turn was waiting, and the process exited with the wait in it.
         # Said and re-armed here, so the reaction on his message is not the
@@ -7181,6 +7202,7 @@ class Stick:
         # the pulse's presence is its own question: "was there a previous run"
         # is not "how long was the gap"
         last = float(self._boot_pulse) if self._boot_pulse is not None else 0.0
+        _clean_ts = None
         try:
             from . import crashnote as _crashnote
             _mark = _crashnote.read_clean(self.cfg.data_dir)
@@ -7209,6 +7231,7 @@ class Stick:
                     self.trace("clean_marker_ts_rejected", ts=_mt)
                 elif self._boot_pulse is None or _mt >= float(self._boot_pulse) - 1:
                     clean = True
+                    _clean_ts = _mt
         except Exception:       # noqa: BLE001 - the store flag still stands
             pass
         if getattr(self.store, "recovered_from", None):
@@ -7239,6 +7262,14 @@ class Stick:
         await self._cap_blind_check()
         prev_exit = ("first" if not str(_raw_alive or "").strip() else
                      "clean" if clean else "killed")
+        # ONE RECORD FOR THE LINE AND THE TRACE (#297 follow-up): exact after
+        # a clean stop (from the stop's own time), a range after a kill (the
+        # last pulse and the one that never came)
+        self._boot_down = _bo_gap.downtime(prev_exit, _raw_alive, _clean_ts)
+        if self._boot_down is not None:
+            self._boot_gap = self._boot_down[1]
+        self._boot_down_words = (_bo_gap.down_words(*self._boot_down)
+                                 if self._boot_down is not None else "")
         # THE PID SAYS WHICH BOOT THIS IS (B12, 12-19): two boots 22s apart
         # on the phone were either the app's own restart (same process) or a
         # new process after Android killed the old one, and the line could not
@@ -7247,7 +7278,9 @@ class Stick:
                    rss_mb=_rss_mb(),
                    prev_exit=prev_exit, pid=os.getpid(),
                    down_s=(round(self._boot_gap)
-                           if self._boot_gap is not None else None))
+                           if self._boot_gap is not None else None),
+                   down_least=(round(self._boot_down[0])
+                               if self._boot_down is not None else None))
         await self._say_why_it_restarted(prev_exit, self._boot_gap)
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
@@ -7502,11 +7535,13 @@ class Stick:
                             schedules=[str(r["text"] or "")[:60] for r in
                                        self.store.schedules_due(
                                            time.time())],
-                            tasks=[str(t["title"] or "") for t in lost]
+                            tasks=[str(t["title"] or "") for t in lost],
+                            down=getattr(self, "_boot_down_words", "")
                         ) + "\n" + text
                     else:
                         text += ("\nI was down for "
-                                 + _bo.phrase(_gap) + ".")
+                                 + (getattr(self, "_boot_down_words", "")
+                                    or _bo.phrase(_gap)) + ".")
                 except Exception:  # noqa: BLE001
                     pass
             # a scrub that could not run belongs in this line: it is the one
@@ -7602,7 +7637,8 @@ class Stick:
                            for r in self.store.schedules_due(time.time())]
                 _line = backonline.boot_line(
                     down_s, messages=_pend_seen, schedules=_scheds,
-                    cause=getattr(self, "_restart_cause_sentence", ""))
+                    cause=getattr(self, "_restart_cause_sentence", ""),
+                    down=getattr(self, "_boot_down_words", ""))
                 if await self._say(_line, proactive=True):
                     self.store.add_message(CHAT_SESSION, "assistant", _line)
                 self.trace("boot_downtime_said", down_s=int(down_s),
@@ -12910,7 +12946,7 @@ class Stick:
         out["files"] = [target] + [f for f in files if f != src]
         return out
 
-    def handback(self, tid, name: str, args) -> None:
+    def handback(self, tid, name: str, args, needs_owner: bool = False) -> None:
         """A worker asked for a front-only tool: keep the ask for the front
         turn, which performs it before the result is delivered (12-17).
 
@@ -12921,7 +12957,8 @@ class Stick:
         try:
             _hb = self.__dict__.setdefault("_handbacks", {})
             _hb.setdefault(str(tid), []).append(
-                {"name": str(name), "args": dict(args or {})})
+                {"name": str(name), "args": dict(args or {}),
+                 "needs_owner": bool(needs_owner)})
             self.trace("handback_requested", id=tid, tool=str(name))
         except Exception:          # noqa: BLE001 - never block the call
             pass
@@ -13064,6 +13101,15 @@ class Stick:
             ok = not _piece_failed(out)
             self.trace("handback_done" if ok else "handback_failed",
                        id=tid, tool=name, out=str(out)[:120], late=True)
+            # the record follows the late outcome too (VISION rule 85)
+            try:
+                _w = _outcome_words(str(out))
+                self.store.note_add(
+                    tid, f"The job asked for {_step_label(name)}; "
+                    + ("I did it" if ok else "it failed")
+                    + (": " + _w if _w else "."), kind="handback")
+            except Exception:
+                pass
             # A LATE PIECE STILL TELLS HIM (12-17): the delivery moved on
             # with "still running", so this line is the only way the result
             # reaches him. A late FAILURE is the silent loss the hand-back
@@ -13108,24 +13154,43 @@ class Stick:
             else _tools.front_default_toolsets()
         ctx.front_admin_gate = getattr(_fc, "front_admin_gate", True)
         said = []
+        done_by_me = []         # labels of pieces the front did itself
+
+        def _record(name: str, how: str) -> None:
+            # THE RECORD SHOWS WHO DID WHAT (VISION rule 85): each piece the
+            # front did, holds or could not do is a note on the task, in the
+            # tool's own outcome words, not only a trace line
+            try:
+                self.store.note_add(
+                    tid, f"The job asked for {_step_label(name)}; {how}",
+                    kind="handback")
+            except Exception:
+                pass
         for it in items:
             name = it.get("name") or ""
-            if _tools.admin_gate(ctx) and name in _tools.FRONT_ADMIN:
+            if _tools.admin_gate(ctx) and name in _tools.FRONT_ADMIN \
+                    and not it.get("needs_owner"):
                 # the model asked for it; the front turn it was spawned from
                 # cannot call it either without use_toolsets, so the piece is
                 # refused with that sentence rather than run on the quiet
                 self.trace("handback_admin_refused", id=tid, tool=name)
-                said.append("That piece did not go through: "
-                            + _tools._not_offered(name, ctx))
+                _nope = _tools._not_offered(name, ctx)
+                said.append("That piece did not go through: " + _nope)
+                _record(name, "it failed: "
+                        + (_outcome_words(_nope) or "it is not on here"))
                 continue
             if name in _tools._NO_HANDBACK:
                 # the front running this would start a task from inside a
                 # delivery: say so and do nothing
                 self.trace("handback_refused_loop", id=tid, tool=name)
                 continue
-            piece = asyncio.ensure_future(
-                _tools.run_tool(name, dict(it.get("args") or {}), ctx,
-                                self, origin="internal"))
+            if it.get("needs_owner"):
+                piece = asyncio.ensure_future(self._owner_step(
+                    tid, name, dict(it.get("args") or {})))
+            else:
+                piece = asyncio.ensure_future(
+                    _tools.run_tool(name, dict(it.get("args") or {}), ctx,
+                                    self, origin="internal"))
             # THE DELIVERY LOOP IS SERIAL, SO IT DOES NOT WAIT FOR A TAP
             # (12-17). send_person shows a card and waits up to ten minutes
             # for his answer; awaiting that here would stall every other
@@ -13134,9 +13199,14 @@ class Stick:
             # answer says it is waiting rather than pretending it is done.
             # The piece is shielded, never cancelled: cancelling at the
             # await would abort the send the tap had just authorised.
+            # a step handed to him always waits on a card: long enough for
+            # the card to go out, not the full wait, so the delivery is not
+            # held for a tap that may take hours
+            _wait = (min(self.HANDBACK_WAIT_S, 2.0) if it.get("needs_owner")
+                     else self.HANDBACK_WAIT_S)
             try:
                 out = await asyncio.wait_for(
-                    asyncio.shield(piece), timeout=self.HANDBACK_WAIT_S)
+                    asyncio.shield(piece), timeout=_wait)
             except asyncio.TimeoutError:
                 _on_card = id(piece) in (self.__dict__.get("_tap_waiting")
                                          or ())
@@ -13157,12 +13227,21 @@ class Stick:
                             ("That piece is still running: I will tell you "
                              "how it went, and if I restart before it "
                              "finishes I will tell you that instead."))
+                _record(name, "it is waiting on your tap" if _on_card
+                        else "it is still running")
                 continue
             except Exception as e:     # noqa: BLE001 - a failed piece is said
                 out = f"error: {type(e).__name__}: {e}"
             ok = not _piece_failed(out)
             self.trace("handback_done" if ok else "handback_failed",
                        id=tid, tool=name, out=str(out)[:120])
+            if ok:
+                _w = _outcome_words(str(out))
+                _record(name, "I did it" + (": " + _w if _w else "."))
+                done_by_me.append(_step_label(name))
+            else:
+                _w = _outcome_words(str(out))
+                _record(name, "it failed" + (": " + _w if _w else "."))
             if ok and str(out).strip():
                 said.append(str(out).strip())
             elif not ok:
@@ -13170,10 +13249,38 @@ class Stick:
                             f"{str(out)[:200]}")
         if not said:
             return res
+        if done_by_me:
+            # the answer says which part was the job's and which was mine
+            said.insert(0, "The job did its part, and I took care of "
+                        + _plain_and(done_by_me) + " myself.")
         res = dict(res)
         res["text"] = ((res.get("text") or "").rstrip()
                        + "\n\n" + "\n".join(said))[:4000]
         return res
+
+    async def _owner_step(self, tid, name: str, args: dict) -> str:
+        """A step a reduced scheduled run could not take (VISION rule 85):
+        one card asks him, and only his yes runs it, through the front with
+        the full tool set. No yes, no step."""
+        try:
+            row = self.store.task_get(tid)
+            title = (row["title"] if row else "") or "scheduled"
+        except Exception:
+            title = "scheduled"
+        what = _step_words(name, args)
+        needs = _step_label(name).replace(" step", "")
+        card = (f"The \"{title}\" run needs {needs} for one step: "
+                f"{what}. Run that step now?")
+        granted = await self._ask_approval(
+            tid, card, "", label="Scheduled run", kind="handback_step",
+            no_remember="it is a one-off step a scheduled run handed over")
+        if not granted:
+            return "error: he did not say yes, so the step did not run"
+        from . import tools as _tools
+        ctx = _tools.ToolContext(self.cfg, self.store)
+        ctx.task_id = tid
+        call = {"function": {"name": name, "arguments": json.dumps(args)}}
+        return await self._worker_tool_inner(call, ctx, tid)
 
     async def _deliver_inner(self, res: dict) -> bool | None:
         tid = res.get("task_id")
@@ -33306,6 +33413,67 @@ class Stick:
                        keys=len(_seen))
         return len(_gone)
 
+    def _key_out_soon(self) -> None:
+        """The pool spent a key's daily cap mid-call: say it once the call
+        has returned, on the running loop, never inside the pool's lock."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return              # no loop: the next look drains the queue
+        t = loop.create_task(self._say_key_out())
+        self.__dict__.setdefault("_key_out_tasks", set()).add(t)
+        t.add_done_callback(self.__dict__["_key_out_tasks"].discard)
+
+    def _key_out_line(self, ev: dict) -> str:
+        """One line for a spent daily cap: the key by its config name, when it
+        is back, which jobs carry on on what, or that they wait. Never a key
+        value: the label is the entry's name in his config."""
+        label = str(ev.get("label") or "a key")
+        when = self.llm._when(float(ev.get("until") or 0))
+        try:
+            jobs = [str(r[1] or "").strip() for r in self.store.running_tasks()]
+        except Exception:
+            jobs = []
+        jobs = [j for j in jobs if j][:4]
+        fb, light = self.llm.fallback_for(label)
+        head = (f"The {label} key has used its daily allowance, so I've "
+                f"stopped using it until {when}.")
+        one = len(jobs) == 1
+        if fb:
+            who = (_and_list(jobs) + (" now runs" if one else " now run")
+                   if jobs else "I now answer")
+            tail = f" {who} on {fb}"
+            tail += (", a smaller model, so expect shorter answers"
+                     if light else "")
+            return head + tail + ". Nothing is lost."
+        if jobs:
+            return (head + " " + _and_list(jobs)
+                    + (" waits" if one else " wait") + " until then, and I'll "
+                    + ("pick it up" if one else "pick them up")
+                    + " when it's back.")
+        return head + " Nothing else can answer until then."
+
+    async def _say_key_out(self) -> None:
+        """VISION rule 86: each spent daily cap is said once (per key and
+        reset), the moment the pool records it."""
+        try:
+            events = self.llm.take_key_out_events()
+        except Exception:
+            return
+        for ev in events:
+            k = f"key_out_said:{ev.get('label')}:{int(ev.get('until') or 0)}"
+            try:
+                if self.store.kv_get(k):
+                    continue
+                self.store.kv_set(k, "1")
+            except Exception:
+                pass
+            try:
+                await self._say(self._key_out_line(ev), proactive=True)
+            except Exception as e:      # noqa: BLE001 - traced, not raised
+                self.trace("line_unsaid", where="_say_key_out", what="_say",
+                           err=type(e).__name__)
+
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
                    proactive=False, owner_only=False, repeat_ok=False, **kw):
         """Every reply leaves through here, so the claim guard is one place
@@ -40812,8 +40980,22 @@ class Stick:
             group = tools._toolset_of(name) or "unlisted"
             return (f"error: {name} is off for this task (toolset "
                     f"'{group}'). Use use_toolsets to switch groups.")
-        if name.startswith(("browser_", "phone_")) \
+        if (name.startswith(("browser_", "phone_"))
+                or name in ("shell", "execute_code")) \
                 and getattr(ctx, "scheduled_reduced", False):
+            # A STEP OUTSIDE THE ROLE IS HANDED OFF, NOT DROPPED (VISION rule
+            # 85): a job he did not mark for full tools still cannot run it,
+            # but the step is kept against the task and he is asked with a
+            # button when the result is delivered; it runs only on his yes,
+            # through the front.
+            if task_id:
+                self.handback(task_id, name, args, needs_owner=True)
+                return ("error: this scheduled job runs a reduced tool set "
+                        "(no shell, phone or browser), so this step has been "
+                        "handed to the owner: he is asked with a button when "
+                        "your result is delivered, and it runs only if he "
+                        "says yes. Finish the rest of the job, do not retry "
+                        "this step, and do not say it was done.")
             return ("error: this scheduled job runs a reduced tool set "
                     "(no shell, phone or browser). The owner can mark the "
                     "job or goal for full tools in the app.")
@@ -43619,6 +43801,47 @@ def _task_part(brief: str) -> str:
 
 
 DONE_DEDUPE_S = 90      # an identical ask after this is a real re-ask
+
+
+_STEP_LABELS = {
+    "send_person": "the send", "set_reminder": "the reminder",
+    "schedule_task": "the schedule", "manage_schedule": "the schedule change",
+    "weather": "the weather check", "maps": "the map lookup",
+    "speak": "the voice note", "watch": "the watch", "person": "the contact",
+    "note_task": "the note to the job", "stop_task": "the stop",
+}
+
+
+def _step_label(name: str) -> str:
+    """A handed-back tool in words he can read, for the record and the
+    answer: "the browser step", "the reminder", never a bare tool name."""
+    n = str(name or "")
+    if n.startswith("browser_"):
+        return "the browser step"
+    if n.startswith("phone_"):
+        return "the phone step"
+    if n in ("shell", "execute_code"):
+        return "the shell step"
+    return _STEP_LABELS.get(n) or ("the " + n.replace("_", " ") + " step")
+
+
+def _step_words(name: str, args: dict) -> str:
+    """What the step would do, from its own arguments: the page, the command
+    or the first argument, shortened. Never a secret: the card is redacted
+    by the approval path that shows it."""
+    a = dict(args or {})
+    for k in ("url", "command", "code", "query", "text", "action"):
+        v = str(a.get(k) or "").strip()
+        if v:
+            return _shorten(v.split("\n", 1)[0], 120)
+    return str(name or "a step").replace("_", " ")
+
+
+def _plain_and(items: list) -> str:
+    items = [str(i) for i in items if str(i)]
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def _outcome_words(raw: str) -> str:

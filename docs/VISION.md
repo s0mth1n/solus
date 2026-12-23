@@ -45,6 +45,7 @@ done, this file is the only place they live.
 - **A steer that shares words with the running job folds into it as a note, and one that shares nothing is answered as its own clarifying question.** <!--claim: rule_22_steer_overlap | code=stick/agent.py::self.trace("steer_skipped_new_topic", task=task["id"]) | test=tests/test_a_steer_is_split_by_overlap.py::test_an_ask_that_shares_nothing_never_reaches_the_judge --> Neither becomes a guess: the judge reads the overlap, so "also check what the same desks cost in euros" reaches the running work while "book me a table on Friday night" comes back as its own ask. A new ask whose words do overlap the running task can still land as a note, and that is the accepted cost - a note in a running task is cheaper than a question in front of him mid-burst.
 - **Redirecting stops the old job and starts the new one,** and both are confirmed.
 - **A parked job is never described as running,** and a resumed job says it resumed.
+- **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what. <!--claim: rule_85_role_handoff | code=stick/agent.py::def handback( | test=tests/test_a_handoff_leaves_a_record.py::test_a_handed_back_piece_leaves_a_note_saying_who_did_it -->
 
 ### Outcomes
 
@@ -100,6 +101,7 @@ done, this file is the only place they live.
 - **The same tool call twice in one job returns "already ran"** rather than running again. <!--claim: rule_65_already_ran | code=stick/agent.py::You already ran this exact call | test=tests/test_the_same_call_twice_already_ran.py::test_a_repeated_successful_call_runs_once -->
 - **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
 - **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat. <!--claim: rule_67_no_key_in_code | code=backend/scripts/key_scan.py::def scan( | test=tests/test_no_key_in_the_tree.py::test_the_tree_carries_no_key_literal -->
+- **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops. <!--claim: rule_86_shared_key_report | code=stick/agent.py::async def _say_key_out( | test=tests/test_an_exhausted_key_is_reported.py::test_an_exhausted_key_says_label_reset_jobs_and_fallback -->
 - **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.
 
 ### Trust
@@ -140,8 +142,7 @@ owner's instruction behind them: everything Instinct can do, solus should be
 able to do as well. They are the target, not a description of the product
 today, and they are kept here so the work has something to build against.
 
-- **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
-- **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
+Nothing is filed here yet: every behaviour once listed here is built and carries its claim above.
 
 ## Design rules
 

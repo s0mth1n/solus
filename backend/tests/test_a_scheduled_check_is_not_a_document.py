@@ -230,8 +230,11 @@ def test_a_job_that_did_work_still_says_the_worker_did_not_report(tmp_path):
     """The control: a scheduled run that called a tool has work whose finish
     the worker never declared, and that is the delivery the sentence exists
     for. Nothing loosened."""
+    # a tool the reduced set allows: shell is now handed to him as a card
+    # (VISION rule 85), which is its own test, and this one is about the
+    # delivery sentence of a run that did work
     fired = _fired(tmp_path, "look in the folder and say what is there", [
-        {"tool_calls": [("shell", {"command": "ls"})]},
+        {"tool_calls": [("list_files", {"path": "."})]},
         {"content": "The folder holds 3 files."},
         {"content": "The folder holds 3 files."}])
     note = fired["runs"][0]["note"] or ""

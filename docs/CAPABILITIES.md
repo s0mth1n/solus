@@ -217,7 +217,7 @@ he could ask for.
 `envcheck` `figures` `ftsquery` `lookup` `lookup_asks` `lookup_devset`
 `lookup_exam` `lookup_metrics` `mcpshape` `messaging` `prompts`
 `runningbuild` `runstate` `shellheredoc` `shelllex` `shellquotes`
-`gitrun` `shellresolve` `shellshape` `unreadable` `words`
+`gitrun` `labels` `shellresolve` `shellshape` `unreadable` `words`
 
 ## What is not claimed
 
