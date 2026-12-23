@@ -244,6 +244,23 @@ def current(cfg, store, key: str):
     return None
 
 
+def listing(cfg, store) -> list:
+    """Every setting he can change, read from its real home, for a settings
+    screen: its name in his words, whether it is a limit or a preference
+    (VISION rule 49), the value in force and what values it takes. A value
+    that cannot be read says so rather than inventing one."""
+    out = []
+    for key, spec in SPECS.items():
+        try:
+            shown = _show(key, current(cfg, store, key))
+        except Exception:       # noqa: BLE001 - one unreadable row, not the list
+            shown = "could not be read"
+        out.append({"key": key, "what": spec.get("what") or key,
+                    "kind": spec.get("kind"), "value": shown,
+                    "takes": spec.get("bound") or ""})
+    return out
+
+
 def _show(key, value) -> str:
     if key == "quiet_hours" and isinstance(value, (list, tuple)):
         return f"{int(value[0]):02d}:00 to {int(value[1]):02d}:00"
