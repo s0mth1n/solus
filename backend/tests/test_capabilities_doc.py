@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 PKG = os.path.join(ROOT, "backend", "stick")
 CAPS = os.path.join(ROOT, "docs", "CAPABILITIES.md")
 
-CHECK = re.compile(r"<!--\s*check:\s*solus\.(?P<mod>[a-z0-9_]+)")
+CHECK = re.compile(r"<!--\s*check:\s*stick\.(?P<mod>[a-z0-9_]+)")
 
 
 def _doc():

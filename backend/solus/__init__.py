@@ -23,9 +23,14 @@ class _OldName(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def exec_module(self, module):
         sys.modules[module.__spec__.name] = module
 
+    def get_code(self, fullname):
+        # `python -m solus.X` asks the loader for code to run as __main__
+        name = "stick." + fullname[len("solus."):]
+        return importlib.util.find_spec(name).loader.get_code(name)
+
 
 if not any(isinstance(f, _OldName) for f in sys.meta_path):
     sys.meta_path.insert(0, _OldName())
 
 __path__ = [__import__("os").path.dirname(__file__)]
-__version__ = _stick.__version__
+__version__ = getattr(_stick, "__version__", "")

@@ -1050,7 +1050,7 @@ def test_the_sandbox_proof_starts_a_real_background_job():
     "the sandbox is proven". A proof that only asks about the in-turn path
     cannot see that, so it has to run the job path too."""
     text = open(SCRIPT, encoding="utf-8").read()
-    assert "from stick import bgjob, shellrun" in text
+    assert "from solus import bgjob, shellrun" in text
     assert "bgjob.start(" in text
     assert "solus-job-proof" in text
     assert "job: ok" in text

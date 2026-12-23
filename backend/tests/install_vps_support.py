@@ -118,6 +118,14 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         pkg = src / "backend" / "stick"
         pkg.mkdir()
         (pkg / "__init__.py").write_text("")
+        # THE OLD NAME COMES TOO (12-22): the real tree keeps backend/solus as a
+        # name for stick, and the installer still runs `python -m solus` and
+        # `from solus import ...` so that an install of an older revision works
+        # with the same script. A fixture without it is not the tree.
+        import shutil as _sh
+        (src / "backend" / "solus").mkdir()
+        for _n in ("__init__.py", "__main__.py"):
+            _sh.copy(os.path.join(HERE, "solus", _n), src / "backend" / "solus" / _n)
         # AN UPDATE-PATH CASE NEEDS solus.releases AT THE FIRST COMMIT (main
         # 12-17). install.sh records the version being replaced BEFORE it checks
         # out the new revision, so a fixture that only adds that module in its
