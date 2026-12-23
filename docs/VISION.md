@@ -59,6 +59,7 @@ done, this file is the only place they live.
 - **The safe side is the default:** a duplicate row he can see beats silently retiring a real fact.
 - **An undated standing fact that carries money, a quantity or an obligation is marked standing at write** and does not fade; everything else fades. It is standing, not pinned: a pinned row is excluded from the query that retires a corrected fact, so pinning a debt would make the debt impossible to correct.
 - **The memory floor refuses to store an instruction** from every path but his own words, and a question - a tag question included - never writes. It does not yet refuse small talk about the world or a conditional instruction: neither has a pattern or a test. An instruction stored as a fact comes back later as something he never claimed. <!--claim: rule_32_instruction_refused | code=stick/store.py::_INJECTION_PATTERNS | test=tests/test_injection_redteam.py::test_a_memory_note_with_an_emoji_or_a_conjunct_is_not_refused --><!--claim: rule_32_a_question_never_writes | code=stick/agent.py::# a question retrieves, it never writes | test=tests/test_a_tag_question_never_writes.py::test_a_tag_question_without_a_question_mark_never_writes -->
+- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided: the decision, why, when, and the message it came from. A later decision on the same thing replaces it, and both are kept. <!--claim: rule_44_decisions_ledger | code=stick/store.py::CREATE TABLE IF NOT EXISTS decisions | test=tests/test_decisions_ledger.py::test_a_stated_decision_leaves_a_ledger_row -->
 
 ### Grounding
 
@@ -141,7 +142,6 @@ today, and they are kept here so the work has something to build against.
 
 - **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
 - **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
-- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided: the decision, why, when, and the message it came from. <!--claim: rule_44_no_decisions_ledger | missing=stick/store.py::CREATE TABLE IF NOT EXISTS decisions -->
 
 ## Design rules
 
