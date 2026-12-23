@@ -20519,11 +20519,19 @@ class Stick:
             if owner_turn and getattr(self, "plugins", None) is not None:
                 await self.plugins.fire("turn_start",
                                         message_id=item.get("message_id"))
+            # AN EDIT IS THE MESSAGE HE MEANT (row 143): it reruns from there
+            # when it is his latest, is read as a change when it is older, and
+            # a cosmetic fix ends here with one reaction.
+            if item.get("edited") and \
+                    await self._replay_edit(item) == "same":
+                return
             await self._handle_inner(item)
         finally:
             # the turn has spoken (or ended without speaking): every result
             # held behind its ack is released, whatever happened above
             self._turn_open = False
+            # an edit's opening line belongs to this turn's reply only
+            self.__dict__.pop("_edit_lead_this_turn", None)
             _gates = self.__dict__.get("_ack_gate") or {}
             for _ev in list(_gates.values()):
                 _ev.set()
@@ -20560,6 +20568,117 @@ class Stick:
                 await self.plugins.fire(
                     "turn_end", message_id=item.get("message_id"),
                     seconds=round(time.time() - t0, 3))
+
+    async def _replay_edit(self, item: dict) -> str:
+        """Answer an edit to a message he already sent (board row 143).
+
+        Telegram redelivers an edited message under its old id, and the
+        history keeps one user row per id, so before this the new wording was
+        answered but never stored: the history held "for 4", the answer to it,
+        and then an answer to a "for 6" that was not in it, while any run the
+        old wording started kept going.
+
+        Returns what happened, and the turn goes on with item["text"] as it
+        leaves here:
+        - "same": only case, spaces or punctuation changed. One reaction, no
+          model call; the caller ends the turn.
+        - "rerun": it was his latest message. Its exchange is set aside (kept
+          in the archive, never deleted), every run it started is stopped, and
+          the turn answers the new wording. The reply opens with what was
+          stopped or had already finished, said only from what happened.
+        - "note": an older message, one inside the summary, or one with no
+          stored row. Nothing is set aside; the turn reads a note that names
+          both wordings, so the change is answered in context.
+        - "skip": not something this handles (a photo or file, a group, an
+          empty text); the turn runs as it always did.
+
+        nanobot SessionState.replace_input (MIT) and Hermes rewind_user_turn
+        (MIT), reimplemented: see docs/PROVENANCE.md."""
+        text = str(item.get("text") or "").strip()
+        mid = item.get("message_id")
+        if not text or mid is None:
+            return "skip"
+        if any(item.get(k) for k in ("photo", "photos", "voice", "audio",
+                                     "document", "video", "file")):
+            return "skip"
+        try:
+            from . import groups as _grp
+            if _grp.current():
+                return "skip"
+        except Exception:               # noqa: BLE001 - private is the default
+            pass
+        try:
+            have = self.store.user_row_of(CHAT_SESSION, mid)
+        except Exception as e:          # noqa: BLE001 - the turn still runs
+            self.trace("edit_replay_failed", err=type(e).__name__)
+            return "skip"
+
+        def _bare(t: str) -> str:
+            t = re.sub(r"[^\w\s]", "", str(t).casefold())
+            return " ".join(t.split())
+
+        if have and _bare(have[1]) == _bare(text):
+            self._react_pick(mid, reacts.CHAT)
+            self.trace("edit_cosmetic", msg=mid)
+            return "same"
+        try:
+            res = self.store.rewind_from_msg(CHAT_SESSION, mid)
+        except Exception as e:          # noqa: BLE001 - the turn still runs
+            self.trace("edit_replay_failed", err=type(e).__name__)
+            return "skip"
+        status = res.get("status")
+        self.trace("edit_replay", msg=mid, status=status,
+                   archived=res.get("archived", 0))
+        item["_edit_replay"] = "rerun" if status == "rewound" else "note"
+        if status == "rewound":
+            key = self._origin_key(mid)
+            stopped = []
+            for tid in list(self.store.open_tasks_of(key)):
+                try:
+                    out = self.subagent_cancel(tid)
+                except Exception as e:  # noqa: BLE001 - name only what stopped
+                    self.trace("edit_stop_failed", task=tid,
+                               err=type(e).__name__)
+                    continue
+                if out.get("ok"):
+                    row = self.store.task_get(tid)
+                    stopped.append(str(row["title"]) if row else f"#{tid}")
+            done = [str(t) for (_i, t, st) in
+                    self.store.finished_tasks_of(key) if st == "done"]
+            parts = []
+            if stopped:
+                parts.append(f"I stopped {_and_list(stopped)} and started "
+                             "again from your edit.")
+            if done:
+                parts.append(f"{_and_list(done)} already finished, and what "
+                             f"{'it' if len(done) == 1 else 'they'} did "
+                             "stays as it is.")
+            if parts:
+                self.__dict__["_edit_lead_this_turn"] = (mid, " ".join(parts))
+            return "rerun"
+        old = res.get("old_text") or (have[1] if have else "")
+        old = old if len(old) <= 200 else old[:199].rstrip() + "…"
+        if old:
+            note = (f'He changed an earlier message from "{old}" to: '
+                    f'"{text}"')
+            # the same edit handed in twice is answered once
+            try:
+                seen = self.store.db.execute(
+                    "SELECT 1 FROM messages WHERE session=? AND role='user' "
+                    "AND content=? LIMIT 1",
+                    (CHAT_SESSION, self.store.redact_text(note))).fetchone()
+            except Exception:           # noqa: BLE001 - answer rather than drop
+                seen = None
+            if seen:
+                self.trace("edit_note_seen", msg=mid)
+                return "same"
+            # the turn's own write dedupes to the old row, so the note is
+            # written here, as a row of its own with no message id
+            self.store.add_message(CHAT_SESSION, "user", note)
+        else:
+            note = f'He changed an earlier message to: "{text}"'
+        item["text"] = note
+        return "note"
 
     @staticmethod
     def _origin_key(origin):
@@ -20814,7 +20933,14 @@ class Stick:
             # restart mid-turn then has a row to finish or to report, instead
             # of a message that vanished while he thought it was handled.
             try:
-                if self.store.turn_seen_answered(
+                # AN EDIT IS NOT A REPLAY (row 143). This skip is for the same
+                # message handed in twice; an edit that changed his words is a
+                # new version of it, and skipping it dropped every edit to a
+                # message that had been answered (traced turn_replay_skipped,
+                # since 12-16). Only an edit _replay_edit read as changed gets
+                # past it, and it opens its own turn row below.
+                if not item.get("_edit_replay") and \
+                        self.store.turn_seen_answered(
                         _ledger_chat(item), item.get("message_id")):
                     # a replayed message that was already answered is never
                     # answered twice
@@ -33047,6 +33173,14 @@ class Stick:
         _rd = self.__dict__.pop("_reading_this_turn", None)
         if _rd:
             text = _reading_line(_rd) + "\n\n" + str(text or "")
+        # AN EDIT THAT STOPPED A RUN SAYS SO FIRST (row 143): the answer to
+        # his edited message opens with what was stopped or had already
+        # finished, composed where that happened, and only on the reply to
+        # that message.
+        _el = self.__dict__.get("_edit_lead_this_turn")
+        if _el and reply_to is not None and str(reply_to) == str(_el[0]):
+            self.__dict__.pop("_edit_lead_this_turn", None)
+            text = _el[1] + "\n\n" + str(text or "")
         text = self._with_read_note(text, reply_to)
         if not str(text or "").strip() and not kw.get("buttons"):
             # AN EMPTY NOTICE IS NEVER SENT (main 12-16): a text with no
@@ -43988,6 +44122,14 @@ _APPOINTMENT_WORDS = frozenset({
 # that carried them fell through every branch to "Nothing running for that."
 # while a row said running.
 _STOP_PLURAL = frozenset({"both", "those", "these", "them"})
+
+
+def _and_list(titles: list) -> str:
+    """Task titles as one phrase: '"a"', '"a" and "b"', '"a", "b" and "c"'."""
+    q = [f'"{t}"' for t in titles]
+    if len(q) <= 1:
+        return "".join(q)
+    return ", ".join(q[:-1]) + " and " + q[-1]
 
 
 def _names_a_scheduled_job(store, words) -> bool:

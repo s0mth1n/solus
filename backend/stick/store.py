@@ -4141,7 +4141,11 @@ class Store:
                         "message_count": len(rows), "live": True})
         for key, n, lo, hi in self.db.execute(
                 "SELECT session, COUNT(*), MIN(ts), MAX(ts)"
-                " FROM history_archive GROUP BY session"
+                " FROM history_archive"
+                # the wording an edit replaced (row 143) is set aside, not a
+                # conversation he had
+                " WHERE session NOT LIKE 'edited:%'"
+                " GROUP BY session"
                 " ORDER BY MAX(ts) DESC").fetchall():
             title = titles.get(key)
             if not title:
@@ -4847,6 +4851,90 @@ class Store:
         return [r[0] for r in self.db.execute(
             "SELECT id FROM tasks WHERE origin_msg=? AND finished IS NULL",
             (origin,)).fetchall()]
+
+    def finished_tasks_of(self, origin) -> list:
+        """(id, title, status) of finished tasks that answer one owner
+        message: the read-only twin of open_tasks_of (row 143)."""
+        if not origin:
+            return []
+        return [tuple(r) for r in self.db.execute(
+            "SELECT id, title, status FROM tasks WHERE origin_msg=? AND "
+            "finished IS NOT NULL ORDER BY id", (origin,)).fetchall()]
+
+    def user_row_of(self, session: str, msg_id) -> tuple | None:
+        """(id, content) of the first user row a message id wrote, or None."""
+        try:
+            mid = int(msg_id)
+        except (TypeError, ValueError):
+            return None
+        r = self.db.execute(
+            "SELECT id, content FROM messages WHERE session=? AND role='user'"
+            " AND msg_id=? ORDER BY id LIMIT 1", (session, mid)).fetchone()
+        return (int(r[0]), str(r[1])) if r else None
+
+    def rewind_from_msg(self, session: str, msg_id) -> dict:
+        """Set aside one message he edited and everything after it (row 143).
+
+        AN EDIT REPLACES THE INPUT AND DROPS WHAT CAME AFTER IT (nanobot
+        SessionState.replace_input, MIT, reimplemented): the edited message
+        is the new boundary, so the old wording and the answers to it leave
+        the live history. Nothing he wrote is deleted, though: the rows move
+        to history_archive under "edited:<msg_id>" (Hermes rewind_user_turn,
+        MIT: rewound rows are kept, and the target is re-read inside the same
+        transaction). No sessions row is written, so the replaced wording is
+        never listed as a past conversation.
+
+        Only his LATEST message rewinds. An older one ("older"), one already
+        folded into the summary ("folded") or one with no stored row
+        ("missing") is left alone and nothing is written."""
+        try:
+            mid = int(msg_id)
+        except (TypeError, ValueError):
+            return {"status": "missing"}
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+        except Exception:
+            self.db.commit()
+            self.db.execute("BEGIN IMMEDIATE")
+        try:
+            r = self.db.execute(
+                "SELECT id, content FROM messages WHERE session=? AND "
+                "role='user' AND msg_id=? ORDER BY id LIMIT 1",
+                (session, mid)).fetchone()
+            if not r:
+                self.db.rollback()
+                return {"status": "missing"}
+            row_id, old = int(r[0]), str(r[1])
+            try:
+                upto = int(self.chat_summary(session).get("upto") or 0)
+            except (TypeError, ValueError):
+                upto = 0
+            if upto and row_id <= upto:
+                self.db.rollback()
+                return {"status": "folded", "old_text": old}
+            later = self.db.execute(
+                "SELECT 1 FROM messages WHERE session=? AND role='user' AND "
+                "id>? LIMIT 1", (session, row_id)).fetchone()
+            if later:
+                self.db.rollback()
+                return {"status": "older", "old_text": old}
+            rows = self.db.execute(
+                "SELECT id, role, content, ts FROM messages WHERE session=? "
+                "AND id>=? ORDER BY id", (session, row_id)).fetchall()
+            for rid, role, content, ts in rows:
+                self.db.execute(
+                    "INSERT INTO history_archive(session, role, content, ts, "
+                    "origin_id) VALUES (?,?,?,?,?)",
+                    (f"edited:{mid}", role, content, ts, int(rid)))
+            self.db.execute(
+                "DELETE FROM messages WHERE session=? AND id>=?",
+                (session, row_id))
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        self.session_gen += 1
+        return {"status": "rewound", "archived": len(rows), "old_text": old}
 
     def task_parent(self, task_id: int):
         """The task that started this one, or None when the owner's turn did."""
@@ -11585,7 +11673,9 @@ class Store:
         # "chat" or a name he gave a resumable session, so the archive is
         # kept except for a group's thread rather than matched by prefix -
         # and except a side thread's, for the same reason as above.
-        arch_own = "session NOT LIKE 'group:%' AND session NOT LIKE 'side:%'"
+        # an edited message's old wording (row 143) is not his words any more
+        arch_own = ("session NOT LIKE 'group:%' AND session NOT LIKE 'side:%'"
+                    " AND session NOT LIKE 'edited:%'")
         if archived_only:
             message_rows = (
                 "SELECT 'archive' AS source, id, session, role, content, ts "
