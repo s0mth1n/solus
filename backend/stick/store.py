@@ -3289,9 +3289,18 @@ class Store:
         memory of it. A file that cannot be read is "not WAL": the checkpoint
         then does nothing and says why.
         """
+        # A DESCRIPTOR KEPT OPEN, NEVER ONE CLOSED (#282, 12-23): open() and
+        # close() on stick.db released every POSIX lock this process held on
+        # it, because closing any descriptor of a file drops them all. The
+        # header is read from one descriptor opened once and kept for the
+        # life of the store, so reading it never closes anything.
         try:
-            with open(os.path.join(self.data_dir, "stick.db"), "rb") as f:
-                head = f.read(20)
+            fd = self.__dict__.get("_header_fd")
+            if fd is None:
+                fd = os.open(os.path.join(self.data_dir, "stick.db"),
+                             os.O_RDONLY)
+                self._header_fd = fd
+            head = os.pread(fd, 20, 0)
         except OSError:
             return False
         return len(head) >= 20 and head[18] == 2 and head[19] == 2
@@ -13172,6 +13181,14 @@ class Store:
 
     def close(self) -> None:
         self.db.close()
+        # the header descriptor goes after the connection: closing it while
+        # the connection is open would drop that connection's locks (#282)
+        fd = self.__dict__.pop("_header_fd", None)
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         # the claim is dropped last, so nothing can take the directory while
         # this connection is still writing to it
         try:
