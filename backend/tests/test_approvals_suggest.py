@@ -13,7 +13,7 @@ import sys
 # package importable as a top-level module for the rest of the session:
 # stick/secrets.py answers `import secrets`, and a child that imports the
 # stdlib one gets the project file and an ImportError about a relative
-# import with no known parent. backend is what `from solus import ...`
+# import with no known parent. backend is what `from stick import ...`
 # needs, and all it needs.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

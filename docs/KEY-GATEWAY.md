@@ -21,7 +21,7 @@ One process owns the keys. It answers `POST /v1/chat/completions` (streaming
 and not) and `GET /v1/models`, so an instance points its provider's
 `base_url` at it and needs no code change.
 
-The routing is not a second router: `KeyGateway` subclasses `solus.llm.LLM`
+The routing is not a second router: `KeyGateway` subclasses `stick.llm.LLM`
 and reuses the pool the client already carries - `_available()` (enabled,
 has a key, not cooling), `_fail()` (the escalating cooldown, where the
 server's `Retry-After` wins), `_learn_429()`/`_learn_ok()` (the learned

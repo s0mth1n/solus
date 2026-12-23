@@ -15,7 +15,7 @@ from stick.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 
-# Captured from solus/integ before this row touched store.py. Since
+# Captured from stick/integ before this row touched store.py. Since
 # solus/memory-age a decaying fact carries an age note in parentheses; the
 # lines below are the same lines with that note stripped, so this still pins
 # the ranking, the dates and the order exactly as they were.

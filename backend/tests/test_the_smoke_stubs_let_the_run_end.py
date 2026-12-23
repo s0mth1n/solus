@@ -54,7 +54,7 @@ def test_a_hung_poll_does_not_keep_the_process_alive():
     code = (
         "import sys, threading, time, urllib.request\n"
         "sys.path.insert(0, %r)\n"
-        "from solus import smoke\n"
+        "from stick import smoke\n"
         "tg = smoke.TelegramStub(initial=False)\n"
         "tg.hang_next(0.0)\n"
         "def hang():\n"

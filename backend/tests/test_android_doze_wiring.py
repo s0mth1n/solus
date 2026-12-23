@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 ANDROID = os.path.join(os.path.dirname(os.path.dirname(HERE)), "android")
 APP = os.path.join(ANDROID, "app", "src", "main")
-KT = os.path.join("app", "src", "main", "kotlin", "dev", "stick", "app")
+KT = os.path.join("app", "src", "main", "kotlin", "dev", "solus", "app")
 NS = "{http://schemas.android.com/apk/res/android}"
 
 

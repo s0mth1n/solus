@@ -107,7 +107,7 @@ def _runner() -> str:
     return '''#!/usr/bin/env python3
 import os, sys
 sys.path.insert(0, %r)
-from solus import prepush
+from stick import prepush
 sys.exit(prepush.main(sys.argv[1:]))
 ''' % os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

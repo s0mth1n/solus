@@ -131,7 +131,7 @@ def test_a_broken_fpdf_import_leaves_the_renderer_unavailable(tmp_path):
         "            raise ImportError('dlopen failed: empty/missing DT_HASH')\n"
         "        return None\n"
         "sys.meta_path.insert(0, _NoFpdf())\n"
-        "from solus import docgen\n"
+        "from stick import docgen\n"
         "assert docgen.available() is False, 'available() said True'\n"
         "assert 'DT_HASH' in docgen.why_unavailable(), docgen.why_unavailable()\n"
         "print('ok')\n",

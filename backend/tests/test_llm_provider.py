@@ -148,12 +148,12 @@ def test_stamp_build_falls_back_to_github_sha_or_fails(tmp_path):
     env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
     bad = subprocess.run([sys.executable, str(root / "scripts/stamp_build.py")],
                          env=env, capture_output=True, text=True)
-    assert bad.returncode != 0 and not (root / "solus/BUILD").exists()
+    assert bad.returncode != 0 and not (root / "stick/BUILD").exists()
     env["GITHUB_SHA"] = "abcdef1234567"
     ok = subprocess.run([sys.executable, str(root / "scripts/stamp_build.py")],
                         env=env, capture_output=True, text=True)
     assert ok.returncode == 0
-    assert (root / "solus/BUILD").read_text().strip() == "abcdef1"
+    assert (root / "stick/BUILD").read_text().strip() == "abcdef1"
 
 
 def test_openrouter_reasoning_details_are_read_and_requested(tmp_path):

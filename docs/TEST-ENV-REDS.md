@@ -19,7 +19,7 @@ says it: `exit 0 (no sandbox: the sandbox could not start (bwrap: ...))`.
 
 ## tests/test_rollback_rehearsal.py and tests/test_upgrade_rehearsal.py
 
-Both install the older revision `solus.rehearsal.OLD_REV_REF` first - the tag
+Both install the older revision `stick.rehearsal.OLD_REV_REF` first - the tag
 `rehearsal-old`, resolved to a commit by `rehearsal.old_rev()`, with
 `OLD_REV_FALLBACK` only for a checkout that has the commit and no tag (a bare
 sha was orphaned by a rewrite on 12-21 and both tests skipped for two days,

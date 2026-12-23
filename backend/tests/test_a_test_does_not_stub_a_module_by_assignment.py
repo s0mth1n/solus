@@ -69,7 +69,7 @@ def _is_module(pkg: str, name: str) -> bool:
 def _module_names(tree) -> set:
     """The names in this file that are bound to MODULES, not to objects.
 
-    `import stick.doctor as _d` binds a module. `from solus import doctor as
+    `import stick.doctor as _d` binds a module. `from stick import doctor as
     _doctor` binds a module when stick.doctor is one. `from stick.config
     import Provider` binds a class, and `p = app.llm.cfg.providers[0]` binds a
     Provider object - assigning `p.cooldown_429` is not a module stub and

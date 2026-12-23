@@ -13476,7 +13476,7 @@ _HASH_SEED_DOC = r"""
 import sys, tempfile, pathlib, subprocess
 sys.path.insert(0, "tests")
 from test_core import make_cfg, run
-from solus import tools
+from stick import tools
 from stick.store import Store
 tmp = pathlib.Path(tempfile.mkdtemp())
 ctx = tools.ToolContext(make_cfg(tmp, []), Store(str(tmp)))
@@ -21615,7 +21615,7 @@ def test_the_folder_setting_reaches_the_worker_not_only_the_app(tmp_path, monkey
     pkg_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(
         shellrun.__file__)))
     out = _sp.run([_sys.executable, "-c",
-                   "from solus import shellrun;"
+                   "from stick import shellrun;"
                    "print(shellrun.workspace_root());"
                    "print(shellrun.workspace_ready())"],
                   env={**_os.environ, **env}, cwd=pkg_root,

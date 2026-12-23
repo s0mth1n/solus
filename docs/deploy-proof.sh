@@ -188,7 +188,7 @@ echo "--- a real shell command, through the agent's own runner, as the service u
 cat > /tmp/proof-probe.py <<'PY'
 import sys, tempfile
 sys.path.insert(0, "/opt/solus/backend")
-from solus import shellrun
+from stick import shellrun
 print("sandbox:", shellrun.sandbox_state())
 print("identity:", shellrun.shell_identity("/var/lib/solus/data", "/etc/solus/config.yaml")["effective"])
 for cmd in ("id -un", "cat /etc/solus/solus.env"):
@@ -221,8 +221,8 @@ say "STEP 3: put real data and a pairing on the old install ($OLD)"
 runuser -u solus -- $PREFIX/venv/bin/python - <<'PY' 2>&1
 import sys
 sys.path.insert(0, "/opt/solus/backend")
-from solus.store import Store
-from solus.pairing import Pairing
+from stick.store import Store
+from stick.pairing import Pairing
 d = "/var/lib/solus/data"
 s = Store(d)
 s.add_message("chat", "user", "the code word is heron")
@@ -293,7 +293,7 @@ echo "after:  $AFTER_MSG messages, config $AFTER_CFG, pairing $AFTER_PAIR, code 
 need "systemctl is-active --quiet solus" "the service is active after the upgrade"
 runuser -u solus -- $PREFIX/venv/bin/python -c "
 import sys;sys.path.insert(0,'$PREFIX/backend')
-from solus.pairing import Pairing
+from stick.pairing import Pairing
 print(sorted(Pairing('$DATADIR/telegram_pairing.json').approved()))" 2>/dev/null | grep -q 424242 \
   && ok "he is still paired" || bad "the pairing did not survive"
 H2=$(health); echo "$H2"
@@ -329,7 +329,7 @@ echo "--- what the proof's own process holds, printed rather than assumed"
 cat > /tmp/proof-caps.py <<'CAPSPY'
 import getpass, sys
 sys.path.insert(0, "/opt/solus/backend")
-from solus import shellrun, sandbox
+from stick import shellrun, sandbox
 print("who:", getpass.getuser())
 for line in open("/proc/self/status"):
     if line.startswith(("CapEff:", "CapAmb:", "CapInh:")):

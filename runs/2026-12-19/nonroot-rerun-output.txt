@@ -14,7 +14,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddc848df30>
 
     def test_measured_as_the_user_the_shell_runs_as_is_named(monkeypatch):
         import pwd
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         me = pwd.getpwuid(doctor.os.geteuid()).pw_name
         monkeypatch.setattr(doctor, "_target_user",
                             lambda *a, **k: (me, "the data folder"))
@@ -40,7 +40,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddc848e060>
         env-file check raising, the report came back confined with the sentence
         "There is no env file on this box to read" - false, the file was there and
         the check failed. A check nobody could take is a red."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(
@@ -64,7 +64,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddc16bf650>
     def test_absent_is_only_said_when_the_filesystem_said_so(monkeypatch):
         """Absent and unknown are different answers, and only one of them is
         established by os.path.exists()."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(doctor, "_env_unreadable_inside",
@@ -88,7 +88,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_deny_reason
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push origin main"})}}
@@ -120,7 +120,7 @@ tests/test_approval_fields.py:161: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f13e9222660>, tid = 9
+a = <stick.agent.Solus object at 0x7f13e9222660>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -146,7 +146,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_session_all
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push --force origin main"})}}
@@ -179,7 +179,7 @@ tests/test_approval_fields.py:484: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f13ea7f2710>, tid = 9
+a = <stick.agent.Solus object at 0x7f13ea7f2710>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -238,7 +238,7 @@ E                                            AssertionError: assert False is Tru
 E                                             +  where False = <function run at 0x7fddcb250220>(<coroutine object Solus._ack_task at 0x7fddc0dd4ca0>)
 E                                             +    where <function run at 0x7fddcb250220> = asyncio.run
 E                                             +    and   <coroutine object Solus._ack_task at 0x7fddc0dd4ca0> = _ack_task(1, origin=1, ask='check the water filter')
-E                                             +      where _ack_task = <solus.agent.Solus object at 0x7fddc0e1c050>._ack_task
+E                                             +      where _ack_task = <stick.agent.Solus object at 0x7fddc0e1c050>._ack_task
 
 tests/test_a_refused_ack_stops_being_retried.py:99: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -691,8 +691,8 @@ ___________ test_a_bare_hour_follows_the_faked_date_not_the_real_one ___________
         equals the faked one and fails at midnight, so this case forces them
         apart by a date nothing else in the run will be."""
         import time as _t
-        from solus import agent as ag
-        from solus.agent import _parse_when
+        from stick import agent as ag
+        from stick.agent import _parse_when
     
         class FakeTime:
             def __init__(self, epoch):
@@ -924,7 +924,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         (b) `rm` inside his folder still does;
         (c) `cat` of a path outside still does.
         """
-        from solus import shellrun
+        from stick import shellrun
     
         root = tmp_path / "Solus"
         root.mkdir()
@@ -954,7 +954,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         app._ask_approval = rec
         app._phone_approve = rec
         app.approve = rec
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
         call = {"id": "c1", "function": {
             "name": "shell",
@@ -1101,7 +1101,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8ae6990>
             tmp_path, monkeypatch):
         """The inverse that an over-tight guard would bite: a redirect inside his
         folder is a normal write, and a redirect to a system root is refused."""
-        from solus import tools
+        from stick import tools
     
         root = tmp_path / "Solus-live"
         root.mkdir()
@@ -1395,7 +1395,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13f1e47230>
         Three lines, three DIFFERENT tasks named - not one line repeated."""
         # the receipt fires on a task that outlives the threshold, so the
         # threshold is lowered here instead of making the work slow (main 12-13)
-        import solus.agent as A
+        import stick.agent as A
         monkeypatch.setattr(A, "_PROGRESS_RECEIPT_S", 0.5)
         asks = ["compare three free LLM tiers and pick one",
                 "write me a shopping list file for the weekend",
@@ -1410,7 +1410,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13f1e47230>
         # a thumbs up and never became a task at all. Two start lines, three asks.
         # The steering trade has its own tests; here the judge is held out of the
         # way so the thing under test - one start line per task - is what runs.
-        import solus.agent as _A
+        import stick.agent as _A
     
         async def _not_a_steer(self, text, task):
             return False
@@ -1606,8 +1606,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_doe
         import os as _os
         import subprocess as _sp
         import sys as _sys
-        from solus.store import Store
-        from solus.__main__ import acquire_lock
+        from stick.store import Store
+        from stick.__main__ import acquire_lock
         data = tmp_path / "d"
         live = Store(str(data))          # the agent, holding its WAL open
         live.kv_set("alive_ts", "1")
@@ -1656,7 +1656,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_rea
         shape where the guard passes and the pending check is the code that runs.
         """
         import os as _os
-        from solus.store import Store
+        from stick.store import Store
         d = tmp_path / "d"
         live = Store(str(d))               # open, and no lock file taken
         live.kv_set("alive_ts", "1")
@@ -3449,7 +3449,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_smart_mode_
             asked.append((cmd, tier))
             return False
         app._ask_approval = ask
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
     
         def call(cmd):
@@ -3863,7 +3863,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
             "no card was offered for a command that wants the network"
 E       AssertionError: no card was offered for a command that wants the network
 E       assert {}
-E        +  where {} = <solus.agent.Solus object at 0x7fa9414d4e10>.pending_approvals
+E        +  where {} = <stick.agent.Solus object at 0x7fa9414d4e10>.pending_approvals
 
 tests/test_shell_network_gate.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -4138,7 +4138,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
             raise _bad("the host timed out", 502)
         except httpx.HTTPError as e:
 >           raise _bad(f"could not fetch it ({type(e).__name__})", 502)
-E           solus.curator.CuratorError: could not fetch it (ProxyError)
+E           stick.curator.CuratorError: could not fetch it (ProxyError)
 
 stick/skillimport.py:152: CuratorError
 _____________ test_a_reminder_he_set_at_midnight_fires_at_midnight _____________
@@ -4159,7 +4159,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_a_reminder_
         00:00 with the result naming 00:00, and a proactive line at 03:00 is still
         held.
         """
-        from solus import agent as ag
+        from stick import agent as ag
         app, srv = make_app(tmp_path / "mid", [])
         ctx = tools.ToolContext(app.cfg, app.store)
         tok = ag._TURN_TEXT.set("remind me at midnight to check the box")
@@ -4190,7 +4190,7 @@ ____________________ test_too_long_command_is_not_a_denial _____________________
 tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_too_long_command_is_not_a0')
 
     def test_too_long_command_is_not_a_denial(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         a = object.__new__(Solus)
         a.trace = lambda *a_, **k: None
         a._denials = {}
@@ -4323,7 +4323,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
     def test_a_rollback_keeps_his_data_and_still_answers():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
@@ -4425,7 +4425,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddbb5cfa10>
         """
         import json
         from test_core import make_app
-        from solus import shellrun
+        from stick import shellrun
         app, srv = make_app(tmp_path, [])
         monkeypatch.setattr(sf, "_PATH",
                             [str(app.cfg.data_dir) + "/second_factor.seed"])
@@ -4515,7 +4515,7 @@ tests/test_standing_from_card.py:71: in go
     await _wait_card(app, "git push origin main")
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-app = <solus.agent.Solus object at 0x7f13d7dee2c0>
+app = <stick.agent.Solus object at 0x7f13d7dee2c0>
 needle = 'git push origin main', tries = 400
 
     async def _wait_card(app, needle, tries=400):
@@ -4638,7 +4638,7 @@ ____________ test_forced_final_on_errors_states_no_unverified_count ____________
 tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_forced_final_on_errors_st0')
 
     def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         from types import SimpleNamespace
     
         async def go(ctx, model_text):
@@ -4892,8 +4892,8 @@ E           AssertionError: []
 E           assert 0 == 2
 E            +  where 0 = len([])
 E            +    where [] = watch_list()
-E            +      where watch_list = <solus.store.Store object at 0x7f13d7def6f0>.watch_list
-E            +        where <solus.store.Store object at 0x7f13d7def6f0> = <solus.agent.Solus object at 0x7f13d7deeea0>.store
+E            +      where watch_list = <stick.store.Store object at 0x7f13d7def6f0>.watch_list
+E            +        where <stick.store.Store object at 0x7f13d7def6f0> = <stick.agent.Solus object at 0x7f13d7deeea0>.store
 
 tests/test_watch_card_path.py:211: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -4972,7 +4972,7 @@ _____________ test_an_existing_install_upgrades_and_keeps_his_data _____________
     def test_an_existing_install_upgrades_and_keeps_his_data():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         result = rehearsal.run_upgrade_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])

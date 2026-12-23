@@ -692,7 +692,7 @@ if [ "$MODE" = "rollback" ]; then
   py=$(solus_py)
   rev=$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1])).get("revision",""))' "$prev")
   was=$("$py" -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("version","?"),"("+d.get("build","?")+")")' "$prev")
-  now=$("$py" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"],"("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+  now=$("$py" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import releases;i=releases.info();print(i["version"],"("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
   [ -n "$rev" ] || die "$prev has no revision recorded"
   printf '  now %s, going back to %s\n' "$now" "$was"
   if [ "$DRY" = "1" ]; then
@@ -704,7 +704,7 @@ if [ "$MODE" = "rollback" ]; then
   plan=$(PYTHONPATH="$PREFIX/backend" "$py" -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from solus import upgrade
+from stick import upgrade
 print(json.dumps(upgrade.rollback_plan(sys.argv[2])))' "$PREFIX/backend" "$DATADIR")
   action=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["action"])' "$plan")
   reason=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["reason"])' "$plan")
@@ -716,7 +716,7 @@ print(json.dumps(upgrade.rollback_plan(sys.argv[2])))' "$PREFIX/backend" "$DATAD
     PYTHONPATH="$PREFIX/backend" "$py" -c '
 import sys
 sys.path.insert(0, sys.argv[1])
-from solus import upgrade
+from stick import upgrade
 print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
       "$PREFIX/backend" "$backup" "$DATADIR"
   fi
@@ -1221,7 +1221,7 @@ if [ "$DRY" != "1" ]; then
       # actually running it. A stopped service stayed stopped here, and the
       # installer said everything was fine: re-running it is what an operator
       # does when the agent is not answering, so it has to leave it answering.
-      was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || true)
+      was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || true)
       if [ -n "$was" ]; then
         printf '  already current: %s, the code needs nothing\n' "$was"
       else
@@ -1287,7 +1287,7 @@ if [ "$DRY" != "1" ]; then
             -m stick --upgrade-check "$ETC/config.yaml" ); then
           git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
             || rm -rf "$wt"
-          was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+          was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
           die "the upgrade cannot run: a migration failed above. Nothing was changed; still running $was"
         fi
         git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
@@ -1303,7 +1303,7 @@ if [ "$DRY" != "1" ]; then
     "$(solus_py)" - "$DATADIR" "$PREFIX" "$old_rev" "$schema_now" <<'PYEOF'
 import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[2], "backend"))
-from solus import releases
+from stick import releases
 data, prefix, rev, schema = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 os.makedirs(data, exist_ok=True)
 i = releases.info()
@@ -1338,7 +1338,7 @@ PYEOF
     # store itself, read-only, and compared with what this code wants.
     if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
       schema_on_disk=$("$(solus_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/solus.db" 2>/dev/null || echo "")
-      schema_in_code=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import migrations;print(migrations.CURRENT)' "$PREFIX/backend" 2>/dev/null || echo "")
+      schema_in_code=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import migrations;print(migrations.CURRENT)' "$PREFIX/backend" 2>/dev/null || echo "")
       if [ -n "$schema_on_disk" ] && [ -n "$schema_in_code" ] \
           && [ "$schema_on_disk" = "$schema_in_code" ]; then
         printf '  the data is at schema %s and this code wants %s: nothing to migrate\n' \
@@ -1403,7 +1403,7 @@ fi
 printf '  code: %s\n' "${_head_now:0:12}"
 
 # STAMP THE BUILD THE PROCESS WILL REPORT (main 12-18). buildinfo asks the
-# environment, then solus/BUILD, then git in the package directory - and on
+# environment, then stick/BUILD, then git in the package directory - and on
 # this box the git fallback cannot work: the process runs as $USER_NAME, the
 # checkout is owned by root, and git refuses with "detected dubious ownership",
 # so /status reported version 1.0.0 with build "unknown" while the code on disk
@@ -1650,7 +1650,7 @@ PY
   proof_py=/tmp/solus-install-proof-$$.py
   ( umask 022; cat > "$proof_py" <<'PROOF'
 import os, shutil, sys, tempfile, time
-from solus import bgjob, shellrun
+from stick import bgjob, shellrun
 
 ws = sys.argv[1]
 why = shellrun.sandbox_reason()

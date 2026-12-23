@@ -79,7 +79,7 @@ def test_an_inherited_claim_is_never_unlocked_by_the_child(tmp_path):
         fd = dirlock.fd_for(data)
         code = ("import sys\n"
                 "sys.path.insert(0, %r)\n"
-                "from solus import dirlock\n"
+                "from stick import dirlock\n"
                 "tok = dirlock.claim(%r, exclusive=True)\n"
                 "print('ADOPTED', tok.get('inherited'), tok.get('fd') == %d)\n"
                 "dirlock.release(tok)\n"

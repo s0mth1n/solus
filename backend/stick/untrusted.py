@@ -243,7 +243,7 @@ resource.setrlimit(resource.RLIMIT_FSIZE, (int(fsize_mb) * 1024 * 1024,) * 2)
 resource.setrlimit(resource.RLIMIT_NOFILE, (int(nofile), int(nofile)))
 sys.path.insert(0, backend)
 try:
-    from solus import docread
+    from stick import docread
     if mode == "window":
         text, meta, note = docread._pdf_window(
             path, first, last, int(max_pages), int(max_chars))

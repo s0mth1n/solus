@@ -236,7 +236,7 @@ def _close_what_a_test_built(request):
     request.node._stick_tasks_before = _hg.tasks_snapshot()
     yield
     problems = []
-    before = getattr(request.node, "_solus_tasks_before", None)
+    before = getattr(request.node, "_stick_tasks_before", None)
     if before is not None:
         # the call phase never reported - a setup error, or a file whose test
         # body never ran - so nothing has judged this test's tasks yet
@@ -359,7 +359,7 @@ def pytest_runtest_makereport(item, call):
     said = []
     import host_guard as _hg
     tag = os.environ.get(_hg.TAG_VAR, "")
-    before = getattr(item, "_solus_tasks_before", None)
+    before = getattr(item, "_stick_tasks_before", None)
     if before is not None:
         del item._stick_tasks_before        # judged once, here or in teardown
         said.extend(_leaked_task_problems(before, tag))

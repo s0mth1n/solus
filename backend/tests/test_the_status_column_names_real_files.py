@@ -25,23 +25,23 @@ def test_a_built_row_naming_a_real_file_is_clean(tmp_path):
     (tmp_path / "tests").mkdir()
     (tmp_path / "stick" / "real.py").write_text("x = 1\n")
     (tmp_path / "tests" / "test_x.py").write_text("def test_x():\n    pass\n")
-    text = "\n".join([HEAD, _row(1, "Built. `solus/real.py`, pinned by `tests/test_x.py`.")])
+    text = "\n".join([HEAD, _row(1, "Built. `stick/real.py`, pinned by `tests/test_x.py`.")])
     assert ms.findings(text, str(tmp_path)) == []
 
 
 def test_a_built_row_naming_a_missing_file_names_that_row(tmp_path):
-    text = "\n".join([HEAD, _row(7, "Built. `solus/gone.py`, pinned by `tests/test_x.py`.")])
+    text = "\n".join([HEAD, _row(7, "Built. `stick/gone.py`, pinned by `tests/test_x.py`.")])
     got = ms.findings(text, str(tmp_path))
-    assert got and got[0]["row"] == "7" and got[0]["path"] == "solus/gone.py"
+    assert got and got[0]["row"] == "7" and got[0]["path"] == "stick/gone.py"
 
 
 def test_a_partly_built_row_is_checked_too(tmp_path):
-    text = "\n".join([HEAD, _row(32, "Built in part. `solus/absent.py` is the half that exists.")])
+    text = "\n".join([HEAD, _row(32, "Built in part. `stick/absent.py` is the half that exists.")])
     assert [f["row"] for f in ms.findings(text, str(tmp_path))] == ["32"]
 
 
 def test_a_not_built_row_may_name_a_file_that_is_absent(tmp_path):
-    text = "\n".join([HEAD, _row(8, "Not built. No `solus/triage.py` anywhere.")])
+    text = "\n".join([HEAD, _row(8, "Not built. No `stick/triage.py` anywhere.")])
     assert ms.findings(text, str(tmp_path)) == []
 
 

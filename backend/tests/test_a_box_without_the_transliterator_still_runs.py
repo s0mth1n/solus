@@ -41,7 +41,7 @@ except ImportError:
 else:
     raise SystemExit("the blocker did not block")
 
-from solus import translit
+from stick import translit
 assert translit.AVAILABLE is False, "translit still reports the library present"
 assert translit.MISSING, "translit knows it is missing but says nothing about why"
 assert translit.to_latin("\\u0915\\u0932") == "\\u0915\\u0932", (

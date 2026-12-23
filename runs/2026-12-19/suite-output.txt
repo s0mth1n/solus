@@ -169,7 +169,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_deny_reason_re
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push origin main"})}}
@@ -201,7 +201,7 @@ tests/test_approval_fields.py:161: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f100a278fc0>, tid = 9
+a = <stick.agent.Solus object at 0x7f100a278fc0>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -227,7 +227,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_session_allow_
         a._denials = {}
         a.cfg = SimpleNamespace(shell_enabled=True, approval_mode="on",
                                 data_dir=str(tmp_path))
-        from solus import tools
+        from stick import tools
         ctx = tools.ToolContext(a.cfg, None)
         call = {"function": {"name": "shell", "arguments": json.dumps(
             {"command": "git push --force origin main"})}}
@@ -260,7 +260,7 @@ tests/test_approval_fields.py:484: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <solus.agent.Solus object at 0x7f10093758b0>, tid = 9
+a = <stick.agent.Solus object at 0x7f10093758b0>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -417,7 +417,7 @@ data_dir = '/tmp/tmp04svue8l'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _______________ test_the_snippet_runs_in_the_jobs_own_workspace ________________
@@ -468,7 +468,7 @@ data_dir = '/tmp/tmp5o6lzqaj'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ________________________ test_bash_and_unknown_language ________________________
@@ -517,7 +517,7 @@ data_dir = '/tmp/tmps_t3xgs4'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ____________________ test_a_timeout_kills_the_process_group ____________________
@@ -566,7 +566,7 @@ data_dir = '/tmp/tmpobq4sn0l'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _____________________ test_output_is_capped_not_a_megabyte _____________________
@@ -615,7 +615,7 @@ data_dir = '/tmp/tmp1qeylpav'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ______________________ test_no_app_key_reaches_the_child _______________________
@@ -668,7 +668,7 @@ data_dir = '/tmp/tmpm49uw8g9'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ________________ test_a_path_outside_is_refused_before_it_runs _________________
@@ -738,7 +738,7 @@ data_dir = '/tmp/tmp9stc6huy'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _______________ test_a_write_outside_is_contained_by_the_sandbox _______________
@@ -801,7 +801,7 @@ data_dir = '/tmp/tmpkzddk59h'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ________________ test_a_write_to_the_sandbox_root_is_read_only _________________
@@ -852,7 +852,7 @@ data_dir = '/tmp/tmpsc5ss2kr'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ___________ test_a_named_network_library_is_refused_without_a_grant ____________
@@ -921,7 +921,7 @@ data_dir = '/tmp/tmpdjvkej_u'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 __________________ test_a_bash_snippet_naming_curl_is_refused __________________
@@ -998,7 +998,7 @@ data_dir = '/tmp/tmpxp0nmdu7'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _______________________ test_the_tool_returns_the_result _______________________
@@ -1633,7 +1633,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_capped_worke
     def test_a_capped_worker_keeps_its_system_prompt_and_brief(tmp_path):
         """A provider whose real window is smaller than the one it declares
         refuses the call, so no pre-call estimate could have caught it."""
-        from solus import llm as L
+        from stick import llm as L
         from tests.test_core import make_app, run
         script = {"worker": [{"tool_calls": [("read_file",
                                               {"path": f"big{i}.txt"})]}
@@ -1887,7 +1887,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_the_verdict_te
         """The three states, on real files: a good snapshot, a file that opens and
         is not a database (the check ran and said no), and a file this process
         cannot open at all (no check happened)."""
-        from solus.agent import _integrity_verdict
+        from stick.agent import _integrity_verdict
         st = Store(str(tmp_path))
         st.remember("fact", "x")
         good = _snapshot(st, tmp_path, "20261201-030000")
@@ -1913,7 +1913,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a011582f0>
 
     def test_measured_as_the_user_the_shell_runs_as_is_named(monkeypatch):
         import pwd
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         me = pwd.getpwuid(doctor.os.geteuid()).pw_name
         monkeypatch.setattr(doctor, "_target_user",
                             lambda *a, **k: (me, "the data folder"))
@@ -1939,7 +1939,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a0115b700>
         env-file check raising, the report came back confined with the sentence
         "There is no env file on this box to read" - false, the file was there and
         the check failed. A check nobody could take is a red."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(
@@ -1963,7 +1963,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a0115bcb0>
     def test_absent_is_only_said_when_the_filesystem_said_so(monkeypatch):
         """Absent and unknown are different answers, and only one of them is
         established by os.path.exists()."""
-        from solus import sandbox as sb
+        from stick import sandbox as sb
         monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
         monkeypatch.setattr(sb, "probe", lambda *a, **k: (True, ""))
         monkeypatch.setattr(doctor, "_env_unreadable_inside",
@@ -2000,7 +2000,7 @@ _____________ test_an_unreadable_config_says_so_instead_of_no_file _____________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_an_unreadable_config_says0')
 
     def test_an_unreadable_config_says_so_instead_of_no_file(tmp_path):
-        from solus import settings
+        from stick import settings
         from test_core import make_app
         app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
         path = tmp_path / "config.yaml"
@@ -2043,7 +2043,7 @@ E                                            AssertionError: assert False is Tru
 E                                             +  where False = <function run at 0x7f581556fe20>(<coroutine object Solus._ack_task at 0x7f58063ab060>)
 E                                             +    where <function run at 0x7f581556fe20> = asyncio.run
 E                                             +    and   <coroutine object Solus._ack_task at 0x7f58063ab060> = _ack_task(1, origin=1, ask='check the water filter')
-E                                             +      where _ack_task = <solus.agent.Solus object at 0x7f58066b16d0>._ack_task
+E                                             +      where _ack_task = <stick.agent.Solus object at 0x7f58066b16d0>._ack_task
 
 tests/test_a_refused_ack_stops_being_retried.py:99: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -2333,8 +2333,8 @@ ___________ test_a_bare_hour_follows_the_faked_date_not_the_real_one ___________
         equals the faked one and fails at midnight, so this case forces them
         apart by a date nothing else in the run will be."""
         import time as _t
-        from solus import agent as ag
-        from solus.agent import _parse_when
+        from stick import agent as ag
+        from stick.agent import _parse_when
     
         class FakeTime:
             def __init__(self, epoch):
@@ -2528,7 +2528,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_drifty_loop_ca
         app, srv = make_app(tmp_path, script)
         app.cfg.worker_max_steps = 8
         # the drifty-loop mechanics, not live search latency, are under test
-        from solus import tools as _tools
+        from stick import tools as _tools
         _tools._IMPLS["web_search"] = lambda a, c, ap: "no results"
     
         async def go():
@@ -3019,7 +3019,7 @@ data_dir = '/nonexistent-solus-data'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _____ test_a_command_that_needs_the_network_is_refused_without_an_approval _____
@@ -3249,7 +3249,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f1007061390>
         """Smoke: one owner message travels the whole core - poll, front turn,
         delegate, worker, PDF build, delivery - against mock servers. Must stay
         under a minute so CI can run it on every push."""
-        import solus.telegram as tgmod
+        import stick.telegram as tgmod
         llm_srv = MockLLMServer([
             {"tool_calls": [("delegate_task", {"title": "Goa trip PDF",
                                                "brief": "3-day Goa trip plan"})]},
@@ -3676,7 +3676,7 @@ __________ test_the_whole_deploy_runs_on_a_box_that_has_never_had_it ___________
     def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         # the soak runs at a scale a test can afford (the CLI default is 120s);
         # the hang keeps its default, a poll that never answers at all, because
@@ -4125,7 +4125,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_le
         """
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal, smoke
+        from stick import rehearsal, smoke
     
         tg = smoke.TelegramStub(initial=False)
         src, branch, _head, _dirty = rehearsal._source()
@@ -5039,7 +5039,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f580aa441a0>
         (b) `rm` inside his folder still does;
         (c) `cat` of a path outside still does.
         """
-        from solus import shellrun
+        from stick import shellrun
     
         root = tmp_path / "Solus"
         root.mkdir()
@@ -5069,7 +5069,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f580aa441a0>
         app._ask_approval = rec
         app._phone_approve = rec
         app.approve = rec
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
         call = {"id": "c1", "function": {
             "name": "shell",
@@ -5116,7 +5116,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58067fe7b0>
             tmp_path, monkeypatch):
         """The inverse that an over-tight guard would bite: a redirect inside his
         folder is a normal write, and a redirect to a system root is refused."""
-        from solus import tools
+        from stick import tools
     
         root = tmp_path / "Solus-live"
         root.mkdir()
@@ -5253,7 +5253,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_missing_file
         Fails when read_path hands back the data-folder path for a relative
         path that exists in neither place."""
         import os
-        from solus.tools import _read_file, read_path
+        from stick.tools import _read_file, read_path
     
         class Ctx:
             is_worker = True
@@ -5514,7 +5514,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58029fd470>
         Three lines, three DIFFERENT tasks named - not one line repeated."""
         # the receipt fires on a task that outlives the threshold, so the
         # threshold is lowered here instead of making the work slow (main 12-13)
-        import solus.agent as A
+        import stick.agent as A
         monkeypatch.setattr(A, "_PROGRESS_RECEIPT_S", 0.5)
         asks = ["compare three free LLM tiers and pick one",
                 "write me a shopping list file for the weekend",
@@ -5529,7 +5529,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58029fd470>
         # a thumbs up and never became a task at all. Two start lines, three asks.
         # The steering trade has its own tests; here the judge is held out of the
         # way so the thing under test - one start line per task - is what runs.
-        import solus.agent as _A
+        import stick.agent as _A
     
         async def _not_a_steer(self, text, task):
             return False
@@ -5707,7 +5707,7 @@ ______________ test_a_check_that_cannot_drop_is_a_skip_not_a_fail ______________
 monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4dd8cd4c90>
 
     def test_a_check_that_cannot_drop_is_a_skip_not_a_fail(monkeypatch):
-        from solus import doctor
+        from stick import doctor
     
         class _Cfg:
             data_dir = ""
@@ -5758,8 +5758,8 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_migrate_does_n
         import os as _os
         import subprocess as _sp
         import sys as _sys
-        from solus.store import Store
-        from solus.__main__ import acquire_lock
+        from stick.store import Store
+        from stick.__main__ import acquire_lock
         data = tmp_path / "d"
         live = Store(str(data))          # the agent, holding its WAL open
         live.kv_set("alive_ts", "1")
@@ -5808,7 +5808,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_migrate_reache
         shape where the guard passes and the pending check is the code that runs.
         """
         import os as _os
-        from solus.store import Store
+        from stick.store import Store
         d = tmp_path / "d"
         live = Store(str(d))               # open, and no lock file taken
         live.kv_set("alive_ts", "1")
@@ -6063,7 +6063,7 @@ keep = False
         import os as _os
         import subprocess as _sp
         import sys as _sys
-        from solus import rehearsal
+        from stick import rehearsal
         spawned = {}
         real_run = rehearsal._run
     
@@ -6098,7 +6098,7 @@ keep = False
 E               AssertionError: the rehearsal left the installer's instance running (keep=False)
 E               assert not True
 E                +  where True = <function _is_solus at 0x7f58075d0040>(29146)
-E                +    where <function _is_solus at 0x7f58075d0040> = <module 'solus.rehearsal' from '/home/claude/solus/backend/stick/rehearsal.py'>._is_solus
+E                +    where <function _is_solus at 0x7f58075d0040> = <module 'stick.rehearsal' from '/home/claude/solus/backend/stick/rehearsal.py'>._is_solus
 
 tests/test_fixes.py:23506: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -7586,7 +7586,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_smart_mode_ask
             asked.append((cmd, tier))
             return False
         app._ask_approval = ask
-        from solus import tools as T
+        from stick import tools as T
         ctx = T.ToolContext(app.cfg, app.store)
     
         def call(cmd):
@@ -7660,7 +7660,7 @@ data_dir = '/tmp/tmp_f31azni'
 >           raise CodeError(
                 "I don't run code as root: this box has Solus running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           solus.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ___________ test_a_package_install_is_one_card_that_says_both_things ___________
@@ -7756,7 +7756,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
     def test_a_rollback_keeps_his_data_and_still_answers():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
         result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
@@ -7818,7 +7818,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_another_worker
         through the tool: another worker's scratch is refused in those words, not
         searched (gate, 12-17)."""
         from types import SimpleNamespace
-        from solus import tools
+        from stick import tools
         os.makedirs(tmp_path / "out" / "w7")
         (tmp_path / "out" / "w7" / "secret.md").write_text("the deposit is due\n")
         cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
@@ -7854,7 +7854,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f99d3fd7e00>
         """
         import json
         from test_core import make_app
-        from solus import shellrun
+        from stick import shellrun
         app, srv = make_app(tmp_path, [])
         monkeypatch.setattr(sf, "_PATH",
                             [str(app.cfg.data_dir) + "/second_factor.seed"])
@@ -7953,7 +7953,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_one_shell_cras
         must not affect another)."""
         import asyncio
         from types import SimpleNamespace
-        from solus import tools
+        from stick import tools
         cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
                               shell_sandbox=False, shell_env_pass=(),
                               shell_mem_mb=64)
@@ -8139,7 +8139,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
             "no card was offered for a command that wants the network"
 E       AssertionError: no card was offered for a command that wants the network
 E       assert {}
-E        +  where {} = <solus.agent.Solus object at 0x7f99e4259590>.pending_approvals
+E        +  where {} = <stick.agent.Solus object at 0x7f99e4259590>.pending_approvals
 
 tests/test_shell_network_gate.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -8353,7 +8353,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
             raise _bad("the host timed out", 502)
         except httpx.HTTPError as e:
 >           raise _bad(f"could not fetch it ({type(e).__name__})", 502)
-E           solus.curator.CuratorError: could not fetch it (ProxyError)
+E           stick.curator.CuratorError: could not fetch it (ProxyError)
 
 stick/skillimport.py:152: CuratorError
 _____________ test_a_reminder_he_set_at_midnight_fires_at_midnight _____________
@@ -8374,7 +8374,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_reminder_he_
         00:00 with the result naming 00:00, and a proactive line at 03:00 is still
         held.
         """
-        from solus import agent as ag
+        from stick import agent as ag
         app, srv = make_app(tmp_path / "mid", [])
         ctx = tools.ToolContext(app.cfg, app.store)
         tok = ag._TURN_TEXT.set("remind me at midnight to check the box")
@@ -8405,7 +8405,7 @@ ____________________ test_too_long_command_is_not_a_denial _____________________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_too_long_command_is_not_a0')
 
     def test_too_long_command_is_not_a_denial(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         a = object.__new__(Solus)
         a.trace = lambda *a_, **k: None
         a._denials = {}
@@ -8535,7 +8535,7 @@ tests/test_standing_from_card.py:71: in go
     await _wait_card(app, "git push origin main")
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-app = <solus.agent.Solus object at 0x7f99d3cad590>
+app = <stick.agent.Solus object at 0x7f99d3cad590>
 needle = 'git push origin main', tries = 400
 
     async def _wait_card(app, needle, tries=400):
@@ -8940,7 +8940,7 @@ _____________ test_an_existing_install_upgrades_and_keeps_his_data _____________
     def test_an_existing_install_upgrades_and_keeps_his_data():
         pytest.importorskip("yaml")
         pytest.importorskip("httpx")
-        from solus import rehearsal
+        from stick import rehearsal
     
 >       result = rehearsal.run_upgrade_rehearsal(fast_venv=True, timeout=300)
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -9581,7 +9581,7 @@ ____________ test_forced_final_on_errors_states_no_unverified_count ____________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_forced_final_on_errors_st0')
 
     def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
-        from solus.agent import Solus
+        from stick.agent import Solus
         from types import SimpleNamespace
     
         async def go(ctx, model_text):
@@ -9859,8 +9859,8 @@ E           AssertionError: []
 E           assert 0 == 2
 E            +  where 0 = len([])
 E            +    where [] = watch_list()
-E            +      where watch_list = <solus.store.Store object at 0x7f1006862360>.watch_list
-E            +        where <solus.store.Store object at 0x7f1006862360> = <solus.agent.Solus object at 0x7f1004b3de50>.store
+E            +      where watch_list = <stick.store.Store object at 0x7f1006862360>.watch_list
+E            +        where <stick.store.Store object at 0x7f1006862360> = <stick.agent.Solus object at 0x7f1004b3de50>.store
 
 tests/test_watch_card_path.py:211: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -10181,7 +10181,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4df8ab5550>
         def fake_run(cmd, cwd, timeout, tf, **kw):
             seen["cwd"] = cwd
             return 0, ""
-        monkeypatch.setattr("solus.shellrun.run", fake_run)
+        monkeypatch.setattr("stick.shellrun.run", fake_run)
         ctx = _ctx(tmp_path, 5)
         app = _app(tmp_path)
         asyncio.run(tools._shell({"command": "pwd"}, ctx, app))
@@ -10560,14 +10560,14 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_write_file_res
         """D916: the model quotes tool results, so write_file answers with a
         data-root-relative path and the visible layer strips the data dir
         from anything the owner can read."""
-        from solus import visible
+        from stick import visible
         script = {"worker": [{"content": "?"}]}
         app, srv = _proc_app(tmp_path, script)
         tid = app.store.task_create("t", "b")
-        from solus.tools import ToolContext
+        from stick.tools import ToolContext
         ctx = ToolContext(cfg=app.cfg, store=app.store)
         ctx.task_id, ctx.is_worker = tid, True
-        from solus import tools as tmod
+        from stick import tools as tmod
         out = tmod._write_file({"path": "notes.txt", "content": "X"}, ctx, app)
         assert str(tmp_path) not in out, out
 >       assert out == f"wrote out/w{tid}/notes.txt", out

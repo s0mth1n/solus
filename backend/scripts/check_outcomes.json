@@ -126,7 +126,7 @@
     {"script": "backend/scripts/scrub_secret_facts.py", "why": "a one-off scrub that rewrites rows in the store; it is a repair, not a check"},
     {"script": "backend/scripts/secrets_audit.py", "why": "an inventory of what is already stored: it opens a live database and prints counts, so it is not a question about the tree"},
     {"script": "backend/scripts/soak.py", "why": "a measurement: its own docstring says the exit code is 0 whatever the numbers are"},
-    {"script": "backend/scripts/stamp_build.py", "why": "writes solus/BUILD for a package; it is a build step, and it exits non-zero rather than writing nothing"},
+    {"script": "backend/scripts/stamp_build.py", "why": "writes stick/BUILD for a package; it is a build step, and it exits non-zero rather than writing nothing"},
     {"script": "backend/scripts/termux-setup.sh", "why": "installs the app on a phone: a setup step"},
     {"script": "backend/scripts/voice_roundtrip.py", "why": "a live round trip through the real service, run by hand"},
     {"script": "scripts/android-compile-check.sh", "why": "a build step: it compiles the Android core and prints the compiler's output"},

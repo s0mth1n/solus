@@ -2396,7 +2396,7 @@ WAL_ESCALATE_BYTES = 8 * 1024 * 1024
 WAL_ESCALATE_PASSES = 2
 
 #: THE JOURNAL MODE SWITCH (main 12-19), off by default.
-#: WAL maps the wal-index from solus.db-shm, and a write to a mapped page that
+#: WAL maps the wal-index from stick.db-shm, and a write to a mapped page that
 #: the filesystem cannot back is a SIGBUS rather than an error - five of those
 #: killed the agent on 12-19. A rollback journal has no wal-index and nothing
 #: mapped, so it removes that class and turns a full filesystem into a plain

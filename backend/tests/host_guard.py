@@ -137,7 +137,7 @@ def arm() -> None:
     that has to be remembered at a second call site is one that will be
     forgotten.
     """
-    if not getattr(sys, "_solus_host_guard", False):
+    if not getattr(sys, "_stick_host_guard", False):
         sys.addaudithook(_audit)
         sys._stick_host_guard = True
     _ARMED[0] = True
@@ -536,7 +536,7 @@ def arm_tasks() -> None:
     _ARMED_TASKS[0] = True
     import asyncio.base_events as _be
     init = _be.BaseEventLoop.__init__
-    if not getattr(init, "_solus_watch_tasks", False):
+    if not getattr(init, "_stick_watch_tasks", False):
         def _init(self, *a, **k):
             init(self, *a, **k)
             try:
@@ -546,7 +546,7 @@ def arm_tasks() -> None:
         _init._stick_watch_tasks = True
         _be.BaseEventLoop.__init__ = _init
     set_loop = asyncio.set_event_loop
-    if not getattr(set_loop, "_solus_watch_tasks", False):
+    if not getattr(set_loop, "_stick_watch_tasks", False):
         def _set(loop):
             set_loop(loop)
             if loop is not None:

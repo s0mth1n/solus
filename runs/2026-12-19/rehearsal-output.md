@@ -9,7 +9,7 @@ ImportError: cannot import name 'rehearsal' from 'tests' (unknown location)
 EXIT=1
 ```
 
-### Run 2: solus.rehearsal, python3 = a venv with requirements-dev.txt (system python3 had none of the runtime packages)
+### Run 2: stick.rehearsal, python3 = a venv with requirements-dev.txt (system python3 had none of the runtime packages)
 ```
 source: /home/claude/solus
         ref main, head bd49a23
@@ -144,9 +144,9 @@ sys	0m0.394s
 EXIT=0
 ```
 
-### Run 3: solus.rehearsal, after installing backend/requirements.txt into the system python3
+### Run 3: stick.rehearsal, after installing backend/requirements.txt into the system python3
 ```
-$ python3 -c 'from solus import rehearsal; print(rehearsal.main(fast_venv=True, soak=20))'
+$ python3 -c 'from stick import rehearsal; print(rehearsal.main(fast_venv=True, soak=20))'
 source: /home/claude/solus
         ref main, head bd49a23
 root:   /tmp/solus-rehearsal-zei83rf_/root

@@ -100,7 +100,7 @@ def _retrieve_later(task) -> None:
     marker is what keeps the second call from adding a second callback and
     tracing the same death twice.
     """
-    if getattr(task, "solus_watched", False):
+    if getattr(task, "stick_watched", False):
         return
     try:
         task.add_done_callback(_retrieve)
@@ -131,9 +131,9 @@ def _retrieve(task) -> None:
         exc = task.exception()
     except (asyncio.CancelledError, asyncio.InvalidStateError):
         return
-    if exc is None or not getattr(task, "solus_report", True):
+    if exc is None or not getattr(task, "stick_report", True):
         return
-    _trace(getattr(task, "solus_owner", None), "bg_task_failed",
+    _trace(getattr(task, "stick_owner", None), "bg_task_failed",
            name=_name(task), err=f"{type(exc).__name__}: {exc}"[:ERR_MAX])
 
 

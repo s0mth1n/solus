@@ -391,7 +391,7 @@ def _facts() -> dict:
             "launcher": launcher}
 
 
-_MEASURE = ("import json, sys; from solus import doctor; "
+_MEASURE = ("import json, sys; from stick import doctor; "
             "sys.stdout.write(json.dumps(doctor._facts()))")
 
 

@@ -998,7 +998,7 @@ def _child_pythonpath(sys_path, pkg_dir: str) -> str:
     relative import: twelve worker tests failed as "its process died
     mid-run", which reads as a resource problem and is not one.
 
-    The package root is what the child needs (`import solus`); the package
+    The package root is what the child needs (`import stick`); the package
     directory itself is a second, dangerous way in. So it is dropped here,
     by the condition and not by the name that collides today: any entry that
     is the package directory goes, whatever stdlib module the package

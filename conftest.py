@@ -17,5 +17,5 @@ def pytest_sessionstart(session):
         return
     raise _pytest.UsageError(
         "run the suite from backend/: cd backend && python -m pytest "
-        "(started at the repo root, the tests cannot import solus, and eight "
+        "(started at the repo root, the tests cannot import stick, and eight "
         "modules fail to collect)")

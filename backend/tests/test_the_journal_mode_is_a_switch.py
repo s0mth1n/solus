@@ -1,6 +1,6 @@
 """The journal mode is a switch, and the safety checks follow it.
 
-Main 12-19: WAL maps the wal-index from solus.db-shm, and a write to a mapped
+Main 12-19: WAL maps the wal-index from stick.db-shm, and a write to a mapped
 page the filesystem cannot back is a SIGBUS rather than an error - five of those
 killed the agent. A rollback journal has no wal-index and nothing mapped. It is
 off by default; these tests prove the switch works at every site that sets the

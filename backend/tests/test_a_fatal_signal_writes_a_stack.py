@@ -74,7 +74,7 @@ def test_a_process_that_dies_of_a_fatal_signal_leaves_a_stack(tmp_path):
     data = tmp_path / "data"
     driver = (
         "import os, signal\n"
-        "from solus import crashdump\n"
+        "from stick import crashdump\n"
         "crashdump.arm(os.environ['STICK_TEST_DATA'], 'driver')\n"
         "os.kill(os.getpid(), signal.SIGBUS)\n"
     )

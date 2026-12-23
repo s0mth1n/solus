@@ -649,7 +649,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.step(2, 7, "what it put where")
         rep.check("code in the prefix", os.path.exists(
             os.path.join(prefix, "VERSION")), prefix)
-        imp = _run([py, "-c", "import solus, yaml, httpx; print(stick.__file__)"],
+        imp = _run([py, "-c", "import stick, yaml, httpx; print(stick.__file__)"],
                    env, timeout=120)
         rep.check("the venv imports the package", imp[0] == 0,
                   imp[1].strip().splitlines()[-1] if imp[1].strip() else "")

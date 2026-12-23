@@ -592,7 +592,7 @@ def test_a_command_dies_with_the_process_that_ran_it(tmp_path):
     data.mkdir()
     backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import sys, tempfile; sys.path.insert(0, %r)\n"
-            "from solus import shellrun\n"
+            "from stick import shellrun\n"
             "f = tempfile.TemporaryFile()\n"
             "shellrun.run('sleep ' + '31338', %r, 600, f, sandbox=False,"
             " data_dir=%r)\n"

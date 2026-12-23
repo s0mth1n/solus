@@ -53,7 +53,7 @@ def store(tmp_path):
                    origin_msg=1)
     st.todo_add("renew the passport before the trip")
     st.db.execute("INSERT INTO projects(name, created) VALUES (?,?)",
-                  ("stick", now))
+                  ("solus", now))
     st.reminder_add(now + 3600, "call Suresh about the tooth")
     st.db.execute(
         "INSERT INTO people(name, relation, notes, created, updated) VALUES "

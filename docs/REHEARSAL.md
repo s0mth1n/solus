@@ -17,12 +17,12 @@ passes.
 
 ### Running it, exactly
 
-- **The module is `solus.rehearsal`**, run from `backend/`. There is no
+- **The module is `stick.rehearsal`**, run from `backend/`. There is no
   `tests.rehearsal`: `from tests import rehearsal` fails with an ImportError.
   From Python, the same run as `--rehearse --fast-venv --soak 20` is:
 
   ```sh
-  cd backend && python3 -c 'from solus import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
+  cd backend && python3 -c 'from stick import rehearsal; raise SystemExit(rehearsal.main(fast_venv=True, soak=20))'
   ```
 
   `main()` prints the transcript and returns the exit code (0 only when every

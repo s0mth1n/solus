@@ -82,7 +82,7 @@ def test_a_reader_in_that_second_process_still_succeeds(tmp_path):
         db = os.path.join(str(tmp_path), "solus.db")
         out = _child(
             "import sqlite3\n"
-            "from solus import dirlock\n"
+            "from stick import dirlock\n"
             "tok = dirlock.claim(%r, exclusive=False)\n"
             "con = sqlite3.connect('file:%s?mode=ro', uri=True)\n"
             "print('ROWS', con.execute('SELECT count(*) FROM memory')"
