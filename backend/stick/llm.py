@@ -733,6 +733,13 @@ class LLM:
         # in a row per key
         self._setaside: dict[str, float] = {}
         self._setaside_reason: dict[str, str] = {}
+        # A SPENT DAILY CAP IS SAID (VISION rule 86): each time a key's daily
+        # allowance runs out it is recorded here, and on_key_out (set by the
+        # agent) is told, so one line can name the key, the reset, the jobs
+        # it carried and what serves now. A passing 429 is not recorded:
+        # rotation past a minute limit stays invisible (docs/KEY-POOL.md).
+        self._key_out_events: list[dict] = []
+        self.on_key_out = None
         self._key_429s: dict[str, int] = {}
         self.last_served: str | None = None
         self.last_account: str | None = None
@@ -2379,6 +2386,36 @@ class LLM:
                     f" (its own {kind} limit)")
         self._setaside_reason[p.name] = said
         self._down_reason[p.name] = said
+        if kind == "daily":
+            self._key_out_events.append(
+                {"label": p.name, "until": until, "light": bool(p.light)})
+            hook = self.on_key_out
+            if callable(hook):
+                try:
+                    hook()
+                except Exception:
+                    pass        # the event stays queued for the next look
+
+    def take_key_out_events(self) -> list[dict]:
+        """The spent-cap events not yet said, oldest first; taking empties it."""
+        out, self._key_out_events = list(self._key_out_events), []
+        return out
+
+    def fallback_for(self, label: str) -> tuple[str, bool]:
+        """The entry that serves in place of `label`: its config name and
+        whether it is a light (smaller) entry; ("", False) when nothing can.
+        Same tier first, as the chain itself would pick."""
+        me = next((p for p in self.cfg.providers if p.name == label), None)
+        tier = bool(me.light) if me is not None else False
+        for light in (tier, not tier):
+            try:
+                cands = self._available_inner(light, honor_pin=False)
+            except Exception:
+                cands = []
+            for p in cands:
+                if p.name != label and (p.api_key() or p.keyless):
+                    return p.name, bool(p.light)
+        return "", False
 
     def key_report(self) -> str:
         """How many keys each provider pool has usable right now, and why
