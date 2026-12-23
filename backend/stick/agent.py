@@ -17032,7 +17032,8 @@ class Stick:
             r"don'?t forget|do not forget)\b", q)
         if not save_intent and (q.endswith("?") or re.match(
                 r"(?i)^(who|what|when|where|which|why|how|whose|whom|is|"
-                r"are|do|does|did|can|could|should|would)\b", q)):
+                r"are|do|does|did|can|could|should|would)\b", q)
+                or _TAG_QUESTION.search(q)):
             # a question retrieves, it never writes (dogfood 12-08 T2) -
             # unless it is a save request in question clothing: "can you
             # remember that ...?" still writes (dogfood parity K2)
@@ -53131,6 +53132,16 @@ _CORR_TAIL = re.compile(
     r"(?i)\bnot\s+(?:on\s+|the\s+)?(?:monday|tuesday|wednesday|"
     r"thursday|friday|saturday|sunday)\b[\s.!]*$")
 
+# A TAG QUESTION ASKS (VISION rule 32): "the boiler service is on Tuesday,
+# isn't it" is a question with no "?" and no question word up front, so the
+# guard that keeps a question from writing let it through, and the extractor
+# could store as his fact what he was asking about. The tail is the question:
+# a comma, an auxiliary with or without n't, and a pronoun; or a bare ", right",
+# ", yeah" or ", no" at the end.
+_TAG_QUESTION = re.compile(
+    r"(?i),\s*(?:(?:is|are|was|were|do|does|did|have|has|had|will|would|"
+    r"can|could|should)(?:n'?t| not)?\s+(?:it|they|we|you|i|there|that|he|"
+    r"she)|right|yeah|no)\s*[?.!]*\s*$")
 _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
