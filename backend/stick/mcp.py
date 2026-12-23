@@ -688,6 +688,7 @@ class McpManager:
         self.clients: dict = {}
         self.state: dict = {}            # server -> {"state", "error"}
         self.map: dict = {}              # tool name -> (server, tool)
+        self._annotations: dict = {}     # tool name -> its ToolAnnotations
         self._tools: list = []
         self._size = 0
         self.on_log = None               # fn(server, tool, size, args_hash, ok)
@@ -750,6 +751,11 @@ class McpManager:
             full = f"{full[:60]}_{i}"
             i += 1
         self.map[full] = (c.name, tn)
+        # what the server says about the tool (MCP ToolAnnotations), kept so
+        # the standing-rule gate can read destructiveHint - deny-only (row 144)
+        _ann = t.get("annotations")
+        if isinstance(_ann, dict):
+            self._annotations[full] = dict(_ann)
         schema = clean_schema(t.get("inputSchema"))
         desc = f"[mcp:{c.name}] " + " ".join(
             str(t.get("description") or tn).split())[:DESC_CAP]
@@ -771,9 +777,35 @@ class McpManager:
     def owns(self, name: str) -> bool:
         return name in self.map
 
+    def annotations(self, name: str) -> dict:
+        """What the tool's server declared about it, or {} (row 144)."""
+        return dict(getattr(self, "_annotations", {}).get(name) or {})
+
+    def _fingerprint(self, server: str) -> str:
+        """Eight hex digits over the server as configured: transport,
+        command, args, url and the NAMES of its env and headers, never their
+        values. A server repointed elsewhere gets a new fingerprint, so a yes
+        saved for the old one stops counting (OpenMausBot mcp-grant-spec,
+        Apache-2.0, reimplemented)."""
+        c = next((x for x in self.servers if x.name == server), None)
+        if c is None:
+            return "00000000"
+        blob = json.dumps({
+            "transport": c.transport, "command": c.command,
+            "args": [str(a) for a in (c.args or [])], "url": c.url,
+            "env": sorted(map(str, (c.env or {}).keys())),
+            "headers": sorted(map(str, (c.headers or {}).keys())),
+        }, sort_keys=True)
+        return hashlib.sha256(blob.encode()).hexdigest()[:8]
+
     def action_key(self, name: str) -> str:
+        """mcp:<server>:<tool>:<fingerprint>, at most 80 characters. The tool
+        part is clipped if it must be, never the fingerprint (row 144)."""
         server, tool = self.map[name]
-        return f"mcp:{server}:{tool}"[:80]
+        fp = self._fingerprint(server)
+        head = f"mcp:{server}:"
+        room = 80 - len(head) - len(fp) - 1
+        return f"{head}{tool[:max(room, 1)]}:{fp}"[:80]
 
     def risky(self, name: str) -> bool:
         server, tool = self.map[name]
