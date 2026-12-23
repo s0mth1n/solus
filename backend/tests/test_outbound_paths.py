@@ -1,4 +1,4 @@
-"""What Solus sends out is a document he can open, and only from its own
+"""What Stick sends out is a document he can open, and only from its own
 folder.
 
 Every path that reaches the delivery step came from a worker's report or a

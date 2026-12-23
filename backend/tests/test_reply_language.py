@@ -25,7 +25,7 @@ def _prompt_after(app, srv, text, mid):
     run(app.handle({"text": text, "message_id": mid}))
     for body in srv.requests[before:]:
         msg = (body.get("messages") or [{}])[0].get("content", "")
-        if "Solus, the owner's front chat agent" in str(msg):
+        if "Stick, the owner's front chat agent" in str(msg):
             return str(msg)
     return ""
 

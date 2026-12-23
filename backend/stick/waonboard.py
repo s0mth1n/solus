@@ -6,12 +6,12 @@ field-shape validation and the reason each wrong shape is wrong: the phone
 number ID is not the phone number, a Meta access token starts with EAA and is
 not an OpenAI/Slack/GitHub key, the app secret is exactly 32 hex characters,
 and the allowlist is stripped of '+', spaces and dashes before it is stored.
-Hermes asks these on a terminal; Solus asks one per chat message, so the
+Hermes asks these on a terminal; Stick asks one per chat message, so the
 prompts and the readline loop stay there and only the checks come here.
 
 What Hermes does that this does not: it also collects the App ID and WABA ID
 as optional extras, and it prints follow-up instructions for the tunnel, the
-gateway and Meta's webhook dashboard. The two IDs are not read by Solus's
+gateway and Meta's webhook dashboard. The two IDs are not read by Stick's
 webhook (it keys on the phone number id and verifies the signature), so they
 are not asked; the follow-up lines are in FOLLOW_UP.
 """

@@ -1,6 +1,6 @@
 # Is the VPS ready?
 
-Solus is meant to run always-on on a small headless Linux VPS (1 core / 2 GB,
+Stick is meant to run always-on on a small headless Linux VPS (1 core / 2 GB,
 Debian or Ubuntu) as a normal service user, installed by `deploy/install.sh`.
 This page is the checklist: what the box needs, what to look at after the
 install, and how to run the tests and the deploy rehearsal there without
@@ -76,7 +76,7 @@ main on the same box before calling anything a regression. The 12-19 full run
 (PR #23: 190 failed as root; 96 of them passed again as a normal user) found
 these classes:
 
-- **root.** Solus refuses to run code as root by design ("I don't run code as
+- **root.** Stick refuses to run code as root by design ("I don't run code as
   root"), so the `code_exec` tests red, and tests that need a file to be unreadable
   skip, because root can read anything.
 - **sandbox.** No bubblewrap, or no user namespaces: the shell and code tests

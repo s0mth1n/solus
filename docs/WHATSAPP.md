@@ -54,7 +54,7 @@ never the text - the same shape as Telegram's stranger line.
 ## What will not work until then
 
 - `whatsapp.enabled: true` with any of the three missing: the channel does
-  not start, one line says which are missing, and Solus runs exactly as it
+  not start, one line says which are missing, and Stick runs exactly as it
   did. Nothing crashes, nothing is dropped silently, Telegram is unaffected.
 - No allowlist: same - the channel does not start, because every sender would
   be a stranger and every message would be dropped.

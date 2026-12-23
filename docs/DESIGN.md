@@ -1,12 +1,12 @@
 **Design notes, not behaviour.** The rules live in [VISION.md](VISION.md); this file holds the decisions behind the shape - parity, the WhatsApp import, deployment, the sandbox, environment parity.
 
-# Solus design notes
+# Stick design notes
 
 Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), always on under systemd on a headless Linux VPS he runs himself, the live interface is a Telegram chat plus a WhatsApp Cloud API channel that is built and starts only once Meta's three credentials exist (docs/WHATSAPP.md; a dedicated number and Meta's free conversation allowance are the owner's to supply) - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
 
 ## 1. Capability parity
 
-Target: everything the owner's Instinct can do, Solus can do, on the same free-only terms. Status is what the code and tests say today.
+Target: everything the owner's Instinct can do, Stick can do, on the same free-only terms. Status is what the code and tests say today.
 
 | Capability | Status | Notes |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ Purge granularity: imported facts are purged by `source = whatsapp_import` as on
 
 ## 3. Behavior parity
 
-How Solus should act, tested as behaviors by the dogfood tester. Status is the honest state of the code.
+How Stick should act, tested as behaviors by the dogfood tester. Status is the honest state of the code.
 
 | Behavior | Status |
 | --- | --- |
@@ -68,7 +68,7 @@ How Solus should act, tested as behaviors by the dogfood tester. Status is the h
 
 ## 4. Deployment: his own VPS, under systemd
 
-Target: Solus is always on, like the owner's Instinct, on a headless Linux
+Target: Stick is always on, like the owner's Instinct, on a headless Linux
 VPS he runs himself: one core, 512 MB of RAM, and the 1 GB swapfile
 deploy/install.sh creates when the machine reports less than 1.5 GB. The
 unit caps the agent at 350 MB of memory and 256 tasks so a spike cannot
@@ -134,12 +134,12 @@ stands so any later move stays an afternoon.
 
 ## 5. Agent execution sandbox
 
-"a solus that has its own sandbox and stuff": Solus the agent gets its own
+"a solus that has its own sandbox and stuff": Stick the agent gets its own
 workspace on the host, like its owner's Instinct. It writes and runs code,
 clones repos, builds and tests artifacts, and manages files, as a
 capability of the agent, not only as hosting.
 
-- Workspace: a directory tree Solus owns (workspace/), separate from the
+- Workspace: a directory tree Stick owns (workspace/), separate from the
   data directory. Files it produces are addressable by path and surfaced
   to the app through the existing file API.
 - Execution: worker code runs as subprocesses with hard limits, in the
@@ -195,9 +195,9 @@ capability of the agent, not only as hosting.
 - Audit: every executed command is logged (command, exit, duration,
   truncated output) and visible through the diagnostics API.
 
-## 6. Environment parity: what the owner's Instinct has, mapped to Solus
+## 6. Environment parity: what the owner's Instinct has, mapped to Stick
 
-Status per item: landed, queued, or gap. "Free path" says how Solus gets
+Status per item: landed, queued, or gap. "Free path" says how Stick gets
 it at zero cost. Everything assumes the 1 core / 2 GB target.
 
 1. Sandbox (shell, persistent workspace, code execution).

@@ -32,7 +32,7 @@ CURRENT: contextvars.ContextVar = contextvars.ContextVar("solus_group",
                                                          default=None)
 
 # "solus, ..." / "hey solus ..." / "ok solus ..." at the start of a message
-_ADDRESS = re.compile(r"(?i)^\s*(?:hey|hi|ok|okay)?[,\s]*solus\b[,\s:,-]*")
+_ADDRESS = re.compile(r"(?i)^\s*(?:hey|hi|ok|okay)?[,\s]*(?:stick|solus)\b[,\s:,-]*")
 _QUESTION = re.compile(
     r"(?i)(\?\s*$|^\s*(?:what|when|where|who|why|how|which|can|could|do|"
     r"does|did|is|are|will|would|should|any)\b)")

@@ -1,8 +1,8 @@
-# What Solus can do
+# What Stick can do
 
 What it is supposed to be, and the rules every capability here follows, are in [VISION.md](VISION.md).
 
-Everything Solus can do on main, one line each, grouped. Each line names the
+Everything Stick can do on main, one line each, grouped. Each line names the
 code behind it, and the tests keep that honest:
 
 - `backend/tests/test_readme.py` resolves every `check:` marker in the tables

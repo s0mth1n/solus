@@ -4,7 +4,7 @@ Status as of 2026-12-08. The owner has not picked a host yet.
 
 ## Current: phone-primary
 
-Solus runs on the owner's phone (Termux) as the primary host. It works,
+Stick runs on the owner's phone (Termux) as the primary host. It works,
 it costs nothing, and it goes down with the phone: battery, OS kills,
 network. A cloud fallback is the open question this doc tracks.
 
@@ -25,10 +25,10 @@ keys already in the owner's vault. "No card" beats "card on file".
 
 | Host | State | Notes |
 | --- | --- | --- |
-| Altare (altare.gg) | **Candidate to try first** | Always-free container, no card. Their bot-hosting page lists Python Telegram polling, which is exactly Solus's shape. Young platform; the ToS allows suspension, so treat it as best-effort and keep the phone primary. |
+| Altare (altare.gg) | **Candidate to try first** | Always-free container, no card. Their bot-hosting page lists Python Telegram polling, which is exactly Stick's shape. Young platform; the ToS allows suspension, so treat it as best-effort and keep the phone primary. |
 | Serv00 | Application submitted, in manual review | Free tier, no card. Waiting on them. |
 | ct8.pl | Auto-register full (at capacity) | Free tier. Retry when capacity opens. |
-| Google e2-micro | The migration target | Always-free VM, but needs a card on file - the card floor. If a card ever goes in, this is where Solus moves. |
+| Google e2-micro | The migration target | Always-free VM, but needs a card on file - the card floor. If a card ever goes in, this is where Stick moves. |
 | Northflank | Caveated option | Free tier exists; caveats not yet fully checked. |
 | Oracle | **Disqualified by the owner** | Do not propose again. |
 
@@ -46,15 +46,15 @@ phone config intact as the fallback, and update this doc.
 
 Every Sunday the weekly_backup job snapshots solus.db and the memory
 files into data/backups/ (newest 4 kept) and sends the database to the
-owner as a Telegram document. To restore by hand: stop Solus, replace
-data/solus.db with one of those snapshots, start Solus. A boot that
+owner as a Telegram document. To restore by hand: stop Stick, replace
+data/solus.db with one of those snapshots, start Stick. A boot that
 finds a damaged database does this itself: it sets the damaged file
 aside as solus.db.corrupt-<stamp>, restores the newest snapshot that
 passes an integrity check, and tells the owner which backup came back.
 
 ## Devanagari PDFs (optional font)
 
-PDFs with Devanagari text need Noto Sans Devanagari Regular (OFL). Solus
+PDFs with Devanagari text need Noto Sans Devanagari Regular (OFL). Stick
 never downloads it on its own. Once, on the host:
 
     curl -L -o data/NotoSansDevanagari-Regular.ttf \
@@ -88,7 +88,7 @@ Two other engines, tried in this order before and after the local one:
   `/audio/speech`), only if you already hold a key - explicit config wins,
   because it is the voice you chose;
 - `pip install edge-tts` on the host (free, no account, but a network
-  service; Solus never installs or downloads it).
+  service; Stick never installs or downloads it).
 
 Any engine's failure falls through to the next, and to text when none
 answers: a reply is never silence. Without ffmpeg or opusenc the note cannot

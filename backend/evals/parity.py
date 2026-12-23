@@ -20,7 +20,7 @@ a fingerprint of the scenario and the proof it was scored on, and a scenario
 that is edited (or whose fixture is) drops out of the gate until it is proven
 again (docs/src/content/docs/contribute/evals.mdx, "What the verdict means":
 "Editing it, or a fake app or site file it runs, removes it until it's proven
-again"). Solus had the same hole in a smaller form: a check that passes today
+again"). Stick had the same hole in a smaller form: a check that passes today
 says nothing about whether it still measures the same thing as when it was
 written, and nothing about which tree it was true on. So a check that passes
 here is only PASS when its source still fingerprints to what the gate
@@ -333,7 +333,7 @@ def main(argv=None) -> int:
     if not res:
         print("no check matched")
         return 2
-    print("Solus PARITY register: what the comparison claims, run as "
+    print("Stick PARITY register: what the comparison claims, run as "
           "conversations")
     print(report(res))
     bad = any(r["status"] == "FAIL" for r in res)

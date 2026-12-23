@@ -1,9 +1,9 @@
-"""MCP OAuth: the official SDK's client provider, wired to what Solus has.
+"""MCP OAuth: the official SDK's client provider, wired to what Stick has.
 
 The protocol work is not ours. `mcp.client.auth.OAuthClientProvider` does the
 protected-resource and authorization-server discovery, dynamic client
 registration, PKCE, the code exchange and refresh. What is ours is the three
-things it asks a host to supply, and this module supplies them the Solus way:
+things it asks a host to supply, and this module supplies them the Stick way:
 
 - a `TokenStorage` that keeps the token and the registered client in
   `stick/secrets.py`, so an MCP server's token is a model-blind secret with a
@@ -175,7 +175,7 @@ def provider(cfg, say=None, ask=None):
     return OAuthClientProvider(
         server_url=cfg.url,
         client_metadata=OAuthClientMetadata(
-            client_name="Solus",
+            client_name="Stick",
             redirect_uris=[AnyUrl("http://localhost:3000/callback")],
             grant_types=["authorization_code", "refresh_token"],
             response_types=["code"],

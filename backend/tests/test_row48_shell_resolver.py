@@ -4,7 +4,7 @@ THE SPECIFICATION IS OPENHANDS' OWN BYPASS CATALOGUE. Their file
 ``tests/sdk/security/defense_in_depth/test_shell_parser_bypasses.py`` (MIT,
 Copyright (c) 2026 OpenHands contributors) is a list of shapes a flattened-text
 detector cannot see, written before the fix. Every class it asserts as closed
-is asserted here against Solus's classifier, and the two classes it leaves
+is asserted here against Stick's classifier, and the two classes it leaves
 xfail (a command name built by substitution, ANSI-C quoting) are asserted as
 refused, because this tree already decodes both.
 

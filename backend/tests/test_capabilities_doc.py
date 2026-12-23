@@ -4,7 +4,7 @@ nothing that is gone.
 
 test_readme.py already proves each marker resolves. This is the other half:
 a feature that lands without a line in the doc fails here, so the list of
-what Solus can do does not quietly fall behind the code.
+what Stick can do does not quietly fall behind the code.
 """
 import os
 import re

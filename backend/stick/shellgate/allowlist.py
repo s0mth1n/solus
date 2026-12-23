@@ -2,7 +2,7 @@
 
 Ported from OpenAI Codex (codex-rs/shell-command/src/command_safety/
 is_safe_command.rs, Apache-2.0). The argument-level exceptions are theirs;
-the set is trimmed and extended for the tools Solus actually uses.
+the set is trimmed and extended for the tools Stick actually uses.
 
 This exists so the approval card is rare. A gate that asks about ``ls`` is a
 gate the owner learns to click through.

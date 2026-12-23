@@ -6,7 +6,7 @@ reminder an hour from now and said it was set, so the reminder arrived hours
 before or after the flight and he had no way to tell from the reply.
 
 An event he names is a time he meant. Where the event cannot be read from
-what Solus holds, the honest answer is one line asking for the clock - never
+what Stick holds, the honest answer is one line asking for the clock - never
 an hour he did not ask for, presented as his.
 """
 import asyncio

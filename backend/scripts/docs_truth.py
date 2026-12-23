@@ -2,7 +2,7 @@
 
     cd backend && python3 scripts/docs_truth.py      (or ./scripts/docs-check.sh)
 
-The docs the owner reads and judges Solus by drift: a row claims a behaviour
+The docs the owner reads and judges Stick by drift: a row claims a behaviour
 the code does not have, or still calls something a gap after it landed. He
 has caught that himself, and each time it costs trust. So a claim that names
 a behaviour carries a marker tying it to the thing that makes it true, and
@@ -107,7 +107,7 @@ OFF_PHRASE = re.compile(
     r"(?i)off by default|default off|ships off|starts off|"
     r"disabled by default|not on by default|switched off|"
     r"off unless|off until|defaults? (?:to )?off")
-# a Solus cell that claims the feature is there. The table's style is to
+# a Stick cell that claims the feature is there. The table's style is to
 # describe the code when the feature exists and to open with a negation when
 # it does not ("None", "NOT implemented in the backend", "No document
 # index"), so the test is on the opening, not on a word that a description
@@ -120,7 +120,7 @@ BUILT = re.compile(r"(?i)\b(built|landed|shipped|implemented|present|"
 
 
 def says_built(cell: str) -> bool:
-    """Whether a Solus cell claims the feature is there."""
+    """Whether a Stick cell claims the feature is there."""
     c = (cell or "").strip()
     if len(c) < 4 or NOT_BUILT.match(c):
         return False

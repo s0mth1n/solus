@@ -1,6 +1,6 @@
 # Plan: remove the commands
 
-From VISION.md: Solus has no commands. Plain words only, plus buttons on cards. Telegram's /start is the one exception. The audit is issue #248, and the epic is #272. Stop, pause and resume are already plain and read before the model (tests/test_plain_pause_resume_stop.py).
+From VISION.md: Stick has no commands. Plain words only, plus buttons on cards. Telegram's /start is the one exception. The audit is issue #248, and the epic is #272. Stop, pause and resume are already plain and read before the model (tests/test_plain_pause_resume_stop.py).
 
 1. **Give every control a plain path.** For each entry in agent.py COMMANDS, make sure a plain message reaches the same code. That's either the front model through a tool (tools.py) or a deterministic matcher in `_plain_command_inner`, for controls that must never be missed. Destructive ones (restore, update, unschedule) raise a card with a button. Pairing and setup become the first-run conversation (firstrun.py). Each one gets a test that drives app.handle with the plain words.
 2. **Remove the duplicates:** /wyd, /history, /board, /ctx, /compress, /score, /style. Compression and context are automatic. /score and /prune-report move to the CLI.

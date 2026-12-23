@@ -55,7 +55,7 @@ FAIL_LINE = re.compile(
     r"\s+-\s+(?P<detail>.+)$")
 
 HOOK_BODY = """#!/bin/sh
-# Installed by Solus. Runs the review, then any hook that was here before.
+# Installed by Stick. Runs the review, then any hook that was here before.
 # To skip once, and leave a record of it:  SOLUS_SKIP_HOOK=1 git push
 exec python3 "$(dirname "$0")/%(ours)s" "$@"
 """
@@ -83,7 +83,7 @@ def install(root: str) -> dict:
     if os.path.exists(cur):
         with open(cur, encoding="utf-8", errors="replace") as fh:
             body = fh.read()
-        if "Installed by Solus" not in body:
+        if "Installed by Stick" not in body:
             kept = cur + ".before-solus"
             if not os.path.exists(kept):
                 shutil.copyfile(cur, kept)
@@ -380,12 +380,12 @@ def render(got: dict) -> str:
     if got.get("git_error"):
         # NOT "nothing to push": that sentence is a claim the review never
         # earned (issue #185).
-        return ("Solus review: NOT RUN - git could not be run (%s). This push "
+        return ("Stick review: NOT RUN - git could not be run (%s). This push "
                 "was not reviewed." % got["git_error"])
     if not got["commits"]:
-        return ("Solus review: nothing to push (no commits in this push). "
+        return ("Stick review: nothing to push (no commits in this push). "
                 "%.2fs" % got["seconds"])
-    head = ("Solus review of %d commit%s (%d file%s) - %.2fs"
+    head = ("Stick review of %d commit%s (%d file%s) - %.2fs"
             % (len(got["commits"]),
                "" if len(got["commits"]) == 1 else "s",
                len(got["files"]), "" if len(got["files"]) == 1 else "s",
@@ -431,7 +431,7 @@ def main(argv: list) -> int:
                   encoding="utf-8") as fh:
             fh.write("%s bypassed the pre-push review\n"
                      % time.strftime("%Y-%m-%d %H:%M:%S"))
-        print("Solus review skipped: %s=1. This bypass is recorded in %s."
+        print("Stick review skipped: %s=1. This bypass is recorded in %s."
               % (BYPASS_ENV, LOG))
         return 0
     stdin_text = ""

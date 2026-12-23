@@ -133,7 +133,7 @@ def test_a_provider_that_does_not_price_it_gets_the_same_request(
 
 
 def test_a_message_without_the_turn_line_is_marked_at_its_end(tmp_path):
-    system = "You are Solus, his agent. " * 20
+    system = "You are Stick, his agent. " * 20
     body = _send(tmp_path, ANTHROPIC, [{"role": "system", "content": system},
                                        {"role": "user", "content": "hi"}])
     blocks = body["messages"][0]["content"]

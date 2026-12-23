@@ -2,9 +2,9 @@
 shares nothing is its own ask (VISION rule_22).
 
 WHY THIS IS A TEST AND NOT A CHANGE. The code already does both halves:
-`Solus._is_steer` returns early as new work when `_is_new_request(text)` and
+`Stick._is_steer` returns early as new work when `_is_new_request(text)` and
 `_topic_overlap(text, task) == 0` (trace `steer_skipped_new_topic`), and
-`Solus._steer` notes the message on the task. Nothing pinned either half with
+`Stick._steer` notes the message on the task. Nothing pinned either half with
 the rule's own examples, so a later change to the overlap gate could turn an
 unrelated ask into a note on somebody else's job - the ask is then
 acknowledged with a reaction, never becomes a task, and he cannot see the loss

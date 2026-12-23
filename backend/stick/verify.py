@@ -3,7 +3,7 @@
 The acceptance verifier kept catching this class by hand: a worker reporting
 "done" with no artifact behind it, or naming a file it never produced. The
 result line is the front's to send, so the front checks it first, at the one
-point where a finished run becomes something he reads (`Solus._deliver`).
+point where a finished run becomes something he reads (`Stick._deliver`).
 
 The evidence is the app's own record, never the worker's word:
 

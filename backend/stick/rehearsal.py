@@ -1,11 +1,11 @@
-"""Deploy rehearsal: the whole deploy on a box that has never had Solus.
+"""Deploy rehearsal: the whole deploy on a box that has never had Stick.
 
 `deploy/install.sh` is the only path onto his VPS, and until this module the
 last mile of it (preflight, start, "solus up", health) could only ever run on
 that VPS: the test root skipped it and the smoke test built its own config by
 hand. So the one path nobody could rehearse was the one that had to work.
 
-This runs the real installer, into an empty root, with nothing of Solus in it,
+This runs the real installer, into an empty root, with nothing of Stick in it,
 then does what systemd would do - preflight, start, wait for "solus up",
 health - then proves a message comes in and an answer goes out, then kills the
 process the way a reboot does and proves the data is still there and a second
@@ -610,7 +610,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                 + (", working tree dirty (a clone carries commits only, so "
                    "uncommitted changes are not rehearsed)" if dirty else ""))
         rep.say(f"root:   {root}")
-        rep.say("        empty before this run: nothing of Solus is here")
+        rep.say("        empty before this run: nothing of Stick is here")
         env = dict(os.environ)
         env.update({
             "SOLUS_ROOT": root, "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
@@ -1015,7 +1015,7 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 #:     stamp moves while it runs, and 45s of turn is an ordinary turn;
 #:   * and 60s of age is below the same 50s-plus-a-turn.
 #: health.POLL_DEAF_S is 150 for exactly this reason ("the long-poll window is
-#: 50s and the stall watch fires at 150s") and agent.Solus.POLL_STALL_S is 150
+#: 50s and the stall watch fires at 150s") and agent.Stick.POLL_STALL_S is 150
 #: too, "twice the worst case". A rehearsal that calls a poller wedged before
 #: the app itself does is measuring its own patience. Pinned to both by
 #: test_the_poll_limit_is_the_products_own_rule.
@@ -1025,7 +1025,7 @@ POLL_STAMP_WAIT_S = POLL_DEAF_LIMIT_S
 
 #: How long an open front turn excuses a quiet poller: the product's own rule
 #: for "this turn is still work" - `front_timeout` (240 by default) plus
-#: `agent.Solus.REAPER_GRACE_S` (45), the same comparison the reaper and the
+#: `agent.Stick.REAPER_GRACE_S` (45), the same comparison the reaper and the
 #: compression hold use. Past that the turn is a corpse, and a quiet poller
 #: beside a corpse is the wedge this check exists for. The number is pinned to
 #: those two by test_the_turn_cap_is_the_products_own_rule, so it cannot drift

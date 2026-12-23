@@ -12,7 +12,7 @@ The three cases the issue says must be decided rather than collapsed:
   * a copy of the file the product ships is refused, because the shipped
     default is written to the owner's data dir on first run and must not
     inherit his standing from where it was copied to;
-  * a project-supplied file is refused too (Solus loads no AGENTS.md chain
+  * a project-supplied file is refused too (Stick loads no AGENTS.md chain
     today, so this one is the policy function itself).
 """
 import json

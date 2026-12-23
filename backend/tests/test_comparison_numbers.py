@@ -167,7 +167,7 @@ def test_a_cell_states_the_verdict_the_row_carries():
         for m in re.finditer(
                 r"(?:the\s+)?verdict\s+(?:is|becomes|stays|moves\s+to|"
                 r"remains)\s+(?:a\s+|the\s+)?"
-                r"(Tie|Solus ahead|[A-Z][A-Za-z]+ ahead)", prose):
+                r"(Tie|Stick ahead|[A-Z][A-Za-z]+ ahead)", prose):
             stated = m.group(1)
             if stated.lower() != verdict.lower():
                 bad.append((r[0], stated, verdict))
@@ -177,7 +177,7 @@ def test_a_cell_states_the_verdict_the_row_carries():
 
 
 def test_the_completion_count_is_the_table_s():
-    """"85 of the 118 rows Solus is supposed to do are built with a test
+    """"85 of the 118 rows Stick is supposed to do are built with a test
     named" - every figure in that sentence, recomputed from the rows.
 
     THE SCORE IS NOT A COMPLETION COUNT (main 12-19). The weighted figure
@@ -196,7 +196,7 @@ def test_the_completion_count_is_the_table_s():
         if len(c) == 9 and c[0].isdigit():
             raw[c[0]] = line
     c = A.completion(rows, raw)
-    m = re.search(r"(\d+) of the (\d+) rows Solus is supposed to do are built "
+    m = re.search(r"(\d+) of the (\d+) rows Stick is supposed to do are built "
                   r"with a test named", doc)
     assert m, "the completion sentence is missing or changed shape"
     assert int(m.group(1)) == c["built_pinned"], (m.group(1), c)

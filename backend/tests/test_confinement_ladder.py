@@ -379,7 +379,7 @@ def test_his_folder_is_in_the_wall_read_write_as_bwrap_binds_it(
     landed. The wall names it now, under the same store rule."""
     work = tmp_path / "work"
     work.mkdir()
-    his = tmp_path / "Solus"
+    his = tmp_path / "Stick"
     his.mkdir()
     data = tmp_path / "data"
     data.mkdir()

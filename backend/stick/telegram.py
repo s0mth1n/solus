@@ -580,7 +580,7 @@ class Telegram:
             # TWO COMMANDS, TELEGRAM ONLY (F of the no-commands plan, 12-21).
             # The owner's rule: /start and /help, the way Instinct's own bot
             # has them, and nothing on any other surface. The menu is built
-            # from Solus.COMMANDS, which holds exactly those two, so this call
+            # from Stick.COMMANDS, which holds exactly those two, so this call
             # and the catalog cannot disagree - and it clears whatever an
             # earlier boot registered.
             from .agent import Stick as _Stick
@@ -646,7 +646,7 @@ class Telegram:
         await self._post_quiet("sendMessage", json={
             "chat_id": chat.get("id"),
             "text": f"Hi. To use this bot, ask the owner to approve code "
-                    f"{code} in the Solus app. It expires in an hour."})
+                    f"{code} in the Stick app. It expires in an hour."})
 
     def remember_chat(self, user_id, chat_id) -> None:
         """Keep one chat id per allowed id that has messaged the bot."""

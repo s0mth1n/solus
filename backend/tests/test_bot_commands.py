@@ -2,7 +2,7 @@
 
 The menu Telegram shows when he types "/" was built from COMMANDS, cut to
 what the Bot API takes. F of the no-commands plan (12-21) emptied it:
-VISION.md says Solus has no commands, and the menu was the last surface
+VISION.md says Stick has no commands, and the menu was the last surface
 offering him some. setup() now registers an empty list, which is what
 tests/test_no_commands.py::test_the_command_menu_is_empty pins.
 

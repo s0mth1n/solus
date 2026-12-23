@@ -155,7 +155,7 @@ def test_one_shell_crash_leaves_the_sibling_job(tmp_path):
 
 def test_browser_contexts_budget_from_ram():
     """Measured 12-09 (headless chrome, PSS): ~230 MB idle + ~180 MB per
-    context, 700 MB reserved for Solus + OS. The Nano gets no browser;
+    context, 700 MB reserved for Stick + OS. The Nano gets no browser;
     a 2 GB box gets 6; an explicit knob wins."""
     from stick.browser import contexts_budget
     assert contexts_budget(512) == 0          # Nano: no safe browser

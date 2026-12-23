@@ -79,7 +79,7 @@ imported from its backend directory.
 1. **Install from nothing.** `git clone` of this checkout into an empty root,
    then `deploy/install.sh` for real: code, venv, config, env file, unit,
    `solus-ctl`, logrotate. The root is a temp dir that did not exist before the
-   run, so nothing of Solus is on it.
+   run, so nothing of Stick is on it.
 2. **What it put where.** The code in the prefix, the venv importing the
    package, the config at 0640 with his id in `allowed_users` and
    `paths.data` under the root, the keys in a 0600 env file and not in the

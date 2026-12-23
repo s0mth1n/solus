@@ -1,6 +1,6 @@
 """A FACT KEEPS THE CHAT IT WAS SAID IN, AND ANOTHER CHAT CAN RECALL IT.
 
-The row: memory was per-conversation. What he told Solus on Monday has to be
+The row: memory was per-conversation. What he told Stick on Monday has to be
 there on Friday, in a different thread, and the answer has to say which chat
 it came from - a fact from another conversation that reads as if it was said
 in this one is a wrong attribution, and that is worse than no memory.

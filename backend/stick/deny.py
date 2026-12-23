@@ -34,7 +34,7 @@ Sources (see NOTICE and docs/PROVENANCE.md):
   - google-gemini/gemini-cli, packages/core/src/utils/paths.ts
     (Apache-2.0, Copyright 2025 Google LLC): the same segment-boundary rule
     in isWithinRoot.
-The list of places and the words of a refusal are Solus's own.
+The list of places and the words of a refusal are Stick's own.
 
 This is a speed bump for honest mistakes and prompt-injected tasks, not a
 guarantee: a path a program builds at run time is not a string this module

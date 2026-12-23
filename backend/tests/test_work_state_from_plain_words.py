@@ -10,7 +10,7 @@ answer is the readout the command of that name gave him.
 What is pinned here, for two ordinary phrasings per readout:
 - a real app.handle turn, with the front offered the tool;
 - the model is handed the readout, and he is answered;
-- the command dispatcher is never entered (the spy on Solus._command), which
+- the command dispatcher is never entered (the spy on Stick._command), which
   is the rule the whole six-part change is built on;
 - the readouts write nothing: no task row, no run row, no delivery state
   change, no acknowledgement, no incident change;

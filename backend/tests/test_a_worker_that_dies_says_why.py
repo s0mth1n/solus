@@ -37,7 +37,7 @@ from stick.store import Store  # noqa: E402
 
 
 def _app(tmp_path, script, mem_mb=384, mode="on"):
-    """A Solus whose config really comes from a yaml file, so the worker
+    """A Stick whose config really comes from a yaml file, so the worker
     subprocess reloads the same chain (the mock's URL included)."""
     srv = MockLLMServer(script)
     cfg_path = tmp_path / "cfg.yaml"

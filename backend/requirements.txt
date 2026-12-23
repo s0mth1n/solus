@@ -51,7 +51,7 @@ cryptography>=42  # encrypts data/secrets.json at rest (secrets.py)
 
 # optional: MCP OAuth and server-initiated elicitation (stick/mcp_auth.py,
 # stick/mcp_sdk.py). The SDK does the protocol - discovery, registration,
-# PKCE, refresh, elicitation routing - and Solus supplies only the token
+# PKCE, refresh, elicitation routing - and Stick supplies only the token
 # store and the two chat hand-offs. Without it, a plain MCP server still
 # works through the hand-rolled clients in mcp.py.
 # The same bound as requirements-dev.txt, and for the same reason: mcp 2.x

@@ -1903,7 +1903,7 @@ class ChannelTG:
 def register(app) -> WhatsApp | None:
     """Build the channel for an agent, or return None and say why once.
 
-    Called from Solus.__init__ when config has whatsapp.enabled. Nothing here
+    Called from Stick.__init__ when config has whatsapp.enabled. Nothing here
     raises: a channel that cannot run must never take the agent down with it.
     """
     cfg = app.cfg

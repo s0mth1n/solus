@@ -553,8 +553,8 @@ def test_phone_tree_accepts_the_real_kotlin_shape():
 
 
 def test_approval_survives_an_app_switch():
-    """The owner leaves Messages to answer the card in Solus: the tap must
-    not land on Solus. The app is reopened, the same Send button is found
+    """The owner leaves Messages to answer the card in Stick: the tap must
+    not land on Stick. The app is reopened, the same Send button is found
     and tapped, and no second approval is asked."""
     msg = dict(TREE1, package="com.msg")
     stick = {"package": "dev.solus.app", "elements": [
@@ -576,7 +576,7 @@ def test_approval_survives_an_app_switch():
 
     async def yes(summary, level):
         asked.append(summary)
-        holder["app"].tree = stick          # the owner is now in Solus
+        holder["app"].tree = stick          # the owner is now in Stick
         return True
 
     async def main():
@@ -592,7 +592,7 @@ def test_approval_survives_an_app_switch():
             assert out == "tapped e2", out
             calls = [m for m, _ in app.calls]
             assert "launch" in calls
-            # the tap went to Send's centre, not to Solus's Run button
+            # the tap went to Send's centre, not to Stick's Run button
             tap = [p for m, p in app.calls if m == "tap"][-1]
             assert tap == {"x": 900, "y": 1850}, tap
             assert len(asked) == 1
@@ -712,14 +712,14 @@ def _apps_app(rows, own=None, launched=None):
 
 
 def test_launch_prefers_own_package_for_a_shared_label():
-    rows = [{"label": "Solus", "package": "dev.solus.app"},
-            {"label": "Solus", "package": "dev.solus.app.dev", "self": True}]
+    rows = [{"label": "Stick", "package": "dev.solus.app"},
+            {"label": "Stick", "package": "dev.solus.app.dev", "self": True}]
     async def main():
         app = _apps_app(rows, own="dev.solus.app.dev")
         port = await app.start()
         pt = PhoneTools(token_file="", port=port)
         try:
-            out = await pt.call("phone_launch", {"app": "Solus"})
+            out = await pt.call("phone_launch", {"app": "Stick"})
             assert out == "launch dev.solus.app.dev", out
         finally:
             app.srv.close()

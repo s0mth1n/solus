@@ -1,6 +1,6 @@
 """The app's workspace must not be a phone path on a server.
 
-WORKSPACE_DEFAULT was the hardcoded Android path /storage/emulated/0/Solus,
+WORKSPACE_DEFAULT was the hardcoded Android path /storage/emulated/0/Stick,
 and nothing on a Linux box sets SOLUS_WORKSPACE_ROOT - not the env file, not
 the unit, not config.yaml - so on the VPS the app's workspace WAS that path.
 The install created it as root:root 755 and the app runs as solus, so neither
@@ -52,7 +52,7 @@ def test_a_real_android_device_keeps_its_own_path(monkeypatch):
                         "exists",
                         lambda p: True if p == "/system/build.prop" else real(p))
     assert shellrun._is_android() is True
-    assert shellrun.workspace_root() == "/storage/emulated/0/Solus"
+    assert shellrun.workspace_root() == "/storage/emulated/0/Stick"
 
 
 def test_the_setting_still_wins(monkeypatch):

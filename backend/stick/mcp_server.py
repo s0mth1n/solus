@@ -1,7 +1,7 @@
 """MCP server mode (row 64): a named few of his tools, offered to another
 MCP client on this box.
 
-Solus is an MCP client everywhere else (mcp.py, mcp_sdk.py). This is the other
+Stick is an MCP client everywhere else (mcp.py, mcp_sdk.py). This is the other
 direction, and every rule in it exists because that direction hands his tools
 to a caller who is not him:
 
@@ -328,7 +328,7 @@ class McpServer:
             return _rpc_result(mid, {
                 "protocolVersion": mcp.PROTOCOL,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "solus",
+                "serverInfo": {"name": "stick",
                                "version": releases.version()}}), sid
         if method == "ping":
             return _rpc_result(mid, {}), None

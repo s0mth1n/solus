@@ -114,7 +114,7 @@ def test_the_window_is_config_and_his_own_message_does_not_change_it(
         await asyncio.sleep(0.3)
     _run(go())
     assert (app.cfg.quiet_start, app.cfg.quiet_end) == (23, 7)
-    # and the next thing Solus starts is still held
+    # and the next thing Stick starts is still held
     _run(app._autonomous_say("Watch fired: changed", kind="watch"))
     assert app.store.held_all(), "his own message must not open the window"
     srv.stop()

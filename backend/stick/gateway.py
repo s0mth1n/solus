@@ -889,7 +889,7 @@ class Gateway:
     async def serve_guarded(self, app=None) -> None:
         """Serve the gateway, never at the cost of the agent.
 
-        The gateway is an extension (12-16, the owner's rule): Solus runs
+        The gateway is an extension (12-16, the owner's rule): Stick runs
         fully without it, so a gateway that is enabled but cannot start (port
         taken, no loopback) must not take the turn path down with it. It
         records why once and returns; the agent keeps using the providers
@@ -1162,7 +1162,7 @@ async def main_async(args) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(
-        description="Solus key gateway: one OpenAI-compatible surface in "
+        description="Stick key gateway: one OpenAI-compatible surface in "
                     "front of the model keys.")
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--host", default="")

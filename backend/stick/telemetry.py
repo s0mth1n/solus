@@ -1,5 +1,5 @@
 """Traces out of the process: the events the log already records, as OTLP
-spans, when he has pointed Solus at a collector.
+spans, when he has pointed Stick at a collector.
 
 Off unless telemetry.otlp_endpoint is set in his config: nothing is buffered,
 nothing is posted, no span is built. With an endpoint set, every trace event
@@ -132,7 +132,7 @@ def _span(event: str, fields: dict, ts: float) -> dict:
 
 def payload(spans: list, cfg=None) -> dict:
     """The OTLP/HTTP JSON body for these spans."""
-    attrs = [{"key": "service.name", "value": {"stringValue": "solus"}}]
+    attrs = [{"key": "service.name", "value": {"stringValue": "stick"}}]
     build = os.environ.get("SOLUS_BUILD", "")
     if build:
         attrs.append({"key": "service.version",

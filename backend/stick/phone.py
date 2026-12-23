@@ -1,9 +1,9 @@
-"""Phone tools client: ARC MCP (HTTP JSON-RPC) and the Solus app socket.
+"""Phone tools client: ARC MCP (HTTP JSON-RPC) and the Stick app socket.
 
 Two transports, one tool family `phone_*`:
 - ARC MCP: POST http://127.0.0.1:8080/mcp, JSON-RPC 2.0, Bearer token read
   from a file at call time (never kept in code, config or logs).
-- Solus app: JSON lines on 127.0.0.1:7788, one request per connection:
+- Stick app: JSON lines on 127.0.0.1:7788, one request per connection:
   {"id", "method", "params"} -> {"id", "ok", "result"|"error"}. Methods:
   ping, tree, tap, swipe, text, global, screenshot, launch, stop, awake,
   arm, display, display_ask, frame, display_tap.
@@ -602,7 +602,7 @@ class McpClient:
 
 
 class AppSocket:
-    """JSON-line client for the Solus app on loopback."""
+    """JSON-line client for the Stick app on loopback."""
 
     METHODS = ("ping", "tree", "tap", "swipe", "text", "global",
                "screenshot", "launch", "stop", "awake", "apps",
@@ -833,7 +833,7 @@ def _doze_note(res) -> str:
         return "; the app is exempt from battery optimisation"
     if v is False:
         return ("; the app is not exempt from battery optimisation, so it can "
-                "stop answering in Doze or with the screen off (Solus > Services > "
+                "stop answering in Doze or with the screen off (Stick > Services > "
                 "Allow in background turns the exemption on)")
     return ""
 
@@ -1072,7 +1072,7 @@ class PhoneTools:
             lines = [e.line() for e in snap.elements]
             note = ""
             if "solus" in self._pkg.lower():
-                note = ("NOTE: the foreground app is Solus itself, so this "
+                note = ("NOTE: the foreground app is Stick itself, so this "
                         "is the chat screen, not the thing he asked about. "
                         "Do not read answers from it. phone_launch the "
                         "target app first (the Files app for storage), then "
@@ -1248,7 +1248,7 @@ class PhoneTools:
         snap = self.refs.ingest(res)
         self._pkg = str(res.get("package") or "")
         if "solus" in self._pkg.lower():
-            return ("error: the foreground app is Solus itself. "
+            return ("error: the foreground app is Stick itself. "
                     "phone_launch the target app first.")
         box = _scroll_box(snap.elements)
         seen = bool(self._expect) and _screen_title_ok(
@@ -1410,7 +1410,7 @@ class PhoneTools:
         if risk.needs_approval:
             await self._pace()
             # the owner may have left the target app to answer the card
-            # (the card lives in Solus): bring it back and find the same
+            # (the card lives in Stick): bring it back and find the same
             # element again, keeping the approval for this one action
             back = await self._return_to_target(el)
             if isinstance(back, str):

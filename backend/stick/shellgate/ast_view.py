@@ -2,7 +2,7 @@
 
 Shape ported from OpenHands' software-agent-sdk
 (openhands-sdk/openhands/sdk/security/_shell_ast.py, MIT, see PROVENANCE.md).
-Trimmed to what the Solus policy layer needs: commands, their words, their
+Trimmed to what the Stick policy layer needs: commands, their words, their
 redirects, and the pipelines they sit in.
 
 The one idea worth keeping from the original: a word is either literal or

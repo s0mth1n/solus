@@ -2,10 +2,10 @@
 
 Four rules; this file pins the three that are about absence:
 
-  * off by default: Solus runs on its own provider pool with no gateway
+  * off by default: Stick runs on its own provider pool with no gateway
     process, no extra config and no extra dependency;
   * nothing on the turn path imports it or needs it present;
-  * enabled but not running: Solus falls back to direct provider calls and
+  * enabled but not running: Stick falls back to direct provider calls and
     says so once instead of failing the turn.
 
 The fourth (on by one config block) is the example config asserted here.

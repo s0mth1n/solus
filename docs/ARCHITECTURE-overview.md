@@ -74,7 +74,7 @@ footprint with far fewer features.
 
 ## Ported from Nod (docs studied Dec 2026, code original)
 
-| Nod idea | Solus port |
+| Nod idea | Stick port |
 | --- | --- |
 | Task ledger, one thread per owner | `tasks` table, one Telegram chat, per-task workers |
 | Policy in code, not prompt | secret refusal, path jail, no streaming, risky-shell gate |

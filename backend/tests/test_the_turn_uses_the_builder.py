@@ -62,4 +62,4 @@ def test_the_turn_actually_goes_through_this_module(tmp_path):
                    "stick.sysprompt.assemble: the message did not come from "
                    "the builder")
     assert calls[0] > 5, "the builder was called with almost no blocks"
-    assert "You are Solus" in system
+    assert "You are Stick" in system

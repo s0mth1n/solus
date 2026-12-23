@@ -4,7 +4,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
 
 ## Before you take anything
 
-- Read [VISION.md](VISION.md). It is the only doc on how Solus behaves. Solus has no user-facing slash commands: steering, side questions, stop, pause and upkeep all happen through plain words or buttons.
+- Read [VISION.md](VISION.md). It is the only doc on how Stick behaves. Stick has no user-facing slash commands: steering, side questions, stop, pause and upkeep all happen through plain words or buttons.
 - Read [HANDOFF.md](HANDOFF.md) for what is off-limits, and [PROVENANCE.md](PROVENANCE.md) before porting anything from another agent.
 
 ## Getting work

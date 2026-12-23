@@ -8,7 +8,7 @@ handler hands the failure to whatever is running then. Measured on main:
 runner with no valid token charged `test_the_answer_path_claims_before_it_speaks`
 and `test_the_door_matches_the_offer` on four branches in four separate runs,
 and both pass alone; #425 is the same shape with a `_progress_watch` left
-running on a partially-built `Solus`, which charged `test_vision_surface`.
+running on a partially-built `Stick`, which charged `test_vision_surface`.
 
 THE GUARD IS AT THE POINT OF CREATION, NOT AT THE CALL SITES. `watch(loop)`
 installs a task factory on the loop: from then on EVERY task that loop creates

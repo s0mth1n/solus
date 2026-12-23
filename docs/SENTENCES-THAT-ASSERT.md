@@ -2,7 +2,7 @@
 
 # Sentences that assert
 
-Read at main a719b10e on 2026-12-19, after four sentences Solus said to him in
+Read at main a719b10e on 2026-12-19, after four sentences Stick said to him in
 one evening turned out to be false or unmeasured, each found by accident:
 
 1. `status: degraded (...; no channel can reach it)` printed under
@@ -18,7 +18,7 @@ one evening turned out to be false or unmeasured, each found by accident:
 Each of those is already owned by its own branch (row 138's closing line, the
 cause-leads-the-possibility-goes hedge in `bgjob`/`procs`, the install probe,
 the delivery sweep). This file is the rest of the family, found by asking one
-question of every sentence Solus can say to him:
+question of every sentence Stick can say to him:
 
 > **What did the product measure before saying this, and can this sentence be
 > true when the thing it asserts did not happen?**

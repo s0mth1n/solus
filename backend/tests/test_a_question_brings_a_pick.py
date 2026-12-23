@@ -1,6 +1,6 @@
 """A question to him carries a pick (12-19, backlog block 2).
 
-THE ASK. "Asks only for his decisions, and brings a pick." Every place Solus
+THE ASK. "Asks only for his decisions, and brings a pick." Every place Stick
 composes a question that asks him to choose - which task to park, which file he
 meant, which of the artefacts he is answering about - used to hand him the
 options and nothing else, so the judgement came straight back to him.

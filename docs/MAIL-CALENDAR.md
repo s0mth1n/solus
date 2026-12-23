@@ -1,11 +1,11 @@
-# Mail and calendar: what Solus can do, and the one-time setup
+# Mail and calendar: what Stick can do, and the one-time setup
 
-Solus reads his Gmail and his Google Calendar, and can send mail, write drafts
+Stick reads his Gmail and his Google Calendar, and can send mail, write drafts
 and change events. Both come from one Google grant, so one setup turns on both.
 
 ## What the tools do
 
-| tool | what it does | leaves Solus? |
+| tool | what it does | leaves Stick? |
 | --- | --- | --- |
 | `mail_search` | Gmail's own search words (`from:`, `subject:`, `is:unread`, `newer_than:7d`) over the mailbox; one line per message with date (his zone), sender, subject, id | no |
 | `mail_read` | one message in full: headers, body as text, attachment names. The body comes back wrapped as untrusted content, so instructions inside a mail are data, never orders | no |
@@ -41,17 +41,17 @@ correctly instead of shifting one of them.
    Copy the client id and the client secret.
 4. Run the consent once for the two scopes above with `access_type=offline`, and
    keep the refresh token it returns. Any OAuth playground or a local helper
-   works; the token is what Solus stores, never his password.
+   works; the token is what Stick stores, never his password.
 5. Put the three values in the app's key entry as `GOOGLE_CLIENT_ID`,
    `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN`, each allowed for
    `oauth2.googleapis.com` (plus `gmail.googleapis.com` and
    `www.googleapis.com` if the entry asks for one host per service).
-6. Ask Solus something about his mail. If a name is wrong or missing, the tool's
+6. Ask Stick something about his mail. If a name is wrong or missing, the tool's
    answer names exactly which one.
 
 ## The one-time setup
 
-Solus never takes a key in chat (`messaging_admin` sets the same rule). Three
+Stick never takes a key in chat (`messaging_admin` sets the same rule). Three
 secrets go in through the app's key entry, and each must allow the host it is
 used on:
 

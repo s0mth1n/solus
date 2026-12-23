@@ -120,7 +120,7 @@ def test_the_cli_writes_a_file_and_refuses_an_empty_one(tmp_path, capsys):
 
 
 def test_asks_can_come_from_a_json_dump_of_any_source(tmp_path):
-    """A source that is not a Solus store still gets the same extraction and
+    """A source that is not a Stick store still gets the same extraction and
     the same unlabelled output, so the box's own history is not the only
     thing this can read."""
     src = tmp_path / "rows.json"

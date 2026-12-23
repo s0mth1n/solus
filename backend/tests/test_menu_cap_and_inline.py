@@ -8,7 +8,7 @@ trim is ordered by a priority list rather than left arbitrary, and that the
 command he cannot find in the menu is still reachable through inline mode,
 served only to the allowlist.
 
-Solus' catalog is 45 today, so the cap trims nothing yet. These tests build a
+Stick' catalog is 45 today, so the cap trims nothing yet. These tests build a
 catalog bigger than the cap so the rule is exercised before it is needed.
 """
 import asyncio
@@ -50,9 +50,9 @@ def test_the_first_word_filters_and_the_rest_is_carried():
     argument. A summary match is a hit too, so /pause comes back for "new"
     because its summary says "Pause new automatic work".
 
-    Built on a catalog of its own rather than Solus.COMMANDS: F of the
+    Built on a catalog of its own rather than Stick.COMMANDS: F of the
     no-commands plan left that one name (/start), and this is a rule about
-    the picker, not about what Solus offers."""
+    the picker, not about what Stick offers."""
     catalog = (("/new", "/new", "Mark a new topic in this chat", False),
                ("/pause", "/pause", "Pause new automatic work", True))
     results, _ = telegram.inline_results(catalog, "new hello world")

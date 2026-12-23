@@ -198,7 +198,7 @@ def _no_inherited_environment():
 def _close_what_a_test_built(request):
     """A test's app and its scripted server do not outlive the test.
 
-    make_app builds a real Solus and a real MockLLMServer, and nothing closed
+    make_app builds a real Stick and a real MockLLMServer, and nothing closed
     either one: MockLLMServer appended itself to test_core.SERVERS and no
     fixture ever drained that list, and no test closed the app it built. So a
     whole file's worth of live HTTP servers and open stores stayed in the

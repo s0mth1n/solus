@@ -129,7 +129,7 @@ def test_a_mail_turn_is_recognised():
 # ---------- the card ----------
 
 class Gate:
-    """The bits of Solus the gate touches, and nothing else."""
+    """The bits of Stick the gate touches, and nothing else."""
 
     def __init__(self, grant=True, mode="smart"):
         self.cfg = SimpleNamespace(approval_mode=mode, data_dir="/tmp")

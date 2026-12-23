@@ -19,7 +19,7 @@ Measured on this box, 2026-12-16:
 [ok           ] install    0.07s  unit, config and data dir under /tmp/quickstart-dp718jk9/root
                 note: the real script into a temp root; packages and the system user need a host, and this box has no init, so systemctl is a stand-in that recorded: daemon-reload enable solus restart solus
 [ok           ] health     0.72s  version:   1.0.0 (ab08d8f)
-[ok           ] answer     6.69s  Solus smoke test: reply out.
+[ok           ] answer     6.69s  Stick smoke test: reply out.
                 note: a real process with a message in and a reply out; the model is a local stub, because this box has no model key
 
 failures a fresh box hits, reproduced:

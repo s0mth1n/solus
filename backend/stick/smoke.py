@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 OWNER_ID = 424242
 STRANGER_ID = 999999
 FAKE_TOKEN = "123456789:SMOKE-not-a-real-token"
-REPLY = "Solus smoke test: reply out."
+REPLY = "Stick smoke test: reply out."
 
 CONFIG = """\
 # written by `python -m stick --smoke`; throwaway
@@ -198,7 +198,7 @@ class TelegramStub:
     def _result(self, method: str, body: dict):
         if method == "getMe":
             return {"id": 1, "is_bot": True, "username": "solus_smoke_bot",
-                    "first_name": "Solus smoke"}
+                    "first_name": "Stick smoke"}
         if method == "getUpdates":
             with self._lock:
                 hang, self._hang_s = self._hang_s, 0.0

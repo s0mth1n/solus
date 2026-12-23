@@ -21,8 +21,8 @@ The parts that are the point, because each one closes a way out:
     its note, and with ``require=True`` it refuses to run the command at all
     instead of running it unconfined.
 
-Adapted to Solus: one backend (bwrap on Linux; the source's macOS seatbelt
-backend is not ported - this product deploys on headless Linux), Solus's own
+Adapted to Stick: one backend (bwrap on Linux; the source's macOS seatbelt
+backend is not ported - this product deploys on headless Linux), Stick's own
 bind layout (his one workspace folder, both spellings, a private /tmp), and
 plain reasons instead of the source's error codes.
 """
@@ -109,7 +109,7 @@ def resolve_launcher(backend: str = "bwrap", custom: str = "",
 def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
                ro_roots=(), net: bool = False, shell: str = "/bin/sh",
                extra_rw=(), proc: bool = True, lock_ro=()) -> list[str]:
-    """The bwrap argv for one command (Solus's bind layout, source's shape)."""
+    """The bwrap argv for one command (Stick's bind layout, source's shape)."""
     out = os.path.abspath(cwd)
     argv = [launcher, "--new-session", "--die-with-parent",
             "--unshare-pid", "--unshare-ipc", "--unshare-uts"]

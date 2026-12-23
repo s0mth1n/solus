@@ -9,7 +9,7 @@ pool's dicts by hand:
    send, because their host is the same.
 
 2. That cooldown survives a restart. The process after a restart is a new LLM
-   (and, in the third test, a new Solus) on the same data dir: it must not
+   (and, in the third test, a new Stick) on the same data dir: it must not
    hand the cooled key back to the provider on its first turn, and the
    deadline it holds is the old one, not a fresh clock.
 
@@ -127,7 +127,7 @@ def test_a_429_cooldown_survives_a_restart_and_the_key_stays_quiet(
 
 
 def test_a_restarted_app_reads_the_pool_back_at_boot(tmp_path, monkeypatch):
-    """The read happens where the store is attached, in Solus.__init__, not
+    """The read happens where the store is attached, in Stick.__init__, not
     only when a test calls load_pool_state itself."""
     from test_core import APPS, FakeTG, make_cfg
     from stick.agent import Stick

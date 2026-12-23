@@ -243,13 +243,13 @@ def test_a_stored_figure_that_disagrees_is_reported_as_a_mismatch(tmp_path):
 
 def test_a_fresh_figure_is_left_alone():
     fresh = {"ok": True, "score": 43.0}
-    reply = "Solus scores 43.0 out of 100."
+    reply = "Stick scores 43.0 out of 100."
     assert scoreline.guard(reply, fresh, None) == reply
 
 
 def test_a_stored_figure_gets_the_date_it_was_produced():
     old = {"score": 43.0, "date": "2026-12-16"}
-    out = scoreline.guard("Solus scores 43 out of 100.", None, old)
+    out = scoreline.guard("Stick scores 43 out of 100.", None, old)
     assert "2026-12-16" in out and "not fresh" in out
     # already dated: nothing to add
     assert scoreline.guard(out, None, old) == out
@@ -293,7 +293,7 @@ def test_he_asks_for_the_score_and_gets_an_answer_that_knows_its_age(tmp_path):
     ask, which test_the_answer_arrives_before_the_audit_does covers."""
     script = {"front": [
         {"tool_calls": [("project_score", {})]},
-        {"content": f"Solus scores {scoreline.stored()['score']:.1f} out of "
+        {"content": f"Stick scores {scoreline.stored()['score']:.1f} out of "
                     "100 against the best of the field."}],
         "memory": [], "supersede": []}
     app, srv = _front(script, tmp_path)
@@ -323,7 +323,7 @@ def test_the_run_fails_and_he_is_told_the_number_is_stale(tmp_path,
     monkeypatch.setattr(scoreline, "run", boom)
     script = {"front": [
         {"tool_calls": [("project_score", {})]},
-        {"content": "Solus scores 43 out of 100 against the best of the "
+        {"content": "Stick scores 43 out of 100 against the best of the "
                     "field."}],
         "memory": [], "supersede": []}
     app, srv = _front(script, tmp_path)

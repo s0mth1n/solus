@@ -68,7 +68,7 @@ class _Doc(FPDF):
         self.set_y(-12)
         self.set_font(getattr(self, "family", "helvetica"), "I", 8)
         self.set_text_color(*MUTE)
-        self.cell(0, 8, f"solus - {time.strftime('%Y-%m-%d')} - page {self.page_no()}",
+        self.cell(0, 8, f"stick - {time.strftime('%Y-%m-%d')} - page {self.page_no()}",
                   align="C")
 
 
@@ -244,7 +244,7 @@ def build_pdf(title: str, body: str, out_path: str,
     body = strip_worker_marks(body or "")
     # the page footer must never leak into body text (copied from a PDF the
     # worker read back)
-    body = re.sub(r"(?im)^.*\bsolus\s*-\s*\d{4}-\d{2}-\d{2}\s*-\s*page\s*\d+.*$\n?",
+    body = re.sub(r"(?im)^.*\b(?:stick|solus)\s*-\s*\d{4}-\d{2}-\d{2}\s*-\s*page\s*\d+.*$\n?",
                   "", body)
     if sources:
         # the sources list is rendered once, at the end: drop any

@@ -1,4 +1,4 @@
-"""Accessibility-tree page state and id-based actions for Solus's browser.
+"""Accessibility-tree page state and id-based actions for Stick's browser.
 
 Lifted from browser-use (github.com/browser-use/browser-use, MIT), file
 ``browser_use/ax.py``: the layer its "ultrafast" mode drives. Print the page
@@ -11,7 +11,7 @@ names whatever covers a target, native select and date handling, the
 "navigated / page changed / no change" line), the AX-tree walk and its state
 format, and the event-based settle.
 
-What is adapted: the transport. Solus drives Chrome over its own asyncio CDP
+What is adapted: the transport. Stick drives Chrome over its own asyncio CDP
 client, so every call here is awaited with a deadline instead of going through
 browser-harness's daemon; there is no Playwright and no second process. Ids
 are Chrome backendNodeIds, the same ids ``browser_state`` prints and the same

@@ -14,7 +14,7 @@ EXIT=1
 source: /home/claude/solus
         ref main, head bd49a23
 root:   /tmp/solus-rehearsal-lc34a0fe/root
-        empty before this run: nothing of Solus is here
+        empty before this run: nothing of Stick is here
         venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 [1/7] install from nothing
         install.sh exit 1
@@ -25,7 +25,7 @@ root:   /tmp/solus-rehearsal-lc34a0fe/root
         |   File "<frozen runpy>", line 203, in _run_module_as_main
         |   File "<frozen runpy>", line 88, in _run_code
         |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-        |     from .agent import Solus
+        |     from .agent import Stick
         |   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         |     ...<2 lines>...
@@ -70,7 +70,7 @@ root:   /tmp/solus-rehearsal-lc34a0fe/root
         File "<frozen runpy>", line 203, in _run_module_as_main
         File "<frozen runpy>", line 88, in _run_code
         File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-        from .agent import Solus
+        from .agent import Stick
         File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         ...<2 lines>...
@@ -92,7 +92,7 @@ PASS  log rotation installed
 FAIL  health says the process is up (as_main
   File "<frozen runpy>", line 88, in _run_code
   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-    from .agent import Solus
+    from .agent import Stick
   File "/tmp/solus-rehearsal-lc34a0fe/root/opt/solus/backend/stick/agent.py", line 49, in <module>
     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
     ...<2 lines>...
@@ -150,7 +150,7 @@ $ python3 -c 'from stick import rehearsal; print(rehearsal.main(fast_venv=True, 
 source: /home/claude/solus
         ref main, head bd49a23
 root:   /tmp/solus-rehearsal-zei83rf_/root
-        empty before this run: nothing of Solus is here
+        empty before this run: nothing of Stick is here
         venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 [1/7] install from nothing
         install.sh exit 0
@@ -212,7 +212,7 @@ PASS  the store opens
 [4/7] a message in, an answer out
 PASS  the first answer runs against the model stub (a copy of the installed config with provider 1 pointed at the stub; paths, telegram and limits unchanged)
 PASS  it came up on the installed config (/tmp/solus-rehearsal-zei83rf_/agent-1.log)
-PASS  the owner's message got an answer (Solus smoke test: reply out.)
+PASS  the owner's message got an answer (Stick smoke test: reply out.)
 PASS  the model was called (1 request(s))
 PASS  the stranger got nothing
 PASS  the exchange is in the store (3 rows in messages)
@@ -221,10 +221,10 @@ PASS  the app records its own poll age (19.2s)
 PASS  a new poll round-trip is stamped while it runs (1797661926.599 -> 1797661966.721)
 PASS  the poll age is still inside the limit (9.049490690231323)
 [5/7] a poll that never answers, and two minutes of uptime
-PASS  a message pushed while a poll was hanging still gets an answer (55s, Solus smoke test: reply out.)
+PASS  a message pushed while a poll was hanging still gets an answer (55s, Stick smoke test: reply out.)
 PASS  the poll that hung was really served (1 hung poll(s))
 PASS  health is up while the channel was hanging (ok=True err=)
-PASS  still answering after 20s up (Solus smoke test: reply out.)
+PASS  still answering after 20s up (Stick smoke test: reply out.)
 PASS  health is still up after the soak
 PASS  the app records its own poll age (11.3s)
         waiting 30s for the next poll stamp
@@ -236,7 +236,7 @@ PASS  it came back up (/tmp/solus-rehearsal-zei83rf_/agent-2.log)
 PASS  health is up again, on a new pid (pid 2418 -> 4455)
 [7/7] what it knew before the reboot, it still knows
 PASS  the first answer survived the restart (7 rows, same as before)
-PASS  a second message after the restart is answered too (Solus smoke test: reply out.)
+PASS  a second message after the restart is answered too (Stick smoke test: reply out.)
 PASS  health still ok at the end
 
 rehearsal passed: 32/32 checks, deploy -> first answer -> a hung poll -> two minutes up -> reboot -> still answered

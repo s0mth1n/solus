@@ -120,7 +120,7 @@ def test_the_readme_commands_are_the_ones_the_tools_have():
                                timeout=60,
                                env={**os.environ, "PYTHONPATH": BACKEND})
             assert r.returncode == 0, f"{flag}: {r.stderr}"
-            assert "solus " in r.stdout
+            assert "stick " in r.stdout
     if "solus-ctl health" in text:
         ctl = _read(os.path.join(ROOT, "deploy", "install.sh"))
         assert "health)" in ctl and "budget)" in ctl

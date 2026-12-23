@@ -1,6 +1,6 @@
 """Quiet hours: nothing wakes him at a bad hour unless it cannot wait.
 
-Solus speaks on its own now - reminders, watch fires, worker results, the
+Stick speaks on its own now - reminders, watch fires, worker results, the
 heartbeat - so the first thing that would annoy him is a 3am ping about a
 page that changed. A non-urgent message that would land in his quiet hours is
 held and delivered once, batched, at the start of his day.
@@ -12,7 +12,7 @@ says why it did not wait, so the interruption is explainable.
 
 The window is his local hours from config (quiet_start/quiet_end), and his
 own messages during them change nothing: he is awake and talking, so the
-window is about messages Solus starts.
+window is about messages Stick starts.
 """
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def is_urgent(text: str, kind: str = "") -> bool:
 
 
 def hold(text: str, kind: str, hour: int, win: tuple[int, int] | None) -> str:
-    """'send' or 'hold' for a message Solus starts, and never anything else.
+    """'send' or 'hold' for a message Stick starts, and never anything else.
 
     One decision point, so a new autonomous path cannot invent its own rule.
     """

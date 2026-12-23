@@ -1,5 +1,5 @@
 """Traces over OTLP: a turn's events leave the process as spans, and nothing
-leaves it until he points Solus at a collector.
+leaves it until he points Stick at a collector.
 
 The test runs a real loopback collector, so the wire is proved - the path, the
 content type and the OTLP JSON body - not just the dict that would have been
@@ -115,7 +115,7 @@ def test_a_turn_reaches_a_collector_as_otlp_spans(tmp_path):
             assert "inbound" in names
             res = {a["key"]: a["value"] for a in
                    doc["resourceSpans"][0]["resource"]["attributes"]}
-            assert res["service.name"]["stringValue"] == "solus"
+            assert res["service.name"]["stringValue"] == "stick"
             span = spans[names.index("turn_end")]
             assert span["traceId"] and len(span["traceId"]) == 32
             assert span["spanId"] and len(span["spanId"]) == 16

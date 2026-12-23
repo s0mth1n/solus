@@ -55,7 +55,7 @@ def test_another_event_kind_is_not_rewritten(tmp_path):
 
 
 def _fake_stick(sent, **attrs):
-    """A Solus whose only real part is the streaming closure in _chat."""
+    """A Stick whose only real part is the streaming closure in _chat."""
     import asyncio
     from types import SimpleNamespace
     from stick.agent import Stick

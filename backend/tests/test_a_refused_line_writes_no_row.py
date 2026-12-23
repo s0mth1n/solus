@@ -197,7 +197,7 @@ def _doc_turn(tmp_path, monkeypatch, refuse, extracted="", why=""):
     return rows
 
 
-EXPORT = "# Solus memory export\n\n- [fact] he lives in exampletown\n"
+EXPORT = "# Stick memory export\n\n- [fact] he lives in exampletown\n"
 
 
 def test_a_refused_memory_import_line_writes_no_row(tmp_path, monkeypatch):

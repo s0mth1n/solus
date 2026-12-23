@@ -8,7 +8,7 @@ it was admitted under; an explicit pick for the turn beats the generation.
 
 What is not taken from them: their policy is per session and hangs off the
 profile model, with the derived fields written into a policy row and private
-values rotated through a secrets store. Solus has one owner and one config
+values rotated through a secrets store. Stick has one owner and one config
 file, so a generation here is a snapshot of the config-derived fields and the
 commit point is the turn boundary - there is no session row to store it on and
 no profiles to introduce.

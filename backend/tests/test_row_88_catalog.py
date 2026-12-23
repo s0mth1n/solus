@@ -6,11 +6,11 @@ the agent's own path: the boot probe fetching the public catalog through the
 LLM's client, the agent handing photo routing the probed table, the cache
 keeping the next boot off the network, and a model the catalog does not list
 falling back to the owner's config flag. That path is what this file pins,
-through Solus._probe_model_caps, Solus._wire_model_caps and
+through Stick._probe_model_caps, Stick._wire_model_caps and
 LLM._sees_images - the call photo routing makes.
 
 Red by stubbing modelcaps.vision (every probed provider reads as blind), by
-emptying Solus._wire_model_caps (the lookup is never set, so the config flag
+emptying Stick._wire_model_caps (the lookup is never set, so the config flag
 alone decides), or by dropping the stale() check in _probe_model_caps (the
 second probe fetches again).
 """

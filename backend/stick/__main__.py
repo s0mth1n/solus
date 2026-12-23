@@ -11,7 +11,7 @@ dir up to this build now, --version for what this build is,
 --whats-new for what changed since he last asked, --update for whether
 this box can update itself and to run it,
 --smoke for the end-to-end deploy path, --rehearse for the whole deploy on a
-box that has never had Solus (install, first answer, restart), and
+box that has never had Stick (install, first answer, restart), and
 --rehearse-upgrade for an existing install upgraded to this build."""
 
 from __future__ import annotations
@@ -729,7 +729,7 @@ if __name__ == "__main__":
         from . import releases
         i = releases.info()
         e = releases.entry(i["version"])
-        print(f"solus {i['version']} (build {i['build']})"
+        print(f"stick {i['version']} (build {i['build']})"
               + (f", released {e['date']}" if e and e["date"] else ""))
         sys.exit(0)
     if "--whats-new" in sys.argv:

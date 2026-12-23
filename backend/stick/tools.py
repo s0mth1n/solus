@@ -290,7 +290,7 @@ FRONT_TOOLS = [
                    "description": "for voice: on or off"}},
         ["op"]),
     _fn("group_memory",
-        "What Solus kept from a group: list it with who said it and when, "
+        "What Stick kept from a group: list it with who said it and when, "
         "forget one entry, or forget everything kept from a group. Forgetting "
         "removes the log line behind it and any copy, so a reindex cannot "
         "bring it back.",
@@ -304,7 +304,7 @@ FRONT_TOOLS = [
     _fn("group_digest",
         "What he missed in a group: what was decided, what was asked of him, "
         "what is still open - in that order, each quoted with who said it and "
-        "when. Reads only what Solus was present for and says where it was "
+        "when. Reads only what Stick was present for and says where it was "
         "not. It summarises only and acts on nothing.",
         {"name": {"type": "string", "description": "the group's name"},
          "hours": {"type": "number",
@@ -388,7 +388,7 @@ FRONT_TOOLS = [
         {"task_id": {"type": "integer"}}, ["task_id"]),
     _fn("list_tasks", "List recent tasks and their status.", {}, []),
     _fn("work_state",
-        "Read what Solus is doing and what it has done. One readout, chosen "
+        "Read what Stick is doing and what it has done. One readout, chosen "
         "by kind; nothing is changed. status: up, paused, running. ps: "
         "background processes. tasks: running now. history: recent tasks, "
         "done ones too. board: the task board. wyd: what it is working on. "
@@ -1988,7 +1988,7 @@ def _toolset_of(name: str) -> str | None:
 # easily as it narrows, and what the product may do on its own is the owner's
 # decision rather than a change to make overnight.
 #
-# Set once at startup from tools.policy.deny (Solus.__init__), and checked
+# Set once at startup from tools.policy.deny (Stick.__init__), and checked
 # before every other rule in this module: a deny that a group, a per-task pin
 # or the front's own dispatcher can step around is not a deny.
 _DENY: list[str] = []
@@ -2803,7 +2803,7 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
     except KeyError:
         if getattr(ctx, "offered", None) is not None:
             # ONE IMPLEMENTATION, WHERE THE MODEL'S CALLS ARE GATED (12-17):
-            # the hand-back lives in agent.Solus._run_tool_inner, which is
+            # the hand-back lives in agent.Stick._run_tool_inner, which is
             # the path every worker tool call takes. A second copy here was
             # never reached by a test, so a divergence between the two would
             # have been silent. A caller that is not the model's tool loop
@@ -4147,7 +4147,7 @@ async def _shell(args, ctx, app):
             # the honest answer names that - it never reads as a deletion
             # that happened. A path that resolves under his folder while the
             # folder is not there is refused, never rerouted to the scratch.
-            _ref = ("I can't reach the Solus folder on your device yet, "
+            _ref = ("I can't reach the Stick folder on your device yet, "
                     "so I haven't touched it: it needs storage access "
                     "before I can work in it. Nothing was run and "
                     "nothing was changed.")
@@ -5839,7 +5839,7 @@ def _list_files(args, ctx, app):
 
 
 _UA = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"}
-_WIKI_UA = {"User-Agent": "SolusAgent/1.0 (personal phone agent; github.com/s0mth1n)"}
+_WIKI_UA = {"User-Agent": "StickAgent/1.0 (personal phone agent; github.com/s0mth1n)"}
 _NET_ERRORS = (httpx.TimeoutException, httpx.ConnectError,
                httpx.NetworkError, httpx.RemoteProtocolError)
 _RETRY_DELAYS = (0.5, 1.5)          # backoff between attempts (module-level so tests can zero it)
@@ -7951,7 +7951,7 @@ async def _web_research(args, ctx, app):
     Ported from gpt-researcher's loop (Apache-2.0): fan out, dedupe, read the
     top pages, keep a minimum readable length, cut to the relevant passages,
     carry the source with every passage. Its retrieval stack (LangChain, a
-    paid search API, embeddings) is NOT ported: Solus holds no accounts and
+    paid search API, embeddings) is NOT ported: Stick holds no accounts and
     runs on one core, so search stays the keyless chain and ranking stays
     term overlap. See stick/research.py.
     """
@@ -10936,7 +10936,7 @@ def _pdf(args, ctx, app):
                      pick=args.get("pick") or None,
                      sources=_cite or None,
                      data_dir=getattr(ctx.cfg, "data_dir", None),
-                     log=lambda m: print(f"solus docgen: {m}"),
+                     log=lambda m: print(f"stick docgen: {m}"),
                      kind=str(args.get("kind") or "table"))
     if not getattr(ctx, "multi", False):
         # one request, one PDF: the newest build replaces earlier ones
@@ -13176,7 +13176,7 @@ _MAPS_ROUTE = "https://router.project-osrm.org/route/v1/driving/"
 # Nominatim's usage policy asks for a User-Agent that names the application, so
 # this call carries one of its own rather than the browser string the page
 # fetches send.
-_MAPS_UA = {"User-Agent": "SolusAgent/1.0 (personal phone agent; "
+_MAPS_UA = {"User-Agent": "StickAgent/1.0 (personal phone agent; "
                           "github.com/s0mth1n)"}
 
 
@@ -13460,7 +13460,7 @@ def _fires_in(row, start: float, end: float, tz) -> bool:
 # (/deliveries), incidents (/incidents), usage (/usage), why (/why), audit
 # (/audit), model (/model), context (/context and its alias /ctx). Part F
 # turns command dispatch off; until then the inline blocks in
-# agent.Solus._command are the old copies of these readouts and this is the
+# agent.Stick._command are the old copies of these readouts and this is the
 # one a plain turn can reach.
 
 
@@ -13498,7 +13498,7 @@ def _ws_status(ctx, app, args):
         when = (_ds.owner_str(float(since), "%a %H:%M")
                 if isinstance(since, (int, float)) else "")
         # A READOUT IS NOT A MENU (12-21): the command pointed at /resume.
-        # Solus has no commands, so this says the plain words that work.
+        # Stick has no commands, so this says the plain words that work.
         lines.append("paused" + (f" since {when}" if when else "")
                      + (f": {why[:80]}" if why else "")
                      + " (say resume and automatic work comes back)")
@@ -14255,7 +14255,7 @@ _CHANGE_KINDS = ("unschedule", "restore", "memory_restore", "update")
 async def _change(args, ctx, app):
     """A change he asked for in his own words, with a card before it lands.
 
-    Solus has no commands (docs/VISION.md), so the four things that change
+    Stick has no commands (docs/VISION.md), so the four things that change
     something he already has are reached from what he says, not from
     /unschedule, /restore, /memory-restore or /update. This tool resolves the
     exact thing and hands it to the agent's own path for that kind, which is
@@ -14579,7 +14579,7 @@ async def _watch_add(args, ctx, app):
         # watches in one row.
         if not topic:
             return ("error: a topic watch needs the words to search in "
-                    "'topic' (e.g. 'Solus agent release')")
+                    "'topic' (e.g. 'Stick agent release')")
         if url:
             return ("error: a topic watch takes a topic, not a url - set "
                     "one or the other")
@@ -14872,7 +14872,7 @@ FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
 # Closing them one phrasing at a time is the thing that failed twice today;
 # the shape that would close them all is a worker that can hand a front-only
 # call back to the front. That is built: run_tool records the call against
-# the task and agent.Solus._run_handbacks performs it with the front's own
+# the task and agent.Stick._run_handbacks performs it with the front's own
 # tools before the result is delivered, so the ask is kept instead of
 # refused.
 
@@ -15187,7 +15187,7 @@ def _mark_new_topic(args, ctx, app):
 
     This is the second of the two triggers for a topic boundary (the first is
     a silence longer than cfg.topic_gap_hours, in agent._idle_topic_mark).
-    Both go through Solus._boundary, which is the only code that writes one:
+    Both go through Stick._boundary, which is the only code that writes one:
     a second writer here would be a second meaning for the same marker.
     """
     if getattr(ctx, "is_worker", False):

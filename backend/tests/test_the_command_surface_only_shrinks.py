@@ -1,6 +1,6 @@
 """The command surface may shrink; it may not grow.
 
-VISION.md says "Solus has no commands", and this file was the ratchet that
+VISION.md says "Stick has no commands", and this file was the ratchet that
 kept the tree honest while 48 of them were still there: the list below was
 what existed, and adding one reddened it. Removing one was the point - the
 list shrank in the same commit so the ratchet stayed honest about what was
@@ -32,7 +32,7 @@ def test_no_command_was_added():
     names = {c[0] for c in Stick.COMMANDS}
     added = sorted(names - set(FROZEN))
     assert not added, (
-        "a command was added: %s. VISION.md says Solus has no commands and "
+        "a command was added: %s. VISION.md says Stick has no commands and "
         "epic #39 removed the ones that were left, so a new one is a "
         "regression rather than a feature." % added)
 

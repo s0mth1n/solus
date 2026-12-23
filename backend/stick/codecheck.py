@@ -1,6 +1,6 @@
 """A script he asks for is proven before it is handed over.
 
-Solus could write a script and deliver it without ever running it. The
+Stick could write a script and deliver it without ever running it. The
 difference that matters to him is whether it works, so a script is run before
 delivery:
 

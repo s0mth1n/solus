@@ -248,7 +248,7 @@ class _Client:
     async def start(self):
         res = await self.rpc("initialize", {
             "protocolVersion": PROTOCOL, "capabilities": {},
-            "clientInfo": {"name": "solus", "version": "1"}})
+            "clientInfo": {"name": "stick", "version": "1"}})
         await self.notify("notifications/initialized")
         self.ready = True
         return res
@@ -339,7 +339,7 @@ class StdioClient(_Client):
     async def _reinit_locked(self):
         await self._rpc_locked("initialize", {
             "protocolVersion": PROTOCOL, "capabilities": {},
-            "clientInfo": {"name": "solus", "version": "1"}})
+            "clientInfo": {"name": "stick", "version": "1"}})
         await self._send(self._req("notifications/initialized", notify=True))
         self.ready = True
 

@@ -625,7 +625,7 @@ def test_the_front_turn_refuses_a_block_command(tmp_path):
     """`rm -rf ~` reached the runner from the front turn with no card.
 
     The task path refused it (agent.py, the `tier == risk.BLOCK` branch). The
-    front turn - the one that runs when he talks to Solus, and the one an
+    front turn - the one that runs when he talks to Stick, and the one an
     injected page reaches first - never asked the classifier, so a block-tier
     command went straight to the executor. A gate on one door is not a gate.
     """

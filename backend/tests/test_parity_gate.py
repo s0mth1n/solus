@@ -6,7 +6,7 @@ was proved with, and nothing recorded the tree it was green on. n8n-io/nod
 gates its capability evals the same way - evals/gate.json holds a fingerprint
 and a proof per scenario, and a scenario that is edited drops out of the gate
 until it is proved again (docs/src/content/docs/contribute/evals.mdx, "What
-the verdict means"). These pin the three ways Solus's count could still
+the verdict means"). These pin the three ways Stick's count could still
 flatter itself: a skip read as a pass, an edited scenario still counted, and
 a red run still recording proofs.
 """

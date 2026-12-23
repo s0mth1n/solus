@@ -1,6 +1,6 @@
 """Why the last process died, in a form the next boot can read out.
 
-systemd restarts Solus with Restart=always and RestartSec=5, so a crash is
+systemd restarts Stick with Restart=always and RestartSec=5, so a crash is
 a five-second gap the owner never hears about: the app comes back, the
 pulse is fresh, and nothing says what happened. Nine restarts in a day read
 as an app that is quietly flaky, which is worse than an app that says what
@@ -110,13 +110,13 @@ def line(note: dict, restarts_in_hour: int = 0) -> str:
     """One sentence: what broke, and that it was ours.
 
     Same rule as the worker's crash sentence: an exception out of our own
-    code is a fault in Solus, and it must not read as the owner's fault or
+    code is a fault in Stick, and it must not read as the owner's fault or
     as a thing to retry."""
     name = str(note.get("type") or "an error")
     msg = " ".join(str(note.get("msg") or "").split())[:160]
     said = (f"I restarted because something inside me broke: {name}"
             + (f" ({msg})" if msg else "") +
-            ". That is a fault in Solus, not in anything you asked for.")
+            ". That is a fault in Stick, not in anything you asked for.")
     if restarts_in_hour >= 3:
         said += (f" That is {restarts_in_hour} restarts in the last hour, "
                  f"so something is wrong with me rather than with the box.")

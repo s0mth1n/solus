@@ -77,7 +77,7 @@ def _ctx(cfg, tmp_path):
 
 
 class App:
-    """The bits of Solus the home tools touch: the card and the trace."""
+    """The bits of Stick the home tools touch: the card and the trace."""
 
     def __init__(self, cfg, grant=True, hub=None):
         self.cfg = cfg

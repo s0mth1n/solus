@@ -20,7 +20,7 @@ import re
 MARKER_PREFIX = "\u27eaSOLUS-ELISION:"
 MARKER_TEMPLATE = (
     MARKER_PREFIX
-    + " {omitted:,} of {total:,} chars omitted here by Solus. This is NOT "
+    + " {omitted:,} of {total:,} chars omitted here by Stick. This is NOT "
     "part of the original tool output and must never be reproduced in new "
     "output \u2014 always write full, untruncated content.\u27eb"
 )

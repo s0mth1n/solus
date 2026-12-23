@@ -47,7 +47,7 @@ _TURN_KEY = contextvars.ContextVar("harness_turn_key", default=None)
 # its script even though the call happened on the mock's own thread
 SERVERS: list = []
 # every app make_app built, so conftest can close it after the test that made
-# it. A test that builds its own Solus closes its own; this is the shared
+# it. A test that builds its own Stick closes its own; this is the shared
 # factory, which is what a neighbouring file imports.
 APPS: list = []
 
@@ -497,7 +497,7 @@ def make_app(tmp_path, script, two_providers=False):
         async def _ordered_run(*a, **k):
             async with app.front_lock:
                 pass
-            # looked up late so tests that patch Solus._worker_run still win
+            # looked up late so tests that patch Stick._worker_run still win
             return await type(app)._worker_run(app, *a, **k)
         app._worker_run = _ordered_run
     return app, srv
@@ -1869,7 +1869,7 @@ def test_thanks_gets_reaction_and_a_word(tmp_path):
 
 
 def test_plain_no_gets_no_reaction(tmp_path):
-    """Owner: Solus does not 👎 a plain no; just the reply."""
+    """Owner: Stick does not 👎 a plain no; just the reply."""
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     run(app.handle({"text": "no", "message_id": 7}))
     assert not any(m == 7 for m, _e in app.tg.reacts)
@@ -2216,7 +2216,7 @@ def test_repeat_tasks_prompt_skill_save(tmp_path):
 # ---------- expanded reaction set ----------
 
 def test_all_reaction_emojis_telegram_allowed():
-    """Every emoji Solus can send as a reaction is in Telegram's
+    """Every emoji Stick can send as a reaction is in Telegram's
     setMessageReaction allow-list (73 from Bot API 9.x plus ✍️, accepted
     in the Dec 2026 live probe)."""
     assert len(reacts.ALLOWED) == 74

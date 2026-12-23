@@ -79,7 +79,7 @@ def test_the_screen_names_what_it_checked_not_the_whole_box(tmp_path):
     # cannot tell the difference from the sentence alone.
     r = boxreport.collect(_box(tmp_path))
     text = boxreport.render(r)
-    assert text.startswith("solus ")
+    assert text.startswith("stick ")
     assert "all fine" not in text, text
     assert "something is wrong" in text or "every check below is ok" in text
     assert text.count("\n") >= 5

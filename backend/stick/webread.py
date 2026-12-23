@@ -8,7 +8,7 @@ instead of being returned as an empty string. That record is what makes a
 citation checkable - a URL and the text that was actually read from it.
 
 Main-content selection is trafilatura (adbar/trafilatura, Apache-2.0) when
-the package is installed. Solus runs on a 1 core / 2 GB box and must still
+the package is installed. Stick runs on a 1 core / 2 GB box and must still
 read a page when it is not, so the stdlib fallback ports the block-scoring
 and sibling-merge rules of Mozilla Readability (mozilla/readability,
 Apache-2.0): score every block by its own text and punctuation, hand the

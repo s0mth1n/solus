@@ -41,7 +41,7 @@ _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 # measured 12-09 (google-chrome headless, PSS over the process tree,
 # one real wikipedia page per context): idle browser with one blank
 # page ~230 MB; each extra context ~180 MB (221 MB for the first,
-# amortizing to ~130 MB at 10). The host keeps 700 MB for Solus + OS.
+# amortizing to ~130 MB at 10). The host keeps 700 MB for Stick + OS.
 _BROWSER_IDLE_MB = 230
 _BROWSER_CTX_MB = 180
 _HOST_RESERVE_MB = 700
@@ -51,7 +51,7 @@ _CONTEXTS_HARD_MAX = 6
 def contexts_budget(mem_total_mb: int, knob: int = 0) -> int:
     """How many isolated browser contexts this host can carry. knob > 0
     is an explicit cap; 0 derives it from RAM. 0 means no browser at
-    all: on a 512 MB Nano even the idle browser (~230 MB) plus Solus
+    all: on a 512 MB Nano even the idle browser (~230 MB) plus Stick
     does not fit safely, so browser tools decline instead of OOMing
     every job."""
     if knob > 0:
@@ -802,7 +802,7 @@ class Browser(FormOps):
                 if os.path.isfile(real):
                     return real
                 raise BrowserError("no such file to upload")
-        raise BrowserError("that file is outside the folders Solus may upload from")
+        raise BrowserError("that file is outside the folders Stick may upload from")
 
     async def upload(self, selector: str, path: str) -> bool:
         await self.start()
@@ -887,7 +887,7 @@ class Browser(FormOps):
 # ---------- the in-app WebView backend ----------
 
 class AppBrowser(FormOps):
-    """Same interface as Browser, driven by the Solus app's WebView over
+    """Same interface as Browser, driven by the Stick app's WebView over
     its loopback bridge (the device has no Chromium for the app's user).
     One JSON line per call, {token, id, method, params}; see
     docs/APP_INTERFACE.md:
@@ -1301,7 +1301,7 @@ BROWSER_TOOLS = [
     _fn("browser_scroll", "Scroll the page: down, up, top or bottom; the new "
         "text is returned (lazy content loads as you scroll).",
         {"direction": {"type": "string"}}, []),
-    _fn("browser_upload", "Attach a file from Solus's data folder to a file "
+    _fn("browser_upload", "Attach a file from Stick's data folder to a file "
         "input on the page.",
         {"selector": {"type": "string"}, "id": {"type": "integer"},
          "path": {"type": "string"}}, ["path"]),

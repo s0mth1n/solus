@@ -1,6 +1,6 @@
 """Setup, pairing and the blocked job, in plain words (no-commands E, 12-21).
 
-Solus has no commands (docs/VISION.md); docs/plans/no-commands.md part E is
+Stick has no commands (docs/VISION.md); docs/plans/no-commands.md part E is
 this file's subject:
 
 - setup is a conversation, so one plain sentence reopens the one question it
@@ -15,7 +15,7 @@ this file's subject:
   job is not allowed to choose one.
 
 Every test drives a real app.handle turn, and none of them may enter
-Solus._command: the plain path is the path.
+Stick._command: the plain path is the path.
 """
 import os
 import sys

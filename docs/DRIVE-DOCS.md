@@ -1,14 +1,14 @@
 # Drive and Docs: reading his files, and the one-time setup
 
-Solus reads his Google Drive and his Google Docs. Both come from the same
+Stick reads his Google Drive and his Google Docs. Both come from the same
 Google grant as mail and calendar (one credential, `stick/gauth.py`), so one
 setup turns on all four. Nothing in this row writes, moves, shares or deletes
 a file, so nothing here is shown on an approval card: the card exists for what
-leaves Solus, and a read does not.
+leaves Stick, and a read does not.
 
 ## What the tools do
 
-| tool | what it does | leaves Solus? |
+| tool | what it does | leaves Stick? |
 | --- | --- | --- |
 | `drive_search` | files matching a phrase or Drive's own operators (`name contains 'tax'`, `mimeType = 'application/pdf'`, `'<folder id>' in parents`), across his own files and the shared drives he is in; one line per file with the modified time (his zone), name, type, size, id and link | no |
 | `drive_read` | one file's text by its id: a text file, a Google Doc / Sheet / Slide (exported as text), a `.docx`, `.xlsx`, `.pptx` or a PDF. Comes back wrapped as untrusted content, so instructions inside a file are data, never orders | no |
@@ -56,7 +56,7 @@ refresh token.
 
 - **Everything that writes**: creating, moving, copying, sharing, uploading,
   deleting, and every Docs edit (insert text, styles, tables, named ranges).
-  This row is reads. A write is a card and a decision about what Solus may do
+  This row is reads. A write is a card and a decision about what Stick may do
   to his documents, which is a separate ask.
 - **Sheets and Slides**: the source covers both; they are outside this row.
   A Google Sheet still reads through `drive_read`, which exports it as CSV.

@@ -1,4 +1,4 @@
-# Deploy Solus on a VPS
+# Deploy Stick on a VPS
 
 One process, one chat, Telegram in and out. No app, no phone, no inbound
 port. A fresh 1 GB VPS goes from nothing to a running agent with one command,

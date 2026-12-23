@@ -1,8 +1,8 @@
-# Deploying Solus on the A34 (Termux)
+# Deploying Stick on the A34 (Termux)
 
 Target: Samsung Galaxy A34, plain Termux (no proot, no root), Tailscale SSH
 already working, Hermes already installed and running (do not disturb it;
-Solus is a separate bot and process).
+Stick is a separate bot and process).
 
 ## 1. Code
 
@@ -17,14 +17,14 @@ command with a space).
 
 ## 2. Telegram bot: reuse @Itsahermesbot (Hermes is stopped)
 
-Hermes is stopped, so Solus takes over its bot. Never run both against the
+Hermes is stopped, so Stick takes over its bot. Never run both against the
 same token: two pollers on one token steal each other's updates.
 
-- Stop Hermes fully (its run loop and watchdog) before starting Solus.
+- Stop Hermes fully (its run loop and watchdog) before starting Stick.
 - Copy the bot token from the Hermes config on the phone into
   `~/.solus.env`: `export SOLUS_TG_TOKEN=...`
 - `chmod 600 ~/.solus.env`. Token never in chat, never in config.yaml.
-- To roll back: stop Solus, start Hermes. Same bot, no token churn.
+- To roll back: stop Stick, start Hermes. Same bot, no token churn.
 
 Find the owner's Telegram user ID from the Hermes config on the phone
 (it already restricts to his account) and put it in `config.yaml`
@@ -37,7 +37,7 @@ All stay on-device, sourced from `~/.solus.env`:
 - `NVIDIA_API_KEY`: copy from the Hermes config already on the phone
   (same key, no chat transit) or vault write-file "Hermes phone NIM key".
 - `GEMINI_API_KEY` / `GROQ_API_KEY`: optional fallbacks, vault write-file
-  on the deploying agent's side if sandbox-allowed, else skip them; Solus
+  on the deploying agent's side if sandbox-allowed, else skip them; Stick
   runs fine on NIM alone.
 - Set `providers[].model` in config.yaml to the exact model IDs that
   already work on this phone (check Hermes config for the current NIM
@@ -70,7 +70,7 @@ Unrestricted; Termux:Boot installed and opened once.
 
 ## 6. Coexistence with Hermes
 
-Both idle-light. Solus has no fixed worker cap by default. If the phone
+Both idle-light. Stick has no fixed worker cap by default. If the phone
 gets hot or RAM-tight, set `limits.workers` to 2 (or 1) in config.yaml.
 
 ## 7. Tuning knobs (config.yaml `limits:`)
@@ -124,6 +124,6 @@ Nothing is hardcoded. Each of these has a default and can be changed.
 | auto_resume | true | Continue a running import after a restart. |
 | date_order | dmy | Placeholder for ambiguous dates; the owner still has to choose. |
 
-Provider pace: `rpm` on a provider is your number and the ceiling. With no `rpm`, Solus starts at `pace_start_rpm` and learns: a 429 cuts the pace, steady success eases it up. The learned pace lives in memory and is relearned after a restart. If the phone gets hot or RAM-tight, set `workers: 2` (or 1).
+Provider pace: `rpm` on a provider is your number and the ceiling. With no `rpm`, Stick starts at `pace_start_rpm` and learns: a 429 cuts the pace, steady success eases it up. The learned pace lives in memory and is relearned after a restart. If the phone gets hot or RAM-tight, set `workers: 2` (or 1).
 
 Egress: every model request and every MCP tool call has its arguments scanned for secrets and masked before they leave the device. Counters: `llm.egress_redacted` and the MCP manager's `egress_redacted`.

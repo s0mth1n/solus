@@ -57,7 +57,7 @@ ATTEMPTS = 5            # wrong codes before the door closes for a while
 LOCKOUT = 600           # seconds
 
 _SEED_FILE = "second_factor.seed"
-_ISSUER = "Solus"
+_ISSUER = "Stick"
 _ACCOUNT = "owner"
 
 _KV_LAST_STEP = "second_factor:last_step"
@@ -269,6 +269,6 @@ def enrol_link(app) -> str:
         return ""
     gate = consent.open_gate(
         "factor_enrol",
-        "Set up the authenticator Solus asks for before a delete that cannot "
+        "Set up the authenticator Stick asks for before a delete that cannot "
         "be undone.", risk="low")
     return str(gate.get("link") or "")

@@ -103,7 +103,7 @@ exit 0
             pass
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
-    assert "Solus is running" in out, out
+    assert "Stick is running" in out, out
     # the fake health says FAILED, so the install must say why and still finish
     assert "no channel can" in out, out
     assert "Put a working one in" in out, out
@@ -158,7 +158,7 @@ exit 0
     # the preflight ran, from the prefix's backend dir
     assert "config ok" in out, out
     assert "No module named solus" not in out, out
-    assert "Solus is running" in out, out
+    assert "Stick is running" in out, out
     assert "restart solus" in log.read_text()
     assert "--uid=solus" in unit_log.read_text()   # the shim, not the host's
 

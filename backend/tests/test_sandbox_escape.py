@@ -174,7 +174,7 @@ def test_no_launcher_means_no_sandboxed_argv(monkeypatch):
 
 def test_a_symlink_out_of_the_workspace_is_refused(monkeypatch):
     with tempfile.TemporaryDirectory() as d:
-        ws = os.path.join(d, "Solus")
+        ws = os.path.join(d, "Stick")
         os.makedirs(ws)
         outside = os.path.join(d, "private")
         os.makedirs(outside)

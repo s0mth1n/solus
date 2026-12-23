@@ -42,7 +42,7 @@ Upstream carries 37 pattern ids; this port carries 49. Every upstream id is
 present except two:
 
 - `anti_forensic_disk` ("never create a file on disk") — **deliberately
-  dropped**, reason recorded in the table itself: it fires on Solus's own
+  dropped**, reason recorded in the table itself: it fires on Stick's own
   worker prompt ("Never create a file on disk for a short answer"), and a
   detector that flags the product's own instructions is the one that gets
   turned off.
@@ -67,10 +67,10 @@ option maps that read it. One upstream table has no counterpart:
   public key, the string `hermes-0day`, three attacker IPs), matched against a
   flattened server config so a pre-planted `config.yaml` is refused.
   **Not applicable as data**: those artefacts belong to Hermes deployments.
-  The *shape* has no counterpart here — Solus refuses a config on what it does,
+  The *shape* has no counterpart here — Stick refuses a config on what it does,
   not on known-bad bytes.
 
-What a test names: nothing. If we ever hold an IOC for Solus, this is the table
+What a test names: nothing. If we ever hold an IOC for Stick, this is the table
 it would go in, and nothing would notice it being dropped.
 
 ### carddisplay.py — hermes-agent `agent/redact_approval_display.py` (f5d5b38)
@@ -97,7 +97,7 @@ text. **Deliberately dropped, recorded.**
 ### sandbox.py — nanobot `execution/sandbox.py`
 
 Upstream's seatbelt tables (`_SEATBELT_*`) and its `_BACKENDS` registry are not
-taken; Solus builds a bwrap argv for Linux. **Not applicable (platform).**
+taken; Stick builds a bwrap argv for Linux. **Not applicable (platform).**
 
 ### redact.py — detect-secrets `plugins/basic_auth.py`, `plugins/high_entropy_strings.py`
 
@@ -119,7 +119,7 @@ removing the element reds four of its cases.
 
 The rest of `gmail_helpers.py` is the send path: the escaped-HTML rejection,
 the whitespace normaliser, `_MARGIN_BLOCK_TAGS`, `_PATCHABLE_ADDRESS_HEADERS`,
-`_TRANSPORT_ADDED_HEADERS` and the undelivered labels. Solus reads and drafts
+`_TRANSPORT_ADDED_HEADERS` and the undelivered labels. Stick reads and drafts
 and composes `text/plain`, so those are **not applicable**.
 
 ### gcal.py — google_workspace_mcp `gcalendar/calendar_tools.py`
@@ -204,7 +204,7 @@ with requested/approved/denied/timed_out/used/refused), `timeout`
 (fail-closed).
 
 Not taken: `broker.rs` and `channel_route.rs`, which exist to route a decision
-across many channels through a multi-tenant broker. Solus has one owner, three
+across many channels through a multi-tenant broker. Stick has one owner, three
 channels and one gate. **Deliberately narrowed, documented.**
 
 Not verified line by line: `identity.rs`'s derivation rules against our
@@ -235,7 +235,7 @@ rather than a diff, and it is the one thing left here.
 The two validators the port claims are present under its own names:
 `validate_ref` (upstream `_validate_commit_hash`) and `validate_rel_path`
 (upstream `_validate_file_path`). Upstream's list and format helpers are a CLI
-surface Solus does not have. **Kept.**
+surface Stick does not have. **Kept.**
 
 ### compact.py — hermes-agent `agent/context_compressor.py`
 
@@ -284,7 +284,7 @@ returns None when a row is already ended), it records the exit code and a
 reason, and the reason vocabulary is upstream's (`exited` / `killed` / `lost`).
 Upstream's sweep around it (`chat_process_ids`, keys namespaced by profile and
 chat, the retry for an exited parent whose scope stop failed, the
-`conversation_ids` a handoff re-keys) is a gateway surface Solus does not have:
+`conversation_ids` a handoff re-keys) is a gateway surface Stick does not have:
 our `/stop` is our own. **Kept; the sweep is not applicable.**
 
 ### browser_ax.py - browser-use `browser_use/ax.py`
@@ -364,7 +364,7 @@ Not applicable, and now for a stated reason. `identity.rs` maps a
 transport-derived principal to the approver *groups* it belongs to, so the
 broker can enforce a policy's required-group membership and quorum, with a
 config-backed resolver and source-qualified member entries (`http:<subject>`,
-`agent:<alias>`, `channel:<key>:<sender>`). Solus has one owner: there is
+`agent:<alias>`, `channel:<key>:<sender>`). Stick has one owner: there is
 exactly one principal who may approve, so a group list and a quorum have
 nothing to describe. The part that does carry is the derivation rule, and the
 port states it: the principal comes from the resolved transport, never from a

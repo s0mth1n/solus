@@ -38,7 +38,7 @@ Entries are a path, or one of these:
 Real run, into a test root:
 
 ```
-== Solus uninstall
+== Stick uninstall
   removed: /root/opt/solus /root/etc/logrotate.d/solus
            /root/etc/systemd/system/solus.service /root/usr/local/bin/solus-ctl
   kept: /root/var/lib/solus /root/etc/solus (his data and config; --purge removes them too)

@@ -1,6 +1,6 @@
 """The install proves itself without asking him to answer.
 
-An install that prints "Solus is running" has shown that a process started and
+An install that prints "Stick is running" has shown that a process started and
 that a health read answered. It has not shown that the thing he talks to works:
 that a message is received, answered, and recorded.
 

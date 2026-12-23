@@ -8,7 +8,7 @@ manifests, file contents stored content-addressed and deduped by hash, and a
 rollback that restores exactly the files one entry touched and removes the
 files it created.
 
-Changed for Solus, and why:
+Changed for Stick, and why:
 - A skill here is one .md file in drafts/ or learned/, not a package
   directory, so a manifest is at most two paths and the peer's tar-package
   fill has nothing to do. Paths are recorded relative to the skills root, so

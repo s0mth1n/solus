@@ -1,5 +1,5 @@
 [Unit]
-Description=Solus agent (Telegram)
+Description=Stick agent (Telegram)
 After=network-online.target
 Wants=network-online.target
 

@@ -4,13 +4,13 @@ Read at main a2fb7c9a on 2026-12-18, from the recompute of the matrix, after the
 
 **101 of the 140 rows carry a claim marker. 39 do not. 12 of those are scored, implemented and unmarked: they carry 27 of the table's 224 weight. The other 27 carry no weight and move nothing in the figure.**
 
-A row is counted here only if it is scored, has no marker, and its Solus cell describes something that exists. A row whose cell is None or empty has nothing to mark, and its verdict is an honest absence rather than a gap in the evidence; inventing a marker for one would claim a check on a feature that is not there.
+A row is counted here only if it is scored, has no marker, and its Stick cell describes something that exists. A row whose cell is None or empty has nothing to mark, and its verdict is an honest absence rather than a gap in the evidence; inventing a marker for one would claim a check on a feature that is not there.
 
 A marker is a claim the audit can follow to a symbol or a test. A row without one rests on prose, and prose has been wrong about this tree in both directions: it claimed built work was missing, and it claimed behaviour nothing proved.
 
 This is the work queue. One lane takes one row, adds the check the row needs, and the fraction moves. A row leaves this list when its check exists and reds when the code it describes is reverted.
 
-The assertion column says what the check has to prove, not what the row currently says. Where the two disagree, the row is wrong and the check will say so. Each line was written at ace82e40; a line marked **re-read** is one whose Solus cell has changed since, so read the cell again before trusting its wording.
+The assertion column says what the check has to prove, not what the row currently says. Where the two disagree, the row is wrong and the check will say so. Each line was written at ace82e40; a line marked **re-read** is one whose Stick cell has changed since, so read the cell again before trusting its wording.
 
 ## A. Scored, implemented, unmarked (12 rows, weight 27)
 
@@ -41,7 +41,7 @@ These move nothing in the figure: each is weight 0, not comparable, or a decisio
 | 37 | Hermes ahead | Orchestrator-style nested subagents |
 | 46 | Tie | Inbound webhooks / event triggers |
 | 57 | Moltis ahead | Sandboxed extension runtime (WASM tools) |
-| 64 | Hermes ahead | MCP server mode (expose Solus to other clients) |
+| 64 | Hermes ahead | MCP server mode (expose Stick to other clients) |
 | 75 | OpenClaw ahead | Plugin and lifecycle-hook system |
 | 79 | goose ahead | Agent-to-agent protocols (A2A / ACP) |
 | 81 | Not comparable | Hardware, smart-home and IoT tools |

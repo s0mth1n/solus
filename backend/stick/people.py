@@ -230,7 +230,7 @@ def _when(ts) -> str:
 
 
 def summary(store, person: dict, only_his: bool = False) -> str:
-    """What Solus knows, each line saying where it came from."""
+    """What Stick knows, each line saying where it came from."""
     pid = int(person["id"])
     rows = facts(store, pid, only_his=only_his)
     name = person["name"]

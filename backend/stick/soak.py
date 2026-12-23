@@ -1,6 +1,6 @@
-"""Drive Solus on fakes and measure what grows.
+"""Drive Stick on fakes and measure what grows.
 
-Solus is meant to live on a small VPS for months. Nothing measured whether it
+Stick is meant to live on a small VPS for months. Nothing measured whether it
 grows: every test starts a fresh app and checks one behaviour, so a dict that
 is never pruned, a task never reaped or a table with no retention would only
 show up on the owner's box after weeks.
@@ -149,7 +149,7 @@ async def drive(app, turns: int = 2000, every: int = 200,
     whole conversation, so the harness alone grows without bound: measured
     here, 200 turns left 393 bodies and 64 MB of parsed JSON reachable, which
     is larger than anything the product did. Dropping it each turn is what
-    makes the numbers a measurement of Solus rather than of the fixture.
+    makes the numbers a measurement of Stick rather than of the fixture.
     """
     samples, errors = [], 0
     for i in range(1, turns + 1):

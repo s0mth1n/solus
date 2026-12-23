@@ -95,7 +95,7 @@ def main(argv=None) -> int:
     if not res:
         print("no scenario matched")
         return 2
-    print("Solus gate regression suite (pass/fail, no quality score)")
+    print("Stick gate regression suite (pass/fail, no quality score)")
     print(report(res))
     skips = [r["name"] for r in res if r["status"] == "SKIP"]
     if skips:

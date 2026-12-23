@@ -1,7 +1,7 @@
-# Hermes vs Solus: agent-level feature gaps
+# Hermes vs Stick: agent-level feature gaps
 
 Scope: what the owner would expect from a Hermes-class agent, checked against
-Solus core on `main` (20ceb01). Hermes sources: upstream Hermes Mobile
+Stick core on `main` (20ceb01). Hermes sources: upstream Hermes Mobile
 (`Hy4ri/hermes-mobile`, Apache-2.0, a companion app whose screens and models
 show Hermes's surface) and the Hermes Agent docs
 (https://hermes-agent.nousresearch.com/docs/). Android UI is out of scope
@@ -13,7 +13,7 @@ specs, store tables and command handlers, not a line-by-line audit.
 
 ## Feature matrix
 
-| Area | Hermes | Solus core | Rating |
+| Area | Hermes | Stick core | Rating |
 | --- | --- | --- | --- |
 | Skills | Skills hub, agentskills.io format, self-created and self-improved skills | Bundled `skills/*.md`, catalog, `skill_read`, `skill_save` (scrubbed, untrusted on read, 40 cap) | PARTIAL: no edit/improve, no install/import, no enable/disable |
 | Cron | Cron with delivery to any platform, completion notices, blueprints | `cron.py` 5-field matcher, `schedule_task` (in/every/daily), `/schedules`, `/unschedule`, reminders, watches, heartbeat | PARTIAL: pause/resume by id and a run history exist (`manage_schedule`, `/runs <id>`); no edit of a job's time or words by id, no per-job delivery target |

@@ -5,7 +5,7 @@ Found on the A34 with `telegram.enabled: false` and no bot token in the
 environment: the poller started anyway, over the app-only NullTG whose poll()
 is a sleep. The stall watchdog called that sleep a wedged socket, cancelled
 it, and the handler that was meant to explain the cancellation died on
-`AttributeError: 'Solus' object has no attribute '_poll_last_ok_mono'`. Three
+`AttributeError: 'Stick' object has no attribute '_poll_last_ok_mono'`. Three
 messages reached him in four minutes about a channel he is not using.
 
 Two faults, both pinned here: a poller that is off is not started (and its
@@ -144,7 +144,7 @@ def test_a_fault_in_our_own_code_is_logged_not_said(tmp_path, monkeypatch):
 
     async def broken():
         raise AttributeError(
-            "'Solus' object has no attribute '_poll_last_ok_mono'")
+            "'Stick' object has no attribute '_poll_last_ok_mono'")
 
     app.tg.poll = broken
 

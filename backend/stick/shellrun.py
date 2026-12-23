@@ -942,7 +942,7 @@ _SEEN_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc",
 
 
 # THE ONE REAL FOLDER (main 12-12, his decision: "Do what is best").
-# Solus gets a single named folder at the top of shared storage that he can
+# Stick gets a single named folder at the top of shared storage that he can
 # find with a file manager and put things into, bind-mounted read-write into
 # the worker at a fixed path. Everything outside it stays out of reach, and
 # the narrow sandbox is NOT widened: opening the whole filesystem means an
@@ -952,11 +952,11 @@ _SEEN_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc",
 WORKSPACE_MOUNT = "/workspace"
 # THE PHONE PATH IS THE PHONE'S (main 12-16). This was the default everywhere,
 # and nothing on a Linux host sets SOLUS_WORKSPACE_ROOT - so on the VPS the
-# app's workspace WAS /storage/emulated/0/Solus, created by the install as
+# app's workspace WAS /storage/emulated/0/Stick, created by the install as
 # root:root and unwritable by the app or the shell user. The default follows
 # the platform now: shared storage on Android, the work folder a Linux install
 # creates on anything else.
-WORKSPACE_DEFAULT_ANDROID = "/storage/emulated/0/Solus"
+WORKSPACE_DEFAULT_ANDROID = "/storage/emulated/0/Stick"
 WORKSPACE_DEFAULT_HOST = "/var/lib/solus-work"
 WORKSPACE_DEFAULT = WORKSPACE_DEFAULT_HOST
 
@@ -1226,7 +1226,7 @@ def folder_roots() -> tuple:
     """Every absolute path this app's folder can be at, in one place.
 
     A guard that carries its own copy of this list is how the storage check
-    missed /storage/emulated/0/Solus on a box that is not his phone (main
+    missed /storage/emulated/0/Stick on a box that is not his phone (main
     12-17): the list it had was the host default, so an ask naming his device
     folder matched nothing and fell through to whatever lane came next. One
     function, and every guard asks it.
@@ -1240,10 +1240,10 @@ _DEVICE_FAMILY = re.compile(
 
 
 def is_folder_path(path: str) -> bool:
-    """Whether a path he named is his Solus folder, by shape rather than list.
+    """Whether a path he named is his Stick folder, by shape rather than list.
 
     The roots are four absolute paths and a platform can add a fifth - which
-    is how the storage guard missed /storage/emulated/0/Solus off the phone
+    is how the storage guard missed /storage/emulated/0/Stick off the phone
     (main 12-17). This recognises the family instead: anything under
     /sdcard, /storage/emulated/<user> or /storage/self/primary that carries
     the folder's own name is his folder, with no tuple to edit. A path in
@@ -1917,7 +1917,7 @@ def _with_landlock(inner, rules, deny_network: bool = False):
         from . import landlock
         why = landlock.restrict(rules, deny_network=deny_network)
         if why:
-            os.write(2, ("solus: the filesystem wall could not be applied ("
+            os.write(2, ("stick: the filesystem wall could not be applied ("
                          + why + "), so nothing was run.\n").encode())
             os._exit(126)
     return run_it
@@ -2069,7 +2069,7 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
                 or p.startswith(out + os.sep):
             return p
         # NOTHING ABOUT HIS FOLDER IS REWRITTEN (main 12-12). Rerouting
-        # /storage/emulated/0/Solus/... or /workspace/... into the throwaway
+        # /storage/emulated/0/Stick/... or /workspace/... into the throwaway
         # rootfs is what made the mount unreachable by design: the bind was
         # never used and a delete of a real file answered "exit 0 (absolute
         # paths land in your scratch instead)" - the REG-675 lie again.
