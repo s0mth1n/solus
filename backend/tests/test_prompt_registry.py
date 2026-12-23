@@ -249,7 +249,11 @@ def test_the_prompt_stays_within_its_budget():
     # measures 17991 with work_state, his_things, change and
     # mark_new_topic on the front, so the ceiling is the measurement
     # plus the same 10 bytes of headroom as the raises above it.
-    assert len(common) < 18001
+    # 18011 (12-23, #369): day_view joins his_things on the capability
+    # block's line for his own record, ", day_view" - 10 characters on every
+    # front turn, measured 18001 against 17991 before it. The ceiling follows
+    # the measurement plus 10, the same rule as the raises above.
+    assert len(common) < 18011
     # the zone's note is on the turn's own line now, not in the typed prompt
     inferred = prompts.now_block(_PROD_TODAY, _INFERRED_ZONE, _PROD_NOW,
                                  _PROD_UTC)
@@ -271,7 +275,9 @@ def test_the_prompt_stays_within_its_budget():
     # over common by construction, so it moves with it.
     # 18129 (12-21): common's +61 over base for the four tools, and
     # this line is 128 over common by construction.
-    assert len(hinglish) < 18129    # 18119 measured, 128 over common
+    # 18139 (12-23, #369): common's +10 for day_view, and this line is 128
+    # over common by construction.
+    assert len(hinglish) < 18139    # 18129 measured, 128 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 

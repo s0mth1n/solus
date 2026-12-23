@@ -532,6 +532,18 @@ FRONT_TOOLS = [
                    "description": "the rest of his sentence when it narrows "
                                   "the read: a search, a page, 'all'"}},
         ["kind"]),
+    _fn("day_view",
+        "Everything he has on one day, from every place that holds it: his "
+        "calendar (when connected), his reminders, his scheduled jobs and "
+        "the things he said he would do by a date, each line labelled with "
+        "where it came from, plus his open todos. Use it for any question "
+        "about what is on a day: his agenda, his plate, what he has on, "
+        "meetings. A place that could not be read is named, never reported "
+        "as empty. Nothing is changed.",
+        {"day": {"type": "string",
+                 "description": "today, tomorrow, a weekday name, or a date "
+                                "as YYYY-MM-DD"}},
+        ["day"]),
     _fn("web_search", "Quick fact lookup. For deep research, delegate instead. "
         "Set engine when the owner names one.",
         {"query": {"type": "string"}, "engine": {"type": "string"}},
@@ -1784,7 +1796,7 @@ TOOLSETS = {
     # rules, todos, projects and goals, and what the build can do. Its own
     # group so a pinned toolset can leave it out, and read-only so a group
     # turn is refused it outright (GROUP_PRIVATE_READERS).
-    "his": {"his_things"},
+    "his": {"his_things", "day_view"},
     "settings": {"agent_settings", "messaging_admin", "service_set"},
     # his mail and calendar (stick/gmail.py, stick/gcal.py): reads are free,
     # a send or an event write is shown to him on a card first
@@ -2685,6 +2697,8 @@ GROUP_PRIVATE_READERS = {
     # a refusal that depends on which kind was asked for is a door with a
     # list beside it.
     "his_things",
+    # his day, read from his calendar, reminders, jobs and commitments (#369)
+    "day_view",
 }
 
 
@@ -10033,6 +10047,8 @@ TOOL_SEARCH_HINTS = {
     "calendar_manage": "add, move or cancel a calendar event, appointment, "
                        "meeting",
     "calendar_list": "what is on my calendar, my schedule, my diary",
+    "day_view": "what's on today, what do I have on tomorrow, my agenda, "
+                "what is on my plate, any meetings",
     "calendar_freebusy": "is everyone free, when is everybody free, "
                          "availability, free busy, who is busy",
     "drive_search": "find a file in my drive, search my google drive",
@@ -15188,6 +15204,153 @@ def _his_things(args, ctx, app):
     return his_things(args.get("kind"), args.get("words"), app=app, ctx=ctx)
 
 
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday",
+             "saturday", "sunday")
+
+
+def _day_from_words(words, today):
+    """The date a day word names, from `today` (a date): today, tomorrow,
+    yesterday, the day after tomorrow, a weekday (its next occurrence, today
+    included), or YYYY-MM-DD. None when it names no day."""
+    from datetime import date, timedelta
+    w = " ".join(str(words or "").lower().replace(",", " ").split())
+    w = re.sub(r"^(?:on|for|this|next)\s+", "", w)
+    if w in ("", "today", "tonight", "this evening", "this morning"):
+        return today
+    if w == "tomorrow":
+        return today + timedelta(days=1)
+    if w in ("day after tomorrow", "the day after tomorrow"):
+        return today + timedelta(days=2)
+    if w == "yesterday":
+        return today - timedelta(days=1)
+    for i, name in enumerate(_WEEKDAYS):
+        if w in (name, name[:3]):
+            return today + timedelta(days=(i - today.weekday()) % 7)
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", w)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    return None
+
+
+async def _day_view(args, ctx, app):
+    """One answer for a day, built from every store that holds things for it
+    (#369). Each block is labelled with its source; a source that could not be
+    read is named in one line and never reported as empty.
+
+    The shape is Home Assistant's calendar and todo tools, with results keyed
+    by source (home-assistant/core, Apache-2.0, components/calendar/llm.py and
+    helpers/service.py), and khal's merged agenda (MIT, khal/controllers.py),
+    reimplemented. One change from Home Assistant: a source that fails does not
+    fail the call."""
+    if app is None:
+        return "error: there is no chat to read a day for in this run"
+    from datetime import datetime, timedelta
+    from . import agent as _ag
+    now = app._local_now()
+    day = _day_from_words(args.get("day"), now.date())
+    if day is None:
+        return (f'error: "{args.get("day")}" is not a day I can read. Give '
+                "today, tomorrow, a weekday or a date as YYYY-MM-DD.")
+    tz = app.cfg.timezone
+    start = datetime(day.year, day.month, day.day, tzinfo=now.tzinfo)
+    end = start + timedelta(days=1)
+    t0, t1 = start.timestamp(), end.timestamp()
+    name = ("today" if day == now.date() else
+            "tomorrow" if day == now.date() + timedelta(days=1) else
+            start.strftime("%A %-d %b"))
+    blocks, unreadable, read = [], [], []
+
+    # his calendar, when one is connected
+    try:
+        from . import gauth
+        cal = gauth.ready()
+    except Exception:               # noqa: BLE001 - no Google is no calendar
+        cal = False
+    if cal:
+        try:
+            from . import gcal
+            got = await gcal.calendar_list(
+                {"time_min": start.strftime("%Y-%m-%dT00:00"),
+                 "time_max": end.strftime("%Y-%m-%dT00:00"),
+                 "timezone": tz, "limit": 25}, ctx, app)
+            read.append("calendar")
+            if not str(got).startswith("no events"):
+                blocks.append("Calendar:\n" + str(got))
+        except Exception as e:      # noqa: BLE001 - named, not hidden
+            unreadable.append("your calendar")
+            try:
+                app.trace("day_view_unreadable", source="calendar",
+                          err=type(e).__name__)
+            except Exception:       # noqa: BLE001
+                pass
+
+    # what he set here: reminders and scheduled jobs
+    try:
+        rem, job = [], []
+        for i in app._set_things():
+            due = _ag._due_ts(i["due"], tz)
+            if due is None or not (t0 <= due < t1):
+                continue
+            when = _ag._tz_dt(due, tz).strftime("%-I:%M %p")
+            rep = f", {i['repeat']}" if i.get("repeat") else ""
+            line = f"- {when}{rep}: {_ag._clip(i['text'], 80)}"
+            (rem if i.get("kind") == "reminder" else job).append(line)
+        read.append("reminders")
+        if rem:
+            blocks.append("Reminders:\n" + "\n".join(rem))
+        if job:
+            blocks.append("Scheduled jobs:\n" + "\n".join(job))
+    except Exception as e:          # noqa: BLE001 - named, not hidden
+        unreadable.append("your reminders")
+        app.trace("day_view_unreadable", source="reminders",
+                  err=type(e).__name__)
+
+    # what he said he would do by a date
+    try:
+        due_rows = [c for c in app.store.commitments("open")
+                    if c.get("due") is not None
+                    and t0 <= float(c["due"]) < t1]
+        read.append("commitments")
+        if due_rows:
+            blocks.append("Things you said you would do:\n" + "\n".join(
+                f"- {_ag._tz_dt(float(c['due']), tz).strftime('%-I:%M %p')}: "
+                f"{_ag._clip(c['text'], 80)}" for c in due_rows))
+    except Exception as e:          # noqa: BLE001 - named, not hidden
+        unreadable.append("your commitments")
+        app.trace("day_view_unreadable", source="commitments",
+                  err=type(e).__name__)
+
+    # his todo list carries no dates, so it is shown as what it is
+    try:
+        todos = app.store.todo_list()
+        read.append("todos")
+        if todos:
+            more = len(todos) - 8
+            blocks.append("Open todos (no dates on these):\n" + "\n".join(
+                f"- {_ag._clip(t['text'], 80)}" for t in todos[:8])
+                + (f"\n- and {more} more" if more > 0 else ""))
+    except Exception as e:          # noqa: BLE001 - named, not hidden
+        unreadable.append("your todo list")
+        app.trace("day_view_unreadable", source="todos",
+                  err=type(e).__name__)
+
+    head = f"{name.capitalize()} ({start.strftime('%a %-d %b %Y')})"
+    out = [head]
+    out.extend(blocks)
+    if not blocks:
+        where = ", ".join(r for r in read if r != "todos") or "nothing"
+        out.append(f"Nothing on {name} in what I read ({where}).")
+    if not cal:
+        out.append("No calendar is connected, so calendar events are not "
+                   "included.")
+    for u in unreadable:
+        out.append(f"I couldn't read {u} just now.")
+    return "\n\n".join(out)
+
+
 def _mark_new_topic(args, ctx, app):
     """The model noticed the subject changed: one marker, nothing cleared.
 
@@ -15214,6 +15377,7 @@ _IMPLS = {
     "need_access": _need_access,
     "react": _react,
     "his_things": _his_things,
+    "day_view": _day_view,
     "group_state": _group_state,
     "group_memory": _group_memory,
     "group_digest": _group_digest,

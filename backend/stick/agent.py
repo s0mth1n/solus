@@ -17617,6 +17617,20 @@ class Stick:
                  "still running." for a in asks[-2:]]
         return "\n".join(keep + lines)
 
+    def _day_lane_yields(self, text: str) -> bool:
+        """A day question goes to the front turn when his calendar may hold
+        the answer (#369): the question names his calendar, mail or files,
+        or a calendar is connected. The lane answers from memory alone, and
+        "tell me the day and I'll note it" about a day his calendar already
+        holds asks him to dictate what he gave us."""
+        if _google_ask(text):
+            return True
+        try:
+            from . import gauth
+            return bool(gauth.ready())
+        except Exception:               # noqa: BLE001 - no Google, no calendar
+            return False
+
     async def _roll_summary(self, session: str = CHAT_SESSION,
                             chunk: int | None = None, *,
                             idle: bool = False) -> bool:
@@ -23304,7 +23318,8 @@ class Stick:
                 await self._send_and_record(out, reply_to=mid)
                 self.trace("local_file_read", name=_lf[:60])
                 return True
-        if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
+        if isinstance(text, str) and _DAY_QUESTION.match(text or "") \
+                and not self._day_lane_yields(text):
             _subj = (_DAY_QUESTION.match(text).group(1) or "").strip(" ?.!,")
             if _subj.lower() not in ("it", "today", "it today", "the day") \
                     and not re.search(r"(?i)\b(?:day|date|time)\b", _subj) \
@@ -44488,10 +44503,16 @@ _RESCHED_PLAIN = re.compile(
 
 # "what have I got set", "what's on for tomorrow", "list my reminders":
 # one question over the reminders table and the schedules table (12-17)
+# THE LANE ANSWERS ONLY WHAT STICK ITSELF HOLDS (#369, 12-23). "what's on
+# tomorrow" and "what do I have on tomorrow" are questions about his day, and
+# his day is also his calendar and the things he said he would do: this lane
+# printed the reminders under a "Tomorrow:" heading as if they were the whole
+# day, and said "Nothing is set." with a commitment open. A question shaped
+# like an agenda goes to the front turn and its day_view tool; this lane keeps
+# the words that name what Stick set: set, reminders, schedules, tracking.
 _SET_ASK = re.compile(
-    r"(?is)^\s*(?:what\s+(?:have\s+i\s+got|do\s+i\s+have|is)\s+"
-    r"(?:set|scheduled|on|coming\s+up)|"
-    r"what(?:'s|\s+is)\s+(?:on|set|scheduled|coming\s+up)|"
+    r"(?is)^\s*(?:what\s+(?:have\s+i\s+got|do\s+i\s+have)\s+set|"
+    r"what(?:'s|\s+is)\s+set|"
     r"(?:list|show)\s+(?:me\s+)?(?:my\s+|all\s+)?"
     r"(?:reminders?|schedules?|scheduled\s+(?:jobs?|things?))|"
     r"my\s+(?:reminders?|schedules?)\s*[?.!]*$|what\s+am\s+i\s+tracking)"
@@ -52855,20 +52876,42 @@ def _stored_day_row(store, subject: str) -> str:
              if len(w) > 2 and w not in _SUBJ_NOISE]
     if not words:
         return ""
+    # WHOSE IT IS MAY BE SAID ANOTHER WAY (#369, runs 5 and 6): "her flight
+    # moved to Tuesday" is the move of "mom's flight", and a match on every
+    # subject word skipped it - the lane answered the old day, or said no day
+    # was stored while a live row held one. The owner word ("mom") may be a
+    # pronoun or "the" in the row; it may never be another owner's name.
+    owner = re.search(r"(?i)\b([a-z]+)'s\b", subject or "")
+    owner = owner.group(1).lower() if owner else ""
+    # the thing itself ("flight") is a noise word for the plain match, which
+    # keys on the distinctive words; here it is the anchor, so it is kept
+    rest = [w for w in re.findall(r"[a-z0-9]+", (subject or "").lower())
+            if len(w) > 2 and w != owner and w not in _OWNER_STANDINS
+            and w not in ("my", "for", "about", "was", "is", "are")]
     try:
         rows = store.db.execute(
             "SELECT text FROM memory WHERE superseded_by IS NULL"
             " ORDER BY id DESC LIMIT 200").fetchall()
     except Exception:
         return ""
-    for r in rows:
+    for r in rows:              # newest live row first
         body = r["text"] or ""
         low = body.lower()
         if not (_DAY_ANY.search(low) or _DATE_ANY.search(low)):
             continue
-        if all(w in re.findall(r"[a-z0-9]+", low) for w in words):
+        have = re.findall(r"[a-z0-9]+", low)
+        if all(w in have for w in words):
             return body.strip().rstrip(" .")
+        if owner and rest and all(w in have for w in rest):
+            head = rest[0]
+            m = re.search(r"(?i)\b([a-z]+)(?:'s)?\s+" + re.escape(head)
+                          + r"\b", low)
+            if m and m.group(1) in _OWNER_STANDINS:
+                return body.strip().rstrip(" .")
     return ""
+
+
+_OWNER_STANDINS = frozenset(("her", "his", "their", "the", "that", "this"))
 
 
 def _day_answer(row: str) -> str:
