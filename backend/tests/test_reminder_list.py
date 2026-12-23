@@ -77,7 +77,12 @@ def test_whats_on_for_tomorrow_reads_both_tables(tmp_path):
         app.store.reminder_add(_due(app, 9) + 86400, "call the bank", msg_id=1)
         app.store.schedule_add(None, _due(app, 17) + 86400, "daily standup",
                                creator="owner")
-        said = _say(app, "what's on for tomorrow")
+        # "what's on for tomorrow" is a question about his whole day, and
+        # since #369 it goes to the front turn's day_view, which reads both of
+        # these tables and his calendar and commitments as well
+        # (tests/test_the_owner_of_the_fact_answers.py). The lane keeps the
+        # words that name what Stick set, and still reads both tables.
+        said = _say(app, "what have I got set for tomorrow")
         line = " ".join(said)
         assert "call the bank" in line, said
         assert "daily standup" in line, said

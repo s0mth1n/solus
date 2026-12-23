@@ -75,6 +75,10 @@ FRONT_ONLY_TODAY = {
     "work_state",
     "his_things",
     "mark_new_topic",
+    # day_view (12-23, #369): "what's on tomorrow" is answered from his own
+    # calendar, reminders, jobs and commitments in this chat, in one call; a
+    # worker handed the ask would be refused the tool and answer from nothing.
+    "day_view",
 }
 
 
