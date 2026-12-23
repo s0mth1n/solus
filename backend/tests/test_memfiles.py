@@ -221,12 +221,12 @@ def test_unknown_and_suffixed_names(tmp_path):
 def test_people_and_projects_files_and_recall(env):
     d, st = env
     M.agent_edit(d, st, "people", "add", "Asha is his sister, birthday in March")
-    M.agent_edit(d, st, "projects", "add", "Stick is the agent he builds in Python")
+    M.agent_edit(d, st, "projects", "add", "Solus is the agent he builds in Python")
     M.agent_edit(d, st, "memory", "add", "prefers short replies")
     hits = M.recall_lines(d, "when is Asha's birthday?")
     assert hits and "Asha" in hits[0] and "[agent" not in hits[0]
     assert M.recall_lines(d, "how is solus going") == [
-        "Stick is the agent he builds in Python"]
+        "Solus is the agent he builds in Python"]
     assert M.recall_lines(d, "") == [] and M.recall_lines(d, "ok hi") == []
     assert M.info(d, "people")["max_chars"] == M.MAX_CHARS["people"]
     assert "Asha" not in M.prompt_block(d)         # too big to always sit in

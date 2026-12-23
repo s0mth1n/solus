@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One command from a fresh Linux VPS to a running Solus.
+# One command from a fresh Linux VPS to a running Stick.
 #
 #   sudo bash deploy/install.sh --secrets /root/solus-secrets
 #
@@ -612,7 +612,7 @@ finish() {
 # uninstall: the unit and the code go, his data and config stay unless
 # --purge. Never touches the data directory without the flag.
 if [ "$MODE" = "uninstall" ]; then
-  say "Solus uninstall"
+  say "Stick uninstall"
   if [ "$DRY" = "1" ]; then
     printf '  would stop and disable solus, remove the unit, %s\n' "$PREFIX"
     if [ "${PURGE:-0}" = "1" ]; then
@@ -686,7 +686,7 @@ fi
 
 # rollback: back to the version the last upgrade replaced, with its data
 if [ "$MODE" = "rollback" ]; then
-  say "Solus rollback"
+  say "Stick rollback"
   prev="$DATADIR/.previous-version"
   [ -f "$prev" ] || die "no previous version recorded at $prev: nothing to roll back to (it is written by an upgrade)"
   py=$(solus_py)
@@ -790,7 +790,7 @@ mark_incomplete
 # knows whether anything it wrote actually differs.
 UNIT_BEFORE=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
 ENV_BEFORE=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
-say "Solus install: $REPO ($BRANCH) -> $PREFIX"
+say "Stick install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 if [ -n "$REF_SHA" ]; then
   printf '  pinned to the commit %s: what lands will be checked against it\n' "$REF_SHA"
@@ -1873,7 +1873,7 @@ if [ "$DRY" != "1" ]; then
   install -d -m 0755 "$BIN_DIR"
   cat > "$BIN_DIR/solus-ctl" <<'SH'
 #!/bin/sh
-# Solus operator commands: solus-ctl health | check | budget | version |
+# Stick operator commands: solus-ctl health | check | budget | version |
 # whats-new | backups | smoke | logs | restart | doctor
 set -e
 cfg=/etc/solus/config.yaml
@@ -1882,7 +1882,7 @@ cfg=/etc/solus/config.yaml
 # dies with "No module named solus" from any other directory, which is every
 # directory he would run it from.
 cd /opt/solus/backend || {
-  echo "solus-ctl: /opt/solus/backend is missing; is Solus installed?" >&2
+  echo "solus-ctl: /opt/solus/backend is missing; is Stick installed?" >&2
   exit 1
 }
 as_solus() {
@@ -2203,7 +2203,7 @@ if printf '%s' "$H" | grep -q 'process:   up' \
     fi
   fi
   mark_complete
-  printf '\n== Solus is running\n'
+  printf '\n== Stick is running\n'
   if printf '%s' "$H" | grep -q 'status:    ok'; then
     printf 'install: done, and a channel can reach it.\n'
   elif printf '%s' "$H" | grep -q 'status:    FAILED'; then

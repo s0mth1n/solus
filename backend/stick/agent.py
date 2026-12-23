@@ -22304,7 +22304,7 @@ class Stick:
             if (any(_rp == r or _rp.startswith(r + os.sep) for r in _roots)
                     or shellrun.is_folder_path(_p)):
                 named.append(_p)
-        says = re.search(r"(?i)\b(?:my |the )?solus folder\b", text)
+        says = re.search(r"(?i)\b(?:my |the )?(?:stick|solus) folder\b", text)
         if not says and not named:
             return False
         mid = item.get("message_id")
