@@ -2710,6 +2710,10 @@ class LLM:
     # or does not cache at all, and a stray cache_control field is a 400 on
     # those, so the field is only ever sent to these hosts.
     CACHE_HOSTS = ("api.anthropic.com",)
+    # How long a written prompt cache lives on each of those hosts. We send
+    # cache_control {"type": "ephemeral"} with no ttl field, which is
+    # Anthropic's five-minute entry (row 142 folds an idle chat at its edge).
+    CACHE_TTL_S = {"api.anthropic.com": 300.0}
 
     @staticmethod
     def _host(p: Provider) -> str:
@@ -2784,6 +2788,22 @@ class LLM:
         marked = [dict(t) for t in tools]
         marked[-1] = dict(marked[-1], cache_control={"type": "ephemeral"})
         return out, marked
+
+    def cache_ttl_s(self, name: str | None) -> float | None:
+        """Seconds the prompt cache lives on the route this provider name is,
+        or None: no such provider, or a route this box does not cache on (the
+        owner turned prompt_cache off, the host does not price it, or it
+        refused the field)."""
+        if not name:
+            return None
+        p = next((x for x in self.cfg.providers if x.name == name), None)
+        if p is None or not self._wants_cache(p):
+            return None
+        host = LLM._host(p)
+        for h, ttl in LLM.CACHE_TTL_S.items():
+            if host == h or host.endswith("." + h):
+                return float(ttl)
+        return None
 
     def _wants_cache(self, p: Provider) -> bool:
         """Should this call carry cache breakpoints at all: the owner has not
