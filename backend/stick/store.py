@@ -11869,11 +11869,12 @@ class Store:
             (decision, why or None, about or None, time.time(),
              source_message_id, task_id, origin))
         new_id = int(cur.lastrowid)
-        if about:
-            self.db.execute(
-                "UPDATE decisions SET superseded_by=? WHERE about=? AND "
-                "superseded_by IS NULL AND id<>?", (new_id, about, new_id))
         self.db.commit()
+        if about:
+            for (old_id,) in self.db.execute(
+                    "SELECT id FROM decisions WHERE about=? AND superseded_by"
+                    " IS NULL AND id<>?", (about, new_id)).fetchall():
+                self.decision_supersede(int(old_id), new_id)
         return new_id
 
     def decision_supersede(self, old_id: int, new_id: int) -> bool:
