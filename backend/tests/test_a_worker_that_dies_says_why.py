@@ -348,14 +348,18 @@ def test_a_budget_too_small_for_the_interpreter_never_reaches_the_child(tmp_path
     tid = app.store.task_create("say hello", "run echo hello")
 
     async def go():
-        import asyncio
+        # the child has ended when this returns (worker_proc_ended is traced
+        # inside it). The test used to wait 20 s more for a result on the
+        # queue that it never read; the resident watch kills this child on
+        # purpose, and whether a result was queued before the kill depends on
+        # timing, so on a loaded runner the wait timed out (12-23).
         await app._worker_subprocess(tid, "say hello", "run echo hello")
-        return await asyncio.wait_for(app.results.get(), 20)
 
     try:
-        res = run(go())
+        run(go())
     finally:
         srv.stop()
+    assert _events(app, "worker_proc_ended"), "the child never ended"
     got = _events(app, "worker_proc_limits")
     assert got and got[-1]["as_mb"] == -1, got[-1:]
     ceiling = _events(app, "worker_mem_ceiling")

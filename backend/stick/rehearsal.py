@@ -294,6 +294,50 @@ def _named(data_dir: str, stem: str, ext: str) -> str:
     return old if not os.path.exists(new) and os.path.exists(old) else new
 
 
+def _on_a_copy(datadir: str, fn, default=None):
+    """fn(conn) on a COPY of an install's store, or default.
+
+    THE REHEARSAL NEVER OPENS A LIVE STORE (12-23). Its read-only probes
+    opened the running app's database, and a reader that finds no process
+    holding the store's shared-memory lock takes itself for the first, takes
+    the lock and resets the -shm - under an app that had lost that lock (the
+    #282 defect, still in every revision before its fix, and the upgrade
+    rehearsal installs such a revision first), the app's next commit died
+    with SIGBUS. Main's CI showed it as "the old revision installed and came
+    up: it is gone 5s after it started" (upgrade rehearsal, 5 of 22 runs).
+    The database and its -wal are copied and the copy is read: copying takes
+    no lock, and sqlite rebuilds the copy's own index from its WAL. A copy
+    taken mid-write may be unreadable; that reads as default, the same
+    unknown answer a failed read always gave."""
+    import shutil
+    import tempfile
+    path = _named(datadir, "stick", "db")
+    if not os.path.exists(path):
+        return default
+    tmp = tempfile.mkdtemp(prefix="stick-readcopy-")
+    try:
+        copy = os.path.join(tmp, "stick.db")
+        try:
+            shutil.copy2(path, copy)
+            if os.path.exists(path + "-wal"):
+                shutil.copy2(path + "-wal", copy + "-wal")
+        except OSError:
+            return default
+        try:
+            conn = sqlite3.connect("file:" + copy + "?mode=ro", uri=True,
+                                   timeout=5)
+        except sqlite3.Error:
+            return default
+        try:
+            return fn(conn)
+        except sqlite3.Error:
+            return default
+        finally:
+            conn.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _pid(data_dir: str):
     try:
         with open(_named(data_dir, "stick", "pid")) as f:
@@ -441,17 +485,8 @@ def _messages(datadir: str) -> list:
     Rows are compared by id and content now, so a line added after the reboot
     is not a loss and a line that is gone is named.
     """
-    path = os.path.join(datadir, "stick.db")
-    if not os.path.exists(path):
-        return []
-    conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
-    try:
-        return conn.execute(
-            "SELECT id, role, content FROM messages ORDER BY id").fetchall()
-    except sqlite3.Error:
-        return []
-    finally:
-        conn.close()
+    return _on_a_copy(datadir, lambda c: c.execute(
+        "SELECT id, role, content FROM messages ORDER BY id").fetchall(), [])
 
 
 class _NoConfig(Exception):
@@ -1243,80 +1278,16 @@ def _pin_weekly_digest(datadir: str) -> bool:
     return True
 
 
-def _poll_stamp_from_copy(datadir: str):
-    """The poll stamp read from a COPY of the store, or None.
-
-    The database, its -wal and its -shm are copied while the app is running:
-    a copy takes no lock and changes nothing on the live side, which is the
-    whole point (a read-write connection to a live store is what a diagnostic
-    must never take). A copy taken mid-write can be unreadable; that is an
-    unknown answer, and it is reported as one."""
-    import shutil
-    import tempfile
-    tmp = tempfile.mkdtemp(prefix="solus-pollcopy-")
-    try:
-        for suf in ("", "-wal", "-shm"):
-            src = os.path.join(datadir, "stick.db" + suf)
-            if os.path.exists(src):
-                try:
-                    shutil.copy2(src, os.path.join(tmp, "stick.db" + suf))
-                except OSError:
-                    return None
-        copy = os.path.join(tmp, "stick.db")
-        if not os.path.exists(copy):
-            return None
-        try:
-            conn = sqlite3.connect("file:" + copy + "?mode=ro", uri=True,
-                                   timeout=5)
-        except sqlite3.Error:
-            return None
-        try:
-            return conn.execute(
-                "SELECT v FROM kv WHERE k='tg_last_poll'").fetchone()
-        except sqlite3.Error:
-            return None
-        finally:
-            conn.close()
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
 def _poll_stamp(datadir: str) -> float | None:
     """The app's own record of its last completed Telegram poll.
 
     agent._note_poll writes tg_last_poll into the kv table (columns k and v).
     None means the key is absent, which is not the same as zero: a bot that
-    has never completed a poll is exactly the case this is for.
+    has never completed a poll is exactly the case this is for. Read from a
+    copy, never from the live store (_on_a_copy says why).
     """
-    path = os.path.join(datadir, "stick.db")
-    if not os.path.exists(path):
-        return None
-    # NEVER A SECOND WRITER ON THE LIVE STORE (main 12-17): this used to fall
-    # back to a plain read-write connection when the read-only URI could not
-    # read a WAL the app holds open, and that fallback is a write handle on
-    # his live database taken by a diagnostic. The harness runs in the same
-    # minute as the orphans we are still trying to name, and this was the only
-    # place in it that opened the store that way. A read-only connection is
-    # tried first; when it cannot read the live WAL, the three files are
-    # COPIED and the copy is read, which takes no lock and writes nothing;
-    # when even that fails the answer is unknown, not a second writer.
-    row = None
-    try:
-        conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True,
-                               timeout=5)
-    except sqlite3.Error:
-        conn = None
-    if conn is not None:
-        try:
-            row = conn.execute(
-                "SELECT v FROM kv WHERE k='tg_last_poll'").fetchone()
-        except sqlite3.Error:
-            row = None
-        finally:
-            conn.close()
-    if row is None:
-        row = _poll_stamp_from_copy(datadir)
-
+    row = _on_a_copy(datadir, lambda c: c.execute(
+        "SELECT v FROM kv WHERE k='tg_last_poll'").fetchone())
     try:
         return float(row[0]) if row and row[0] else None
     except (TypeError, ValueError):
@@ -1341,29 +1312,13 @@ def _poll_age_ok(datadir: str, limit: float = POLL_AGE_LIMIT_S) -> bool:
 
 
 def _count(datadir: str, sql: str) -> int:
-    path = _named(datadir, "stick", "db")
-    if not os.path.exists(path):
-        return 0
-    conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
-    try:
-        return int(conn.execute(sql).fetchone()[0])
-    except sqlite3.Error:
-        return 0
-    finally:
-        conn.close()
+    return int(_on_a_copy(datadir,
+                          lambda c: c.execute(sql).fetchone()[0], 0) or 0)
 
 
 def _schema(datadir: str) -> int:
-    path = _named(datadir, "stick", "db")
-    if not os.path.exists(path):
-        return 0
-    conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
-    try:
-        return int(conn.execute("PRAGMA user_version").fetchone()[0])
-    except sqlite3.Error:
-        return 0
-    finally:
-        conn.close()
+    return int(_on_a_copy(datadir, lambda c: c.execute(
+        "PRAGMA user_version").fetchone()[0], 0) or 0)
 
 
 def _layout(root: str, name: str) -> dict:
