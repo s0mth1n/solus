@@ -383,3 +383,43 @@ async def compact_turn(msgs: list, window: int, summarize,
             "trust the Facts section, re-fetch anything else you still "
             "need]\n" + redact(out)[:3000]}
     return _sanitize_tool_pairs(head + [note] + tail), True
+
+
+# ---- the prompt-cache edge (board row 142) ----------------------------------
+#
+# The moment to fold an idle chat is just before the provider's prompt cache
+# would expire: the next turn pays a fresh cache write either way, so a fold
+# landed there costs no extra miss, and it runs while he is away instead of in
+# front of his next message. The edge formula is Hermes Agent's
+# (NousResearch/hermes-agent @ 2cfcf478, MIT,
+# agent/prompt_cache_lifecycle/warmer.py::cache_warming_delay_s):
+# five sixths of the TTL, at least ten seconds before it ends, never under one
+# second, and no edge at all for a TTL of ten seconds or less. Reimplemented
+# here from that formula; its keep-alive replay is not taken (it spends a paid
+# call to keep a cache warm).
+
+def edge_delay_s(ttl_s) -> float | None:
+    """Seconds after the last message at which the cache edge falls."""
+    try:
+        ttl = float(ttl_s)
+    except (TypeError, ValueError):
+        return None
+    if ttl <= 10:
+        return None
+    return max(1.0, min(ttl * 5 / 6, ttl - 10))
+
+
+def idle_fold_due(now: float, last_ts: float, ttl_s, done_upto,
+                  newest_id) -> bool:
+    """True when a quiet chat has reached the cache edge and has something
+    this idle stretch has not already folded (one fold per stretch)."""
+    edge = edge_delay_s(ttl_s)
+    if edge is None:
+        return False
+    try:
+        if float(now) - float(last_ts) < edge:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return done_upto != newest_id
+

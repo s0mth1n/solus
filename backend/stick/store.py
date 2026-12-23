@@ -11458,6 +11458,13 @@ class Store:
         if t:
             self.side_set_title(sid, t, "derived")
 
+    def chat_last(self, session: str = "chat") -> tuple | None:
+        """(id, ts) of the newest row in a chat, or None when it is empty."""
+        r = self.db.execute(
+            "SELECT id, ts FROM messages WHERE session=? ORDER BY id DESC "
+            "LIMIT 1", (session,)).fetchone()
+        return (int(r[0]), float(r[1])) if r else None
+
     def chat_rows_after(self, upto_id: int, session: str = "chat") -> list:
         return self.db.execute(
             "SELECT id, role, content FROM messages WHERE session=? "

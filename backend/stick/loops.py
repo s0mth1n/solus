@@ -77,6 +77,12 @@ LOOPS = {
         "label": "the process watch",
         "does": "says when a background process ends or dies",
         "stale_s": 120, "period_s": 10, "wrapped": True},
+    # row 142: a quiet chat on a cached route is folded at the cache edge
+    "idle_fold": {
+        "label": "the idle summary check",
+        "does": "folds a chat that has gone quiet before the model's cache "
+                "runs out",
+        "stale_s": 120, "period_s": 30, "wrapped": True},
     "loop_heartbeat": {
         "label": "the loop pulse",
         "does": "proves the event loop is still scheduling",

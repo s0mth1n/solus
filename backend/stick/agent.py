@@ -8236,7 +8236,8 @@ class Stick:
                 "downloads": self._downloads_loop,
                 "processes": self._processes_loop,
                 "budget": self._budget_loop,
-                "wal": self._wal_loop}
+                "wal": self._wal_loop,
+                "idle_fold": self._idle_fold_loop}
 
     @staticmethod
     def _loop_table_problems(fns: dict) -> dict:
@@ -10117,6 +10118,50 @@ class Stick:
             return
         self.store.watch_update(w["id"], state=f"{1 if met else 0}|{value}",
                                 next_due=now + every)
+
+    async def _idle_fold_once(self, now: float | None = None) -> bool:
+        """Fold a quiet chat at the prompt-cache edge (board row 142).
+
+        The cheap gates come first and cost no call: not paused, the route
+        that answered last caches (Anthropic, prompt_cache on), the chat has
+        rows, it has been quiet past the edge, this stretch has not folded
+        yet, and no turn is open. Then the stretch is marked done, fold or not,
+        and the shared roll runs with its idle gate. The shape - a periodic
+        check, skip work in flight, at most one fold per idle stretch - is
+        nanobot's AutoCompact (HKUDS/nanobot, MIT), reimplemented."""
+        if getattr(self, "paused", False):
+            return False
+        ttl = self.llm.cache_ttl_s(getattr(self, "_last_front_served", None))
+        if ttl is None:
+            return False
+        last = self.store.chat_last(CHAT_SESSION)
+        if last is None:
+            return False
+        now = time.time() if now is None else float(now)
+        newest_id, last_ts = last
+        if not _compact.idle_fold_due(now, last_ts, ttl,
+                                     getattr(self, "_idle_folded_upto", None),
+                                     newest_id):
+            return False
+        if self._live_open_turns(CHAT_SESSION):
+            return False
+        self._idle_folded_upto = newest_id
+        folded = await self._roll_summary(CHAT_SESSION, idle=True)
+        self.trace("idle_fold", idle_s=int(now - last_ts), folded=folded)
+        return folded
+
+    async def _idle_fold_loop(self) -> None:
+        """Every 30 s (Hermes' edge check interval): is a quiet chat at the
+        cache edge? Never raises; a failed check is traced and tried again."""
+        while not self._stopping:
+            self._beat("idle_fold")
+            try:
+                await self._idle_fold_once()
+            except Exception as e:      # noqa: BLE001 - a check never kills it
+                self.trace("idle_fold_error", err=str(e)[:100])
+            self._loop_waiting("idle_fold", "the next idle summary check",
+                               seconds=30)
+            await asyncio.sleep(30)
 
     async def _heartbeat_loop(self) -> None:
         """Opt-in periodic self-review (idea: kern's heartbeat). Speaks only
@@ -17546,7 +17591,8 @@ class Stick:
         return "\n".join(keep + lines)
 
     async def _roll_summary(self, session: str = CHAT_SESSION,
-                            chunk: int | None = None) -> bool:
+                            chunk: int | None = None, *,
+                            idle: bool = False) -> bool:
         """One chat forever: when more than history+ROLL_EVERY messages
         sit past the summary, fold everything but the newest
         `history_messages` into the running summary. One free-model call;
@@ -17562,7 +17608,10 @@ class Stick:
             keep = self.cfg.history_messages
             summ_ = self.store.chat_summary(session)
             rows = self.store.chat_rows_after(summ_.get("upto", 0), session)
-            if len(rows) < keep + self.cfg.roll_every:
+            # idle (row 142): at the cache edge anything past the window
+            # folds; otherwise only past the window plus ROLL_EVERY, as always
+            if len(rows) <= keep if idle else \
+                    len(rows) < keep + self.cfg.roll_every:
                 return False
             old = rows[:-keep]
             if chunk:
@@ -30346,6 +30395,9 @@ class Stick:
                          "I didn't get a usable answer out of that one. "
                          "Say it once more and I'll run it.")
             _said = ""
+            # which route answered this turn, read before a background call
+            # can overwrite it: the idle fold asks that route's cache life
+            self._last_front_served = getattr(self.llm, "last_served", None)
             self._decor(self._roll_summary())
             if reply:
                 _said = reply          # what the log holds if the line goes
