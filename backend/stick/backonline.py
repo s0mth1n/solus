@@ -108,6 +108,59 @@ def gap_since(last_pulse, now: float | None = None) -> float | None:
     return gap
 
 
+#: how often the alive pulse is written (Stick._alive_loop sleeps this long)
+PULSE_S = 20.0
+
+
+def downtime(prev_exit: str, last_pulse, clean_ts=None,
+             now: float | None = None, period: float = PULSE_S):
+    """How long the box was down, as (least, most) seconds, or None (#297).
+
+    One record, two readers: the boot line and the boot trace both take this.
+    After a clean stop the stop wrote its own time, so the gap is exact: both
+    ends are now minus that time. After a kill nothing wrote the moment of
+    death; the last pulse is the last time it was certainly alive, and the
+    next pulse would have come `period` later, so it died somewhere in that
+    window and the downtime is a range. Measuring from the pulse alone said
+    68 seconds for a 40-second outage. The shape is Hermes' lifecycle ledger
+    (gateway/lifecycle_ledger.py, MIT): an exit time on a clean stop, the last
+    heartbeat and its period after a kill."""
+    import time as _t
+    now = _t.time() if now is None else float(now)
+    if prev_exit == "clean" and clean_ts is not None:
+        try:
+            c = float(clean_ts)
+        except (TypeError, ValueError):
+            c = None
+        if c is not None and 1e9 < c <= now + 60:
+            gap = max(0.0, now - c)
+            if gap <= MAX_GAP_S:
+                return gap, gap
+    gap = gap_since(last_pulse, now=now)
+    if gap is None:
+        return None
+    if prev_exit == "killed":
+        return max(0.0, gap - float(period)), gap
+    return gap, gap
+
+
+def down_words(least: float, most: float) -> str:
+    """The downtime in his words: exact when the stop was clean, a range
+    after a kill ("under a minute (between 30 and 50 seconds)")."""
+    lo, hi = int(max(0, least)), int(max(0, most))
+    # a range only where it changes the figure: twenty seconds of doubt on a
+    # two-hour outage is noise, and "between 2 hours 9 minutes and 2 hours
+    # 10 minutes" reads as a precision nobody has
+    if lo == hi or (hi - lo) * 10 < hi:
+        return phrase(hi)
+    if hi < 60:
+        return f"under a minute (between {lo} and {hi} seconds)"
+    if hi < 90:
+        return f"between {lo} and {hi} seconds"
+    pl, ph = phrase(lo), phrase(hi)
+    return ph if pl == ph else f"between {pl} and {ph}"
+
+
 def phrase(seconds: float) -> str:
     """How long, the way he would say it."""
     s = int(max(0, seconds))
@@ -129,7 +182,7 @@ def _count(n: int, one: str, many: str) -> str:
 def boot_line(down_s: float, messages: list[str] | None = None,
               schedules: list[str] | None = None,
               tasks: list[str] | None = None,
-              cause: str = "") -> str:
+              cause: str = "", down: str = "") -> str:
     """One line for coming back: how long, and what was missed.
 
     Short outages name what was missed; a long one counts it. Everything
@@ -139,7 +192,9 @@ def boot_line(down_s: float, messages: list[str] | None = None,
     schedules = list(schedules or [])
     tasks = list(tasks or [])
     if float(down_s or 0) > 0:
-        head = f"I was down for {phrase(down_s)}."
+        # `down` is the record's own words (down_words): a range after a
+        # kill, exact after a clean stop; without it the figure is the gap
+        head = f"I was down for {down or phrase(down_s)}."
     else:
         # NO FIGURE WITHOUT A READABLE TIME (#297): a zero gap here means the
         # record could not say when the last run ended, which is not the same
