@@ -80,7 +80,7 @@ done, this file is the only place they live.
 
 - **Upkeep happens on its own.** Compaction, context management, memory tidying, backups, health checks and retries all run without being asked. The owner never triggers them, the way nobody tells Claude to compress.
 - **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.
-- **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.
+- **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words. <!--claim: rule_49_settings_only_limits | code=stick/settings.py::#   kind    "limit" (a safety limit: what it may spend, run or let in) or | test=tests/test_settings_are_limits_or_preferences.py::test_every_setting_is_a_limit_or_a_preference -->
 - **It pauses new work before the box runs out of memory,** says so once, names what is held back, and resumes on its own without a restart.
 - **The memory limit it watches is the box's own,** and the line it says always names where that limit came from.
 - **A tool can be switched off by name or by glob,** and the refusal names the pattern that did it.

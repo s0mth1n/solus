@@ -24,14 +24,20 @@ from . import doctor
 #           or "store" (the sqlite store, which is a file too)
 #   restart True when the running process reads it only at boot
 #   ask     True when the change is security-relevant and needs a card
+#   kind    "limit" (a safety limit: what it may spend, run or let in) or
+#           "preference" (how he likes it to behave). VISION rule 49: those
+#           are the only two reasons a setting exists; everything else is
+#           automatic, so a knob that is neither does not belong here.
 SPECS = {
     "quiet_hours": {
+        "kind": "preference",
         "home": "yaml", "section": None, "keys": ("quiet_start", "quiet_end"),
         "restart": False, "ask": False,
         "what": "quiet hours",
         "bound": "two whole hours 0-23, like 23-07",
     },
     "voice": {
+        "kind": "preference",
         "home": "store", "kv": "voice_out",
         "restart": False, "ask": False,
         "what": "voice replies",
@@ -44,36 +50,42 @@ SPECS = {
     # time all parse the same way: "off", or the time it comes at ("07:30").
     # "on" keeps whatever time is already set.
     "brief": {
+        "kind": "preference",
         "home": "store", "kv": "brief_on",
         "restart": False, "ask": False,
         "what": "the daily brief",
         "bound": "on, off, or a time like 07:30",
     },
     "model": {
+        "kind": "preference",
         "home": "store", "chat_setting": "model",
         "restart": False, "ask": False,
         "what": "the chat model",
         "bound": "a provider entry name from config.yaml",
     },
     "cap": {
+        "kind": "limit",
         "home": "store", "budget": True,
         "restart": False, "ask": False,
         "what": "the daily spend cap",
         "bound": "a USD amount 0 or more (0 = no cap)",
     },
     "shell": {
+        "kind": "limit",
         "home": "services", "service": "shell",
         "restart": False, "ask": True,
         "what": "the shell",
         "bound": "on or off",
     },
     "browser": {
+        "kind": "limit",
         "home": "services", "service": "browser",
         "restart": True, "ask": True,
         "what": "the browser",
         "bound": "on or off",
     },
     "allowlist": {
+        "kind": "limit",
         "home": "yaml", "section": "telegram", "keys": ("allowed_users",),
         "restart": True, "ask": True,
         "what": "who may talk to it",
