@@ -29,6 +29,13 @@ def _one_slot_app(tmp_path):
         {"content": BLOCKED}, {"content": DONE}], "quick": []})
     app.cfg.burst_debounce = 0
     app.cfg.chain_hold = 0
+    # The done job's reply is the thing under test, not quiet hours. A job's
+    # result is held from 23:00 to 07:00 by design (kind "task"), so run at
+    # night this test waited for a reply that was rightly kept for the
+    # morning and failed (full run, 12-23 at 23:36 his time). The agent's
+    # clock is set to midday; its date is today's.
+    _real = app._local_now
+    app._local_now = lambda *a, **k: _real(*a, **k).replace(hour=12)
     app.n_workers = 1
     app.semaphore = asyncio.Semaphore(1)
     return app, srv

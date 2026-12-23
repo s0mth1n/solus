@@ -56,6 +56,18 @@ def test_a_near_reminder_says_whole_minutes():
     assert tools._reminder_wait(now + 3600, now) == " (in 60 minutes)"
 
 
+def test_a_short_wait_over_midnight_keeps_its_minutes():
+    """Main's CI at 22:48 his time: "remind me in an hour and a half" said
+    "00:18 tomorrow" with no ninety minutes in it."""
+    from stick.dates import day_in, zone
+    tz = zone()
+    now = 1_800_000_000.0
+    while day_in(tz, now + 90 * 60) == day_in(tz, now):
+        now += 600
+    said = tools._reminder_wait(now + 90 * 60, now)
+    assert said == " tomorrow (in 90 minutes)", said
+
+
 def test_a_decision_in_other_verbs_is_still_his():
     said = "let's go with the ThinkPad, the keyboard is better"
     assert agent._decision_grounded("buy the ThinkPad", said)

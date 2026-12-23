@@ -22,10 +22,23 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "scripts"))
 
 import canfail  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _own_journal(tmp_path, monkeypatch):
+    """Each test reads and writes a journal of its own. The real one is shared
+    by the whole tree, and under parallel workers another test's live can-fail
+    mutation of stick/agent.py sat in it: recover_journal() here then
+    "restored" agent.py under that test (main CI 12-23, restored ==
+    ['.../stick/agent.py'] where [] was expected)."""
+    d = tmp_path / "journal"
+    monkeypatch.setattr(canfail, "_journal_dir", lambda: str(d))
 
 
 def _entry(path, src, mutated, commit):
