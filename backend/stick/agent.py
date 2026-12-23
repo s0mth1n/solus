@@ -6925,10 +6925,13 @@ class Stick:
         # WHAT THE KILL ACTUALLY CUT OFF (#297): this counted only background
         # tasks, so a hard kill during a chat turn wrote interrupted: 0 over
         # a turn row the same boot was about to close as interrupted.
+        # ONE LIST, ITS LENGTH IS THE COUNT (#297 follow-up): this counted
+        # every open turn, so a reply the record showed had landed, and a turn
+        # too old to name, were counted as cut off beside a line that never
+        # named them. Now the count is the turns this boot names to him.
         _turns_cut = 0
         try:
             for row in self.store.turns_open():
-                _turns_cut += 1
                 if row["stage"] == "sending":
                     # ASK THE RECORD, DO NOT GUESS (12-17). This used to close
                     # the row as "answered" on the assumption that a reply
@@ -6964,6 +6967,7 @@ class Stick:
                         except Exception:       # noqa: BLE001
                             pass
                         await self._say(_line)
+                        _turns_cut += 1
                         self.trace("turn_sending_unknown_said", id=row["id"])
                     continue
                 _age = max(0.0, time.time() - float(row["ts"] or 0))
@@ -7006,8 +7010,10 @@ class Stick:
                     except Exception:       # noqa: BLE001
                         pass
                     await self._say(_line)
+                    _turns_cut += 1
                     continue
                 cut.append((row["text"] or "").strip())
+                _turns_cut += 1
                 self.store.turn_close(row["id"], "interrupted")
                 self.trace("turn_interrupted", id=row["id"],
                            text=(row["text"] or "")[:60], tries=_tries)
@@ -7039,6 +7045,17 @@ class Stick:
                 await self._say(line, repeat_ok=True)
             self.trace("turn_interrupted_notice", n=len(cut),
                        too_old=too_old, gave_up=gave_up)
+            if len(cut) > 3:
+                # past three the rest are counted, so the count is still the
+                # list he was given
+                _more = len(cut) - 3
+                _ml = (f"{_more} more {'ask was' if _more == 1 else 'asks were'}"
+                       " cut off the same way. Say retry and I'll run them.")
+                try:
+                    self.store.add_message(CHAT_SESSION, "assistant", _ml)
+                except Exception:       # noqa: BLE001
+                    pass
+                await self._say(_ml, repeat_ok=True)
         # A PARK THE LAST PROCESS LEFT BEHIND (12-20): the models were down,
         # the turn was waiting, and the process exited with the wait in it.
         # Said and re-armed here, so the reaction on his message is not the
@@ -7185,6 +7202,7 @@ class Stick:
         # the pulse's presence is its own question: "was there a previous run"
         # is not "how long was the gap"
         last = float(self._boot_pulse) if self._boot_pulse is not None else 0.0
+        _clean_ts = None
         try:
             from . import crashnote as _crashnote
             _mark = _crashnote.read_clean(self.cfg.data_dir)
@@ -7213,6 +7231,7 @@ class Stick:
                     self.trace("clean_marker_ts_rejected", ts=_mt)
                 elif self._boot_pulse is None or _mt >= float(self._boot_pulse) - 1:
                     clean = True
+                    _clean_ts = _mt
         except Exception:       # noqa: BLE001 - the store flag still stands
             pass
         if getattr(self.store, "recovered_from", None):
@@ -7243,6 +7262,14 @@ class Stick:
         await self._cap_blind_check()
         prev_exit = ("first" if not str(_raw_alive or "").strip() else
                      "clean" if clean else "killed")
+        # ONE RECORD FOR THE LINE AND THE TRACE (#297 follow-up): exact after
+        # a clean stop (from the stop's own time), a range after a kill (the
+        # last pulse and the one that never came)
+        self._boot_down = _bo_gap.downtime(prev_exit, _raw_alive, _clean_ts)
+        if self._boot_down is not None:
+            self._boot_gap = self._boot_down[1]
+        self._boot_down_words = (_bo_gap.down_words(*self._boot_down)
+                                 if self._boot_down is not None else "")
         # THE PID SAYS WHICH BOOT THIS IS (B12, 12-19): two boots 22s apart
         # on the phone were either the app's own restart (same process) or a
         # new process after Android killed the old one, and the line could not
@@ -7251,7 +7278,9 @@ class Stick:
                    rss_mb=_rss_mb(),
                    prev_exit=prev_exit, pid=os.getpid(),
                    down_s=(round(self._boot_gap)
-                           if self._boot_gap is not None else None))
+                           if self._boot_gap is not None else None),
+                   down_least=(round(self._boot_down[0])
+                               if self._boot_down is not None else None))
         await self._say_why_it_restarted(prev_exit, self._boot_gap)
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
@@ -7506,11 +7535,13 @@ class Stick:
                             schedules=[str(r["text"] or "")[:60] for r in
                                        self.store.schedules_due(
                                            time.time())],
-                            tasks=[str(t["title"] or "") for t in lost]
+                            tasks=[str(t["title"] or "") for t in lost],
+                            down=getattr(self, "_boot_down_words", "")
                         ) + "\n" + text
                     else:
                         text += ("\nI was down for "
-                                 + _bo.phrase(_gap) + ".")
+                                 + (getattr(self, "_boot_down_words", "")
+                                    or _bo.phrase(_gap)) + ".")
                 except Exception:  # noqa: BLE001
                     pass
             # a scrub that could not run belongs in this line: it is the one
@@ -7606,7 +7637,8 @@ class Stick:
                            for r in self.store.schedules_due(time.time())]
                 _line = backonline.boot_line(
                     down_s, messages=_pend_seen, schedules=_scheds,
-                    cause=getattr(self, "_restart_cause_sentence", ""))
+                    cause=getattr(self, "_restart_cause_sentence", ""),
+                    down=getattr(self, "_boot_down_words", ""))
                 if await self._say(_line, proactive=True):
                     self.store.add_message(CHAT_SESSION, "assistant", _line)
                 self.trace("boot_downtime_said", down_s=int(down_s),
