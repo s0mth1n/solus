@@ -144,7 +144,7 @@ def test_stamp_build_falls_back_to_github_sha_or_fails(tmp_path):
     (root / "stick").mkdir()
     shutil.copy("scripts/stamp_build.py", root / "scripts")
     env = {k: v for k, v in os.environ.items()
-           if k not in ("GITHUB_SHA", "STICK_BUILD")}
+           if k not in ("GITHUB_SHA", "SOLUS_BUILD")}
     env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
     bad = subprocess.run([sys.executable, str(root / "scripts/stamp_build.py")],
                          env=env, capture_output=True, text=True)

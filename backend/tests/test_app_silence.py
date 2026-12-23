@@ -75,7 +75,7 @@ def test_a_listing_that_could_read_everything_is_complete(tmp_path,
     # as a place it could not read - so this test, which needs every place
     # readable, was asserting about the suite's own blocker. A folder that is
     # simply not there yet is the state a fresh box has.
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "his-folder"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "his-folder"))
     api, _ = make(tmp_path)
     os.makedirs(str(api.out_dir), exist_ok=True)
     with open(os.path.join(str(api.out_dir), "kept.txt"), "w") as f:
@@ -93,7 +93,7 @@ def test_a_downloads_folder_it_cannot_read_is_named(tmp_path, monkeypatch):
     dl = ws / "Downloads"
     dl.mkdir(parents=True)
     (dl / "ticket.pdf").write_text("x")
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
     api, _ = make(tmp_path)
     os.chmod(dl, 0o000)
     try:

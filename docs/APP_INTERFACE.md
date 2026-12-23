@@ -42,8 +42,8 @@ front door to the same agent loop, same chat id, same store.
   HTTP: see below.
 - GET /v1/health -> {"ok": true, "version": str, "build": git sha, "paused": bool}
 - Telegram (opt-in, off unless telegram.enabled is true): the bot token goes
-  in the env STICK_TG_TOKEN (never the main config), optional
-  STICK_TG_ALLOWED_USERS csv. An unknown person who messages the bot gets
+  in the env SOLUS_TG_TOKEN (never the main config), optional
+  SOLUS_TG_ALLOWED_USERS csv. An unknown person who messages the bot gets
   a pairing code; the owner approves it. Once an owner exists, strangers
   get one "this bot is private" decline per day instead of a code, and
   button taps from anyone not allowed are answered with a refusal toast:

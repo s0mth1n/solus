@@ -714,7 +714,7 @@ def _main(argv=None) -> int:
     from .config import load
     from .dirlock import StoreBusy
     from .store import Store
-    cfg = load(os.environ.get("STICK_CONFIG") or None)
+    cfg = load(os.environ.get("SOLUS_CONFIG") or None)
     # `status` only reads the index; `rebuild` writes it. A read-only open
     # cannot take the live agent's WAL, and a rebuild is refused by the
     # directory claim with a sentence rather than quietly taking it (12-19).

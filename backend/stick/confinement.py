@@ -316,7 +316,7 @@ def firejail_argv(cmd: str, cwd: str, shell: str = "/bin/sh", *,
 
 def _env_dir() -> str:
     """The folder the app's own env file lives in, when it is named."""
-    path = str(os.environ.get("STICK_ENV_FILE") or "").strip()
+    path = str(os.environ.get("SOLUS_ENV_FILE") or "").strip()
     if not path:
         return ""
     return os.path.dirname(os.path.abspath(path))

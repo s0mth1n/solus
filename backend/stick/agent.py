@@ -36981,19 +36981,19 @@ class Stick:
         if os.environ.get(_jmode_env):
             env[_jmode_env] = os.environ[_jmode_env]
         env[self.cfg.telegram_token_env] = "worker-no-token"
-        env["STICK_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
+        env["SOLUS_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
         # THE FOLDER SETTING REACHES THE WORKER TOO (main 12-12, FAIL 1): it
         # reached the app and not the worker, so in the worker workspace_root()
         # fell back to the default and a real delete in a configured folder was
         # refused as "needs storage access". Passed the same way the config is.
         try:
-            env["STICK_WORKSPACE_ROOT"] = shellrun.workspace_root()
+            env["SOLUS_WORKSPACE_ROOT"] = shellrun.workspace_root()
         except Exception:  # noqa: BLE001
             pass
         env["PYTHONPATH"] = _child_pythonpath(
             sys.path, os.path.dirname(os.path.abspath(__file__)))
         if max_steps is not None:
-            env["STICK_WORKER_MAX_STEPS"] = str(max_steps)
+            env["SOLUS_WORKER_MAX_STEPS"] = str(max_steps)
         mem_mb = int(getattr(self.cfg, "worker_mem_mb", 384) or 384)
         # THE CEILING THIS PLATFORM CAN ACTUALLY HOLD (issue #300). RLIMIT_AS
         # caps address space, and on bionic a 384 MB cap aborts the child
@@ -37021,7 +37021,7 @@ class Stick:
                    mb=mem_mb, as_mb=as_cap, why=as_why)
         # the child enforces the resident ceiling itself: the one that works
         # where RLIMIT_AS cannot (workerd.start_memory_watch)
-        env["STICK_WORKER_MEM_MB"] = str(mem_mb)
+        env["SOLUS_WORKER_MEM_MB"] = str(mem_mb)
 
         def _limits() -> None:
             import resource

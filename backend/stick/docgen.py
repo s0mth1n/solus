@@ -158,13 +158,13 @@ def _dev_font(data_dir: str | None, log=print) -> str | None:
     """Survey 9: Noto Sans Devanagari for briefs outside Latin-1. Never
     fetched at runtime (owner rule: no surprise network fetches, same
     contract as embedding.py). The owner downloads the file once (see
-    docs/HOSTING.md) into the data dir, or points STICK_DEVANAGARI_FONT at
+    docs/HOSTING.md) into the data dir, or points SOLUS_DEVANAGARI_FONT at
     it; it is used only when its sha256 matches the pin. None means the
     caller builds with Helvetica."""
     import hashlib
     import os
     cands = []
-    env = os.environ.get("STICK_DEVANAGARI_FONT")
+    env = os.environ.get("SOLUS_DEVANAGARI_FONT")
     if env:
         cands.append(env)
     if data_dir:

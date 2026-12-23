@@ -22,7 +22,7 @@ replaced, and restarts. Your data and config are not touched.
 And when it cannot:
 
 ```
-I cannot update this box yet: no GitHub token on the box (STICK_GIT_TOKEN is
+I cannot update this box yet: no GitHub token on the box (SOLUS_GIT_TOKEN is
 not set and there is no /etc/solus/git-token), so the fetch would wait for a
 password.
 ```
@@ -88,7 +88,7 @@ something did run it as the wrong user:
 
 ```
 $ bash /opt/solus/deploy/install.sh --upgrade
-install: run as root: sudo STICK_GIT_TOKEN=... bash deploy/install.sh
+install: run as root: sudo SOLUS_GIT_TOKEN=... bash deploy/install.sh
 ```
 
 If `visudo` is missing at install time, no rule is written and the installer
@@ -104,7 +104,7 @@ installed before it existed, `/update` refusing and naming
 The clone's remote is plain https, so a fetch with no credential waits for a
 password that nobody is there to type. The installer therefore keeps the token
 it was given in `/etc/solus/git-token` (0600, owned by the service user) and
-sets `STICK_GIT_TOKEN_FILE` to it in the env file. Shell commands run as
+sets `SOLUS_GIT_TOKEN_FILE` to it in the env file. Shell commands run as
 `solus-shell`, a different user, so that file is not in their reach
 (docs/SHELL-IDENTITY.md).
 

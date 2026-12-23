@@ -24,7 +24,7 @@ from .visible import scrub_ids, strip_placeholders
 
 # The Bot API base. SOLUS_TG_API points the client at a stand-in (the smoke
 # test's local stub); production never sets it.
-API = os.environ.get("STICK_TG_API", "https://api.telegram.org").rstrip("/")
+API = os.environ.get("SOLUS_TG_API", "https://api.telegram.org").rstrip("/")
 
 TYPING_RESEND = 4.0    # the action expires server-side after ~5s
 TYPING_CAP = 300.0     # O: hard cap 5 min, whatever the caller does
@@ -575,7 +575,7 @@ class Telegram:
                 raise RuntimeError(
                     "getMe answered "
                     f"{type(me).__name__} {str(me)[:80]!r}, not a bot object "
-                    "(check the token and STICK_TG_API)")
+                    "(check the token and SOLUS_TG_API)")
             self.bot_username = me.get("username", "")
             # TWO COMMANDS, TELEGRAM ONLY (F of the no-commands plan, 12-21).
             # The owner's rule: /start and /help, the way Instinct's own bot

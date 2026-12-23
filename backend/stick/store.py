@@ -2403,7 +2403,7 @@ WAL_ESCALATE_PASSES = 2
 #: ENOSPC the store already handles. The cost is that readers block writers.
 #: Default WAL: this lands as a switch, and turning it on is a decision made
 #: with the numbers in hand rather than at four in the morning.
-JOURNAL_ENV = "STICK_JOURNAL_MODE"
+JOURNAL_ENV = "SOLUS_JOURNAL_MODE"
 JOURNAL_MODES = ("WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY")
 
 
@@ -3257,12 +3257,12 @@ class Store:
     def vacuum_enabled(self) -> bool:
         """Whether this store may rewrite itself to reclaim free pages.
 
-        Off unless something says otherwise: STICK_VACUUM=1, or the kv key
+        Off unless something says otherwise: SOLUS_VACUUM=1, or the kv key
         vacuum_enabled set to 1. A store that cannot read the kv (a fresh one)
         answers no, which is the safe direction.
         """
         try:
-            if str(os.environ.get("STICK_VACUUM") or "") == "1":
+            if str(os.environ.get("SOLUS_VACUUM") or "") == "1":
                 return True
             row = self.db.execute(
                 "SELECT v FROM kv WHERE k='vacuum_enabled'").fetchone()

@@ -112,8 +112,8 @@ def _run_two_turns():
         f.write(smoke.CONFIG.format(owner=smoke.OWNER_ID, base_url=model.url,
                                     data_dir=os.path.join(tmp, "data")))
     env = dict(os.environ)
-    env.update({"STICK_TG_TOKEN": smoke.FAKE_TOKEN, "STICK_TG_ENABLED": "1",
-                "STICK_TG_API": tg.url, "STICK_SMOKE_KEY": "smoke-key",
+    env.update({"SOLUS_TG_TOKEN": smoke.FAKE_TOKEN, "SOLUS_TG_ENABLED": "1",
+                "SOLUS_TG_API": tg.url, "SOLUS_SMOKE_KEY": "smoke-key",
                 "PYTHONUNBUFFERED": "1", "PYTHONPATH": HERE})
     out = []
     proc = subprocess.Popen([sys.executable, "-m", "stick", cfg], cwd=HERE,

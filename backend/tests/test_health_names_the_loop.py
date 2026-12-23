@@ -23,7 +23,7 @@ CONFIG = """\
 deployment: "test"
 telegram:
   enabled: false
-  token_env: STICK_TG_TOKEN
+  token_env: SOLUS_TG_TOKEN
   allowed_users: []
 services:
   app_api: true

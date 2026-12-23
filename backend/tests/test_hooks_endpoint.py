@@ -156,7 +156,7 @@ def test_the_payload_reaches_the_task_wrapped_as_untrusted():
 
 
 def test_no_secret_means_no_endpoint(monkeypatch):
-    monkeypatch.delenv("STICK_HOOK_SECRET", raising=False)
+    monkeypatch.delenv("SOLUS_HOOK_SECRET", raising=False)
 
     class App:
         store = None

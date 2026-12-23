@@ -5,7 +5,7 @@ on:
                        # or a billing outage leaves nobody able to re-run it otherwise
     inputs:
       journal_mode:
-        description: 'STICK_JOURNAL_MODE for the suite (e.g. DELETE) - empty keeps the default'
+        description: 'SOLUS_JOURNAL_MODE for the suite (e.g. DELETE) - empty keeps the default'
         required: false
         default: ""
   push:
@@ -121,7 +121,7 @@ jobs:
         # wanted_journal_mode ignores it, so a push or PR run keeps the store's
         # own default (WAL) and is not broken by an input it never passed.
         env:
-          STICK_JOURNAL_MODE: ${{ inputs.journal_mode }}
+          SOLUS_JOURNAL_MODE: ${{ inputs.journal_mode }}
         run: |
           echo "data dir filesystem:"; df -hT "$RUNNER_TEMP" | tail -2
           echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || echo unreadable)"
@@ -132,12 +132,12 @@ jobs:
           else
             echo "::warning::this box will not take a core_pattern; cores will be discarded"
           fi
-          echo "STICK_JOURNAL_MODE for this run: '${STICK_JOURNAL_MODE:-<unset: the store default>}'"
+          echo "SOLUS_JOURNAL_MODE for this run: '${SOLUS_JOURNAL_MODE:-<unset: the store default>}'"
 
       - name: the suite
         working-directory: backend
         env:
-          STICK_JOURNAL_MODE: ${{ inputs.journal_mode }}
+          SOLUS_JOURNAL_MODE: ${{ inputs.journal_mode }}
         run: |
           # LIVE bwrap only: unreaped children sit in state Z and a pgrep count
           # inflated by hundreds of them measures nothing (#255 measured 320
@@ -153,7 +153,7 @@ jobs:
           trap 'kill $SAMPLER 2>/dev/null || true' EXIT
           # a SIGBUS leaves no log line; a core is the only record (12-20)
           ulimit -c unlimited || true
-          echo "the suite runs with STICK_JOURNAL_MODE='${STICK_JOURNAL_MODE:-<unset: the store default>}'"
+          echo "the suite runs with SOLUS_JOURNAL_MODE='${SOLUS_JOURNAL_MODE:-<unset: the store default>}'"
           # NO TEST MAY HOLD THE JOB (12-20). This ran with no per-test
           # timeout, so one test that never returns held the whole suite until
           # the job's own 90-minute limit: a red that says nothing, on every PR

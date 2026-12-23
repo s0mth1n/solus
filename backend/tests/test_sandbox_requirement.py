@@ -106,7 +106,7 @@ def test_an_optional_box_with_a_wall_says_the_wall_is_what_confines_it(
         # be measuring this box's kernel rather than the code.
         pytest.skip("no landlock on this kernel: the wall cannot be built "
                     "here, so this box cannot produce the sentence")
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
     (tmp_path / "Solus-live").mkdir()
     (tmp_path / "out").mkdir(exist_ok=True)
     monkeypatch.setattr(landlock, "probe",

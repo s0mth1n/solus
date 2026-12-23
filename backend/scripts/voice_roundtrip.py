@@ -144,8 +144,8 @@ def main(argv=None) -> int:
                     choices=("both", "cloud", "local"),
                     help="which transcriber(s) to run")
     ap.add_argument("--model-dir", default=os.environ.get(
-        "STICK_ASR_MODEL_DIR", ""), help="local model folder (default "
-        "$STICK_ASR_MODEL_DIR or <repo>/data/asr)")
+        "SOLUS_ASR_MODEL_DIR", ""), help="local model folder (default "
+        "$SOLUS_ASR_MODEL_DIR or <repo>/data/asr)")
     ap.add_argument("--front-door", action="store_true",
                     help="also run each note through the product's own path")
     args = ap.parse_args(argv)

@@ -35,7 +35,7 @@ def test_the_install_runs_it_only_when_a_channel_can_reach_the_agent():
     script = os.path.join(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))), "..", "deploy", "install.sh")
     text = open(script).read()
-    assert "-m stick --install-check" in text, text[-400:]
-    call = text.index("-m stick --install-check")
+    assert "-m solus --install-check" in text, text[-400:]
+    call = text.index("-m solus --install-check")
     guard = text.rindex('status:    ok', 0, call)
     assert call - guard < 400, "the check is not behind the channel guard"

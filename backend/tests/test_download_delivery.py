@@ -28,7 +28,7 @@ def _tool(name, args, ctx):
 
 
 def test_a_download_can_be_handed_to_him(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     ctx = _ctx(tmp_path)
     d = _downloads(ctx)
     payload = b"%PDF-1.4 the report\n"
@@ -57,7 +57,7 @@ def test_a_download_can_be_handed_to_him(tmp_path, monkeypatch):
 
 
 def test_a_partial_download_is_not_handed_over(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     ctx = _ctx(tmp_path)
     d = _downloads(ctx)
     with open(os.path.join(d, "big.zip.crdownload"), "wb") as f:
@@ -68,7 +68,7 @@ def test_a_partial_download_is_not_handed_over(tmp_path, monkeypatch):
 
 
 def test_a_name_that_is_not_a_download_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     ctx = _ctx(tmp_path)
     d = _downloads(ctx)
     # A REAL FILE WITH THE TRAVERSAL'S BASENAME. Without it this test passed
@@ -91,7 +91,7 @@ def test_a_link_out_of_the_downloads_folder_is_refused(tmp_path, monkeypatch):
     being 0700 and daemon-owned is the same argument as "the name has no
     separator", and it fails the same way the day the assumption changes, so
     the containment is checked rather than assumed."""
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     ctx = _ctx(tmp_path)
     d = _downloads(ctx)
     secret = tmp_path / "outside.txt"

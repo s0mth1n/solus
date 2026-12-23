@@ -22,7 +22,7 @@ read-write. `allow_list()` refuses such a folder with `UnsafeWorkspace`, and
 bwrap cannot refuse it, so `shellrun.bwrap_argv()` calls the same predicate
 (`landlock.covers_store()`) before it builds the argv and refuses the command.
 Measured 12-17 with bwrap passing and the wall not armed:
-`STICK_WORKSPACE_ROOT` at the data dir made `cat solus.db` return the store
+`SOLUS_WORKSPACE_ROOT` at the data dir made `cat solus.db` return the store
 through the shell tool.
 
 The rule that decides it: **allow the config files a tool needs to RUN; never

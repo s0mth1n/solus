@@ -140,7 +140,7 @@ def _run(cmd: list, env: dict, cwd: str | None = None,
     # a recycled pid. Every install step goes through here, so the record
     # cannot be forgotten at a call site.
     if cmd and cmd[0] == "bash" and str(cmd[1]).endswith("install.sh"):
-        root = (env or {}).get("STICK_ROOT")
+        root = (env or {}).get("SOLUS_ROOT")
         if root:
             _note_started(os.path.join(root, "var/lib/solus/data"))
     return p.returncode, out
@@ -202,14 +202,14 @@ def _source() -> tuple:
 
     A DETACHED CHECKOUT HAS NO BRANCH NAME (12-19). `rev-parse --abbrev-ref`
     answers the literal word HEAD there, and this function handed that word to
-    install.sh as STICK_BRANCH. The installer asked the remote for a head of
+    install.sh as SOLUS_BRANCH. The installer asked the remote for a head of
     that name, found none, and died at `git clone --branch HEAD` with exit
     128 before the venv existed - so every rehearsal failed in this fixture
     rather than in the thing it exists to check, and all three tests in
     test_deploy_rehearsal.py stopped at the clone without reaching one of
     their assertions on the 12-19 sweep.
 
-    install.sh already answers this for a caller that leaves STICK_BRANCH
+    install.sh already answers this for a caller that leaves SOLUS_BRANCH
     unset: it falls back to the commit (main 12-17). The rehearsal states its
     answer explicitly, so that fallback never ran. A gated tree is a detached
     merge commit, a rollback leaves one behind, and the installer now lands
@@ -247,7 +247,10 @@ def _wait_for(log_path: str, needle: str, proc, deadline: float) -> bool:
 
 
 def _health(py: str, cfg: str, prefix: str, env: dict) -> dict:
-    rc, out = _run([py, "-m", "stick", "--health", cfg, "--json"], env,
+    # `-m solus` and not `-m stick`: an install of a revision from before the
+    # rename (12-22) has only the solus package, and the new tree keeps solus
+    # as a name for stick, so this one command runs on both.
+    rc, out = _run([py, "-m", "solus", "--health", cfg, "--json"], env,
                    cwd=os.path.join(prefix, "backend"), timeout=120)
     try:
         return json.loads(out[out.index("{"):])
@@ -258,7 +261,7 @@ def _health(py: str, cfg: str, prefix: str, env: dict) -> dict:
 def _start(py: str, prefix: str, cfg: str, env: dict, log: str):
     """Start the agent exactly as the unit does: same cwd, same command."""
     out = open(log, "a")
-    proc = subprocess.Popen([py, "-m", "stick", cfg],
+    proc = subprocess.Popen([py, "-m", "solus", cfg],
                             cwd=os.path.join(prefix, "backend"), env=env,
                             stdout=out, stderr=subprocess.STDOUT,
                             start_new_session=True)
@@ -466,7 +469,7 @@ def _stub_config(cfg: str, out_path: str, base_url: str) -> bool:
     if not provs:
         return False
     provs[0]["base_url"] = base_url
-    provs[0]["api_key_env"] = "STICK_REHEARSAL_KEY"
+    provs[0]["api_key_env"] = "SOLUS_REHEARSAL_KEY"
     for key in ("rpm", "timeout", "first_byte_timeout"):
         provs[0].pop(key, None)
     doc["providers"] = provs[:1]
@@ -479,7 +482,7 @@ def _fast_python(tmp: str, env: dict) -> str:
     """Make `python3` in the install's PATH the interpreter running this.
 
     THE FAST VENV IS THIS INTERPRETER, NOT WHATEVER PATH FINDS (main 12-19).
-    STICK_TEST_FAST has install.sh link the prefix's venv/bin/python to
+    SOLUS_TEST_FAST has install.sh link the prefix's venv/bin/python to
     `command -v python3`. Run from a venv, that found the system python3 (or a
     venv python3, which a symlink does not keep its venv for), so the installed
     agent ran on another interpreter's packages: it worked only where the
@@ -537,11 +540,11 @@ def old_rev_needs(src: str | None = None) -> list:
     a person can act on.
 
     BUBBLEWRAP IS NOT ONE OF ITS NEEDS (12-19, measured). The old revision does
-    refuse to start when STICK_REQUIRE_SANDBOX is in its environment and
+    refuse to start when SOLUS_REQUIRE_SANDBOX is in its environment and
     bubblewrap is absent - its __main__ raises SystemExit for exactly that -
     but in a rehearsal the variable never reaches it: install.sh writes the
     flag into /etc/solus/solus.env and only sources that file on the start path
-    guarded by STICK_NO_SYSTEMD != 1, which a rehearsal never takes, and the
+    guarded by SOLUS_NO_SYSTEMD != 1, which a rehearsal never takes, and the
     agent is started by _start() with the rehearsal's own env, which carries no
     flag. Measured with bubblewrap hidden from PATH: run_upgrade_rehearsal is
     ok with 22 of 22 checks. So a box without bubblewrap can run both
@@ -610,17 +613,17 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.say("        empty before this run: nothing of Solus is here")
         env = dict(os.environ)
         env.update({
-            "STICK_ROOT": root, "STICK_REPO": src, "STICK_BRANCH": branch,
-            "STICK_NO_SYSTEMD": "1",          # no systemd on a rehearsal box
-            "STICK_TG_TOKEN": FAKE_TOKEN,
-            "STICK_TG_USER_ID": str(OWNER_ID),
-            "STICK_TG_API": tg.url,           # the Bot API stub
+            "SOLUS_ROOT": root, "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
+            "SOLUS_NO_SYSTEMD": "1",          # no systemd on a rehearsal box
+            "SOLUS_TG_TOKEN": FAKE_TOKEN,
+            "SOLUS_TG_USER_ID": str(OWNER_ID),
+            "SOLUS_TG_API": tg.url,           # the Bot API stub
             "NVIDIA_API_KEY": REHEARSAL_KEY,  # so the preflight has a key
-            "STICK_REHEARSAL_KEY": REHEARSAL_KEY,
+            "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY,
             "PYTHONUNBUFFERED": "1",
         })
         if fast_venv:
-            env["STICK_TEST_FAST"] = "1"
+            env["SOLUS_TEST_FAST"] = "1"
             rep.say(f"        venv: {_fast_python(tmp, env)} (fast run: no "
                     "venv is built, so requirements.txt must already be "
                     "installed for it; a real deploy builds the venv)")
@@ -662,7 +665,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             if os.path.exists(envfile) else 0
         env_text = open(envfile).read() if os.path.exists(envfile) else ""
         rep.check("keys in a 0600 env file, not the config", mode_env == 0o600
-                  and "STICK_TG_TOKEN=" in env_text
+                  and "SOLUS_TG_TOKEN=" in env_text
                   and "NVIDIA_API_KEY=" in env_text and FAKE_TOKEN not in text,
                   f"{oct(mode_env)}, {envfile}")
         unit = os.path.join(root, "etc/systemd/system/solus.service")
@@ -712,7 +715,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             _stop(proc)
         procs.clear()
         child_env = dict(env)
-        child_env["STICK_TG_API"] = tg.url
+        child_env["SOLUS_TG_API"] = tg.url
         proc = _start(py, prefix, cfg_stub, child_env, log1)
         procs.append(proc)
         up = _wait_for(log1, "solus up", proc, time.time() + 90)
@@ -1354,7 +1357,7 @@ def _schema(datadir: str) -> int:
 
 
 def _version_of(py: str, prefix: str, env: dict) -> str:
-    rc, out = _run([py, "-m", "stick", "--version"], env,
+    rc, out = _run([py, "-m", "solus", "--version"], env,
                    cwd=os.path.join(prefix, "backend"), timeout=120)
     return (out.strip().splitlines() or ["?"])[0]
 
@@ -1389,11 +1392,11 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
                 + (", working tree dirty" if dirty else ""))
         env = dict(os.environ)
         env.update({
-            "STICK_ROOT": root, "STICK_NO_SYSTEMD": "1",
-            "STICK_TG_TOKEN": FAKE_TOKEN,
-            "STICK_TG_USER_ID": str(OWNER_ID), "STICK_TG_API": tg.url,
+            "SOLUS_ROOT": root, "SOLUS_NO_SYSTEMD": "1",
+            "SOLUS_TG_TOKEN": FAKE_TOKEN,
+            "SOLUS_TG_USER_ID": str(OWNER_ID), "SOLUS_TG_API": tg.url,
             "NVIDIA_API_KEY": REHEARSAL_KEY,
-            "STICK_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
+            "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
             # THE SOAK IS THE COST, NOT THE VENV (main 12-17). install.sh waits
             # SOLUS_SOAK_SECONDS (120 by default) before its second read, and
             # a rehearsal pays that on every install step - five or six of
@@ -1401,10 +1404,10 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             # The rehearsal installs for real; it does not wait two minutes
             # six times to prove the process is still there. The line below
             # says the number, so nobody reads a short soak as a full deploy.
-            "STICK_SOAK_SECONDS": str(soak),
+            "SOLUS_SOAK_SECONDS": str(soak),
         })
         if fast_venv:
-            env["STICK_TEST_FAST"] = "1"
+            env["SOLUS_TEST_FAST"] = "1"
             rep.say(f"        venv: {_fast_python(tmp, env)} (fast run)")
 
         rep.step(1, 6, "an origin with the old revision and the new one")
@@ -1422,9 +1425,9 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
                   f"{old_b} {old_s} -> {new_b} {head[:7]} + a release commit")
 
         rep.say(f"        soak: {soak}s per install (a deploy waits "
-                f"STICK_SOAK_SECONDS=120; the install itself is real)")
+                f"SOLUS_SOAK_SECONDS=120; the install itself is real)")
         rep.step(2, 6, "install the old revision and use it")
-        env1 = dict(env, STICK_REPO=bare, STICK_BRANCH=old_b)
+        env1 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b)
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env1, timeout=timeout)
         _soak_ok, _soak_line = _soak_verdict(out)
@@ -1457,7 +1460,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             # after a failed install are different failures with the same
             # answer: stop here and say which.
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
-        child = dict(env, STICK_TG_API=tg.url)
+        child = dict(env, SOLUS_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
         proc = _start(py, prefix, cfg_stub, child, log1)
         procs.append(proc)
@@ -1500,7 +1503,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
                 f"{before['schema']}, {before['version']}")
 
         rep.step(4, 6, "the upgrade: the same command, the new revision")
-        env2 = dict(env, STICK_REPO=bare, STICK_BRANCH=new_b)
+        env2 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b)
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env2, timeout=timeout)
         _soak_ok, _soak_line = _soak_verdict(out)
@@ -1547,7 +1550,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
                   f"{before['schema']} -> {after['schema']}")
 
         rep.step(6, 6, "it says what changed, and it still answers")
-        rc, out = _run([py, "-m", "stick", "--whats-new", cfg_stub], child,
+        rc, out = _run([py, "-m", "solus", "--whats-new", cfg_stub], child,
                        cwd=os.path.join(prefix, "backend"), timeout=120)
         rep.check("whats-new names the new version", "1.1.0" in out,
                   out.strip().splitlines()[0][:120] if out.strip() else "")
@@ -1631,11 +1634,11 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.say(f"        {OLD_REV_REF} {old_s} -> {head[:7]} -> back to {old_s}")
         env = dict(os.environ)
         env.update({
-            "STICK_ROOT": root, "STICK_NO_SYSTEMD": "1",
-            "STICK_TG_TOKEN": FAKE_TOKEN,
-            "STICK_TG_USER_ID": str(OWNER_ID), "STICK_TG_API": tg.url,
+            "SOLUS_ROOT": root, "SOLUS_NO_SYSTEMD": "1",
+            "SOLUS_TG_TOKEN": FAKE_TOKEN,
+            "SOLUS_TG_USER_ID": str(OWNER_ID), "SOLUS_TG_API": tg.url,
             "NVIDIA_API_KEY": REHEARSAL_KEY,
-            "STICK_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
+            "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
             # THE SOAK IS THE COST, NOT THE VENV (main 12-17). install.sh waits
             # SOLUS_SOAK_SECONDS (120 by default) before its second read, and
             # a rehearsal pays that on every install step - five or six of
@@ -1643,14 +1646,14 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
             # The rehearsal installs for real; it does not wait two minutes
             # six times to prove the process is still there. The line below
             # says the number, so nobody reads a short soak as a full deploy.
-            "STICK_SOAK_SECONDS": str(soak),
+            "SOLUS_SOAK_SECONDS": str(soak),
         })
         if fast_venv:
-            env["STICK_TEST_FAST"] = "1"
+            env["SOLUS_TEST_FAST"] = "1"
             rep.say(f"        venv: {_fast_python(tmp, env)} (fast run)")
 
         rep.say(f"        soak: {soak}s per install (a deploy waits "
-                f"STICK_SOAK_SECONDS=120; the install itself is real)")
+                f"SOLUS_SOAK_SECONDS=120; the install itself is real)")
         rep.step(1, 5, "an install with data, upgraded once")
         needs = old_rev_needs(src)
         if needs:
@@ -1663,7 +1666,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
             rep.check("two real revisions on one origin", False, str(exc))
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
-                       dict(env, STICK_REPO=bare, STICK_BRANCH=old_b),
+                       dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b),
                        timeout=timeout)
         _soak_ok, _soak_line = _soak_verdict(out)
         if rc != 0:
@@ -1687,7 +1690,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
             # after a failed install are different failures with the same
             # answer: stop here and say which.
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
-        child = dict(env, STICK_TG_API=tg.url)
+        child = dict(env, SOLUS_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
         proc = _start(py, prefix, cfg_stub, child, log1)
         procs.append(proc)
@@ -1703,7 +1706,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         before = {"messages": _count(datadir, "SELECT count(*) FROM messages"),
                   "kv": _count(datadir, "SELECT count(*) FROM kv")}
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
-                       dict(env, STICK_REPO=bare, STICK_BRANCH=new_b),
+                       dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b),
                        timeout=timeout)
         _soak_ok, _soak_line = _soak_verdict(out)
         if rc != 0:
@@ -1722,7 +1725,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.step(2, 5, "the rollback")
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh"),
                         "--rollback"],
-                       dict(env, STICK_REPO=bare, STICK_BRANCH=new_b),
+                       dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b),
                        timeout=timeout)
         _soak_ok, _soak_line = _soak_verdict(out)
         if rc != 0:

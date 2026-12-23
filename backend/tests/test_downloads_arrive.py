@@ -30,7 +30,7 @@ def _download(tmp_path, name="report.pdf", body=b"%PDF-1.4 hello\n",
 
 def test_a_finished_download_lands_in_his_folder_with_no_turn(tmp_path,
                                                               monkeypatch):
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     _download(tmp_path)
     got = downloads.sweep(str(tmp_path), shellrun.workspace_root())
     assert [g["name"] for g in got] == ["report.pdf"], got
@@ -44,7 +44,7 @@ def test_a_finished_download_lands_in_his_folder_with_no_turn(tmp_path,
 
 
 def test_the_sweep_is_idempotent_and_leaves_partials(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     _download(tmp_path, "done.zip")
     _download(tmp_path, "half.zip.crdownload")
     first = downloads.sweep(str(tmp_path), shellrun.workspace_root())
@@ -56,7 +56,7 @@ def test_the_sweep_is_idempotent_and_leaves_partials(tmp_path, monkeypatch):
 
 
 def test_a_file_still_growing_is_left_until_it_settles(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     _download(tmp_path, "big.iso", age=0.0)
     assert downloads.sweep(str(tmp_path), shellrun.workspace_root()) == []
     later = downloads.sweep(str(tmp_path), shellrun.workspace_root(),
@@ -68,7 +68,7 @@ def test_a_turn_copying_at_the_same_time_does_not_collide(tmp_path,
                                                           monkeypatch):
     """The sweep and send_download copy through the same function; run both at
     once and assert one good file, no temporary left behind, same bytes."""
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     src = _download(tmp_path, "both.bin", body=b"x" * 4096, age=10.0)
     dest = downloads.dest_dir(shellrun.workspace_root())
     errors = []
@@ -105,7 +105,7 @@ def test_two_copies_never_share_a_temporary_name(tmp_path, monkeypatch):
     nothing to rename. Both copies are held at a barrier between the write and
     the rename, so the collision is the test's own doing and not luck.
     """
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     dest = downloads.dest_dir(shellrun.workspace_root())
     a = _download(tmp_path / "a", "same.bin", body=b"a" * 4096, age=10.0)
     b = _download(tmp_path / "b", "same.bin", body=b"b" * 4096, age=10.0)

@@ -67,7 +67,7 @@ export JAVA_HOME=$TC/jdk
 export ANDROID_HOME=$TC/sdk ANDROID_SDK_ROOT=$TC/sdk
 export GRADLE_USER_HOME=$HOME/gradle-home          # keep caches off any quota'd volume
 export PATH=$TC/jdk/bin:$TC/gradle-8.11.1/bin:$PATH
-export STICK_BUILD_PYTHON=$TC/python/bin/python3   # see trap 2
+export SOLUS_BUILD_PYTHON=$TC/python/bin/python3   # see trap 2
 printf 'sdk.dir=%s\n' "$TC/sdk" > local.properties
 
 gradle :app:assembleDebug --console=plain
@@ -91,7 +91,7 @@ $TC/sdk/build-tools/35.0.0/aapt2 dump xmltree --file AndroidManifest.xml \
 with an interpreter on the host, and the default is whatever `python3` is on
 PATH. `fpdf2` needs 3.11+, so a 3.10 host fails deep inside pip with
 `ERROR: Package 'fpdf2' requires a different Python: 3.10.12 not in '>=3.11'`,
-which never says where that interpreter came from. `STICK_BUILD_PYTHON` names
+which never says where that interpreter came from. `SOLUS_BUILD_PYTHON` names
 it; the build checks the path is executable and 3.11+, and fails at
 configuration time with the reason if it is not. The interpreter is chosen once
 and cached in the generated venv, so a wrong one has to be fixed by the setting

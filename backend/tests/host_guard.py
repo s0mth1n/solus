@@ -6,7 +6,7 @@ argued:
 1. IT WROTE TO LIVE PATHS. shellrun.workspace_root() defaults to
    /var/lib/solus-work, which on the deployed box is the agent's real shell
    workspace, and it appeared within the first minute of a root run. conftest
-   pins STICK_WORKSPACE_ROOT to a path that cannot exist, but a test that
+   pins SOLUS_WORKSPACE_ROOT to a path that cannot exist, but a test that
    clears the variable, or a code path that falls back to the default, still
    reached the real one - and as root nothing stops it. So the suite process
    carries an audit hook: any write, create, delete, chmod, rename or child cwd
@@ -125,7 +125,7 @@ def _audit(event, args):
                 traceback.print_stack(file=sys.stderr)
             raise PermissionError(
                 f"the test suite may not touch the live path {hit} ({event}); "
-                "set STICK_WORKSPACE_ROOT or a tmp path for this test")
+                "set SOLUS_WORKSPACE_ROOT or a tmp path for this test")
 
 
 def arm() -> None:
@@ -145,7 +145,7 @@ def arm() -> None:
 
 
 # ------------------------------------------------------------- processes
-TAG_VAR = "STICK_TEST_PROCESS_TAG"
+TAG_VAR = "SOLUS_TEST_PROCESS_TAG"
 _SEQ = [0]
 
 

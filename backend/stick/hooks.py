@@ -9,22 +9,22 @@ what this file adds: something that CONSTRUCTS it. Until now only tests did,
 so there was no endpoint to call and the row read as done.
 
 One endpoint, many names: POST /hook/<name>, where <name> is one of the names
-this box accepts (STICK_HOOK_NAMES, default "github"). One secret
-(STICK_HOOK_SECRET), one port, one rate limit. A named delivery becomes a task
+this box accepts (SOLUS_HOOK_NAMES, default "github"). One secret
+(SOLUS_HOOK_SECRET), one port, one rate limit. A named delivery becomes a task
 with the payload WRAPPED AS UNTRUSTED - a hook is a stranger's text arriving
 by machine, which is the same class as a fetched page, and it goes through the
 same wrapper the fetch path uses rather than a second escaping rule.
 
 A BURST IS ONE TURN (row 46, #148). Five deliveries inside
-STICK_HOOK_COALESCE_WINDOW seconds become one task carrying all five payloads
+SOLUS_HOOK_COALESCE_WINDOW seconds become one task carrying all five payloads
 in the order they arrived (hook_coalesce.py). The queue sits AFTER the
 signature and timestamp checks, so nothing unproved can be batched with a real
-delivery, and it is bounded (STICK_HOOK_COALESCE_QUEUE): a delivery that does
+delivery, and it is bounded (SOLUS_HOOK_COALESCE_QUEUE): a delivery that does
 not fit is refused with a 503 and not recorded, so the sender's retry is a
 fresh delivery rather than a duplicate.
 
 AN MCP SERVER'S EVENTS TAKE THE SAME ROAD, and only when asked: with
-STICK_HOOK_MCP set, POST /hook/mcp accepts a signed notification and its
+SOLUS_HOOK_MCP set, POST /hook/mcp accepts a signed notification and its
 mapper (hook_mcp_events.py) renders it as a turn through the same queue. Off -
 the default - the name is not accepted and there is no route to answer.
 
@@ -45,17 +45,17 @@ DEFAULT_PORT = 8791
 
 def secret() -> str:
     """The one shared secret. Never a config file value: it is a credential."""
-    return (os.environ.get("STICK_HOOK_SECRET") or "").strip()
+    return (os.environ.get("SOLUS_HOOK_SECRET") or "").strip()
 
 
 def mcp_on() -> bool:
-    """Is the MCP event bridge wired? Off unless STICK_HOOK_MCP says on."""
-    return (os.environ.get("STICK_HOOK_MCP") or "").strip().lower() in (
+    """Is the MCP event bridge wired? Off unless SOLUS_HOOK_MCP says on."""
+    return (os.environ.get("SOLUS_HOOK_MCP") or "").strip().lower() in (
         "1", "true", "yes", "on")
 
 
 def names() -> tuple:
-    raw = (os.environ.get("STICK_HOOK_NAMES") or "").strip()
+    raw = (os.environ.get("SOLUS_HOOK_NAMES") or "").strip()
     got = ([n.strip() for n in raw.split(",") if n.strip()] if raw
            else list(DEFAULT_NAMES))
     if mcp_on() and "mcp" not in got:
@@ -138,10 +138,10 @@ def register(app):
 
     co = Coalescer(
         deliver,
-        window=_num_env("STICK_HOOK_COALESCE_WINDOW", HOOK_COALESCE_WINDOW),
-        max_batch=_num_env("STICK_HOOK_COALESCE_MAX_BATCH",
+        window=_num_env("SOLUS_HOOK_COALESCE_WINDOW", HOOK_COALESCE_WINDOW),
+        max_batch=_num_env("SOLUS_HOOK_COALESCE_MAX_BATCH",
                            HOOK_COALESCE_MAX_BATCH, int),
-        queue=_num_env("STICK_HOOK_COALESCE_QUEUE", HOOK_COALESCE_QUEUE, int))
+        queue=_num_env("SOLUS_HOOK_COALESCE_QUEUE", HOOK_COALESCE_QUEUE, int))
 
     async def on_event(turn):
         # QUEUED, NOT RUN (row 46): a burst is one turn. Refused is the honest
@@ -159,9 +159,9 @@ def register(app):
     srv = HookServer(
         sec, on_event, store=app.store,
         # config.yaml's hook: section, with the env names as overrides (#186)
-        host=os.environ.get("STICK_HOOK_HOST")
+        host=os.environ.get("SOLUS_HOOK_HOST")
         or str(getattr(cfg, "hook_host", "") or DEFAULT_HOST),
-        port=int(os.environ.get("STICK_HOOK_PORT")
+        port=int(os.environ.get("SOLUS_HOOK_PORT")
                  or getattr(cfg, "hook_port", 0) or DEFAULT_PORT),
         path="/hook",
         mappers=tuple(mappers),

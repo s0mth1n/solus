@@ -179,7 +179,7 @@ capability of the agent, not only as hosting.
   the network, never the keys.
   Without a proven sandbox the env, rlimits and group kill still apply, the
   network block does not, and the run's note says why. With
-  STICK_REQUIRE_SANDBOX=1 (the one switch: systemd loads it, the installer
+  SOLUS_REQUIRE_SANDBOX=1 (the one switch: systemd loads it, the installer
   writes it, and the boot line says which source it read) a command is not
   run at all in that state: the
   refusal names the reason and nothing executes. Risk gate: tokenised

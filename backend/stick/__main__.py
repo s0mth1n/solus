@@ -61,7 +61,7 @@ def _shell_unusable(kind: str, why: str) -> str:
                "and the confinement did not hold",
     }.get(kind, "the agent's shell cannot be sandboxed")
     return (f"{head}: {why}. Nothing else is wrong with this box. "
-            "STICK_REQUIRE_SANDBOX is set, so a shell command is refused "
+            "SOLUS_REQUIRE_SANDBOX is set, so a shell command is refused "
             "rather than run unconfined, which makes the shell unusable "
             "until this is fixed.")
 
@@ -115,7 +115,7 @@ def check(cfg_path: str) -> int:
         problems.append(f"missing env {cfg.telegram_token_env} (Telegram token)")
     if not cfg.telegram_on and not cfg.whatsapp_on:
         problems.append("telegram is off: set telegram.enabled or "
-                        "STICK_TG_ENABLED=1 (or turn on whatsapp.enabled)")
+                        "SOLUS_TG_ENABLED=1 (or turn on whatsapp.enabled)")
     if cfg.telegram_on and not cfg.allowed_users \
             and cfg.telegram_unknown_senders == "silent":
         # a deploy answers one person: with no id and strangers ignored,
@@ -123,7 +123,7 @@ def check(cfg_path: str) -> int:
         # discover later
         problems.append("telegram.allowed_users is empty and unknown senders "
                         "are ignored: set your numeric Telegram user id "
-                        "(STICK_TG_ALLOWED_USERS=123456789)")
+                        "(SOLUS_TG_ALLOWED_USERS=123456789)")
     if cfg.telegram_on and cfg.allowed_users:
         # THE ALLOWLIST IS THE ONE LINE THAT MUST NOT BE GUESSED (owner
         # 12-16: two Telegram ids, one per account). Print what was parsed,
@@ -258,14 +258,14 @@ def _pin_config_env(cfg_path: str) -> str:
     THE CONFIG A READER LOOKS FOR IS THE ONE THE APP WAS GIVEN (main 12-16).
     deploy/solus.service runs `python -m stick /etc/solus/config.yaml` with
     WorkingDirectory=/opt/solus/backend, so the path arrives as argv[0] and
-    nothing in the tree sets STICK_CONFIG. A reader that fell back to
+    nothing in the tree sets SOLUS_CONFIG. A reader that fell back to
     ./config.yaml therefore looked for /opt/solus/backend/config.yaml, which is
     not there, and read that as "no config" - which is how a config saying
     shell_sandbox_required: true never reached the shell gate at all. Pinning
     it here fixes every future reader of the config, not only that one.
     """
     path = os.path.abspath(cfg_path)
-    os.environ["STICK_CONFIG"] = path
+    os.environ["SOLUS_CONFIG"] = path
     return path
 
 
@@ -297,7 +297,7 @@ async def amain() -> None:
         # a fresh box: boot into setup with what can be inferred, and let
         # the chat ask the rest (stick/firstrun.py). No hand-edited config.
         cfg = config_mod.Config(
-            telegram_token_env="STICK_TG_TOKEN", allowed_users=[],
+            telegram_token_env="SOLUS_TG_TOKEN", allowed_users=[],
             providers=[], data_dir=os.path.abspath("data"), app_api=True,
             deployment="a VPS (set up from chat)")
         cfg.timezone = "Asia/Calcutta"
@@ -337,7 +337,7 @@ async def amain() -> None:
     if not cfg.telegram_on and (cfg.allowed_users or cfg.telegram_token):
         print("[telegram] a token or allowed_users is set but telegram.enabled "
               "is not true, so Telegram stays OFF. Set telegram.enabled: true "
-              "or STICK_TG_ENABLED=1 to use it.", flush=True)
+              "or SOLUS_TG_ENABLED=1 to use it.", flush=True)
     missing = cfg.unkeyed()
     if missing:
         print("=" * 60, flush=True)
@@ -365,7 +365,7 @@ async def amain() -> None:
     # loads it and the installer writes it, so it wins over the config file,
     # and the boot line says which of the two it read. Two switches that can
     # disagree is how a box ends up unconfined while looking configured.
-    _env_req = str(os.environ.get("STICK_REQUIRE_SANDBOX", "")).strip()
+    _env_req = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip()
     _req_src = "env" if _env_req else "config"
     _require = bool(getattr(cfg, "shell_sandbox_required", False))
     # THE WORD IS EARNED (main 12-16): "sandboxed" is printed only for what the

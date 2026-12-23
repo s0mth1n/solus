@@ -36,7 +36,7 @@ import time
 HOOK = "pre-push"
 OURS = "pre-push.solus"
 LOG = "solus-bypass.log"
-BYPASS_ENV = "STICK_SKIP_HOOK"
+BYPASS_ENV = "SOLUS_SKIP_HOOK"
 
 BLOCKING = ("swallowed exception", "test cannot fail", "doc contradiction",
             "docs check could not run")
@@ -56,7 +56,7 @@ FAIL_LINE = re.compile(
 
 HOOK_BODY = """#!/bin/sh
 # Installed by Solus. Runs the review, then any hook that was here before.
-# To skip once, and leave a record of it:  STICK_SKIP_HOOK=1 git push
+# To skip once, and leave a record of it:  SOLUS_SKIP_HOOK=1 git push
 exec python3 "$(dirname "$0")/%(ours)s" "$@"
 """
 

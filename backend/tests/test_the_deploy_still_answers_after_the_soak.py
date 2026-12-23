@@ -1,6 +1,6 @@
 """The property the rehearsals no longer pay, paid once for real.
 
-main 12-17: the two duration-bound rehearsals pass STICK_SOAK_SECONDS=5 so they
+main 12-17: the two duration-bound rehearsals pass SOLUS_SOAK_SECONDS=5 so they
 can run at all, and what they stopped proving is "still answering two minutes
 later" - a wedge that appears between 5s and 120s would pass a rehearsal and
 fail a deploy. This test pays the deploy's real soak on one install and then
@@ -10,7 +10,7 @@ It is SLOW ON PURPOSE: about two and a half minutes, most of it the soak. It is
 excluded from the default run (tests/conftest.py deselects the `slow` marker
 unless the run names it), so it costs nobody anything until someone asks for
 it: `pytest tests/test_the_deploy_still_answers_after_the_soak.py`, or
-STICK_RUN_SLOW=1 for the whole suite.
+SOLUS_RUN_SLOW=1 for the whole suite.
 """
 import os
 import shutil
@@ -39,16 +39,16 @@ def test_the_deploy_still_answers_after_the_real_soak():
     py = os.path.join(prefix, "venv", "bin", "python")
     env = dict(os.environ)
     env.update({
-        "STICK_ROOT": root, "STICK_REPO": src, "STICK_BRANCH": branch,
-        "STICK_NO_SYSTEMD": "1",
-        "STICK_TG_TOKEN": smoke.FAKE_TOKEN,
-        "STICK_TG_USER_ID": str(rehearsal.OWNER_ID),
-        "STICK_TG_API": tg.url,
+        "SOLUS_ROOT": root, "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
+        "SOLUS_NO_SYSTEMD": "1",
+        "SOLUS_TG_TOKEN": smoke.FAKE_TOKEN,
+        "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
+        "SOLUS_TG_API": tg.url,
         "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
-        "STICK_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
-        "STICK_TEST_FAST": "1",
+        "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+        "SOLUS_TEST_FAST": "1",
         # the deploy's own number, not the rehearsal's 5
-        "STICK_SOAK_SECONDS": str(SOAK),
+        "SOLUS_SOAK_SECONDS": str(SOAK),
         "PYTHONUNBUFFERED": "1",
     })
     try:

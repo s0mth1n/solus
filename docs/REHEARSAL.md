@@ -36,7 +36,7 @@ passes.
   not against a number remembered from an older run.
 - **What it writes:** a fresh temp root (`solus-rehearsal-*`, and
   `solus-upgrade-*` / `solus-rollback-*` for the other two, in the system temp
-  folder) that the installer is pointed at with `STICK_ROOT`, plus the two
+  folder) that the installer is pointed at with `SOLUS_ROOT`, plus the two
   stubs on loopback and the installer's own short-lived `mktemp` files.
   Nothing outside that root is installed or changed. The
   root is removed at the end unless `--keep` was given or a process was still
@@ -103,7 +103,7 @@ imported from its backend directory.
 
 A Telegram Bot API stub and an OpenAI-compatible model stub, both on loopback,
 both inside the rehearsal process. Telegram is pointed at its stub by
-`STICK_TG_API`, which is the same switch the smoke test uses.
+`SOLUS_TG_API`, which is the same switch the smoke test uses.
 
 The model has no such switch, and a rehearsal box has no provider key, so the
 first answer runs against `etc/solus/config.rehearsal.yaml`: a copy of the
@@ -118,7 +118,7 @@ only ever decides where one model call goes.
 - **A real provider.** No key, no network to one. The deploy can be perfect and
   the provider still refuse; that is what `solus-ctl smoke` and the first real
   message are for.
-- **systemd.** A rehearsal box has none, so `STICK_NO_SYSTEMD=1` makes the
+- **systemd.** A rehearsal box has none, so `SOLUS_NO_SYSTEMD=1` makes the
   installer skip `daemon-reload` and `enable`, and step 9 starts the process
   itself. That the installer *does* call `enable` and `restart` is covered by
   `tests/test_install.py` with a recording `systemctl`; that the unit comes
@@ -172,7 +172,7 @@ newer one has already migrated.
 
 It needed one installer change to be runnable at all: the rollback called
 `systemctl` unconditionally, so it could only ever run on the VPS. With
-`STICK_NO_SYSTEMD=1` it stops the running instance and starts the old code
+`SOLUS_NO_SYSTEMD=1` it stops the running instance and starts the old code
 itself, the same way step 9 does.
 
 ## In the suite

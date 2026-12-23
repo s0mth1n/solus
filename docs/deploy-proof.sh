@@ -59,7 +59,7 @@ say()     { printf '\n===== %s =====\n' "$*"; }
 need()    { if eval "$1"; then ok "$2"; else bad "$2"; fi; }
 # the health command, run exactly the way the installer runs it: as the
 # service user, with the env file, from the backend directory
-health()  { runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python -m stick --health $CFG" 2>&1; }
+health()  { runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python -m solus --health $CFG" 2>&1; }
 as_solus() { runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python $*" 2>&1; }
 msgs()    { runuser -u solus -- $PREFIX/venv/bin/python -c "
 import sqlite3;c=sqlite3.connect('file:$DATADIR/solus.db?mode=ro',uri=True)
@@ -112,9 +112,9 @@ say "STEP 1: install the OLD revision ($OLD) from nothing"
 # installs changes: proving the old revision's own installer would prove the
 # behaviour we already replaced, not the thing we hand someone.
 cd "$SRC" && git checkout -q "$NEW_BR"
-env STICK_REPO="$SRC" STICK_BRANCH="$OLD_BR" \
-    STICK_GIT_TOKEN="$GIT_TOKEN" \
-    STICK_TG_TOKEN="$TG_TOKEN" STICK_TG_USER_ID="$OWNER" \
+env SOLUS_REPO="$SRC" SOLUS_BRANCH="$OLD_BR" \
+    SOLUS_GIT_TOKEN="$GIT_TOKEN" \
+    SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
     NVIDIA_API_KEY=sk-proof-not-a-real-key \
     bash deploy/install.sh > /root/proof-1-install.log 2>&1
 rc=$?
@@ -188,7 +188,7 @@ echo "--- a real shell command, through the agent's own runner, as the service u
 cat > /tmp/proof-probe.py <<'PY'
 import sys, tempfile
 sys.path.insert(0, "/opt/solus/backend")
-from stick import shellrun
+from solus import shellrun
 print("sandbox:", shellrun.sandbox_state())
 print("identity:", shellrun.shell_identity("/var/lib/solus/data", "/etc/solus/config.yaml")["effective"])
 for cmd in ("id -un", "cat /etc/solus/solus.env"):
@@ -221,8 +221,8 @@ say "STEP 3: put real data and a pairing on the old install ($OLD)"
 runuser -u solus -- $PREFIX/venv/bin/python - <<'PY' 2>&1
 import sys
 sys.path.insert(0, "/opt/solus/backend")
-from stick.store import Store
-from stick.pairing import Pairing
+from solus.store import Store
+from solus.pairing import Pairing
 d = "/var/lib/solus/data"
 s = Store(d)
 s.add_message("chat", "user", "the code word is heron")
@@ -249,9 +249,9 @@ sudo rm -f "$DATADIR/.previous-version"
 need "test ! -f $DATADIR/.previous-version" "no upgrade record before the upgrade"
 cd "$SRC" && git checkout -q "$NEW_BR"
 T_UP=$(date +%s)
-env STICK_REPO="$SRC" STICK_BRANCH="$NEW_BR" \
-    STICK_GIT_TOKEN="$GIT_TOKEN" \
-    STICK_TG_TOKEN="$TG_TOKEN" STICK_TG_USER_ID="$OWNER" \
+env SOLUS_REPO="$SRC" SOLUS_BRANCH="$NEW_BR" \
+    SOLUS_GIT_TOKEN="$GIT_TOKEN" \
+    SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
     NVIDIA_API_KEY=sk-proof-not-a-real-key \
     bash deploy/install.sh > /root/proof-2-upgrade.log 2>&1
 rc_up=$?
@@ -293,21 +293,21 @@ echo "after:  $AFTER_MSG messages, config $AFTER_CFG, pairing $AFTER_PAIR, code 
 need "systemctl is-active --quiet solus" "the service is active after the upgrade"
 runuser -u solus -- $PREFIX/venv/bin/python -c "
 import sys;sys.path.insert(0,'$PREFIX/backend')
-from stick.pairing import Pairing
+from solus.pairing import Pairing
 print(sorted(Pairing('$DATADIR/telegram_pairing.json').approved()))" 2>/dev/null | grep -q 424242 \
   && ok "he is still paired" || bad "the pairing did not survive"
 H2=$(health); echo "$H2"
 grep -q "process:   up" <<<"$H2" && ok "health: up after the upgrade" || bad "health: not up after the upgrade"
 grep -q "store:     opens" <<<"$H2" && ok "health: the migrated store opens" || bad "health: the store does not open after the upgrade"
 echo "--- the version the new code reports"
-as_solus -m stick --version
+as_solus -m solus --version
 echo "--- what it says changed"
-as_solus -m stick --whats-new $CFG || true
+as_solus -m solus --whats-new $CFG || true
 echo "--- can this box update itself"
 /usr/local/bin/solus-ctl update > /root/proof-update.txt 2>&1; cat /root/proof-update.txt
 if grep -q "No module named solus" /root/proof-update.txt; then
   finding "solus-ctl update fails from /root for the same reason as report: no cd into $PREFIX/backend. The same command, run where the package is:"
-  as_solus -m stick --update | tee -a /root/proof-update.txt
+  as_solus -m solus --update | tee -a /root/proof-update.txt
 fi
 grep -q "An update runs exactly this" /root/proof-update.txt \
   && ok "the box says it can update itself" \
@@ -329,7 +329,7 @@ echo "--- what the proof's own process holds, printed rather than assumed"
 cat > /tmp/proof-caps.py <<'CAPSPY'
 import getpass, sys
 sys.path.insert(0, "/opt/solus/backend")
-from stick import shellrun, sandbox
+from solus import shellrun, sandbox
 print("who:", getpass.getuser())
 for line in open("/proc/self/status"):
     if line.startswith(("CapEff:", "CapAmb:", "CapInh:")):
@@ -465,9 +465,9 @@ say "STEP 7: a cold install of THIS build, from nothing"
 # this build's lines and cannot say where a slow cold boot goes. This one does:
 # the box was just purged, so this is the same cold start with the new code.
 cd "$SRC" && git checkout -q "$NEW_BR"
-env STICK_REPO="$SRC" STICK_BRANCH="$NEW_BR" \
-    STICK_GIT_TOKEN="$GIT_TOKEN" \
-    STICK_TG_TOKEN="$TG_TOKEN" STICK_TG_USER_ID="$OWNER" \
+env SOLUS_REPO="$SRC" SOLUS_BRANCH="$NEW_BR" \
+    SOLUS_GIT_TOKEN="$GIT_TOKEN" \
+    SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
     NVIDIA_API_KEY=sk-proof-not-a-real-key \
     bash deploy/install.sh > /root/proof-5-cold.log 2>&1
 rc_cold=$?

@@ -22,9 +22,9 @@ without one (his VPS today) it is the whole exposure.
   group, in no group that reads the config, the env file or the data dir
 - `/var/lib/solus-work`, owned by `solus` with group `solus-shell`, mode 2770:
   his user and the shell user can both write there, and nobody else can
-- `STICK_SHELL_USER=solus-shell` in `/etc/solus/solus.env`, which the unit
+- `SOLUS_SHELL_USER=solus-shell` in `/etc/solus/solus.env`, which the unit
   loads, so the agent knows which user to drop to
-- `STICK_WORKSPACE_ROOT=/var/lib/solus-work` too, unless the config already
+- `SOLUS_WORKSPACE_ROOT=/var/lib/solus-work` too, unless the config already
   names a folder of its own
 
 Then it proves the separation, as root, once, and prints it:
@@ -36,7 +36,7 @@ Then it proves the separation, as root, once, and prints it:
 ```
 
 If that check fails, or the user cannot be created, the installer says so and
-**does not** write `STICK_SHELL_USER`: a separation that is not real is worse
+**does not** write `SOLUS_SHELL_USER`: a separation that is not real is worse
 than none, because everything downstream would report it as one.
 
 ## What the agent does with it
@@ -62,8 +62,8 @@ put them:
 - the data dir, its databases, the secrets store and the key that opens it
 - `~/.ssh`
 
-The installer names the first three in the environment (`STICK_ENV_FILE`,
-`STICK_GIT_TOKEN_FILE`) so the rules read a path rather than guess at one. A
+The installer names the first three in the environment (`SOLUS_ENV_FILE`,
+`SOLUS_GIT_TOKEN_FILE`) so the rules read a path rather than guess at one. A
 refusal says which file and why: `denied: /etc/solus/solus.env holds the app's
 keys, not a task's data. No tool touches it, so nothing was read, run or
 changed.`
@@ -97,7 +97,7 @@ path: that is where his folder is on a phone, and on a Linux box it does not
 exist and is not writable. A box that was never given a folder therefore has
 nowhere a shell command may write, and the report says so
 (`no workspace folder: /storage/emulated/0/Solus is not there`). The installer
-sets `STICK_WORKSPACE_ROOT=/var/lib/solus-work` for exactly this reason, and
+sets `SOLUS_WORKSPACE_ROOT=/var/lib/solus-work` for exactly this reason, and
 shares a folder he set himself instead of moving him off it.
 
 ## What is not covered

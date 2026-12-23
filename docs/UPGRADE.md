@@ -3,7 +3,7 @@
 An upgrade is the same command as the install:
 
 ```sh
-sudo STICK_GIT_TOKEN=<pat> bash deploy/install.sh
+sudo SOLUS_GIT_TOKEN=<pat> bash deploy/install.sh
 ```
 
 It keeps the data directory, the config and the keys, brings the schema
@@ -35,7 +35,7 @@ the previous version back, with the data it had.
 ## What a rollback does
 
 ```sh
-sudo STICK_GIT_TOKEN=<pat> bash deploy/install.sh --rollback
+sudo SOLUS_GIT_TOKEN=<pat> bash deploy/install.sh --rollback
 ```
 
 It reads `.previous-version` and decides between two real cases, saying which

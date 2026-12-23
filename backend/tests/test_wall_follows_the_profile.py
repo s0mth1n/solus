@@ -52,7 +52,7 @@ def _have_landlock():
 def test_a_box_that_never_asked_for_a_sandbox_gets_no_wall(tmp_path,
                                                            monkeypatch):
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
     (tmp_path / "Solus-live").mkdir()
     (tmp_path / "data" / "out").mkdir(parents=True)
     ctx, app = _ctx(tmp_path, sandbox=False)
@@ -76,7 +76,7 @@ def test_a_sandbox_that_was_asked_for_and_cannot_be_proven_still_confines(
     if not _have_landlock():
         pytest.skip("no landlock on this kernel, so there is no wall to build")
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
     (tmp_path / "Solus-live").mkdir()
     data = tmp_path / "data"
     (data / "out").mkdir(parents=True)
@@ -102,7 +102,7 @@ def test_the_snippet_and_the_detached_job_follow_the_same_rule(tmp_path,
     """One predicate, three doors: a wall on one and not the others would be
     the same funnel bypass this row is about."""
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
     (tmp_path / "Solus-live").mkdir()
     (tmp_path / "data" / "out").mkdir(parents=True)
     ctx, app = _ctx(tmp_path, sandbox=False)

@@ -625,7 +625,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_no_app_key_rea
 monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a0265bcb0>
 
     def test_no_app_key_reaches_the_child(tmp_path, monkeypatch):
-        monkeypatch.setenv("STICK_TG_TOKEN", "leaky-token")
+        monkeypatch.setenv("SOLUS_TG_TOKEN", "leaky-token")
         monkeypatch.setenv("OPENROUTER_API_KEY", "leaky-key")
 >       res = _run("python", "import os, json; print(json.dumps(dict(os.environ)))\n",
                    _ws(tmp_path))
@@ -3468,7 +3468,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a04d32a50>
         # bound would be refused before the card and the test would be asserting a
         # card for a command that cannot run. tmp_path is his folder here; the
         # assertion is untouched.
-        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
         marker = tmp_path / "ran.txt"
         app, srv = make_app(
             tmp_path, _approval_script(f"git push origin main; touch {marker}"))
@@ -4134,14 +4134,14 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_le
         env = dict(os.environ)
         env.update(_SAFE_GIT)
         env.update({
-            "STICK_ROOT": str(root), "STICK_REPO": src, "STICK_BRANCH": branch,
-            "STICK_NO_SYSTEMD": "1", "STICK_TEST_FAST": "1",
-            "STICK_SOAK_SECONDS": "0",
-            "STICK_TG_TOKEN": rehearsal.FAKE_TOKEN,
-            "STICK_TG_USER_ID": str(rehearsal.OWNER_ID),
-            "STICK_TG_API": tg.url,
+            "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
+            "SOLUS_NO_SYSTEMD": "1", "SOLUS_TEST_FAST": "1",
+            "SOLUS_SOAK_SECONDS": "0",
+            "SOLUS_TG_TOKEN": rehearsal.FAKE_TOKEN,
+            "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
+            "SOLUS_TG_API": tg.url,
             "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
-            "STICK_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+            "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
             "PYTHONUNBUFFERED": "1",
         })
         # to a FILE, not a pipe: on the broken code a leftover installer holds the
@@ -5044,7 +5044,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f580aa441a0>
         root = tmp_path / "Solus"
         root.mkdir()
         (root / "note.txt").write_text("his")
-        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
         cwd = str(tmp_path)
     
         # (a) looks
@@ -5720,7 +5720,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4dd8cd4c90>
             return types.SimpleNamespace(pw_uid=os.geteuid() + 1, pw_name=name)
     
         monkeypatch.setattr(doctor, "_target_user",
-                            lambda cfg=None: ("solus-shell", "STICK_SHELL_USER"))
+                            lambda cfg=None: ("solus-shell", "SOLUS_SHELL_USER"))
         monkeypatch.setattr(pwd, "getpwnam", _pw)
         try:
             rep = doctor.confinement_report(_Cfg())
@@ -6069,7 +6069,7 @@ keep = False
     
         def fake_run(cmd, env=None, **kw):
             if cmd and cmd[0] == "bash" and str(cmd[1]).endswith("install.sh"):
-                root = (env or {}).get("STICK_ROOT")
+                root = (env or {}).get("SOLUS_ROOT")
                 if root:
                     dd = _os.path.join(root, "var/lib/solus/data")
                     _os.makedirs(dd, exist_ok=True)
@@ -6523,8 +6523,8 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_wit
               'shift\n'
               'exec "$@"\n')
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("STICK_TEST_FAST")            # step 9 runs for real
-        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -6747,8 +6747,8 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_
         _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
         _venv_shim(bin_dir)
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("STICK_TEST_FAST")            # step 9 runs for real
-        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -7762,7 +7762,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
 >       assert result["ok"], "\n".join(result["lines"])
 E       AssertionError: source: /home/claude/solus
 E                 64f80c7 -> bd49a23 -> back to 64f80c7
-E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
+E                 soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
 E         [1/5] an install with data, upgraded once
 E                 install output, last 15 lines:
 E                 | [2/9] swap for a small host
@@ -7788,7 +7788,7 @@ tests/test_rollback_rehearsal.py:27: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 source: /home/claude/solus
         64f80c7 -> bd49a23 -> back to 64f80c7
-        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
 [1/5] an install with data, upgraded once
         install output, last 15 lines:
         | [2/9] swap for a small host
@@ -7903,7 +7903,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_real_user_th
             pwd.getpwnam("nobody")
         except KeyError:
             pytest.skip("no nobody user")
-        monkeypatch.setenv("STICK_SHELL_USER", "nobody")
+        monkeypatch.setenv("SOLUS_SHELL_USER", "nobody")
         cfg, data = _box(tmp_path)
         os.chmod(data, 0o700)
         ident = shellrun.shell_identity(data, cfg)
@@ -7922,9 +7922,9 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f5808a0d010>
         """The doc's second quoted line: "no workspace folder: <root> is not
         there, so a command has nowhere to write"."""
         missing = str(tmp_path / "not-there")
-        monkeypatch.setenv("STICK_WORKSPACE_ROOT", missing)
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", missing)
         assert shellrun.workspace_ready() is False
-        monkeypatch.delenv("STICK_WORKSPACE_ROOT", raising=False)
+        monkeypatch.delenv("SOLUS_WORKSPACE_ROOT", raising=False)
         cfg = tmp_path / "config.json"
         cfg.write_text(json.dumps({
             "telegram_token_env": "X", "allowed_users": [1],
@@ -8017,19 +8017,19 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f5802496970>
         nobody can read, so the shell is refused and the reason says which file.
         The shape is nanobot's sandbox_check (state + reason, "disabled" kept apart
         from "unavailable")."""
-        monkeypatch.delenv("STICK_REQUIRE_SANDBOX", raising=False)
+        monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
         monkeypatch.setattr(shellrun, "sandbox_state",
                             lambda: {"state": "failed",
                                      "reason": "launcher_missing", "detail": ""})
         good = tmp_path / "c.yaml"
         good.write_text("limits:\n  shell_sandbox_required: true\n")
-        monkeypatch.setenv("STICK_CONFIG", str(good))
+        monkeypatch.setenv("SOLUS_CONFIG", str(good))
         assert shellrun.require_sandbox() is True
         good.write_text("limits:\n  shell_sandbox_required: false\n")
         assert shellrun.require_sandbox() is False
     
         # no config at all: a Fresh box, nothing required, and the command runs
-        monkeypatch.setenv("STICK_CONFIG", str(tmp_path / "missing.yaml"))
+        monkeypatch.setenv("SOLUS_CONFIG", str(tmp_path / "missing.yaml"))
         assert shellrun.require_sandbox_state()["state"] == "not_required"
         rc, note, out = _go("echo hi")
         assert rc == 0 and "hi" in out, (rc, note, out)
@@ -8037,7 +8037,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f5802496970>
         # there, and unparseable: strict, refused, and the note says why
         bad = tmp_path / "bad.yaml"
         bad.write_text("limits: [\n")
-        monkeypatch.setenv("STICK_CONFIG", str(bad))
+        monkeypatch.setenv("SOLUS_CONFIG", str(bad))
         assert shellrun.require_sandbox_state()["state"] == "cannot_tell"
         assert shellrun.require_sandbox() is True
         rc, note, out = _go("echo hi")
@@ -9145,7 +9145,7 @@ source: /home/claude/solus
         upgrading from 64f80c7 to bd49a23 (main)
 [1/6] an origin with the old revision and the new one
 PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
-        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
 [2/6] install the old revision and use it
         install output, last 15 lines:
         | [2/9] swap for a small host
@@ -9172,10 +9172,10 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4df781c2f0>
 
     def test_the_card_quotes_the_command_that_will_actually_run(tmp_path,
                                                                 monkeypatch):
-        monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
+        monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
         token = tmp_path / "git-token"
         token.write_text("not-a-real-token\n")
-        monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
+        monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
         prefix = _checkout(tmp_path)
         _fake_sudo(tmp_path, monkeypatch)
         st = update.state(prefix)
@@ -9291,14 +9291,14 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4df909ce50>
             tmp_path, monkeypatch):
         """The service runs as a normal user and the installer needs root. The
         refusal has to come before anything starts."""
-        monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
+        monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
         prefix = _checkout(tmp_path)
         marker = tmp_path / "ran.txt"
         with open(os.path.join(prefix, "deploy", "install.sh"), "w") as f:
             f.write(f'#!/bin/sh\nprintf ran > {marker}\nexit 0\n')
         token = tmp_path / "git-token"
         token.write_text("x\n")
-        monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
+        monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
         _fake_sudo(tmp_path, monkeypatch, allow=False)
         st = update.state(prefix)
 >       assert st["can_run"] is False
@@ -9313,7 +9313,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4df909d6a0>
 
     def test_the_privileged_path_runs_the_installer_as_root(tmp_path,
                                                             monkeypatch):
-        monkeypatch.delenv("STICK_GIT_TOKEN", raising=False)
+        monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
         prefix = _checkout(tmp_path)
         marker = tmp_path / "ran.txt"
         seen = tmp_path / "argv.txt"
@@ -9322,7 +9322,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4df909d6a0>
                     f'printf "%s\\n" "$0" > {seen}\nexit 0\n')
         token = tmp_path / "git-token"
         token.write_text("x\n")
-        monkeypatch.setenv("STICK_GIT_TOKEN_FILE", str(token))
+        monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
         _fake_sudo(tmp_path, monkeypatch)
         st = update.state(prefix)
 >       assert st["privilege"] == "sudo"
@@ -9652,7 +9652,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0ff2bdbcb0>
         """One predicate, three doors: a wall on one and not the others would be
         the same funnel bypass this row is about."""
         _no_bwrap(monkeypatch)
-        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
         (tmp_path / "Solus-live").mkdir()
         (tmp_path / "data" / "out").mkdir(parents=True)
         ctx, app = _ctx(tmp_path, sandbox=False)
@@ -11079,7 +11079,7 @@ SKIPPED [1] tests/test_browser_vault.py:154: no Chrome on this box
 SKIPPED [1] tests/test_browser_vault.py:164: no Chrome on this box
 SKIPPED [1] tests/test_browser_vault.py:194: no Chrome on this box
 SKIPPED [1] tests/test_browser_vault.py:207: no Chrome on this box
-SKIPPED [1] tests/test_budget.py:179: sleeps a real minute; run with STICK_IDLE_TEST=1
+SKIPPED [1] tests/test_budget.py:179: sleeps a real minute; run with SOLUS_IDLE_TEST=1
 SKIPPED [1] tests/test_bwrap_store_bind.py:120: no working bwrap here: the red proof needs a real one
 SKIPPED [1] tests/test_deploy_rehearsal.py:185: the install finished before the soak: hannel can reach it
   watching the pulse for up to 30s: answering once is not the same as
@@ -11101,15 +11101,15 @@ SKIPPED [1] tests/test_shell_identity.py:211: this process is in no secondary gr
 SKIPPED [1] tests/test_shell_isolation.py:67: no bwrap
 SKIPPED [1] tests/test_shell_network_gate.py:68: no bubblewrap on this box: the argv cannot be built
 SKIPPED [1] tests/test_shell_network_gate.py:90: no bubblewrap here: an approved network command is refused outright, which is tested on its own
-SKIPPED [1] tests/test_the_deploy_still_answers_after_the_soak.py:26: slow: name it, or set STICK_RUN_SLOW=1
+SKIPPED [1] tests/test_the_deploy_still_answers_after_the_soak.py:26: slow: name it, or set SOLUS_RUN_SLOW=1
 SKIPPED [1] tests/test_store_claims_the_dir.py:175: root can open anything, so this cannot be shown here
 SKIPPED [1] tests/test_upload_limit_and_the_layer_that_holds.py:72: root reads a 0000 file, so the permission layer cannot be measured as root
 SKIPPED [1] tests/test_update.py:213: running as root: this test is about a non-root refusal
-SKIPPED [1] tests/test_voice_real_bytes.py:143: no local voice model (run backend/scripts/get_asr_model.py, or set STICK_ASR_MODEL_DIR)
+SKIPPED [1] tests/test_voice_real_bytes.py:143: no local voice model (run backend/scripts/get_asr_model.py, or set SOLUS_ASR_MODEL_DIR)
 SKIPPED [1] tests/test_wasm_boundary.py:149: no bubblewrap on this box
 SKIPPED [1] tests/test_wasm_boundary.py:166: no bubblewrap on this box
 SKIPPED [1] tests/test_wasm_boundary.py:188: no bubblewrap on this box
-SKIPPED [1] tests/test_voice_real_bytes.py:77: no local voice model (run backend/scripts/get_asr_model.py, or set STICK_ASR_MODEL_DIR)
-SKIPPED [1] tests/test_voice_real_bytes.py:91: no local voice model (run backend/scripts/get_asr_model.py, or set STICK_ASR_MODEL_DIR)
+SKIPPED [1] tests/test_voice_real_bytes.py:77: no local voice model (run backend/scripts/get_asr_model.py, or set SOLUS_ASR_MODEL_DIR)
+SKIPPED [1] tests/test_voice_real_bytes.py:91: no local voice model (run backend/scripts/get_asr_model.py, or set SOLUS_ASR_MODEL_DIR)
 190 failed, 10875 passed, 87 skipped, 97 warnings in 1321.04s (0:22:01)
 EXIT=1

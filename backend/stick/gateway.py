@@ -1128,7 +1128,7 @@ def register(app):
                   port=getattr(cfg, "gateway_port", 8788),
                   token=os.environ.get(
                       getattr(cfg, "gateway_token_env",
-                              "STICK_GATEWAY_TOKEN"), ""))
+                              "SOLUS_GATEWAY_TOKEN"), ""))
     app.gateway = srv
     return srv
 
@@ -1145,7 +1145,7 @@ async def main_async(args) -> None:
         print(json.dumps(found, indent=2), flush=True)
         return
     token = os.environ.get(getattr(cfg, "gateway_token_env",
-                                   "STICK_GATEWAY_TOKEN"), "")
+                                   "SOLUS_GATEWAY_TOKEN"), "")
     srv = Gateway(pool, host=cfg.gateway_host or "127.0.0.1",
                   port=int(cfg.gateway_port or 8788), token=token)
     await srv.start()

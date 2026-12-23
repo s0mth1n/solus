@@ -383,16 +383,16 @@ def test_his_folder_is_in_the_wall_read_write_as_bwrap_binds_it(
     his.mkdir()
     data = tmp_path / "data"
     data.mkdir()
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(his))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(his))
     got = {(r["path"], r["access"])
            for r in confinement.landlock_rules(str(work), str(data))}
     assert (str(his), "rw") in got, sorted(got)
     assert (str(work), "rw") in got
     # a folder that is not there is not named (bwrap would not bind it)
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "nope"))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "nope"))
     got = {r["path"] for r in confinement.landlock_rules(str(work), str(data))}
     assert str(tmp_path / "nope") not in got
     # and a folder that covers the store is refused, never walled in
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
     with pytest.raises(landlock.UnsafeWorkspace):
         confinement.landlock_rules(str(work), str(data))

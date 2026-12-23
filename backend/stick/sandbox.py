@@ -235,7 +235,7 @@ def sweep_leftovers(base: str = "", older_than: int = 3600,
     _SWEPT.append(1)
     import time as _time
     dirs = [base] if base else [tempfile.gettempdir()]
-    for extra in (os.environ.get("STICK_WORKSPACE_ROOT", ""),
+    for extra in (os.environ.get("SOLUS_WORKSPACE_ROOT", ""),
                   "/var/lib/solus"):
         if extra and os.path.isdir(extra) and extra not in dirs:
             dirs.append(extra)
@@ -493,7 +493,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 os.chmod(canary, 0o644)
             except OSError:
                 pass
-            secret = (os.environ.get("STICK_ENV_FILE") or "").strip()
+            secret = (os.environ.get("SOLUS_ENV_FILE") or "").strip()
             if secret and not os.path.exists(secret):
                 secret = ""
             # THE SAME ARGV A REAL COMMAND GETS, DROP AND ALL (main 12-16):

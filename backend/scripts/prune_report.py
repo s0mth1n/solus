@@ -34,7 +34,7 @@ POLICY = ("archive_retention_days", "archive_max_unprotected_rows")
 def _data_dir(explicit: str = "") -> str:
     if explicit:
         return os.path.abspath(os.path.expanduser(explicit))
-    env = os.environ.get("STICK_DATA_DIR") or os.environ.get("STICK_HOME")
+    env = os.environ.get("SOLUS_DATA_DIR") or os.environ.get("SOLUS_HOME")
     if env:
         return os.path.abspath(os.path.expanduser(env))
     return os.path.join(os.path.expanduser("~"), ".solus")
@@ -92,7 +92,7 @@ def main(argv=None) -> int:
         description="Print the last retention report the store wrote. "
                     "Reads only; runs no retention and writes nothing.")
     ap.add_argument("--data", default="",
-                    help="the data folder (default: $STICK_DATA_DIR, else "
+                    help="the data folder (default: $SOLUS_DATA_DIR, else "
                          "~/.solus)")
     ap.add_argument("--json", action="store_true",
                     help="print the stored record itself")

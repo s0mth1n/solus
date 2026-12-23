@@ -1,5 +1,5 @@
 """Which build is running: git short sha plus the package version.
-Order: STICK_BUILD env, a stick/BUILD file written by scripts/stamp_build.py
+Order: SOLUS_BUILD env, a stick/BUILD file written by scripts/stamp_build.py
 at packaging time (a phone has no .git), then git itself."""
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def version() -> str:
 
 @functools.lru_cache(maxsize=1)
 def sha() -> str:
-    env = os.environ.get("STICK_BUILD", "").strip()
+    env = os.environ.get("SOLUS_BUILD", "").strip()
     if env:
         return env[:12]
     try:

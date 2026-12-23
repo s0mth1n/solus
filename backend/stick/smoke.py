@@ -33,7 +33,7 @@ CONFIG = """\
 deployment: "smoke test (fake token, mocked model)"
 telegram:
   enabled: true
-  token_env: STICK_TG_TOKEN
+  token_env: SOLUS_TG_TOKEN
   allowed_users: [{owner}]
   unknown_senders: silent
 services:
@@ -41,7 +41,7 @@ services:
 providers:
   - name: smoke
     base_url: {base_url}
-    api_key_env: STICK_SMOKE_KEY
+    api_key_env: SOLUS_SMOKE_KEY
     model: smoke-model
     max_tokens: 512
     # A REHEARSAL IS MANY TURNS, NOT ONE (main 12-18): 8192 was below the floor
@@ -288,10 +288,10 @@ def run_smoke(timeout: float = 120.0) -> dict:
                               data_dir=data_dir))
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ)
-    env.update({"STICK_TG_TOKEN": FAKE_TOKEN,
-                "STICK_TG_ENABLED": "1",
-                "STICK_TG_API": tg.url,
-                "STICK_SMOKE_KEY": "smoke-key",
+    env.update({"SOLUS_TG_TOKEN": FAKE_TOKEN,
+                "SOLUS_TG_ENABLED": "1",
+                "SOLUS_TG_API": tg.url,
+                "SOLUS_SMOKE_KEY": "smoke-key",
                 "PYTHONUNBUFFERED": "1"})
     env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"]
                                 if env.get("PYTHONPATH") else "")

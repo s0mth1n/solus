@@ -80,17 +80,17 @@ def _suite_workspace_root(tmp_path_factory):
     A test that needs a real workspace sets its own, as tests/test_workspace_root
     does when it clears the variable.
     """
-    if os.environ.get("STICK_WORKSPACE_ROOT"):
-        yield os.environ["STICK_WORKSPACE_ROOT"]
+    if os.environ.get("SOLUS_WORKSPACE_ROOT"):
+        yield os.environ["SOLUS_WORKSPACE_ROOT"]
         return
     blocker = tmp_path_factory.mktemp("no-live-workspace") / "blocker"
     blocker.write_text("a file, so nothing can create a folder under it\n")
     root = str(blocker / "solus-work")
-    os.environ["STICK_WORKSPACE_ROOT"] = root
+    os.environ["SOLUS_WORKSPACE_ROOT"] = root
     try:
         yield root
     finally:
-        os.environ.pop("STICK_WORKSPACE_ROOT", None)
+        os.environ.pop("SOLUS_WORKSPACE_ROOT", None)
 
 
 @_pytest.fixture(autouse=True)
@@ -172,7 +172,7 @@ def _no_inherited_environment():
     in os.environ so every reader sees it. A test that calls that function
     leaves it behind, because monkeypatch cannot undo a write made after it
     took its snapshot - measured: after tests/test_shell_isolation.py ran,
-    STICK_CONFIG still pointed at a temp config whose contents were
+    SOLUS_CONFIG still pointed at a temp config whose contents were
     `limits: shell_sandbox_required: true`.
 
     What that cost: every later test in the process had
@@ -434,7 +434,7 @@ def pytest_configure(config):
     # tool-reach counter with it (it did, for one branch on 12-17)
     config.addinivalue_line(
         "markers", "slow: pays a real soak or install; excluded from the "
-                   "default run, runnable by name or with STICK_RUN_SLOW=1")
+                   "default run, runnable by name or with SOLUS_RUN_SLOW=1")
     from stick import tools as _t
     if getattr(_t, "_reach_counted", False):
         return
@@ -599,9 +599,9 @@ def _named_this_run(config, item) -> bool:
 
 
 def pytest_collection_modifyitems(config, items):
-    if os.environ.get("STICK_RUN_SLOW") == "1":
+    if os.environ.get("SOLUS_RUN_SLOW") == "1":
         return
-    skip = _pytest.mark.skip(reason="slow: name it, or set STICK_RUN_SLOW=1")
+    skip = _pytest.mark.skip(reason="slow: name it, or set SOLUS_RUN_SLOW=1")
     for item in items:
         if "slow" in item.keywords and not _named_this_run(config, item):
             item.add_marker(skip)

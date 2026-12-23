@@ -98,7 +98,7 @@ def test_a_network_command_after_a_card_runs_and_still_cannot_reach_the_keys(
     # a key file the deny rules know about, because the environment names it
     envfile = tmp_path / "solus.env"
     envfile.write_text("NVIDIA_API_KEY=sk-not-a-real-key\n")
-    monkeypatch.setenv("STICK_ENV_FILE", str(envfile))
+    monkeypatch.setenv("SOLUS_ENV_FILE", str(envfile))
     ctx = _ctx(str(d))
     ctx.network_ok = True
     egress_calls = []
@@ -199,7 +199,7 @@ def test_the_turn_offers_no_card_on_a_box_that_cannot_prove_its_sandbox(
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     tid = app.store.task_create("check the GitHub zen endpoint",
                                 "fetch " + CURL + " and report what it says")

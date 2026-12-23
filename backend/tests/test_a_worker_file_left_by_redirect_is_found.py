@@ -30,7 +30,7 @@ def _worker_file(root, name="notes.txt", text="the fare was 4120\n"):
 def test_a_file_in_the_workspace_scratch_is_found(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
     app, _srv = make_app(tmp_path, {})
     want = _worker_file(shellrun.task_scratch(7))
 
@@ -44,7 +44,7 @@ def test_a_file_in_the_workspace_scratch_is_found(tmp_path, monkeypatch):
 def test_a_file_in_the_data_dir_fallback_is_still_found(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
     app, _srv = make_app(tmp_path, {})
     fallback = os.path.join(app.cfg.data_dir, "out", "w7")
     want = _worker_file(fallback)

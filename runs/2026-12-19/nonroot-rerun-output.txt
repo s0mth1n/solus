@@ -929,7 +929,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         root = tmp_path / "Solus"
         root.mkdir()
         (root / "note.txt").write_text("his")
-        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
         cwd = str(tmp_path)
     
         # (a) looks
@@ -2146,7 +2146,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a1d5511d0>
         # bound would be refused before the card and the test would be asserting a
         # card for a command that cannot run. tmp_path is his folder here; the
         # assertion is untouched.
-        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
         marker = tmp_path / "ran.txt"
         app, srv = make_app(
             tmp_path, _approval_script(f"git push origin main; touch {marker}"))
@@ -2279,8 +2279,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_
               'shift\n'
               'exec "$@"\n')
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("STICK_TEST_FAST")            # step 9 runs for real
-        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -2503,8 +2503,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflig
         _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
         _venv_shim(bin_dir)
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("STICK_TEST_FAST")            # step 9 runs for real
-        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -3548,19 +3548,19 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fa9446bec80>
         nobody can read, so the shell is refused and the reason says which file.
         The shape is nanobot's sandbox_check (state + reason, "disabled" kept apart
         from "unavailable")."""
-        monkeypatch.delenv("STICK_REQUIRE_SANDBOX", raising=False)
+        monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
         monkeypatch.setattr(shellrun, "sandbox_state",
                             lambda: {"state": "failed",
                                      "reason": "launcher_missing", "detail": ""})
         good = tmp_path / "c.yaml"
         good.write_text("limits:\n  shell_sandbox_required: true\n")
-        monkeypatch.setenv("STICK_CONFIG", str(good))
+        monkeypatch.setenv("SOLUS_CONFIG", str(good))
         assert shellrun.require_sandbox() is True
         good.write_text("limits:\n  shell_sandbox_required: false\n")
         assert shellrun.require_sandbox() is False
     
         # no config at all: a Fresh box, nothing required, and the command runs
-        monkeypatch.setenv("STICK_CONFIG", str(tmp_path / "missing.yaml"))
+        monkeypatch.setenv("SOLUS_CONFIG", str(tmp_path / "missing.yaml"))
         assert shellrun.require_sandbox_state()["state"] == "not_required"
         rc, note, out = _go("echo hi")
         assert rc == 0 and "hi" in out, (rc, note, out)
@@ -3568,7 +3568,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fa9446bec80>
         # there, and unparseable: strict, refused, and the note says why
         bad = tmp_path / "bad.yaml"
         bad.write_text("limits: [\n")
-        monkeypatch.setenv("STICK_CONFIG", str(bad))
+        monkeypatch.setenv("SOLUS_CONFIG", str(bad))
         assert shellrun.require_sandbox_state()["state"] == "cannot_tell"
         assert shellrun.require_sandbox() is True
         rc, note, out = _go("echo hi")
@@ -4329,7 +4329,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
 >       assert result["ok"], "\n".join(result["lines"])
 E       AssertionError: source: /home/tester/solus
 E                 64f80c7 -> bd49a23 -> back to 64f80c7
-E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
+E                 soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
 E         [1/5] an install with data, upgraded once
 E                 install output, last 15 lines:
 E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4345,7 +4345,7 @@ E                 | [9/9] preflight, start, health
 E                 | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 | telegram allowlist: 1 id(s) parsed (424242)
 E                 | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+E                 | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed (exit 1: the install printed no post-soak line)
 E         PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/solus/config.rehearsal.yaml)
@@ -4372,7 +4372,7 @@ tests/test_rollback_rehearsal.py:27: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 source: /home/tester/solus
         64f80c7 -> bd49a23 -> back to 64f80c7
-        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
 [1/5] an install with data, upgraded once
         install output, last 15 lines:
         |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4388,7 +4388,7 @@ source: /home/tester/solus
         | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         | telegram allowlist: 1 id(s) parsed (424242)
         | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-        | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+        | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed (exit 1: the install printed no post-soak line)
 PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/solus/config.rehearsal.yaml)
@@ -4980,7 +4980,7 @@ E       AssertionError: source: /home/tester/solus
 E                 upgrading from 64f80c7 to bd49a23 (main)
 E         [1/6] an origin with the old revision and the new one
 E         PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
-E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
+E                 soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
 E         [2/6] install the old revision and use it
 E                 install output, last 15 lines:
 E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4996,7 +4996,7 @@ E                 | [9/9] preflight, start, health
 E                 | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 | telegram allowlist: 1 id(s) parsed (424242)
 E                 | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+E                 | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 E         FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))
@@ -5032,7 +5032,7 @@ source: /home/tester/solus
         upgrading from 64f80c7 to bd49a23 (main)
 [1/6] an origin with the old revision and the new one
 PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
-        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
 [2/6] install the old revision and use it
         install output, last 15 lines:
         |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -5048,7 +5048,7 @@ PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new b
         | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         | telegram allowlist: 1 id(s) parsed (424242)
         | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-        | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+        | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))

@@ -120,7 +120,7 @@ def repo_root(data_dir: str | None = None) -> str | None:
 
     An installed box may not carry the docs at all, and that is a reason to
     say the figure is unavailable rather than to guess a path."""
-    env = str(os.environ.get("STICK_REPO_ROOT") or "").strip()
+    env = str(os.environ.get("SOLUS_REPO_ROOT") or "").strip()
     if env and os.path.isfile(os.path.join(env, BOARD)):
         return env
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

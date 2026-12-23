@@ -168,7 +168,7 @@ def test_the_user_named_is_the_service_user_not_whoever_ran_the_check(
     """Run as root, the sentence must still name the user the service runs as
     - a security line that overstates is the one people stop believing."""
     from stick import sandbox as sb
-    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
+    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
     monkeypatch.setattr(doctor, "_unit_user", lambda: ("solus", "the unit"))
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: ("unreadable", ""))
     monkeypatch.setattr(sb, "probe", lambda *a, **k: (False, "probe_failed"))
@@ -182,7 +182,7 @@ def test_the_user_named_is_the_service_user_not_whoever_ran_the_check(
 def test_with_nothing_to_name_it_says_the_user_the_service_runs_as(
         monkeypatch):
     from stick import sandbox as sb
-    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
+    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
     monkeypatch.setattr(doctor, "_unit_user", lambda: ("", ""))
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: ("unreadable", ""))
     monkeypatch.setattr(sb, "probe", lambda *a, **k: (False, "probe_failed"))
@@ -194,7 +194,7 @@ def test_with_nothing_to_name_it_says_the_user_the_service_runs_as(
 
 
 def test_the_unit_wins_over_the_data_folder_owner(monkeypatch, tmp_path):
-    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
+    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
     unit = tmp_path / "solus.service"
     unit.write_text("[Service]\nUser=solus\n", encoding="utf-8")
     monkeypatch.setattr(doctor, "_UNITS", (str(unit),))
@@ -203,9 +203,9 @@ def test_the_unit_wins_over_the_data_folder_owner(monkeypatch, tmp_path):
 
 
 def test_the_shell_user_setting_wins_over_the_unit(monkeypatch, tmp_path):
-    monkeypatch.setenv("STICK_SHELL_USER", "shellu")
+    monkeypatch.setenv("SOLUS_SHELL_USER", "shellu")
     user, why = doctor._service_user(_Cfg(str(tmp_path)))
-    assert user == "shellu" and why == "STICK_SHELL_USER"
+    assert user == "shellu" and why == "SOLUS_SHELL_USER"
 
 
 def test_a_check_that_raised_is_unknown_and_never_confined(monkeypatch):

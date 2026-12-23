@@ -133,7 +133,7 @@ def _span(event: str, fields: dict, ts: float) -> dict:
 def payload(spans: list, cfg=None) -> dict:
     """The OTLP/HTTP JSON body for these spans."""
     attrs = [{"key": "service.name", "value": {"stringValue": "solus"}}]
-    build = os.environ.get("STICK_BUILD", "")
+    build = os.environ.get("SOLUS_BUILD", "")
     if build:
         attrs.append({"key": "service.version",
                       "value": {"stringValue": build}})

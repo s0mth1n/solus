@@ -73,7 +73,7 @@ def test_unknown_user_gets_code_and_is_not_served(tmp_path, monkeypatch):
 
 def test_env_allowed_users_and_enable(tmp_path, monkeypatch):
     from stick import config as C
-    monkeypatch.setenv("STICK_TG_ALLOWED_USERS", "5, 6,x")
+    monkeypatch.setenv("SOLUS_TG_ALLOWED_USERS", "5, 6,x")
     assert C._tg_users({"allowed_users": [5, 9]}) == [5, 9, 6]
     c = C.Config(telegram_token_env="TG_T", allowed_users=[], providers=[],
                  telegram_on=True)

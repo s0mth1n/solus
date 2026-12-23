@@ -27,8 +27,8 @@ failures a fresh box hits, reproduced:
       prints: problem:   no provider has its key in the environment
       fix:    put a provider key in /etc/solus/solus.env and restart: the free tiers need an account each
   - no bot token
-      prints: missing env STICK_TG_TOKEN (Telegram token)
-      fix:    set STICK_TG_TOKEN (BotFather) in /etc/solus/solus.env
+      prints: missing env SOLUS_TG_TOKEN (Telegram token)
+      fix:    set SOLUS_TG_TOKEN (BotFather) in /etc/solus/solus.env
   - a second instance on the same data dir
       prints: another solus process already holds .../solus.lock; refusing to start
       fix:    one process per data dir: stop the other one (`sudo systemctl stop solus`)

@@ -118,7 +118,7 @@ _ENV_FILE_DEFAULT = "/etc/solus/solus.env"
 
 
 def _env_file() -> str:
-    return (os.environ.get("STICK_ENV_FILE") or _ENV_FILE_DEFAULT).strip()
+    return (os.environ.get("SOLUS_ENV_FILE") or _ENV_FILE_DEFAULT).strip()
 
 
 def _unshare_ok(launcher: str, timeout: int = 10, _sb_ws: str = "") -> tuple:
@@ -234,17 +234,17 @@ _FIX = {
                         "bubblewrap).",
     "unprotected_installation": "Install bubblewrap from the distribution "
                                 "packages so root owns it.",
-    "agent_writable": "Point STICK_SANDBOX_LAUNCHER at a root-owned bwrap "
+    "agent_writable": "Point SOLUS_SANDBOX_LAUNCHER at a root-owned bwrap "
                       "outside the folders the agent can write.",
-    "path_unavailable": "Point STICK_SANDBOX_LAUNCHER at a bwrap that exists.",
+    "path_unavailable": "Point SOLUS_SANDBOX_LAUNCHER at a bwrap that exists.",
     "probe_self_contradiction": "Report this: it is a bug in the probe, not "
                                 "in the box. Nothing was measured either way.",
     "probe_could_not_run": "Run `solus doctor` as root, or as the shell user, "
                            "so the sandbox can be measured; until then every "
                            "shell command is refused rather than run "
                            "unconfined.",
-    "path_not_absolute": "STICK_SANDBOX_LAUNCHER must be an absolute path.",
-    "not_executable": "Point STICK_SANDBOX_LAUNCHER at an executable bwrap.",
+    "path_not_absolute": "SOLUS_SANDBOX_LAUNCHER must be an absolute path.",
+    "not_executable": "Point SOLUS_SANDBOX_LAUNCHER at an executable bwrap.",
     "probe_leaked": "The sandbox does not confine: do not run the shell on "
                     "this host until it does.",
     "probe_no_write": "The sandbox cannot write its own scratch folder; check "
@@ -304,9 +304,9 @@ def _service_user(cfg=None) -> tuple:
     says "the user the service runs as" rather than naming whoever ran the
     check.
     """
-    name = (os.environ.get("STICK_SHELL_USER") or "").strip()
+    name = (os.environ.get("SOLUS_SHELL_USER") or "").strip()
     if name:
-        return name, "STICK_SHELL_USER"
+        return name, "SOLUS_SHELL_USER"
     name, why = _unit_user()
     if name:
         return name, why
@@ -343,7 +343,7 @@ def _facts() -> dict:
     launcher = ""
     try:
         launcher = _sb.resolve_launcher(
-            "bwrap", os.environ.get("STICK_SANDBOX_LAUNCHER", ""),
+            "bwrap", os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
             writable_roots=(ws,))
         facts["launcher"] = True
     except _sb.SandboxError as e:
@@ -405,9 +405,9 @@ def _facts_as(user: str) -> tuple:
         p = subprocess.run(argv, capture_output=True, timeout=60, cwd=pkg,
                            env={"PATH": os.defpath, "HOME": "/tmp",
                                 "LANG": "C.UTF-8",
-                                "STICK_SANDBOX_LAUNCHER":
-                                os.environ.get("STICK_SANDBOX_LAUNCHER", ""),
-                                "STICK_ENV_FILE": _env_file()})
+                                "SOLUS_SANDBOX_LAUNCHER":
+                                os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
+                                "SOLUS_ENV_FILE": _env_file()})
     except Exception as e:  # noqa: BLE001
         return None, (f"the check could not be run as {user} "
                       f"({_words(e)})")
@@ -580,7 +580,7 @@ def _current_secrets() -> list:
                     add(k.strip(), v)
     except OSError:
         pass
-    for path in (os.environ.get("STICK_GIT_TOKEN_FILE"), "/etc/solus/git-token"):
+    for path in (os.environ.get("SOLUS_GIT_TOKEN_FILE"), "/etc/solus/git-token"):
         if not path:
             continue
         try:
@@ -709,7 +709,7 @@ def secret_exposure(cfg=None) -> dict:
 
 def shellrun_requires() -> bool:
     import os as _os
-    return str(_os.environ.get("STICK_REQUIRE_SANDBOX", "")).strip().lower() \
+    return str(_os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
         in ("1", "true", "yes", "on")
 
 
@@ -1214,7 +1214,7 @@ def doctor(app, cfg_path: str = "") -> dict:
     # WHAT CODE IS ON THIS BOX (main 12-16): three deploys landed a commit
     # nobody named and the box never said so.
     try:
-        rep = code_state("", os.environ.get("STICK_BRANCH", ""))
+        rep = code_state("", os.environ.get("SOLUS_BRANCH", ""))
         add("code", rep["level"], rep["line"], rep["fix"])
     except Exception as e:      # noqa: BLE001 - a check never breaks doctor
         add("code", "warn",

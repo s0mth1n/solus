@@ -620,7 +620,7 @@ def test_mcp_falls_back_to_second_token_and_reports_rejection(tmp_path, monkeypa
     from stick import phone as P
     t1, t2 = tmp_path / "a", tmp_path / "b"
     t1.write_text("bad"); t2.write_text("good")
-    monkeypatch.setenv("STICK_ARC_MCP_TOKEN_FILE", str(t2))
+    monkeypatch.setenv("SOLUS_ARC_MCP_TOKEN_FILE", str(t2))
     monkeypatch.setenv("HOME", str(tmp_path))
     seen = []
 

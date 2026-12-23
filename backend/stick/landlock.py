@@ -219,7 +219,7 @@ def covers_store(data_dir: str, folder: str) -> str:
     answers both, and both refuse with the same sentence.
 
     Measured on this box with bwrap passing and the wall not armed:
-    STICK_WORKSPACE_ROOT set to the data dir put the store inside the
+    SOLUS_WORKSPACE_ROOT set to the data dir put the store inside the
     namespace and `cat solus.db` returned it through the shell tool. The wall
     refused that shape; bwrap did not.
     """

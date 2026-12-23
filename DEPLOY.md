@@ -8,9 +8,9 @@ and the only thing that command needs from you is two values.
 
 On the VPS, as root (replace the three `<...>` values):
 
-    sudo STICK_GIT_TOKEN=<your GitHub PAT> \
-         STICK_TG_TOKEN=<the BotFather token> \
-         STICK_TG_USER_ID=<your numeric Telegram id> \
+    sudo SOLUS_GIT_TOKEN=<your GitHub PAT> \
+         SOLUS_TG_TOKEN=<the BotFather token> \
+         SOLUS_TG_USER_ID=<your numeric Telegram id> \
          bash deploy/install.sh
 
 Run it from a checkout of this repo on the box. If the repo is not there yet,
@@ -19,8 +19,8 @@ the command above from inside it:
 
     sudo git clone --branch solus/deploy-ready \
       https://github.com/s0mth1n/solus.git /opt/solus-src
-    cd /opt/solus-src && sudo STICK_GIT_TOKEN=<pat> STICK_TG_TOKEN=<token> \
-      STICK_TG_USER_ID=<id> bash deploy/install.sh
+    cd /opt/solus-src && sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<token> \
+      SOLUS_TG_USER_ID=<id> bash deploy/install.sh
 
 The install command is idempotent: the same command is the update path. It
 refreshes the code, tops up the venv, leaves `config.yaml` and `solus.env`
@@ -35,7 +35,7 @@ unit, `solus-ctl`, then preflight, start, and a health check.
 ## What you have to do
 
 1. **BotFather token.** Message @BotFather on Telegram, `/newbot`, pick a name,
-   and it gives you a token like `123456789:AA...`. That is `STICK_TG_TOKEN`.
+   and it gives you a token like `123456789:AA...`. That is `SOLUS_TG_TOKEN`.
 2. **Your numeric Telegram id.** That is the allowlist: the bot answers this id
    and nobody else. Message @userinfobot (or @RawDataBot) and it replies with
    your id. `9122631700` is what the deploy uses today (the chat id of your
@@ -46,7 +46,7 @@ Nothing else. The model keys are the free provider keys already in use
 (`NVIDIA_API_KEY`, `OPENROUTER_API_KEY`, ...); pass them in the same command
 and they land in the env file:
 
-    sudo STICK_GIT_TOKEN=... STICK_TG_TOKEN=... STICK_TG_USER_ID=... \
+    sudo SOLUS_GIT_TOKEN=... SOLUS_TG_TOKEN=... SOLUS_TG_USER_ID=... \
          NVIDIA_API_KEY=... OPENROUTER_API_KEY=... bash deploy/install.sh
 
 Without a token or an id the preflight refuses to start the service, so a
@@ -65,7 +65,7 @@ stays silent, the log names the id that actually messaged:
 
 Nothing is ever sent back to that id - no reply, no pairing code - the line
 carries the id and the time and never the message text. Put that id in
-`/etc/solus/solus.env` as `STICK_TG_ALLOWED_USERS=` and
+`/etc/solus/solus.env` as `SOLUS_TG_ALLOWED_USERS=` and
 `sudo systemctl restart solus`, and it answers from then on.
 
 ## Is it alive
@@ -102,7 +102,7 @@ the box without mistaking it for the code: docs/VPS-READINESS.md.
 | unit | `/etc/systemd/system/solus.service` (`Restart=always`, 5s) |
 | logs | journald: `journalctl -u solus` |
 
-The token is read from `STICK_TG_TOKEN` in the environment (systemd's
+The token is read from `SOLUS_TG_TOKEN` in the environment (systemd's
 `EnvironmentFile`), else from `data/telegram.json` (what the app's onboarding
 writes), else from a 0600 `data/telegram_token` file. It is never in
 `config.yaml`, never in the repo, and never printed by `--check`, `--health` or
@@ -117,12 +117,12 @@ double-answer.
 
 ## Update and roll back
 
-    sudo STICK_GIT_TOKEN=<pat> bash /opt/solus/deploy/install.sh     # update
+    sudo SOLUS_GIT_TOKEN=<pat> bash /opt/solus/deploy/install.sh     # update
     sudo git -C /opt/solus log --oneline -5                          # what is there
     sudo git -C /opt/solus reset --hard <older sha> && sudo systemctl restart solus
 
 **It waits two minutes before it says done, and that is not a hang.** The last
-step starts the agent, asks it to answer, waits `STICK_SOAK_SECONDS` (120 by
+step starts the agent, asks it to answer, waits `SOLUS_SOAK_SECONDS` (120 by
 default), and asks again: a service that answers once and then wedges is not a
 finished install. A re-run spends the same two minutes. Do not kill it because
 it looks stuck - killing it is what leaves a half-finished install, and a re-run
@@ -136,7 +136,7 @@ is what finishes one:
   venv and the data, and it will not restart a healthy service it finds already
   current.
 
-`STICK_SOAK_SECONDS=0` skips the soak on a rehearsal box where there is no real
+`SOLUS_SOAK_SECONDS=0` skips the soak on a rehearsal box where there is no real
 service to soak.
 
 To run this whole path on a machine that has never had it before you touch the

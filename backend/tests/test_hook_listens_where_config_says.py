@@ -1,6 +1,6 @@
 """The hook endpoint's host and port are settings in config.yaml (#186).
 
-hooks.py read STICK_HOOK_HOST and STICK_HOOK_PORT and nothing wrote either, so
+hooks.py read SOLUS_HOOK_HOST and SOLUS_HOOK_PORT and nothing wrote either, so
 the one authenticated inbound POST could not be pointed anywhere a person
 could reach. These load a real config file and check where the server binds.
 """
@@ -60,9 +60,9 @@ def _bound(app):
 
 
 def test_the_config_file_sets_where_the_hook_listens(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_HOOK_SECRET", "s")
-    monkeypatch.delenv("STICK_HOOK_HOST", raising=False)
-    monkeypatch.delenv("STICK_HOOK_PORT", raising=False)
+    monkeypatch.setenv("SOLUS_HOOK_SECRET", "s")
+    monkeypatch.delenv("SOLUS_HOOK_HOST", raising=False)
+    monkeypatch.delenv("SOLUS_HOOK_PORT", raising=False)
     port = _free_port()
     cfg = _cfg(tmp_path, f"hook:\n  host: 127.0.0.1\n  port: {port}\n")
     assert (cfg.hook_host, cfg.hook_port) == ("127.0.0.1", port)
@@ -70,9 +70,9 @@ def test_the_config_file_sets_where_the_hook_listens(tmp_path, monkeypatch):
 
 
 def test_the_environment_still_overrides_the_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_HOOK_SECRET", "s")
+    monkeypatch.setenv("SOLUS_HOOK_SECRET", "s")
     env_port, file_port = _free_port(), _free_port()
-    monkeypatch.setenv("STICK_HOOK_PORT", str(env_port))
+    monkeypatch.setenv("SOLUS_HOOK_PORT", str(env_port))
     cfg = _cfg(tmp_path, f"hook:\n  port: {file_port}\n")
     assert _bound(App(cfg))[1] == env_port
 

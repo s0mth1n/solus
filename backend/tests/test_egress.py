@@ -114,7 +114,7 @@ def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
     ctx = _ctx(tmp_path)
     out = _tool("shell", {"command": "curl -s https://example.com"}, ctx)
     assert "refused" in out and "cannot prove its sandbox" in out
@@ -153,7 +153,7 @@ def test_the_order_of_the_two_refusals_is_the_product_order(
     instead. Each refusal names its own reason and never the other's, so
     swapping the order reds here rather than reading fine in review.
     """
-    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
 
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
@@ -372,7 +372,7 @@ def test_the_card_sites_ask_before_they_card(monkeypatch):
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
     line = agent_mod._network_without_a_sandbox("curl -s https://example.com")
     assert line.startswith("I didn't run that"), line
     assert "cannot prove its sandbox" in line and "web_fetch" in line

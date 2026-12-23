@@ -457,7 +457,7 @@ class Browser(FormOps):
         self.download_dir = download_dir
         self.upload_roots = list(upload_roots or [])
         self.dialogs: list[str] = []
-        self.endpoint = (endpoint or os.environ.get("STICK_CDP", DEFAULT_ENDPOINT)).rstrip("/")
+        self.endpoint = (endpoint or os.environ.get("SOLUS_CDP", DEFAULT_ENDPOINT)).rstrip("/")
         self.chromium = chromium
         self.autolaunch = autolaunch
         self._proc = None
@@ -2034,7 +2034,7 @@ def register(app) -> None:
         if mode == "auto":
             mode = "app"        # the app says where its bridge is: use it
     data_dir = getattr(cfg, "data_dir", "") or "."
-    token_file = os.environ.get("STICK_ARC_TOKEN_FILE",
+    token_file = os.environ.get("SOLUS_ARC_TOKEN_FILE",
                                 os.path.join(data_dir, "arc_token"))
     app.browser = AutoBrowser(
         AppBrowser(host=host, port=port, token_file=token_file),

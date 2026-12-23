@@ -136,7 +136,7 @@ def _data_with_a_store(tmp_path, monkeypatch):
     (data / "add.wasm").write_bytes(ADD_WASM)
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
     return data
 
 

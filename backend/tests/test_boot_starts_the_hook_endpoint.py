@@ -28,9 +28,9 @@ class _Stop(Exception):
 
 
 def test_run_forever_binds_the_hook_endpoint(tmp_path, monkeypatch):
-    monkeypatch.setenv("STICK_HOOK_SECRET", "test-secret")
-    monkeypatch.setenv("STICK_HOOK_NAMES", "github")
-    monkeypatch.setenv("STICK_HOOK_PORT", "0")
+    monkeypatch.setenv("SOLUS_HOOK_SECRET", "test-secret")
+    monkeypatch.setenv("SOLUS_HOOK_NAMES", "github")
+    monkeypatch.setenv("SOLUS_HOOK_PORT", "0")
     srv = MockLLMServer([])
     os.environ["K1"] = "test"
     cfg = make_cfg(tmp_path, [Provider(name="p1", base_url=srv.url,

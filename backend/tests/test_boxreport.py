@@ -136,4 +136,4 @@ def test_the_screen_says_which_file_it_could_not_read(tmp_path, monkeypatch):
     sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
     assert "could not be read" in sec["line"]
     assert "refused rather than run unconfined" in sec["line"]
-    assert "STICK_REQUIRE_SANDBOX is set" not in sec["line"]
+    assert "SOLUS_REQUIRE_SANDBOX is set" not in sec["line"]

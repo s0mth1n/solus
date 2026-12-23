@@ -22,7 +22,7 @@ CONFIG = """\
 deployment: "test"
 telegram:
   enabled: {tg}
-  token_env: STICK_TG_TOKEN
+  token_env: SOLUS_TG_TOKEN
   allowed_users: {ids}
 services:
   app_api: true
@@ -117,14 +117,14 @@ def test_a_store_that_will_not_open_is_a_problem(tmp_path):
 
 
 def test_empty_allowlist_with_silent_strangers_is_a_problem(tmp_path):
-    os.environ["STICK_TG_TOKEN"] = "123:abc"
+    os.environ["SOLUS_TG_TOKEN"] = "123:abc"
     try:
         h = H.health(_cfg(tmp_path, tg="true", ids="[]"), probe_telegram=False)
         assert any("allowlist is empty" in p for p in h["problems"])
         assert h["telegram"]["token"] == "set"
         assert "123:abc" not in str(h)
     finally:
-        os.environ.pop("STICK_TG_TOKEN", None)
+        os.environ.pop("SOLUS_TG_TOKEN", None)
 
 
 def test_token_file_is_read_when_the_env_is_empty(tmp_path):
@@ -134,12 +134,12 @@ def test_token_file_is_read_when_the_env_is_empty(tmp_path):
     os.makedirs(data, exist_ok=True)
     (data / "telegram_token").write_text("999:from-the-file\n")
     os.chmod(data / "telegram_token", 0o600)
-    os.environ.pop("STICK_TG_TOKEN", None)
+    os.environ.pop("SOLUS_TG_TOKEN", None)
     assert load(p).telegram_token == "999:from-the-file"
 
 
 def test_render_never_prints_the_token(tmp_path):
-    os.environ["STICK_TG_TOKEN"] = "123:secret-token-value"
+    os.environ["SOLUS_TG_TOKEN"] = "123:secret-token-value"
     try:
         h = H.health(_cfg(tmp_path, tg="true", ids="[42]"),
                      probe_telegram=False)
@@ -148,7 +148,7 @@ def test_render_never_prints_the_token(tmp_path):
         assert "token set" in text
         assert "allowlist 1" in text
     finally:
-        os.environ.pop("STICK_TG_TOKEN", None)
+        os.environ.pop("SOLUS_TG_TOKEN", None)
 
 
 @pytest.mark.timeout(60)

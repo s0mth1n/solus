@@ -105,7 +105,7 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         deployment: "x"
         telegram:
           enabled: false
-          token_env: STICK_TG_TOKEN
+          token_env: SOLUS_TG_TOKEN
           allowed_users: []
         paths:
           data: ./data
@@ -191,14 +191,14 @@ def _env(tmp_path, repo, bin_dir, **extra):
     if not swaps.exists():
         swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n")
     env.update({
-        "STICK_SWAPS_FILE": str(swaps),
+        "SOLUS_SWAPS_FILE": str(swaps),
         "PATH": f"{bin_dir}:{env['PATH']}",
-        "STICK_ROOT": str(tmp_path / "root"),
-        "STICK_REPO": str(repo),
-        "STICK_BRANCH": "main",
-        "STICK_TEST_FAST": "1",
-        "STICK_TG_TOKEN": "123:fake",
-        "STICK_TG_USER_ID": "424242",
+        "SOLUS_ROOT": str(tmp_path / "root"),
+        "SOLUS_REPO": str(repo),
+        "SOLUS_BRANCH": "main",
+        "SOLUS_TEST_FAST": "1",
+        "SOLUS_TG_TOKEN": "123:fake",
+        "SOLUS_TG_USER_ID": "424242",
         "OPENROUTER_API_KEY": "sk-or-test",
         "PYTHONPATH": "",
     })

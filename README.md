@@ -41,7 +41,7 @@ session scope in the journal, so a token passed there outlives the install.
 
 ```sh
 install -m 600 /dev/null "<secrets-file>"
-printf 'STICK_GIT_TOKEN=%s\nSTICK_TG_TOKEN=%s\nSTICK_TG_USER_ID=%s\n' "<pat>" "<bot token>" "<your id>" >> "<secrets-file>"
+printf 'SOLUS_GIT_TOKEN=%s\nSOLUS_TG_TOKEN=%s\nSOLUS_TG_USER_ID=%s\n' "<pat>" "<bot token>" "<your id>" >> "<secrets-file>"
 sudo bash deploy/install.sh --secrets "<secrets-file>"
 ```
 
@@ -152,7 +152,7 @@ markers, and everything else it can do, is [docs/CAPABILITIES.md](docs/CAPABILIT
   No provider key, no model: the free tiers need an account each.
 - **Not hardened for hostile input.** The shell runs under `bubblewrap` when
   it is installed, and the instance refuses to start unsandboxed when
-  `STICK_REQUIRE_SANDBOX=1`; without it, the shell is limited by a guardrail
+  `SOLUS_REQUIRE_SANDBOX=1`; without it, the shell is limited by a guardrail
   rather than a boundary. See the sandbox section of
   [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
 - **No browser on a 512 MB box.** An idle headless Chromium does not fit

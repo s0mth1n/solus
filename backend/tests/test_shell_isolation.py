@@ -42,7 +42,7 @@ def _go(cmd, timeout=5, **kw):
 
 
 def test_env_is_scrubbed(monkeypatch):
-    monkeypatch.setenv("STICK_TG_TOKEN", "leaky")
+    monkeypatch.setenv("SOLUS_TG_TOKEN", "leaky")
     monkeypatch.setenv("OPENROUTER_API_KEY", "leaky")
     rc, _, out = _go("env")
     assert rc == 0 and "leaky" not in out
@@ -214,7 +214,7 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     nobody can read, so the shell is refused and the reason says which file.
     The shape is nanobot's sandbox_check (state + reason, "disabled" kept apart
     from "unavailable")."""
-    monkeypatch.delenv("STICK_REQUIRE_SANDBOX", raising=False)
+    monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
                                  "reason": "launcher_missing", "detail": ""})
@@ -230,13 +230,13 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
                                                "detail": "", "launcher": ""})
     good = tmp_path / "c.yaml"
     good.write_text("limits:\n  shell_sandbox_required: true\n")
-    monkeypatch.setenv("STICK_CONFIG", str(good))
+    monkeypatch.setenv("SOLUS_CONFIG", str(good))
     assert shellrun.require_sandbox() is True
     good.write_text("limits:\n  shell_sandbox_required: false\n")
     assert shellrun.require_sandbox() is False
 
     # no config at all: a Fresh box, nothing required, and the command runs
-    monkeypatch.setenv("STICK_CONFIG", str(tmp_path / "missing.yaml"))
+    monkeypatch.setenv("SOLUS_CONFIG", str(tmp_path / "missing.yaml"))
     assert shellrun.require_sandbox_state()["state"] == "not_required"
     rc, note, out = _go("echo hi")
     assert rc == 0 and "hi" in out, (rc, note, out)
@@ -244,7 +244,7 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     # there, and unparseable: strict, refused, and the note says why
     bad = tmp_path / "bad.yaml"
     bad.write_text("limits: [\n")
-    monkeypatch.setenv("STICK_CONFIG", str(bad))
+    monkeypatch.setenv("SOLUS_CONFIG", str(bad))
     assert shellrun.require_sandbox_state()["state"] == "cannot_tell"
     assert shellrun.require_sandbox() is True
     rc, note, out = _go("echo hi")
@@ -257,7 +257,7 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
     noperm = tmp_path / "noperm.yaml"
     noperm.write_text("limits:\n  shell_sandbox_required: false\n")
     os.chmod(noperm, 0o000)
-    monkeypatch.setenv("STICK_CONFIG", str(noperm))
+    monkeypatch.setenv("SOLUS_CONFIG", str(noperm))
     try:
         st = shellrun.require_sandbox_state()
         if os.geteuid() != 0:
@@ -281,10 +281,10 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
 def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
                                                                   monkeypatch):
     """The deployed unit passes the config as argv[0] with the working
-    directory elsewhere, and nothing set STICK_CONFIG. So the gate looked for
+    directory elsewhere, and nothing set SOLUS_CONFIG. So the gate looked for
     ./config.yaml, found nothing, and read that as "no config": a file saying
     shell_sandbox_required: true never reached it. Pinned at the seam the app
-    uses, with the file in another directory and STICK_CONFIG unset.
+    uses, with the file in another directory and SOLUS_CONFIG unset.
 
     THIS TEST CALLS THE REAL PINNER, so it writes the process environment, and
     monkeypatch cannot undo a write made after its snapshot. The autouse
@@ -295,7 +295,7 @@ def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
     import os as _os
 
     from stick import __main__ as entry
-    monkeypatch.delenv("STICK_CONFIG", raising=False)
+    monkeypatch.delenv("SOLUS_CONFIG", raising=False)
     elsewhere = tmp_path / "etc"
     elsewhere.mkdir()
     cfg = elsewhere / "config.yaml"
@@ -307,6 +307,6 @@ def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
     assert shellrun.require_sandbox_state()["state"] == "not_required"
 
     assert entry._pin_config_env(str(cfg)) == str(cfg)
-    assert _os.environ["STICK_CONFIG"] == str(cfg)
+    assert _os.environ["SOLUS_CONFIG"] == str(cfg)
     assert shellrun.require_sandbox_state()["state"] == "required"
     assert shellrun.require_sandbox() is True

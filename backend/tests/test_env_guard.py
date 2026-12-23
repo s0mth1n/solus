@@ -146,7 +146,7 @@ def test_the_install_runs_it_after_the_venv_is_built():
     pip_at = text.index("pip_install()")
     call_at = text.index('env_guard "$PREFIX"')
     assert call_at > pip_at, "the guard runs before the venv is built"
-    fast_at = text.index('STICK_TEST_FAST:-0}" = "1"')
+    fast_at = text.index('SOLUS_TEST_FAST:-0}" = "1"')
     assert fast_at < pip_at, "the fast path no longer comes first"
 
 
@@ -157,6 +157,6 @@ def test_a_test_root_is_not_judged():
     always has."""
     text = open(SCRIPT).read()
     assert "pyvenv.cfg" in text, "the guard judges test roots too"
-    guard_at = text.index("-m stick.envcheck")
+    guard_at = text.index("-m solus.envcheck")
     cfg_at = text.index("pyvenv.cfg")
     assert cfg_at < guard_at, "the venv check comes after the guard runs"

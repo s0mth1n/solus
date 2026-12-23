@@ -8,18 +8,18 @@ anything.
 ## 1. The one command
 
 ```sh
-sudo STICK_GIT_TOKEN=<pat> STICK_TG_TOKEN=<bot token> STICK_TG_USER_ID=<your id> \
+sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<bot token> SOLUS_TG_USER_ID=<your id> \
   bash deploy/install.sh
 ```
 
 Run it from a checkout of this repo (`git clone` it anywhere first, for
-example `/root/solus`). `STICK_GIT_TOKEN` is the classic PAT with `repo`; it
+example `/root/solus`). `SOLUS_GIT_TOKEN` is the classic PAT with `repo`; it
 is used only for the clone and is never written into the tree or passed in
 argv.
 
-Optional: `STICK_BRANCH` (default: the branch the script runs from),
+Optional: `SOLUS_BRANCH` (default: the branch the script runs from),
 `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, `GROQ_API_KEY`,
-`ZAI_API_KEY`. Preview without changing anything: `STICK_DRY_RUN=1`.
+`ZAI_API_KEY`. Preview without changing anything: `SOLUS_DRY_RUN=1`.
 
 What it does, printing a step line for each:
 
@@ -214,7 +214,7 @@ are in HOSTING.md.
 
 ## Sandbox is required in production
 
-Run the cloud profile with `STICK_REQUIRE_SANDBOX=1`. The path guardrail in
+Run the cloud profile with `SOLUS_REQUIRE_SANDBOX=1`. The path guardrail in
 `stick/shellrun.py` (confine / confine_cmd) is a guardrail, not the boundary:
 it refuses traversals, symlinks out of his folder, variable-built paths, writes
 to system roots and the bare root, and it cannot confine an arbitrary

@@ -25,12 +25,12 @@ import subprocess
 import sys
 import time
 
-TOKEN_ENV = "STICK_GIT_TOKEN"
+TOKEN_ENV = "SOLUS_GIT_TOKEN"
 
 
 def prefix_of() -> str:
     """Where this install lives: the setting, or the checkout around this file."""
-    p = (os.environ.get("STICK_PREFIX") or "").strip()
+    p = (os.environ.get("SOLUS_PREFIX") or "").strip()
     if p:
         return p
     here = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -39,7 +39,7 @@ def prefix_of() -> str:
 
 
 def token_path() -> str:
-    return (os.environ.get("STICK_GIT_TOKEN_FILE") or "").strip()
+    return (os.environ.get("SOLUS_GIT_TOKEN_FILE") or "").strip()
 
 
 def _git(prefix: str, *args: str) -> tuple:
@@ -166,7 +166,7 @@ def run(prefix: str = "", branch: str = "", timeout: float = 1800.0) -> dict:
                 "seconds": 0.0}
     env = dict(os.environ)
     if branch:
-        env["STICK_BRANCH"] = branch
+        env["SOLUS_BRANCH"] = branch
     priv = _privilege(st["installer"])
     if not priv["how"]:
         # refused before anything starts: a half-run upgrade is worse than a

@@ -149,7 +149,7 @@ def test_deny_blocks_command_and_task_still_ends(tmp_path, monkeypatch):
     # bound would be refused before the card and the test would be asserting a
     # card for a command that cannot run. tmp_path is his folder here; the
     # assertion is untouched.
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
     marker = tmp_path / "ran.txt"
     app, srv = make_app(
         tmp_path, _approval_script(f"git push origin main; touch {marker}"))

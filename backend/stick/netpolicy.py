@@ -3,7 +3,7 @@
 Deny wins. If an allow list exists, only matching hosts pass. A rule
 matches the host itself and every subdomain ("example.com" covers
 "www.example.com"). Rules come from config (net.allow / net.deny) and the
-STICK_NET_ALLOW / STICK_NET_DENY environment lists.
+SOLUS_NET_ALLOW / SOLUS_NET_DENY environment lists.
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ def _norm(rules) -> list[str]:
 
 def configure(allow=None, deny=None) -> None:
     global _allow, _deny
-    env_a = [x for x in os.environ.get("STICK_NET_ALLOW", "").split(",") if x]
-    env_d = [x for x in os.environ.get("STICK_NET_DENY", "").split(",") if x]
+    env_a = [x for x in os.environ.get("SOLUS_NET_ALLOW", "").split(",") if x]
+    env_d = [x for x in os.environ.get("SOLUS_NET_DENY", "").split(",") if x]
     _allow = _norm(list(allow or []) + env_a)
     _deny = _norm(list(deny or []) + env_d)
 

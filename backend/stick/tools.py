@@ -4507,7 +4507,7 @@ async def _pre_push_review(args, ctx, app):
         return ("Installed the pre-push review at %s.\nIt runs on every "
                 "push, prints what it found and how long it took, and blocks "
                 "only on a new swallowed exception, a secret, or a test that "
-                "cannot fail.\nTo skip it once: STICK_SKIP_HOOK=1 git push "
+                "cannot fail.\nTo skip it once: SOLUS_SKIP_HOOK=1 git push "
                 "(recorded in %s).%s"
                 % (got["hook"], _pp.LOG,
                    "\nYour existing hook was kept and still runs after it."

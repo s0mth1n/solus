@@ -187,12 +187,12 @@ def _fakebin(tmp_path):
             alive && kill "$pid" 2>/dev/null
             rm -f {pidfile}
             sleep 0.1
-            nohup python3 {stub} "$STICK_ROOT/var/lib/solus/data" \\
-              "$STICK_ROOT/opt/solus" {pidfile} >/dev/null 2>&1 &
+            nohup python3 {stub} "$SOLUS_ROOT/var/lib/solus/data" \\
+              "$SOLUS_ROOT/opt/solus" {pidfile} >/dev/null 2>&1 &
             echo $! > {pidfile}
             i=0
             while [ $i -lt 100 ]; do
-              [ -f "$STICK_ROOT/var/lib/solus/data/.running-build" ] && break
+              [ -f "$SOLUS_ROOT/var/lib/solus/data/.running-build" ] && break
               sleep 0.05; i=$((i+1))
             done
             exit 0 ;;
@@ -208,10 +208,10 @@ def _fakebin(tmp_path):
 def _env(tmp_path, repo, fakebin):
     e = dict(os.environ)
     e.update({"PATH": f"{fakebin}:{e['PATH']}",
-              "STICK_ROOT": str(tmp_path / "root"),
-              "STICK_REPO": str(repo), "STICK_BRANCH": "main",
-              "STICK_TEST_FAST": "1",
-              "STICK_TG_TOKEN": "123:fake", "STICK_TG_USER_ID": "424242",
+              "SOLUS_ROOT": str(tmp_path / "root"),
+              "SOLUS_REPO": str(repo), "SOLUS_BRANCH": "main",
+              "SOLUS_TEST_FAST": "1",
+              "SOLUS_TG_TOKEN": "123:fake", "SOLUS_TG_USER_ID": "424242",
               "OPENROUTER_API_KEY": "sk-or-test"})
     return e
 

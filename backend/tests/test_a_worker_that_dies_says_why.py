@@ -46,7 +46,7 @@ def _app(tmp_path, script, mem_mb=384, mode="on"):
         f"  data: {tmp_path}",
         "telegram:",
         "  enabled: true",
-        "  token_env: STICK_TG_TOKEN_TEST",
+        "  token_env: SOLUS_TG_TOKEN_TEST",
         "  allowed_users: [1]",
         "providers:",
         "  - name: p1",
@@ -59,7 +59,7 @@ def _app(tmp_path, script, mem_mb=384, mode="on"):
         f"  worker_mem_mb: {mem_mb}",
     ]) + "\n")
     os.environ["K1"] = "test"
-    os.environ["STICK_TG_TOKEN_TEST"] = "test"
+    os.environ["SOLUS_TG_TOKEN_TEST"] = "test"
     cfg = configmod.load(str(cfg_path))
     cfg.require_search = False
     app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())

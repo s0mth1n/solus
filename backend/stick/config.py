@@ -383,7 +383,7 @@ class Config:
     gateway_enabled: bool = False   # serve the OpenAI-compatible key pool
     gateway_host: str = "127.0.0.1"
     gateway_port: int = 8788
-    gateway_token_env: str = "STICK_GATEWAY_TOKEN"  # optional bearer for instances
+    gateway_token_env: str = "SOLUS_GATEWAY_TOKEN"  # optional bearer for instances
     gateway_probe: bool = True      # ask each key which models it can call at start
     gateway_account_rpm: int = 40   # published per-ACCOUNT ceiling (not per key)
     gateway_account_rpd: int = 10000
@@ -598,7 +598,7 @@ class Config:
     @property
     def telegram_enabled(self) -> bool:
         """Telegram runs only when telegram.enabled is true (or
-        STICK_TG_ENABLED) and a bot token is set. Allowed ids are
+        SOLUS_TG_ENABLED) and a bot token is set. Allowed ids are
         optional: with none, the owner links their account by pairing
         code. Otherwise Solus is app-only (needs services.app_api)."""
         return bool(self.telegram_on and self.telegram_token)
@@ -626,7 +626,7 @@ class Config:
                      for n in ("telegram_token", "telegram.json",
                                "solus.db", "solus.db-wal", "solus.db-shm")}
         env_file = (self.telegram_token_file
-                    or os.environ.get("STICK_TG_TOKEN_FILE", "")).strip()
+                    or os.environ.get("SOLUS_TG_TOKEN_FILE", "")).strip()
         if env_file:
             bot_files.add(os.path.realpath(env_file))
         if p in bot_files:
@@ -655,7 +655,7 @@ class Config:
         if v:
             return v
         _file = (self.telegram_token_file
-                 or os.environ.get("STICK_TG_TOKEN_FILE", "").strip())
+                 or os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip())
         for path in (_file,
                      os.path.join(self.data_dir, "telegram_token")):
             if not path:
@@ -671,10 +671,10 @@ class Config:
 
 
 def _tg_users(tg: dict) -> list[int]:
-    """Allowed ids from the file plus STICK_TG_ALLOWED_USERS (csv). Both
+    """Allowed ids from the file plus SOLUS_TG_ALLOWED_USERS (csv). Both
     are optional now: people can also be approved by pairing code."""
     ids = [int(u) for u in tg.get("allowed_users", [])]
-    for part in os.environ.get("STICK_TG_ALLOWED_USERS", "").split(","):
+    for part in os.environ.get("SOLUS_TG_ALLOWED_USERS", "").split(","):
         part = part.strip()
         if part.isdigit() and int(part) not in ids:
             ids.append(int(part))
@@ -769,8 +769,8 @@ def load(path: str) -> Config:
         saved = onboarding.load_saved(
             (raw.get("paths") or {}).get("data", "./data"))
         if saved:
-            if not os.environ.get(tg.get("token_env", "STICK_TG_TOKEN")):
-                os.environ[tg.get("token_env", "STICK_TG_TOKEN")] = saved["token"]
+            if not os.environ.get(tg.get("token_env", "SOLUS_TG_TOKEN")):
+                os.environ[tg.get("token_env", "SOLUS_TG_TOKEN")] = saved["token"]
             tg["enabled"] = bool(saved.get("enabled", True))
             tg["allowed_users"] = sorted(set(
                 [int(u) for u in tg.get("allowed_users", [])]
@@ -792,9 +792,9 @@ def load(path: str) -> Config:
         userbot_session=str(ub.get("session") or ""),
         telegram_token_file=str(tg.get("token_file", "") or ""),
         sandbox_launcher=str(limits.get("sandbox_launcher", "") or ""),
-        telegram_token_env=tg.get("token_env", "STICK_TG_TOKEN"),
+        telegram_token_env=tg.get("token_env", "SOLUS_TG_TOKEN"),
         whatsapp_on=(wa.get("enabled", False) is True
-                     or os.environ.get("STICK_WA_ENABLED", "").lower()
+                     or os.environ.get("SOLUS_WA_ENABLED", "").lower()
                      in ("1", "true", "yes")),
         whatsapp_allowed=[str(n) for n in (wa.get("allowed_numbers") or [])],
         whatsapp_host=str(wa.get("host", "127.0.0.1")),
@@ -805,7 +805,7 @@ def load(path: str) -> Config:
         hook_port=int((raw.get("hook") or {}).get("port", 8791) or 8791),
         allowed_users=_tg_users(tg),
         telegram_on=(tg.get("enabled", False) is True
-                     or os.environ.get("STICK_TG_ENABLED", "").lower()
+                     or os.environ.get("SOLUS_TG_ENABLED", "").lower()
                      in ("1", "true", "yes")),
         telegram_unknown_senders=str(
             tg.get("unknown_senders", "silent")).strip().lower(),
@@ -950,7 +950,7 @@ def load(path: str) -> Config:
         gateway_host=str((raw.get("gateway") or {}).get("host", "127.0.0.1")),
         gateway_port=int((raw.get("gateway") or {}).get("port", 8788)),
         gateway_token_env=str((raw.get("gateway") or {}).get(
-            "token_env", "STICK_GATEWAY_TOKEN")),
+            "token_env", "SOLUS_GATEWAY_TOKEN")),
         gateway_probe=bool((raw.get("gateway") or {}).get("probe", True)),
         gateway_account_rpm=int((raw.get("gateway") or {}).get(
             "account_rpm", 40)),
@@ -1006,13 +1006,13 @@ def load(path: str) -> Config:
         pass
     # the environment wins over the file: two switches that can disagree is how
     # a box ends up unconfined while looking configured
-    _req = str(os.environ.get("STICK_REQUIRE_SANDBOX", "")).strip().lower()
+    _req = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower()
     if _req:
         cfg.shell_sandbox_required = _req in ("1", "true", "yes", "on")
     # the lane's model dir: the yaml key is an override, and the environment
     # wins over the file, as it does for the sandbox switch. The override is
     # process-global, so a load with no key clears one an earlier load set.
-    _embed = ("" if os.environ.get("STICK_EMBED_MODEL")
+    _embed = ("" if os.environ.get("SOLUS_EMBED_MODEL")
               else (cfg.embed_model_path or ""))
     if _embed or _EMBED_OVERRIDE[0]:
         from . import embedding
@@ -1027,8 +1027,8 @@ def load(path: str) -> Config:
     # must not disagree with itself.
     try:
         if cfg.sandbox_launcher and not os.environ.get(
-                "STICK_SANDBOX_LAUNCHER"):
-            os.environ["STICK_SANDBOX_LAUNCHER"] = cfg.sandbox_launcher
+                "SOLUS_SANDBOX_LAUNCHER"):
+            os.environ["SOLUS_SANDBOX_LAUNCHER"] = cfg.sandbox_launcher
     except Exception:              # noqa: BLE001 - a load never dies here
         pass
     return cfg

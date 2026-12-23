@@ -64,15 +64,15 @@ def test_a_server_whose_credential_is_missing_is_reported_not_offered(
     """A credential that is not there is a fact to say, not a server to
     half-load: the loader names the variable and the server does not appear,
     so nothing offers a tool that could only fail."""
-    monkeypatch.delenv("STICK_TEST_MCP_TOKEN", raising=False)
+    monkeypatch.delenv("SOLUS_TEST_MCP_TOKEN", raising=False)
     p = _write_cfg(tmp_path, {
         "mail": {"transport": "stdio", "command": "npx",
                  "args": ["-y", "gmail-mcp@2.4.1"],
-                 "env": {"GMAIL_TOKEN": "${STICK_TEST_MCP_TOKEN}"}}})
+                 "env": {"GMAIL_TOKEN": "${SOLUS_TEST_MCP_TOKEN}"}}})
     servers, problems = mcp.load_config(p)
     # the loader names the variable rather than swallowing it, and the entry
     # stays in the config so the start failure is reported with its reason
-    assert any("STICK_TEST_MCP_TOKEN" in w and "mail" in w for w in problems), \
+    assert any("SOLUS_TEST_MCP_TOKEN" in w and "mail" in w for w in problems), \
         problems
     # and nothing is offered from a server that cannot start: no tools before
     # a start, so the front cannot call a tool that could only fail

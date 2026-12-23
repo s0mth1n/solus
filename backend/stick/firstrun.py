@@ -281,7 +281,7 @@ def _write_config(path: str, st: dict, data_dir: str) -> None:
         f"timezone: {st.get('timezone') or inf['timezone']}",
         "telegram:",
         f"  enabled: {'true' if st.get('channel') == 'telegram' else 'false'}",
-        "  token_env: STICK_TG_TOKEN",
+        "  token_env: SOLUS_TG_TOKEN",
         "  allowed_users: [" + ", ".join(str(u) for u in
                                         st.get("allowed_users") or []) + "]",
         "whatsapp:",

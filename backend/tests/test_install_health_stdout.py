@@ -71,8 +71,8 @@ exec {real_grep} "$@"
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("STICK_TEST_FAST", None)
-    env["STICK_SOAK_SECONDS"] = "0"
+    env.pop("SOLUS_TEST_FAST", None)
+    env["SOLUS_SOAK_SECONDS"] = "0"
 
     stderr_path = tmp_path / "installer.stderr"
     with stderr_path.open("wb") as stderr_file:

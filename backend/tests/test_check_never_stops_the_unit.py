@@ -35,7 +35,7 @@ class _Cfg(types.SimpleNamespace):
 def _cfg(tmp_path):
     return _Cfg(
         data_dir=str(tmp_path), telegram_on=True, telegram_token="123:x",
-        telegram_token_env="STICK_TG_TOKEN", allowed_users=[1],
+        telegram_token_env="SOLUS_TG_TOKEN", allowed_users=[1],
         telegram_unknown_senders="silent", shell_sandbox_required=True,
         any_usable=lambda: True)
 

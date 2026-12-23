@@ -34,7 +34,7 @@ def test_a_check_that_cannot_drop_is_a_skip_not_a_fail(monkeypatch):
         return types.SimpleNamespace(pw_uid=os.geteuid() + 1, pw_name=name)
 
     monkeypatch.setattr(doctor, "_target_user",
-                        lambda cfg=None: ("solus-shell", "STICK_SHELL_USER"))
+                        lambda cfg=None: ("solus-shell", "SOLUS_SHELL_USER"))
     monkeypatch.setattr(pwd, "getpwnam", _pw)
     try:
         rep = doctor.confinement_report(_Cfg())

@@ -193,12 +193,12 @@ def test_the_sandbox_switch_is_the_environment_not_the_file(tmp_path):
                  "    api_key_env: NVIDIA_API_KEY\n    model: m\n")
     os.environ["NVIDIA_API_KEY"] = "sk-x"
     try:
-        os.environ.pop("STICK_REQUIRE_SANDBOX", None)
+        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
         assert config_mod.load(str(p)).shell_sandbox_required is False
-        os.environ["STICK_REQUIRE_SANDBOX"] = "1"
+        os.environ["SOLUS_REQUIRE_SANDBOX"] = "1"
         assert config_mod.load(str(p)).shell_sandbox_required is True
     finally:
-        os.environ.pop("STICK_REQUIRE_SANDBOX", None)
+        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
 
 
 def test_the_apps_own_token_is_refused_without_a_cfg(tmp_path):

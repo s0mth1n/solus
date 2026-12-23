@@ -59,12 +59,12 @@ def test_pairing_expires(tmp_path):
 
 
 def test_saved_pairing_enables_telegram_on_load(tmp_path, monkeypatch):
-    monkeypatch.delenv("STICK_TG_TOKEN", raising=False)
+    monkeypatch.delenv("SOLUS_TG_TOKEN", raising=False)
     o = ob.Onboarding(str(tmp_path))
     pid = o.start()["pairing_id"]
     o.submit_token(pid, TOKEN)
     o.apply(pid, ["42"])
-    monkeypatch.delenv("STICK_TG_TOKEN", raising=False)
+    monkeypatch.delenv("SOLUS_TG_TOKEN", raising=False)
     cfg_path = tmp_path / "c.json"
     cfg_path.write_text(json.dumps({
         "providers": [{"name": "p", "base_url": "http://x/v1", "api_key_env": "K", "model": "m"}], "paths": {"data": str(tmp_path)}}))

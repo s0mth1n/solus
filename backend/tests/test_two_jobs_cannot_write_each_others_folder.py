@@ -60,7 +60,7 @@ def _drive(tmp_path, monkeypatch):
     ws.mkdir()
     data = tmp_path / "data"
     data.mkdir()
-    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
     confinement.reset()
     one = _scratch(ws, 4801)
     two = _scratch(ws, 4802)

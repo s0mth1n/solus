@@ -47,7 +47,7 @@ getting its quoting wrong) and three of them were real bypasses once.
 IT IS A CONJUNCTION, NOT A PROPERTY. The box measured on 12-17 holds because
 three separate things hold at once: bubblewrap is present at /usr/bin/bwrap,
 the drop to the shell user works in-process at command launch, and
-STICK_REQUIRE_SANDBOX, set to 1, makes a failed probe refuse instead of
+SOLUS_REQUIRE_SANDBOX, set to 1, makes a failed probe refuse instead of
 run. None of
 the three is a property of the deployment; any one of them going missing is
 exactly the case this predicate covers. A reader who takes "the sandbox works"

@@ -25,7 +25,7 @@ def _proc_app(tmp_path, script, mode="on"):
         f"  data: {tmp_path}",
         "telegram:",
         "  enabled: true",
-        "  token_env: STICK_TG_TOKEN_TEST",
+        "  token_env: SOLUS_TG_TOKEN_TEST",
         "  allowed_users: [1]",
         "providers:",
         "  - name: p1",
@@ -37,7 +37,7 @@ def _proc_app(tmp_path, script, mode="on"):
         f"  worker_process_mode: {mode}",
     ]) + "\n")
     os.environ["K1"] = "test"
-    os.environ["STICK_TG_TOKEN_TEST"] = "test"
+    os.environ["SOLUS_TG_TOKEN_TEST"] = "test"
     cfg = configmod.load(str(cfg_path))
     cfg.require_search = False
     app = Stick(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
@@ -214,7 +214,7 @@ def test_worker_process_mode_yaml_bools(tmp_path):
               data: {tmp_path}
             telegram:
               enabled: true
-              token_env: STICK_TG_TOKEN_TEST
+              token_env: SOLUS_TG_TOKEN_TEST
               allowed_users: [1]
             providers:
               - name: p1
@@ -504,10 +504,10 @@ def test_config_data_dir_is_absolute(tmp_path):
     """A worker subprocess runs with cwd = the scratch: a relative data
     dir would re-resolve against it and double the scratch (out/w1/w1)."""
     p = tmp_path / "rel.yaml"
-    os.environ["STICK_TG_TOKEN_TEST"] = "test"
+    os.environ["SOLUS_TG_TOKEN_TEST"] = "test"
     p.write_text("paths:\n  data: ./rel_data\n"
                      "telegram:\n  enabled: true\n"
-                     "  token_env: STICK_TG_TOKEN_TEST\n"
+                     "  token_env: SOLUS_TG_TOKEN_TEST\n"
                      "  allowed_users: [1]\nproviders:\n"
                      "  - name: p1\n    base_url: http://x/v1\n"
                      "    api_key_env: K1\n    model: m1\n")

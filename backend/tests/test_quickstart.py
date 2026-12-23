@@ -79,7 +79,7 @@ def test_every_failure_a_fresh_box_hits_is_recorded_with_its_fix(run):
         assert c["fix"], f"{name} has no fix"
     # each printed line is the real one, not a paraphrase
     assert "no provider has its key" in cases["no model key"]["prints"]
-    assert "STICK_TG_TOKEN" in cases["no bot token"]["prints"]
+    assert "SOLUS_TG_TOKEN" in cases["no bot token"]["prints"]
     assert "already holds" in cases["a second instance on the same data dir"][
         "prints"]
     assert "reachable" in cases["the app api port already in use"]["prints"]

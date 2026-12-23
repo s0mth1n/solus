@@ -181,7 +181,7 @@ def test_a_symlink_out_of_the_workspace_is_refused(monkeypatch):
         with open(os.path.join(outside, "secret"), "w", encoding="utf-8") as f:
             f.write("not yours")
         os.symlink(outside, os.path.join(ws, "link"))
-        monkeypatch.setenv("STICK_WORKSPACE_ROOT", ws)
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", ws)
         shellrun._STATE.clear()
         bad = shellrun.confine_cmd("cat link/secret", ws, confined=True)
         assert bad and bad[0][2] in ("outside", "unready")

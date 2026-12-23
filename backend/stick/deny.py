@@ -14,10 +14,10 @@ What is denied:
     the key that opens it, its config, its log, its MCP list and its pairing
     file;
   - the folder the app's key material lives in, derived from where
-    STICK_ENV_FILE and STICK_GIT_TOKEN_FILE point rather than written down as
+    SOLUS_ENV_FILE and SOLUS_GIT_TOKEN_FILE point rather than written down as
     a path: a key file beside them is a key file whatever it is called;
   - anything the config names as denied (paths.deny, or the
-    STICK_DENY_PATHS environment list).
+    SOLUS_DENY_PATHS environment list).
 
 A path inside the data folder that is not one of those files is left alone
 on purpose. The agent's own work lives there (out/), and on the phone his
@@ -45,7 +45,7 @@ from __future__ import annotations
 import os
 import re
 
-ENV_DENY = "STICK_DENY_PATHS"
+ENV_DENY = "SOLUS_DENY_PATHS"
 
 # file names that are a database wherever they sit inside the data folder
 _DB_SUFFIX = (".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite",
@@ -136,7 +136,7 @@ def secret_files(cfg=None) -> list:
     environment the unit loads, so nothing has to guess at a path.
     """
     out = []
-    for name in ("STICK_GIT_TOKEN_FILE", "STICK_ENV_FILE"):
+    for name in ("SOLUS_GIT_TOKEN_FILE", "SOLUS_ENV_FILE"):
         v = (os.environ.get(name) or "").strip()
         if v:
             out.append(v)
@@ -162,14 +162,14 @@ def secret_dirs(cfg=None) -> list[str]:
     """The folders the deploy keeps its key material in, derived not named.
 
     A path constant is right for the install it was written on and wrong for
-    the next one: the secrets folder is wherever STICK_ENV_FILE and
-    STICK_GIT_TOKEN_FILE live (12-17). Two answers are skipped on purpose - `/`
+    the next one: the secrets folder is wherever SOLUS_ENV_FILE and
+    SOLUS_GIT_TOKEN_FILE live (12-17). Two answers are skipped on purpose - `/`
     and any folder that holds the home folder - because refusing those refuses
     the box, and the point is to close a folder, not to lock the door.
     """
     out: list[str] = []
     home = _real(_home())
-    for name in ("STICK_ENV_FILE", "STICK_GIT_TOKEN_FILE"):
+    for name in ("SOLUS_ENV_FILE", "SOLUS_GIT_TOKEN_FILE"):
         value = (os.environ.get(name) or "").strip()
         if not value:
             continue

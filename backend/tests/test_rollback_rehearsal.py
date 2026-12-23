@@ -6,7 +6,7 @@ data a NEWER one has already migrated: exactly the case that mangles a store
 when it is wrong.
 
 The installer's rollback called systemctl unconditionally, so it could not run
-anywhere but a VPS; with STICK_NO_SYSTEMD it now stops the running instance and
+anywhere but a VPS; with SOLUS_NO_SYSTEMD it now stops the running instance and
 starts the old code itself, which is what makes this rehearsal possible.
 """
 import os
@@ -50,5 +50,5 @@ def test_the_rollback_is_reachable_without_systemd():
     text = open(script).read()
     rollback = text[text.index('if [ "$MODE" = "rollback" ]'):
                     text.index('say "Solus install:')]
-    assert "STICK_NO_SYSTEMD" in rollback
+    assert "SOLUS_NO_SYSTEMD" in rollback
     assert "setsid" in rollback

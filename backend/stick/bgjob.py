@@ -794,13 +794,13 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
                # "bwrap:" line and nothing else. status() reads it and never
                # reports such a job as one that ended. It is filtered out of
                # the lines shown to him.
-               f"printf '{START_MARK}%s\\n' \"$STICK_BG_ID\"\n"
+               f"printf '{START_MARK}%s\\n' \"$SOLUS_BG_ID\"\n"
                f"{command}\n"
                f"_solus_rc=$?\n"
                + ("" if _dropping else
                   f"printf '%s' \"$_solus_rc\" > "
                   f"{shlex.quote(exit_path)} 2>/dev/null\n")
-               + "printf 'SOLUS-EXIT:%s:%s\\n' \"$STICK_BG_ID\" "
+               + "printf 'SOLUS-EXIT:%s:%s\\n' \"$SOLUS_BG_ID\" "
                  "\"$_solus_rc\"\n")
     argv = []
     _confined = False
@@ -888,7 +888,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
         argv = [shell, "-c", wrapped]
     env = shellrun.scrub_env()
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
-    env["STICK_BG_ID"] = token
+    env["SOLUS_BG_ID"] = token
     env["HOME"] = os.path.abspath(cwd)
     rows = _read_registry(data_dir)
     # WHETHER IT IS CONFINED IS RECORDED, WITH THE REASON IF NOT (main 12-16).

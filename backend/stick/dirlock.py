@@ -116,8 +116,8 @@ def _write_text(path: str, text: str) -> None:
 
 #: the environment the parent hands a child: the claim it already holds, so the
 #: child inherits one claim instead of being refused by a second one
-ENV_FD = "STICK_DIRLOCK_FD"
-ENV_DIR = "STICK_DIRLOCK_DIR"
+ENV_FD = "SOLUS_DIRLOCK_FD"
+ENV_DIR = "SOLUS_DIRLOCK_DIR"
 
 
 def fd_for(data_dir: str) -> int | None:

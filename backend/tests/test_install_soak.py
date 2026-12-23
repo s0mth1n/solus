@@ -80,8 +80,8 @@ def _run(tmp_path, answers_then_hangs, install=None, spawn_child=False,
     script = (
         "set -u\n"
         f"DATADIR={data}\nPREFIX={prefix}\nETC={etc}\nstartlog=''\n"
-        "STICK_SOAK_SECONDS=1\n"
-        f"STICK_SOAK_HEALTH_TIMEOUT={health_timeout}\n"
+        "SOLUS_SOAK_SECONDS=1\n"
+        f"SOLUS_SOAK_HEALTH_TIMEOUT={health_timeout}\n"
         + _soak_text(install) + "\nsoak_check\n")
     try:
         p = subprocess.run(["bash", "-c", script], capture_output=True,

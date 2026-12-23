@@ -39,7 +39,7 @@ ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              # the one folder he may work in: the worker's shell needs the
              # same setting the app has, or it falls back to the default and
              # refuses his real folder (main 12-12, FAIL 1)
-             "STICK_WORKSPACE_ROOT",
+             "SOLUS_WORKSPACE_ROOT",
              # A LEAKED SANDBOX HAS TO BE VISIBLE TO THE SUITE'S GUARD (12-20,
              # issue #255). tests/host_guard.py finds a process a test left
              # behind by reading this tag out of /proc/<pid>/environ, and this
@@ -51,7 +51,7 @@ ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              # this carries none: it is one constant name whose value is a
              # random per-test string. If that value ever came from outside
              # instead of from the harness, it would stop being acceptable.
-             "STICK_TEST_PROCESS_TAG")
+             "SOLUS_TEST_PROCESS_TAG")
 _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "pnpm", "ssh", "scp", "rsync", "apt", "apt-get", "ping",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}
@@ -790,7 +790,7 @@ def sandbox_state() -> dict:
         ensure_workspace()
     except Exception:      # noqa: BLE001 - a probe, not a startup path
         pass
-    key = (workspace_root(), os.environ.get("STICK_SANDBOX_LAUNCHER", ""))
+    key = (workspace_root(), os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""))
     if key not in _STATE:
         # THE PROBE RUNS THE ARGV A REAL COMMAND GETS (main 12-16), prefix
         # included: bwrap refuses to start when the process that execs it
@@ -798,7 +798,7 @@ def sandbox_state() -> dict:
         # measure a process bwrap never sees.
         _STATE[key] = _sandbox.state(
             workspace_root(),
-            custom=os.environ.get("STICK_SANDBOX_LAUNCHER", ""),
+            custom=os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
             writable_roots=(workspace_root(),),
             prefix=_exec_prefix(shell_identity()))
     return _STATE[key]
@@ -997,10 +997,10 @@ def shell_user() -> str:
     provider keys, the config, the store and the vault pages are all readable
     by it. A command that runs as that same user can read every one of them,
     so on a box without a proven sandbox the shell runs as a separate user
-    that holds none of it. The installer writes STICK_SHELL_USER; nothing here
+    that holds none of it. The installer writes SOLUS_SHELL_USER; nothing here
     invents a user that is not on the box.
     """
-    return (os.environ.get("STICK_SHELL_USER") or "").strip()
+    return (os.environ.get("SOLUS_SHELL_USER") or "").strip()
 
 
 _CAP_SETGID = 6
@@ -1273,7 +1273,7 @@ def workspace_root() -> str:
     """Where his folder is. A setting, defaulted by platform."""
     default = (WORKSPACE_DEFAULT_ANDROID if _is_android()
                else WORKSPACE_DEFAULT_HOST)
-    p = (os.environ.get("STICK_WORKSPACE_ROOT") or default).strip()
+    p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or default).strip()
     return os.path.abspath(p) if p else default
 
 
@@ -2108,7 +2108,7 @@ def network_when_unsandboxed(cfg=None) -> bool:
 
     Off by default. The netns is what keeps a shell off the network, so
     without it the command is refused rather than handed the host's reach.
-    STICK_SHELL_NETWORK_UNSANDBOXED=1 (or limits.shell_network_unsandboxed)
+    SOLUS_SHELL_NETWORK_UNSANDBOXED=1 (or limits.shell_network_unsandboxed)
     turns it back on for a deployment that has decided otherwise.
 
     THE CONFIG SWITCH NEVER REACHED THE CARD (main 12-19). This read only the
@@ -2118,7 +2118,7 @@ def network_when_unsandboxed(cfg=None) -> bool:
     runner, which is handed the config value, would have run it. With `cfg`
     given, the config switch counts here exactly as the variable does.
     """
-    env = str(os.environ.get("STICK_SHELL_NETWORK_UNSANDBOXED", "")) \
+    env = str(os.environ.get("SOLUS_SHELL_NETWORK_UNSANDBOXED", "")) \
         .strip().lower()
     if env in ("1", "true", "yes", "on"):
         return True
@@ -2132,7 +2132,7 @@ def require_sandbox_state() -> dict:
     Three states, not two (main 12-16), because a box that said no and a box
     that could not be asked want different answers:
 
-      "required"      STICK_REQUIRE_SANDBOX is set, or the config says
+      "required"      SOLUS_REQUIRE_SANDBOX is set, or the config says
                       limits.shell_sandbox_required
       "not_required"  nothing says so: no variable, no config file, or a
                       config that loads and says false. A Fresh box is here.
@@ -2150,11 +2150,11 @@ def require_sandbox_state() -> dict:
     config.load(): that loader writes the config's env map into this process,
     which a check run on every shell command must not do.
     """
-    env = str(os.environ.get("STICK_REQUIRE_SANDBOX", "")).strip().lower()
+    env = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower()
     if env:
         return {"state": "required" if env in ("1", "true", "yes", "on")
                 else "not_required", "reason": ""}
-    path = str(os.environ.get("STICK_CONFIG", "") or "").strip() \
+    path = str(os.environ.get("SOLUS_CONFIG", "") or "").strip() \
         or "config.yaml"
     if not os.path.exists(path):
         # no config at all is a Fresh box: it says nothing, so nothing is
@@ -2185,7 +2185,7 @@ def require_sandbox_state() -> dict:
 def require_sandbox() -> bool:
     """Is this box set to run shell commands only inside a proven sandbox?
 
-    STICK_REQUIRE_SANDBOX=1 (the deploy check reads the same variable) or
+    SOLUS_REQUIRE_SANDBOX=1 (the deploy check reads the same variable) or
     limits.shell_sandbox_required in the config. Off by default: the device
     profile has no bwrap, and a box that says nothing keeps working. A config
     that exists and cannot be read counts as required: a box cannot say no in
@@ -2206,7 +2206,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
 
     A sandbox that is asked for and cannot be proven does not silently become
     no sandbox: the note says why, and with require=True (or
-    STICK_REQUIRE_SANDBOX=1) the command is not run at all.
+    SOLUS_REQUIRE_SANDBOX=1) the command is not run at all.
 
     err_file: when given, stderr goes there instead of into out_file, so a
     caller can report the two streams apart (codeexec does).

@@ -89,4 +89,4 @@ turns a day, plus 500 days of usage rows, job output files and a log past
 its rotation point), runs the real `enforce()`, and asserts every store is
 under its bound, that what went is recorded, that a second pass has nothing
 to do, and that a fresh box does nothing. The idle measurement is behind
-`STICK_IDLE_TEST=1` because it sleeps a real minute.
+`SOLUS_IDLE_TEST=1` because it sleeps a real minute.

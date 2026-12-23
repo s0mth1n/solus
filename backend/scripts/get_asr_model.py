@@ -71,7 +71,7 @@ def main(argv=None) -> int:
 
     out = args.dir
     if not out:
-        cfg_path = os.environ.get("STICK_CONFIG", "")
+        cfg_path = os.environ.get("SOLUS_CONFIG", "")
         data = ""
         if cfg_path and os.path.exists(cfg_path):
             sys.path.insert(0, os.path.dirname(os.path.dirname(
