@@ -1741,6 +1741,7 @@ def google_tools() -> list:
 # 12-23, so no existing tool changes kind here.
 WRITE_TOOLS = frozenset(("write_file", "edit_file", "apply_patch", "pdf"))
 READ_ONLY_TOOLS = frozenset((
+    "day_view",
     "agent_settings", "briefcase", "calendar_freebusy", "calendar_list",
     "calendar_manage", "change", "command_history", "command_status",
     "commitment", "constraint", "convert", "date_math", "delegate_group",

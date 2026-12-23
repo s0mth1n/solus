@@ -3,6 +3,6 @@
 # be re-checked here, not re-numbered blindly.
 backend/stick/redact.py:390  # a comment showing a key cut short for display
 backend/stick/redact.py:601  # the same display example, in the shapes table
-docs/deploy-proof.sh:118  # NVIDIA_API_KEY=sk-proof-not-a-real-key, the proof's named fake
+docs/deploy-proof.sh:118  # NVIDIA_API_KEY set to a value the proof itself names as not a real key
 docs/deploy-proof.sh:255  # the same named fake
 docs/deploy-proof.sh:471  # the same named fake
