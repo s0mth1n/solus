@@ -50048,7 +50048,9 @@ def _asks_only(ask: str) -> bool:
     return True
 
 
-_MUTATE_TOOLS = {"write_file", "edit_file", "apply_patch", "pdf"}
+# what writes is declared per tool in tools.py (#387); kept under its old
+# name for the readers that import it
+_MUTATE_TOOLS = set(tools.WRITE_TOOLS)
 _READ_SHELL = re.compile(
     r"(?i)^\s*(cat|ls|head|tail|grep|find|wc|echo|pwd|file|stat|which|"
     r"jq|sed -n|awk|sort|uniq|diff|env|date)\b")
@@ -50070,10 +50072,18 @@ _WRITE_HINT = re.compile(r">>?|;|&&|\||\bsed\s+-i|\btee\b")
 
 
 def _is_mutation(fname: str, args: str) -> bool:
-    if fname in _MUTATE_TOOLS:
+    """Does this call write? A declared write tool does, a declared read does
+    not, shell decides by its command line, and a tool nobody declared is a
+    write until it is (#387). An MCP tool is judged by its own gate, which
+    cards every tool its config does not mark safe."""
+    if fname in tools.WRITE_TOOLS:
         return True
-    if fname != "shell":
+    if fname == "shell":
+        pass
+    elif fname in tools.READ_ONLY_TOOLS or str(fname).startswith("mcp__"):
         return False
+    else:
+        return True
     cmd = _cmd_of(args)
     # redirection, a command chain or a write flag is a write even when the
     # line starts with a read verb ("cat a > b", "ls; touch f")
