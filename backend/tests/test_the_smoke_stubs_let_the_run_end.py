@@ -112,8 +112,8 @@ def _run_two_turns():
         f.write(smoke.CONFIG.format(owner=smoke.OWNER_ID, base_url=model.url,
                                     data_dir=os.path.join(tmp, "data")))
     env = dict(os.environ)
-    env.update({"SOLUS_TG_TOKEN": smoke.FAKE_TOKEN, "SOLUS_TG_ENABLED": "1",
-                "SOLUS_TG_API": tg.url, "SOLUS_SMOKE_KEY": "smoke-key",
+    env.update({"STICK_TG_TOKEN": smoke.FAKE_TOKEN, "STICK_TG_ENABLED": "1",
+                "STICK_TG_API": tg.url, "STICK_SMOKE_KEY": "smoke-key",
                 "PYTHONUNBUFFERED": "1", "PYTHONPATH": HERE})
     out = []
     proc = subprocess.Popen([sys.executable, "-m", "stick", cfg], cwd=HERE,
@@ -137,10 +137,10 @@ def test_a_second_turn_gets_the_model_answer_too():
     tg, model, proc, out = _run_two_turns()
     try:
         deadline = time.time() + 60
-        while time.time() < deadline and not any("solus up" in ln
+        while time.time() < deadline and not any("stick up" in ln
                                                  for ln in out):
             time.sleep(0.2)
-        assert any("solus up" in ln for ln in out), "\n".join(out[-20:])
+        assert any("stick up" in ln for ln in out), "\n".join(out[-20:])
         answers = []
         for text in ("ping", "still there?"):
             n = len(tg.sent)

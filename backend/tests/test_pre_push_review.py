@@ -90,7 +90,7 @@ def test_a_new_swallowed_exception_blocks(tmp_path):
     assert len(got["blocking"]) == 1
     text = pp.render(got)
     assert "BLOCKED" in text
-    assert "SOLUS_SKIP_HOOK=1" in text
+    assert "STICK_SKIP_HOOK=1" in text
     assert "a.py:4" in text
 
 

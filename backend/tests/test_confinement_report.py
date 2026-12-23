@@ -81,11 +81,11 @@ def test_an_env_file_a_sandboxed_command_can_read_is_not_confined(
     monkeypatch.setattr(
         doctor, "_env_unreadable_inside",
         lambda *a, **k: ("readable", "a sandboxed command can read "
-                                   "/etc/solus/solus.env"))
+                                   "/etc/stick/stick.env"))
     rep = doctor.confinement_report()
     assert rep["level"] == "warn"
     assert rep["confined"] is False
-    assert "a sandboxed command can read /etc/solus/solus.env" in rep["line"]
+    assert "a sandboxed command can read /etc/stick/stick.env" in rep["line"]
 
 
 def test_every_fact_holding_is_confined(monkeypatch):
@@ -168,21 +168,21 @@ def test_the_user_named_is_the_service_user_not_whoever_ran_the_check(
     """Run as root, the sentence must still name the user the service runs as
     - a security line that overstates is the one people stop believing."""
     from stick import sandbox as sb
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
-    monkeypatch.setattr(doctor, "_unit_user", lambda: ("solus", "the unit"))
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
+    monkeypatch.setattr(doctor, "_unit_user", lambda: ("stick", "the unit"))
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: ("unreadable", ""))
     monkeypatch.setattr(sb, "probe", lambda *a, **k: (False, "probe_failed"))
     monkeypatch.setattr(doctor, "_env_unreadable_inside",
                         lambda *a, **k: ("absent", "none"))
     rep = doctor.confinement_report(_Cfg(str(tmp_path)))
-    assert "runs as solus" in rep["line"], rep["line"]
+    assert "runs as stick" in rep["line"], rep["line"]
     assert "runs as root" not in rep["line"]
 
 
 def test_with_nothing_to_name_it_says_the_user_the_service_runs_as(
         monkeypatch):
     from stick import sandbox as sb
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
     monkeypatch.setattr(doctor, "_unit_user", lambda: ("", ""))
     monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: ("unreadable", ""))
     monkeypatch.setattr(sb, "probe", lambda *a, **k: (False, "probe_failed"))
@@ -194,18 +194,18 @@ def test_with_nothing_to_name_it_says_the_user_the_service_runs_as(
 
 
 def test_the_unit_wins_over_the_data_folder_owner(monkeypatch, tmp_path):
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
-    unit = tmp_path / "solus.service"
-    unit.write_text("[Service]\nUser=solus\n", encoding="utf-8")
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
+    unit = tmp_path / "stick.service"
+    unit.write_text("[Service]\nUser=stick\n", encoding="utf-8")
     monkeypatch.setattr(doctor, "_UNITS", (str(unit),))
     user, why = doctor._service_user(_Cfg(str(tmp_path)))
-    assert user == "solus" and "User=" in why
+    assert user == "stick" and "User=" in why
 
 
 def test_the_shell_user_setting_wins_over_the_unit(monkeypatch, tmp_path):
-    monkeypatch.setenv("SOLUS_SHELL_USER", "shellu")
+    monkeypatch.setenv("STICK_SHELL_USER", "shellu")
     user, why = doctor._service_user(_Cfg(str(tmp_path)))
-    assert user == "shellu" and why == "SOLUS_SHELL_USER"
+    assert user == "shellu" and why == "STICK_SHELL_USER"
 
 
 def test_a_check_that_raised_is_unknown_and_never_confined(monkeypatch):

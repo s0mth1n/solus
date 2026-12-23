@@ -151,7 +151,7 @@ def test_diagnostics_never_contains_key_values(tmp_path, monkeypatch):
 def test_permissions_cover_all_private_files_and_data_dir(tmp_path):
     app, srv = make_app(tmp_path, [])
     data = app.cfg.data_dir
-    for name in ("secrets.json", "telegram_pairing.json", "solus.db", "log.jsonl", "mcp.json"):
+    for name in ("secrets.json", "telegram_pairing.json", "stick.db", "log.jsonl", "mcp.json"):
         p = os.path.join(data, name)
         open(p, "w").write("{}")
         os.chmod(p, 0o640)
@@ -159,7 +159,7 @@ def test_permissions_cover_all_private_files_and_data_dir(tmp_path):
     d = doctor.doctor(app)
     fails = _ids(d, "fail")
     assert {"perm:secrets.json", "perm:telegram_pairing.json"} <= fails
-    assert {"perm:solus.db", "perm:log.jsonl"} <= _ids(d, "warn")
+    assert {"perm:stick.db", "perm:log.jsonl"} <= _ids(d, "warn")
     assert "perm:mcp.json" not in _ids(d)          # config, not a secret
     assert "perm:data_dir" in _ids(d, "warn")
     os.chmod(data, 0o700)

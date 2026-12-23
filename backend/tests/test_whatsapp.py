@@ -409,7 +409,7 @@ def test_media_is_downloaded_through_the_graph(tmp_path, monkeypatch):
 def test_no_credentials_means_no_channel(tmp_path, monkeypatch, capsys):
     for k in wa.ENV_KEYS.values():
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.delenv("SOLUS_WA_ALLOWED_NUMBERS", raising=False)
+    monkeypatch.delenv("STICK_WA_ALLOWED_NUMBERS", raising=False)
     cfg = SimpleNamespace(whatsapp_on=True, data_dir=str(tmp_path),
                           whatsapp_allowed=[], whatsapp_host="127.0.0.1",
                           whatsapp_port=0, whatsapp_path="/webhook")
@@ -426,7 +426,7 @@ def test_no_allowlist_means_no_channel(tmp_path, monkeypatch, capsys):
     for k, v in (("phone_number_id", PNID), ("access_token", TOKEN),
                  ("app_secret", SECRET), ("verify_token", "vt")):
         monkeypatch.setenv(wa.ENV_KEYS[k], v)
-    monkeypatch.delenv("SOLUS_WA_ALLOWED_NUMBERS", raising=False)
+    monkeypatch.delenv("STICK_WA_ALLOWED_NUMBERS", raising=False)
     cfg = SimpleNamespace(whatsapp_on=True, data_dir=str(tmp_path),
                           whatsapp_allowed=[], whatsapp_host="127.0.0.1",
                           whatsapp_port=0, whatsapp_path="/webhook")
@@ -442,7 +442,7 @@ def test_credentials_come_from_the_secret_store(tmp_path, monkeypatch):
     from stick import messaging as ms
     for k in wa.ENV_KEYS.values():
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.delenv("SOLUS_WA_ALLOWED_NUMBERS", raising=False)
+    monkeypatch.delenv("STICK_WA_ALLOWED_NUMBERS", raising=False)
     store = ms.Messaging(str(tmp_path))
     store.update("whatsapp", True,
                  {"phone_number_id": PNID, "access_token": TOKEN,
@@ -453,7 +453,7 @@ def test_credentials_come_from_the_secret_store(tmp_path, monkeypatch):
     assert got.ready and got.verify_token == "vt"
     assert got.allowed == [OWNER]          # '+91 90000 00001' as digits
     # the env file is the first source, as for the Telegram token
-    monkeypatch.setenv("SOLUS_WA_ACCESS_TOKEN", "from-env")
+    monkeypatch.setenv("STICK_WA_ACCESS_TOKEN", "from-env")
     assert wa.load_credentials(cfg).access_token == "from-env"
 
 
@@ -461,7 +461,7 @@ def test_register_builds_the_channel_when_it_is_ready(tmp_path, monkeypatch):
     for k, v in (("phone_number_id", PNID), ("access_token", TOKEN),
                  ("app_secret", SECRET), ("verify_token", "vt")):
         monkeypatch.setenv(wa.ENV_KEYS[k], v)
-    monkeypatch.setenv("SOLUS_WA_ALLOWED_NUMBERS", "+91 90000 00001")
+    monkeypatch.setenv("STICK_WA_ALLOWED_NUMBERS", "+91 90000 00001")
     cfg = SimpleNamespace(whatsapp_on=True, data_dir=str(tmp_path),
                           whatsapp_allowed=[], whatsapp_host="127.0.0.1",
                           whatsapp_port=0, whatsapp_path="/webhook")

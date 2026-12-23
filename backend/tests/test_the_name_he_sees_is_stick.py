@@ -2,7 +2,7 @@
 
 Every string literal in the package is read; one that says "Solus" would reach
 him in a reply, a card, a page or a log line he reads. The one place the old
-name is meant to stay is the note that explains the old SOLUS_* settings.
+name is meant to stay is the note that explains the old STICK_* settings.
 """
 import io
 import tokenize

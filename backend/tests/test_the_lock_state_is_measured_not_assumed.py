@@ -16,7 +16,7 @@ from stick import health
 
 
 def _lock_file(tmp_path):
-    p = tmp_path / "solus.lock"
+    p = tmp_path / "stick.lock"
     p.write_text("")
     return str(tmp_path)
 

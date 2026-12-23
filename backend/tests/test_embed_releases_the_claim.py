@@ -30,12 +30,12 @@ _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _cfg(tmp_path):
     p = tmp_path / "solus.json"
     p.write_text(json.dumps({
-        "telegram": {"enabled": True, "token_env": "SOLUS_T_EMBLK",
+        "telegram": {"enabled": True, "token_env": "STICK_T_EMBLK",
                      "allowed_users": [1]},
         "providers": [{"name": "p", "base_url": "http://127.0.0.1:1/v1",
-                       "api_key_env": "SOLUS_K_EMBLK", "model": "m"}],
+                       "api_key_env": "STICK_K_EMBLK", "model": "m"}],
         "paths": {"data": str(tmp_path / "d")},
-        "env": {"SOLUS_K_EMBLK": "key-from-app", "SOLUS_T_EMBLK": "tok"}}))
+        "env": {"STICK_K_EMBLK": "key-from-app", "STICK_T_EMBLK": "tok"}}))
     return str(p), str(tmp_path / "d")
 
 

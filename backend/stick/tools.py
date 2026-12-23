@@ -4219,7 +4219,7 @@ async def _shell(args, ctx, app):
             from .redact import cut as _cut
             app.trace("shell_unconfined_refused", cmd=_cut(cmd, 120))
         return _floor
-    with tempfile.TemporaryFile(prefix="solus-shell-") as tf:
+    with tempfile.TemporaryFile(prefix="stick-shell-") as tf:
         # in a thread: a long command must never freeze the chat loop
         rc, note = await asyncio.to_thread(
             shellrun.run, cmd, cwd, timeout, tf,
@@ -4507,7 +4507,7 @@ async def _pre_push_review(args, ctx, app):
         return ("Installed the pre-push review at %s.\nIt runs on every "
                 "push, prints what it found and how long it took, and blocks "
                 "only on a new swallowed exception, a secret, or a test that "
-                "cannot fail.\nTo skip it once: SOLUS_SKIP_HOOK=1 git push "
+                "cannot fail.\nTo skip it once: STICK_SKIP_HOOK=1 git push "
                 "(recorded in %s).%s"
                 % (got["hook"], _pp.LOG,
                    "\nYour existing hook was kept and still runs after it."
@@ -13514,7 +13514,7 @@ def _ws_status(ctx, app, args):
         lines.append(f"last task: {last['status']} - {last['title'][:40]}")
     try:
         mb = os.path.getsize(os.path.join(
-            str(ctx.cfg.data_dir), "solus.db")) / (1024 * 1024)
+            str(ctx.cfg.data_dir), "stick.db")) / (1024 * 1024)
         lines.append(f"db {mb:.1f} MB")
     except OSError:
         pass

@@ -44,7 +44,7 @@ def _store_before(tmp_path, facts=("he likes tea",)):
     """A real store at version 5 whose memory table predates the column."""
     data = tmp_path / "data"
     (data / "backups").mkdir(parents=True)
-    path = data / "solus.db"
+    path = data / "stick.db"
     con = sqlite3.connect(str(path))
     con.executescript(BEFORE_THE_COLUMN)
     for i, text in enumerate(facts):

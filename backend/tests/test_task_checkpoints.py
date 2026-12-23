@@ -281,7 +281,7 @@ def test_a_command_that_names_a_file_in_his_workspace(tmp_path, monkeypatch):
     notes, other = ws / "proj" / "notes.txt", ws / "proj" / "other.txt"
     notes.write_text("his notes\n")
     other.write_text("other\n")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     app, srv, outd = mk(str(tmp_path / "data"), {})
 
     def body(args):

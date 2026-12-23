@@ -16,13 +16,13 @@ from stick import walimport
 from stick.store import Store
 
 
-def _park(store, data_dir, name="solus.db-wal.20261218-201407-503060"):
+def _park(store, data_dir, name="stick.db-wal.20261218-201407-503060"):
     """Copy the store's live WAL into orphans/, the way the store does when it
     finds its own files gone."""
     d = os.path.join(data_dir, "orphans")
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, name)
-    shutil.copy(os.path.join(data_dir, "solus.db-wal"), path)
+    shutil.copy(os.path.join(data_dir, "stick.db-wal"), path)
     return path
 
 
@@ -106,11 +106,11 @@ def test_an_unreadable_or_empty_file_is_reported_not_guessed(tmp_path):
     try:
         d = os.path.join(data, "orphans")
         os.makedirs(d, exist_ok=True)
-        empty = os.path.join(d, "solus.db-wal.20261218-000000-1")
+        empty = os.path.join(d, "stick.db-wal.20261218-000000-1")
         open(empty, "wb").close()
         got = walimport.import_one(st, empty, dry_run=False)
         assert got["imported"] == 0 and "empty" in got["error"], got
-        junk = os.path.join(d, "solus.db-wal.20261218-000001-2")
+        junk = os.path.join(d, "stick.db-wal.20261218-000001-2")
         with open(junk, "wb") as fh:
             fh.write(b"not a wal at all" * 100)
         got2 = walimport.import_one(st, junk, dry_run=False)

@@ -30,24 +30,24 @@ note to ASR, a document to `docread`.
    a free Cloudflare Tunnel, or Caddy with a domain in front. The URL is
    `https://<host>/webhook`.
 4. **A verify token**: any string he makes up. He types the same string into
-   Meta's webhook setup and into `SOLUS_WA_VERIFY_TOKEN`; Meta sends it back
+   Meta's webhook setup and into `STICK_WA_VERIFY_TOKEN`; Meta sends it back
    on the subscription check and the channel refuses a mismatch.
 
 ## The three values that go in the secret store
 
 | value | where Meta shows it | env name |
 |---|---|---|
-| Phone number ID | WhatsApp > API Setup | `SOLUS_WA_PHONE_NUMBER_ID` |
-| Access token | API Setup (a temporary 24h one is shown first; make a **permanent** one through a System User) | `SOLUS_WA_ACCESS_TOKEN` |
-| App secret | App settings > Basic | `SOLUS_WA_APP_SECRET` |
+| Phone number ID | WhatsApp > API Setup | `STICK_WA_PHONE_NUMBER_ID` |
+| Access token | API Setup (a temporary 24h one is shown first; make a **permanent** one through a System User) | `STICK_WA_ACCESS_TOKEN` |
+| App secret | App settings > Basic | `STICK_WA_APP_SECRET` |
 
-Put them in `/etc/solus/solus.env` (the systemd EnvironmentFile, 0600) or in
+Put them in `/etc/stick/stick.env` (the systemd EnvironmentFile, 0600) or in
 the app's Messaging page (data/messaging.json, 0600, write-only fields). Never
-in `config.yaml`, never in the repo, never in chat. `solus-ctl health` prints
+in `config.yaml`, never in the repo, never in chat. `stick-ctl health` prints
 `set` or `missing` per field and never a value.
 
 The allowlist is the owner's numbers, E.164, from `config.yaml`
-`whatsapp.allowed_numbers`, `SOLUS_WA_ALLOWED_NUMBERS`, or the Messaging page.
+`whatsapp.allowed_numbers`, `STICK_WA_ALLOWED_NUMBERS`, or the Messaging page.
 An unknown number gets nothing and one log line with the number and the time,
 never the text - the same shape as Telegram's stranger line.
 

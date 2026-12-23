@@ -2,7 +2,7 @@
 
 His box went into a restart loop on the new preflight probe. Every start
 attempt said "the probe ran and the confinement did not hold" and quoted two
-inner errors: a canary path under /var/lib/solus that does not exist inside
+inner errors: a canary path under /var/lib/stick that does not exist inside
 the sandbox, and a write to / that correctly hit a read-only filesystem.
 Neither is evidence about the sandbox. They are the probe's own preconditions
 not holding, and the old script - one && chain - could not say which link
@@ -14,7 +14,7 @@ import os
 from stick import sandbox, shellrun
 
 HIS_ERRORS = (
-    "/bin/bash: line 1: /var/lib/solus/solus-probe-outside-13869: "
+    "/bin/bash: line 1: /var/lib/stick/solus-probe-outside-13869: "
     "No such file or directory /bin/bash: line 1: "
     "/solus-sandbox-root-probe: Read-only file system")
 

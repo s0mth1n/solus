@@ -80,7 +80,7 @@ import threading
 
 
 def _store_with_stamp(tmp_path, stamp):
-    path = tmp_path / "solus.db"
+    path = tmp_path / "stick.db"
     conn = sqlite3.connect(str(path))
     conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
     conn.execute("INSERT INTO kv(k, v) VALUES ('tg_last_poll', ?)",
@@ -116,12 +116,12 @@ def _end(mid=41, deferred=False):
 def test_a_stamp_that_moves_is_waited_for(tmp_path):
     """A wedged poller is not the only reason a stamp is late (12-20)."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up")
+    log = _log(tmp_path, "stick up")
 
     def _move():
         import time as _t
         _t.sleep(1.5)
-        conn = sqlite3.connect(str(tmp_path / "solus.db"), timeout=10)
+        conn = sqlite3.connect(str(tmp_path / "stick.db"), timeout=10)
         conn.execute("UPDATE kv SET v='120' WHERE k='tg_last_poll'")
         conn.commit()
         conn.close()
@@ -134,7 +134,7 @@ def test_a_stamp_that_moves_is_waited_for(tmp_path):
 def test_no_stamp_and_no_turn_is_a_wedged_poller(tmp_path):
     """RED the way it should be red: nothing moves and nothing explains it."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", _turn(), _end())
+    log = _log(tmp_path, "stick up", _turn(), _end())
     stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
     assert stamp == 100.0 and busy is False
     assert not (stamp > 100.0 or busy)          # what the check asserts
@@ -143,7 +143,7 @@ def test_no_stamp_and_no_turn_is_a_wedged_poller(tmp_path):
 def test_no_stamp_while_a_turn_is_open_is_not_a_wedged_poller(tmp_path):
     """GREEN with a turn longer than any window: the log says why it is quiet."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", _turn(), _end(), _turn())
+    log = _log(tmp_path, "stick up", _turn(), _end(), _turn())
     stamp, busy = rehearsal._wait_stamp_or_turn(d, log, 100.0, seconds=1.5)
     assert stamp == 100.0 and busy is True
     assert (stamp > 100.0) or busy              # what the check asserts
@@ -151,15 +151,15 @@ def test_no_stamp_while_a_turn_is_open_is_not_a_wedged_poller(tmp_path):
 
 def test_a_turn_that_closed_is_not_in_flight(tmp_path):
     assert rehearsal._turn_in_flight(
-        _log(tmp_path, "solus up", _turn(), _end())) is False
+        _log(tmp_path, "stick up", _turn(), _end())) is False
     assert rehearsal._turn_in_flight(
-        _log(tmp_path, "solus up", _end(), _turn())) is True
+        _log(tmp_path, "stick up", _end(), _turn())) is True
     assert rehearsal._turn_in_flight(str(tmp_path / "missing.log")) is False
 
 
 def test_a_worker_lane_line_never_opens_a_turn(tmp_path):
     """delegate writes turn_path with lane "worker" and nothing closes it."""
-    log = _log(tmp_path, "solus up", _turn(), _end(), _turn(lane="worker"))
+    log = _log(tmp_path, "stick up", _turn(), _end(), _turn(lane="worker"))
     assert rehearsal._turn_in_flight(log) is False
 
 
@@ -167,14 +167,14 @@ def test_a_turn_past_its_cap_is_a_corpse_not_a_live_turn(tmp_path):
     """A killed process leaves its line open; a stuck turn must not excuse a
     quiet poller for ever (12-20, review)."""
     old = time.time() - (rehearsal.TURN_CAP_S + 5)
-    log = _log(tmp_path, "solus up", _turn(ts=old))
+    log = _log(tmp_path, "stick up", _turn(ts=old))
     assert rehearsal._turn_in_flight(log) is False
-    fresh = _log(tmp_path, "solus up", _turn(ts=time.time() - 5))
+    fresh = _log(tmp_path, "stick up", _turn(ts=time.time() - 5))
     assert rehearsal._turn_in_flight(fresh) is True
 
 
 def test_a_boot_after_the_line_clears_it(tmp_path):
-    log = _log(tmp_path, _turn(), "solus up")
+    log = _log(tmp_path, _turn(), "stick up")
     assert rehearsal._turn_in_flight(log) is False
 
 
@@ -185,10 +185,10 @@ def test_one_turns_end_does_not_close_anothers_turn(tmp_path):
     (mid 42, running), A's deferred end arrives - and a single slot says no
     turn while B is still running, so a working poller fails the quiet check.
     """
-    log = _log(tmp_path, "solus up", _turn(mid=41), _turn(mid=42),
+    log = _log(tmp_path, "stick up", _turn(mid=41), _turn(mid=42),
                _end(mid=41, deferred=True))
     assert rehearsal._turn_in_flight(log) is True
-    log2 = _log(tmp_path, "solus up", _turn(mid=41), _turn(mid=42),
+    log2 = _log(tmp_path, "stick up", _turn(mid=41), _turn(mid=42),
                 _end(mid=42), _end(mid=41, deferred=True))
     assert rehearsal._turn_in_flight(log2) is False
 
@@ -196,9 +196,9 @@ def test_one_turns_end_does_not_close_anothers_turn(tmp_path):
 def test_a_turn_stamped_in_the_future_is_not_live_for_ever(tmp_path):
     """A clock that steps back must not make one line live for skew + cap."""
     future = time.time() + rehearsal.TURN_CAP_S + 60
-    assert rehearsal._turn_in_flight(_log(tmp_path, "solus up", _turn(ts=future))) is False
+    assert rehearsal._turn_in_flight(_log(tmp_path, "stick up", _turn(ts=future))) is False
     near = time.time() + 1
-    assert rehearsal._turn_in_flight(_log(tmp_path, "solus up", _turn(ts=near))) is True
+    assert rehearsal._turn_in_flight(_log(tmp_path, "stick up", _turn(ts=near))) is True
 
 
 def test_the_turn_cap_is_the_products_own_rule():
@@ -216,7 +216,7 @@ def test_the_digest_is_pinned_for_the_run(tmp_path):
     from stick import usage
     d = _store_with_stamp(tmp_path, 100.0)
     assert rehearsal._pin_weekly_digest(d) is True
-    conn = sqlite3.connect(str(tmp_path / "solus.db"))
+    conn = sqlite3.connect(str(tmp_path / "stick.db"))
     got = conn.execute("SELECT v FROM kv WHERE k='weekly_digest'").fetchone()
     conn.close()
     assert got is not None and got[0] == str(usage.today()), got

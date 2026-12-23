@@ -8,7 +8,7 @@ fix it without changing anything.
 `solus doctor --fix` is the one place that changes something, and only the
 checks whose fix cannot lose data: a missing data folder or one of its
 subfolders, a mode loosened on the data folder or a secrets file, a stale
-solus.pid left by a dead process, and a config value the loader silently
+stick.pid left by a dead process, and a config value the loader silently
 replaced with its default. It prints every change it made. A database, a
 backup or a config that does not parse stays report-only."""
 import json
@@ -114,11 +114,11 @@ def _sandbox_state(cfg=None) -> dict:
             "workspace_root": _ws_root()}
 
 
-_ENV_FILE_DEFAULT = "/etc/solus/solus.env"
+_ENV_FILE_DEFAULT = "/etc/stick/stick.env"
 
 
 def _env_file() -> str:
-    return (os.environ.get("SOLUS_ENV_FILE") or _ENV_FILE_DEFAULT).strip()
+    return (os.environ.get("STICK_ENV_FILE") or _ENV_FILE_DEFAULT).strip()
 
 
 def _unshare_ok(launcher: str, timeout: int = 10, _sb_ws: str = "") -> tuple:
@@ -234,17 +234,17 @@ _FIX = {
                         "bubblewrap).",
     "unprotected_installation": "Install bubblewrap from the distribution "
                                 "packages so root owns it.",
-    "agent_writable": "Point SOLUS_SANDBOX_LAUNCHER at a root-owned bwrap "
+    "agent_writable": "Point STICK_SANDBOX_LAUNCHER at a root-owned bwrap "
                       "outside the folders the agent can write.",
-    "path_unavailable": "Point SOLUS_SANDBOX_LAUNCHER at a bwrap that exists.",
+    "path_unavailable": "Point STICK_SANDBOX_LAUNCHER at a bwrap that exists.",
     "probe_self_contradiction": "Report this: it is a bug in the probe, not "
                                 "in the box. Nothing was measured either way.",
     "probe_could_not_run": "Run `solus doctor` as root, or as the shell user, "
                            "so the sandbox can be measured; until then every "
                            "shell command is refused rather than run "
                            "unconfined.",
-    "path_not_absolute": "SOLUS_SANDBOX_LAUNCHER must be an absolute path.",
-    "not_executable": "Point SOLUS_SANDBOX_LAUNCHER at an executable bwrap.",
+    "path_not_absolute": "STICK_SANDBOX_LAUNCHER must be an absolute path.",
+    "not_executable": "Point STICK_SANDBOX_LAUNCHER at an executable bwrap.",
     "probe_leaked": "The sandbox does not confine: do not run the shell on "
                     "this host until it does.",
     "probe_no_write": "The sandbox cannot write its own scratch folder; check "
@@ -264,9 +264,9 @@ _FIX = {
 }
 
 
-_UNITS = ("/etc/systemd/system/solus.service",
-          "/lib/systemd/system/solus.service",
-          "/usr/lib/systemd/system/solus.service")
+_UNITS = ("/etc/systemd/system/stick.service",
+          "/lib/systemd/system/stick.service",
+          "/usr/lib/systemd/system/stick.service")
 
 
 def _unit_user() -> tuple:
@@ -283,7 +283,7 @@ def _unit_user() -> tuple:
             continue
     try:
         import subprocess
-        p = subprocess.run(["systemctl", "show", "solus", "-p", "User",
+        p = subprocess.run(["systemctl", "show", "stick", "-p", "User",
                             "--value"], capture_output=True, timeout=3,
                            text=True)
         name = (p.stdout or "").strip()
@@ -304,9 +304,9 @@ def _service_user(cfg=None) -> tuple:
     says "the user the service runs as" rather than naming whoever ran the
     check.
     """
-    name = (os.environ.get("SOLUS_SHELL_USER") or "").strip()
+    name = (os.environ.get("STICK_SHELL_USER") or "").strip()
     if name:
-        return name, "SOLUS_SHELL_USER"
+        return name, "STICK_SHELL_USER"
     name, why = _unit_user()
     if name:
         return name, why
@@ -343,7 +343,7 @@ def _facts() -> dict:
     launcher = ""
     try:
         launcher = _sb.resolve_launcher(
-            "bwrap", os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
+            "bwrap", os.environ.get("STICK_SANDBOX_LAUNCHER", ""),
             writable_roots=(ws,))
         facts["launcher"] = True
     except _sb.SandboxError as e:
@@ -405,9 +405,9 @@ def _facts_as(user: str) -> tuple:
         p = subprocess.run(argv, capture_output=True, timeout=60, cwd=pkg,
                            env={"PATH": os.defpath, "HOME": "/tmp",
                                 "LANG": "C.UTF-8",
-                                "SOLUS_SANDBOX_LAUNCHER":
-                                os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
-                                "SOLUS_ENV_FILE": _env_file()})
+                                "STICK_SANDBOX_LAUNCHER":
+                                os.environ.get("STICK_SANDBOX_LAUNCHER", ""),
+                                "STICK_ENV_FILE": _env_file()})
     except Exception as e:  # noqa: BLE001
         return None, (f"the check could not be run as {user} "
                       f"({_words(e)})")
@@ -465,7 +465,7 @@ def confinement_report(cfg=None) -> dict:
                                   f"as {user} ({why})")
                 # A CHECK THAT CANNOT RUN IS NOT A FAILURE (main 12-16). At
                 # boot the unit runs as solus and the shell runs as
-                # solus-shell, so doctor cannot drop and cannot measure; that
+                # stick-shell, so doctor cannot drop and cannot measure; that
                 # reported a red self-check and woke him over a shell that
                 # was confined. Nothing here is known either way, so the
                 # honest answer is a skip, which the boot notice does not
@@ -580,7 +580,7 @@ def _current_secrets() -> list:
                     add(k.strip(), v)
     except OSError:
         pass
-    for path in (os.environ.get("SOLUS_GIT_TOKEN_FILE"), "/etc/solus/git-token"):
+    for path in (os.environ.get("STICK_GIT_TOKEN_FILE"), "/etc/stick/git-token"):
         if not path:
             continue
         try:
@@ -709,7 +709,7 @@ def secret_exposure(cfg=None) -> dict:
 
 def shellrun_requires() -> bool:
     import os as _os
-    return str(_os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
+    return str(_os.environ.get("STICK_REQUIRE_SANDBOX", "")).strip().lower() \
         in ("1", "true", "yes", "on")
 
 
@@ -843,7 +843,7 @@ def status(app) -> dict:
                   "worker_slots": getattr(app, "n_workers", None),
                   "pending_approvals": len(
                       getattr(app, "pending_approvals", {}))},
-        "storage": {"db_bytes": _size(os.path.join(data, "solus.db")),
+        "storage": {"db_bytes": _size(os.path.join(data, "stick.db")),
                     "log_bytes": _size(os.path.join(data, "log.jsonl")),
                     "disk_free_bytes": _free(data)},
         "heartbeat_minutes": cfg.heartbeat_minutes,
@@ -888,7 +888,7 @@ def _port_open(host: str, port: int) -> bool:
 _PRIVATE_FILES = ("app_token", "arc_token", ".env", "secrets.json",
                   "secrets.key", "telegram_pairing.json")
 # private data that nothing creates 0600 by default: a warning only
-_PRIVATE_WARN = ("solus.db", "log.jsonl")
+_PRIVATE_WARN = ("stick.db", "log.jsonl")
 
 
 def _mode_ok(path: str) -> bool | None:
@@ -1061,9 +1061,9 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("lock", "ok", "The data folder is in use"
                 + (f" by pid {pid}" if pid else "") + ".")
         elif state == "free" and pid and not _pid_alive(pid):
-            add("lock", "warn", f"Stale lock: solus.pid says {pid}, but no "
+            add("lock", "warn", f"Stale lock: stick.pid says {pid}, but no "
                 "process is running, so the last run was killed.",
-                "Remove the stale solus.pid (solus doctor --fix does).")
+                "Remove the stale stick.pid (solus doctor --fix does).")
         elif state == "free":
             add("lock", "ok", "The data folder is not in use.")
     except Exception:      # noqa: BLE001 - a check never fails the report
@@ -1083,7 +1083,7 @@ def doctor(app, cfg_path: str = "") -> dict:
         add("config_parse", "skip", "There is no config file to check (this "
             "instance was built in code).", "Nothing to fix.")
     # the store opens and its pages are readable
-    db = os.path.join(cfg.data_dir, "solus.db")
+    db = os.path.join(cfg.data_dir, "stick.db")
     if not os.path.exists(db):
         add("store", "skip", "No database yet: the first start makes it.",
             "Nothing to fix.")
@@ -1214,7 +1214,7 @@ def doctor(app, cfg_path: str = "") -> dict:
     # WHAT CODE IS ON THIS BOX (main 12-16): three deploys landed a commit
     # nobody named and the box never said so.
     try:
-        rep = code_state("", os.environ.get("SOLUS_BRANCH", ""))
+        rep = code_state("", os.environ.get("STICK_BRANCH", ""))
         add("code", rep["level"], rep["line"], rep["fix"])
     except Exception as e:      # noqa: BLE001 - a check never breaks doctor
         add("code", "warn",
@@ -1480,7 +1480,7 @@ def doctor(app, cfg_path: str = "") -> dict:
     if free is not None and free < 200 * 1024 * 1024:
         add("disk", "warn", f"Only {free // (1024 * 1024)} MB free.",
             "Free some space.")
-    db = _size(os.path.join(cfg.data_dir, "solus.db"))
+    db = _size(os.path.join(cfg.data_dir, "stick.db"))
     if db > 500 * 1024 * 1024:
         add("db_size", "warn", f"The database is {db // (1024 * 1024)} MB.",
             "Delete old history in the app.")
@@ -1548,7 +1548,7 @@ def doctor(app, cfg_path: str = "") -> dict:
 
 def _read_pid(data_dir: str) -> int | None:
     try:
-        with open(os.path.join(data_dir, "solus.pid")) as f:
+        with open(os.path.join(data_dir, "stick.pid")) as f:
             return int(f.read().strip())
     except (OSError, ValueError):
         return None
@@ -1586,7 +1586,7 @@ def _git_out(repo: str, *args) -> tuple:
 
 
 def _repo_root() -> str:
-    """The checkout this doctor is running out of (/opt/solus on a box)."""
+    """The checkout this doctor is running out of (/opt/stick on a box)."""
     return os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
 
@@ -1757,13 +1757,13 @@ def _db_file(db, data_dir: str) -> str:
                 return str(row[2])
     except Exception:           # noqa: BLE001 - fall back, the caller reports
         pass
-    return os.path.join(data_dir, "solus.db")
+    return os.path.join(data_dir, "stick.db")
 
 
 def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
     """Fix the safe problems doctor() reports, and only those: a missing
     data folder or subfolder, a mode loosened on the data folder or a
-    secrets file, a stale solus.pid from a dead process, a schema version
+    secrets file, a stale stick.pid from a dead process, a schema version
     behind this build, and a temp file a crash left behind. Every entry says
     what changed. The database's contents, the
     backups and a config that will not parse are never touched here.
@@ -1858,9 +1858,9 @@ def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
         if health.lock_state(cfg.data_dir) == "free" and pid \
                 and not _pid_alive(pid):
             do("lock",
-               f"removed stale solus.pid (pid {pid} is not running)",
-               lambda: os.remove(os.path.join(cfg.data_dir, "solus.pid")),
-               would=f"would remove stale solus.pid (pid {pid} is not running)")
+               f"removed stale stick.pid (pid {pid} is not running)",
+               lambda: os.remove(os.path.join(cfg.data_dir, "stick.pid")),
+               would=f"would remove stale stick.pid (pid {pid} is not running)")
     except OSError as e:
         bad("lock", e)
     # THE STORE'S OWN REPAIRS (row 99, 12-19): an index that no longer matches
@@ -1932,7 +1932,7 @@ class _ProviderView:
 
 
 class _ReadOnlyStore:
-    """solus.db opened read-only, enough of a Store for the checks that
+    """stick.db opened read-only, enough of a Store for the checks that
     read it (the 7-day activity line, the task count). `solus doctor` is
     an inspection: it must not migrate, prune or otherwise write to an
     install it is only looking at."""
@@ -1941,7 +1941,7 @@ class _ReadOnlyStore:
         import sqlite3
         self.data_dir = data_dir
         self.db = None
-        path = os.path.join(data_dir, "solus.db")
+        path = os.path.join(data_dir, "stick.db")
         if os.path.exists(path):
             try:
                 con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,

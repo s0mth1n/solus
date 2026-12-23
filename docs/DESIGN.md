@@ -74,7 +74,7 @@ deploy/install.sh creates when the machine reports less than 1.5 GB. The
 unit caps the agent at 350 MB of memory and 256 tasks so a spike cannot
 take the box down with it. No hosted sandbox and no free tier to keep
 alive. This is the deployment that exists; the runbook is
-docs/DEPLOY-VPS.md. <!--claim: hosted_on_his_own_vps | file=deploy/solus.service -->
+docs/DEPLOY-VPS.md. <!--claim: hosted_on_his_own_vps | file=deploy/stick.service -->
 <!--claim: host_swap | code=deploy/install.sh::elif [ "${mem_mb:-0}" -lt 1500 ]; then -->
 <!--claim: deploy_runbook | file=docs/DEPLOY-VPS.md -->
 - Interfaces, as built: Telegram, and WhatsApp when configured. No app, no
@@ -108,8 +108,8 @@ Topology:
   browser tools decline and say why. This section used to design for
   1 core / 2 GB on a free tier; the box above is what governs, and the
   config knobs tune down to it instead of a bigger host being assumed.
-  <!--claim: host_memory_cap | code=deploy/solus.service::MemoryMax=350M -->
-  <!--claim: host_tasks_cap | code=deploy/solus.service::TasksMax=256 -->
+  <!--claim: host_memory_cap | code=deploy/stick.service::MemoryMax=350M -->
+  <!--claim: host_tasks_cap | code=deploy/stick.service::TasksMax=256 -->
   <!--claim: host_workers | code=deploy/install.sh::workers: 2 -->
   <!--claim: host_no_browser | code=README.md::No browser on a 512 MB box -->
 - Storage: SQLite plus files under one data directory. State stays
@@ -118,7 +118,7 @@ Topology:
 - Boot recovery on the VPS: restarts, reboots and upgrades are routine.
   Everything in flight is in the db (queued turns, tasks, imports,
   schedules), so a boot resumes or parks it. One systemd unit
-  (solus.service, Restart=always) is the only OS-level piece.
+  (stick.service, Restart=always) is the only OS-level piece.
 - The only inbound network surface is the WhatsApp webhook (Meta posts to
   us; verify the hub signature, plain HTTP never leaves the provider's TLS
   edge). Telegram is outbound-only long polling, so no public port is
@@ -179,7 +179,7 @@ capability of the agent, not only as hosting.
   the network, never the keys.
   Without a proven sandbox the env, rlimits and group kill still apply, the
   network block does not, and the run's note says why. With
-  SOLUS_REQUIRE_SANDBOX=1 (the one switch: systemd loads it, the installer
+  STICK_REQUIRE_SANDBOX=1 (the one switch: systemd loads it, the installer
   writes it, and the boot line says which source it read) a command is not
   run at all in that state: the
   refusal names the reason and nothing executes. Risk gate: tokenised

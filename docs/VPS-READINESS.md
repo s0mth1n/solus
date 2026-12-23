@@ -23,8 +23,8 @@ Written 2026-12-19 against main at b707d2b.
 
 **Why bubblewrap.** Every shell command and background job the model writes
 runs inside `bwrap`: a read-only host, no network, his folder
-(`/var/lib/solus-work`) bound read-write, and a separate `solus-shell` user
-that holds none of the keys. The installer writes `SOLUS_REQUIRE_SANDBOX=1`, so
+(`/var/lib/stick-work`) bound read-write, and a separate `stick-shell` user
+that holds none of the keys. The installer writes `STICK_REQUIRE_SANDBOX=1`, so
 without a working bwrap the shell and jobs are **refused**, not run unconfined,
 and the install ends `FAILED the sandbox proof` with a non-zero exit. On Ubuntu
 24.04 unprivileged user namespaces are restricted, so the installer loads
@@ -37,7 +37,7 @@ The install itself ends with `install: done, and a channel can reach it.` when
 everything is right. Then, on the box:
 
 ```sh
-sudo solus-ctl health
+sudo stick-ctl health
 ```
 
 Healthy is exit 0 and a last line `status:    ok`, with `process:   up (pid N)`,
@@ -45,10 +45,10 @@ Healthy is exit 0 and a last line `status:    ok`, with `process:   up (pid N)`,
 provider with a key. Anything wrong is one `problem:` line each and exit 1.
 
 ```sh
-sudo solus-ctl check      # the preflight systemd runs before each start: "ok", exit 0
-sudo solus-ctl report     # the whole box on one screen: health, disk, memory, backup, budget
-sudo solus-ctl budget     # each store against its bound, and what the process is using
-sudo solus-ctl smoke      # fake token, stub Telegram, mocked model: one reply, stranger ignored
+sudo stick-ctl check      # the preflight systemd runs before each start: "ok", exit 0
+sudo stick-ctl report     # the whole box on one screen: health, disk, memory, backup, budget
+sudo stick-ctl budget     # each store against its bound, and what the process is using
+sudo stick-ctl smoke      # fake token, stub Telegram, mocked model: one reply, stranger ignored
 systemctl status solus    # active (running)
 ```
 
@@ -66,7 +66,7 @@ pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 cd backend && python3 -m pytest -n 4 -q
 ```
 
-Not `/opt/solus/venv`: that has `requirements.txt` only, so the dev packages
+Not `/opt/stick/venv`: that has `requirements.txt` only, so the dev packages
 (pytest, mcp, ...) are missing and tests skip or fail for it
 ([TEST-ENV-REDS.md](TEST-ENV-REDS.md)).
 
@@ -86,7 +86,7 @@ these classes:
   made the search, fetch and watch tests stub their network; any that still
   reach out red here.
 - **a root-owned folder.** A folder a root run created, such as
-  `/var/lib/solus-work` (owned by root after that run), is then unwritable for a later run
+  `/var/lib/stick-work` (owned by root after that run), is then unwritable for a later run
   as a normal user, and for the shell user.
 - **process-sensing tests.** Tests that read process or host state:
   `test_alive_age_is_this_process.py` depended on the xdist worker's age (fixed
@@ -101,19 +101,19 @@ these classes:
 
 ### The live-folder hazard
 
-On a deployed box `/var/lib/solus-work` is the **live** shell workspace. Since
-0d60aa0 (12-19) `tests/conftest.py` pins `SOLUS_WORKSPACE_ROOT` for the whole
+On a deployed box `/var/lib/stick-work` is the **live** shell workspace. Since
+0d60aa0 (12-19) `tests/conftest.py` pins `STICK_WORKSPACE_ROOT` for the whole
 session to a path that cannot be created, so most tests cannot reach it.
 PR #83 (merged 12-19) fixed the test that cleared the variable and created the
 folder as root, and added `tests/host_guard.py`, which fails any test that
-writes under `/var/lib/solus-work`, `/var/lib/solus`, `/opt/solus` or
-`/etc/solus`. One gap stays: conftest keeps a `SOLUS_WORKSPACE_ROOT` that is
-already set, so a shell that sourced `/etc/solus/solus.env` (which exports
-`/var/lib/solus-work`) points the suite at the live folder, and the guard then
+writes under `/var/lib/stick-work`, `/var/lib/stick`, `/opt/stick` or
+`/etc/stick`. One gap stays: conftest keeps a `STICK_WORKSPACE_ROOT` that is
+already set, so a shell that sourced `/etc/stick/stick.env` (which exports
+`/var/lib/stick-work`) points the suite at the live folder, and the guard then
 fails those tests instead of letting them write there.
 
-So: run the suite on a box where `/var/lib/solus-work` is not the live one (a
-spare VPS or a laptop), never as root, and with `SOLUS_WORKSPACE_ROOT` unset.
+So: run the suite on a box where `/var/lib/stick-work` is not the live one (a
+spare VPS or a laptop), never as root, and with `STICK_WORKSPACE_ROOT` unset.
 
 ## Running the deploy rehearsal
 

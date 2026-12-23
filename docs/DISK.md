@@ -27,7 +27,7 @@ The categories are measured from real `stat` calls, in this order:
 
 | part | what it is |
 | --- | --- |
-| database | `solus.db` plus its `-wal` and `-shm` |
+| database | `stick.db` plus its `-wal` and `-shm` |
 | backups | everything under `data/backups` |
 | archive | everything under `data/archive`, if an export exists |
 | logs | `log.jsonl` and `log.jsonl.1` |

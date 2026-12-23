@@ -46,7 +46,7 @@ def test_a_folder_with_no_database_says_that(tmp_path):
 
 
 def test_a_database_this_user_cannot_read_says_that(tmp_path):
-    path = tmp_path / "solus.db"
+    path = tmp_path / "stick.db"
     path.write_bytes(b"")
     os.chmod(path, 0o000)
     try:
@@ -63,7 +63,7 @@ def test_the_four_states_are_four_different_sentences(tmp_path):
     seen = set()
     seen.add(health._store(str(tmp_path / "nope"))["error"])
     seen.add(health._store(str(tmp_path))["error"])
-    path = tmp_path / "solus.db"
+    path = tmp_path / "stick.db"
     path.write_bytes(b"")
     os.chmod(path, 0o000)
     try:

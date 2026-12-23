@@ -316,7 +316,7 @@ def firejail_argv(cmd: str, cwd: str, shell: str = "/bin/sh", *,
 
 def _env_dir() -> str:
     """The folder the app's own env file lives in, when it is named."""
-    path = str(os.environ.get("SOLUS_ENV_FILE") or "").strip()
+    path = str(os.environ.get("STICK_ENV_FILE") or "").strip()
     if not path:
         return ""
     return os.path.dirname(os.path.abspath(path))
@@ -372,7 +372,7 @@ def unconfined_note(tried) -> str:
     # user that holds the keys", and shellrun appends its own identity clause
     # from the identity the command really had - so on a box where the shell
     # user drop works the result read "it ran as the user that holds the keys
-    # ... (runs as solus-shell)", two clauses that contradict each other in
+    # ... (runs as stick-shell)", two clauses that contradict each other in
     # one string. Who it ran as is one fact, it is measured at launch, and
     # _identity_note is where it is said. This rung says what it does know:
     # nothing confined the command, and the network was the host's own.

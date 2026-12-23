@@ -42,7 +42,7 @@ from test_core import make_app
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)                     # backend/
 THIS = os.path.join(HERE, "test_a_leak_is_the_leaky_tests_failure.py")
-CHILD_VAR = "SOLUS_LEAK_BITE_CHILD"
+CHILD_VAR = "STICK_LEAK_BITE_CHILD"
 LEAK = "test_a_leaked_task_is_named_by_its_own_test"
 NEIGHBOUR = "test_the_test_that_would_have_been_blamed"
 HANDLER_CASE = "test_a_task_that_dies_inside_its_test_is_named"

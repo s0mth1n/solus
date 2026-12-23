@@ -9,7 +9,7 @@ the same signature, timestamp, rate limit, dedupe and coalescing as a push, and
 the agent sees one turn either way.
 
 OFF BY DEFAULT, AND OFF IS NOTHING. The bridge is wired in stick/hooks.py only
-when SOLUS_HOOK_MCP is set, so with the flag unset the name is not accepted,
+when STICK_HOOK_MCP is set, so with the flag unset the name is not accepted,
 the mapper is not registered and POST /hook/mcp is a 404 - there is no route
 that quietly answers. A notification is a stranger's text arriving by machine,
 so it is wrapped as untrusted exactly like a push.

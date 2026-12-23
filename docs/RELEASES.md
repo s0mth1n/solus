@@ -46,7 +46,7 @@ changelog entry, so the number and the story of it cannot drift apart.
 
 ## Where the version shows up
 
-- `python -m stick --version`, and `--health` / `solus-ctl health`, which
+- `python -m stick --version`, and `--health` / `stick-ctl health`, which
   prints `version:   1.0.0 (build d6aa553)` as its first line
 - `doctor status` (the app's Status screen): the version, the build, and the
   newest changelog entry

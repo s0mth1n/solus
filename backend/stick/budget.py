@@ -5,7 +5,7 @@ Every store that grows has one stated rule here, and every rule rolls up
 before it removes anything: what a rule took out is recorded in kv
 (`budget:rolled:<store>`) so a number is never lost without a trace.
 
-    python -m stick --budget /etc/solus/config.yaml     one line per store
+    python -m stick --budget /etc/stick/config.yaml     one line per store
 
 Nothing here runs on the turn path. `enforce()` is called on a timer
 (cfg.budget_minutes, default 360) and is bounded work: it counts rows, and
@@ -152,7 +152,7 @@ def _proc_self() -> dict:
 def measure(store, data_dir: str) -> dict:
     """The live numbers, not an estimate. CPU and RSS are of this process."""
     m = _proc_self()
-    db = os.path.join(data_dir, "solus.db")
+    db = os.path.join(data_dir, "stick.db")
     m.update({
         "db_mb": round(_size(db) / (1024 * 1024), 2),
         "data_mb": round(_du(data_dir) / (1024 * 1024), 2),

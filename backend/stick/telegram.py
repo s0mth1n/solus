@@ -22,9 +22,9 @@ from .msgshape import _cut_to, utf16
 from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
 
-# The Bot API base. SOLUS_TG_API points the client at a stand-in (the smoke
+# The Bot API base. STICK_TG_API points the client at a stand-in (the smoke
 # test's local stub); production never sets it.
-API = os.environ.get("SOLUS_TG_API", "https://api.telegram.org").rstrip("/")
+API = os.environ.get("STICK_TG_API", "https://api.telegram.org").rstrip("/")
 
 TYPING_RESEND = 4.0    # the action expires server-side after ~5s
 TYPING_CAP = 300.0     # O: hard cap 5 min, whatever the caller does
@@ -575,7 +575,7 @@ class Telegram:
                 raise RuntimeError(
                     "getMe answered "
                     f"{type(me).__name__} {str(me)[:80]!r}, not a bot object "
-                    "(check the token and SOLUS_TG_API)")
+                    "(check the token and STICK_TG_API)")
             self.bot_username = me.get("username", "")
             # TWO COMMANDS, TELEGRAM ONLY (F of the no-commands plan, 12-21).
             # The owner's rule: /start and /help, the way Instinct's own bot
@@ -614,7 +614,7 @@ class Telegram:
         allowlist: the id and the time, never the text. It is how a wrong
         allowlist number gets found - the bot stays silent for its owner,
         and the log names the id that actually messaged, so the fix is one
-        line in solus.env rather than a guess. `solus-ctl logs` shows it."""
+        line in stick.env rather than a guess. `stick-ctl logs` shows it."""
         when = time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime())
         print(f"[telegram] stranger message from id={uid} at={when} "
               f"(not on the allowlist: ignored)", flush=True)
@@ -735,7 +735,7 @@ class Telegram:
         """Whether this client has a token to poll with at all (12-21).
 
         NOT "is the token good" - that is the Bot API's answer, and the
-        supervisor's ladder is what says "check the token in solus.env". This
+        supervisor's ladder is what says "check the token in stick.env". This
         is the fact that needs no network: a client built with no token cannot
         get an update, so starting its poller only puts a 401 in flight. It is
         what keeps a runner that cannot have a token from starting one (#465).
@@ -806,7 +806,7 @@ class Telegram:
             if code in (401, 404):
                 raise RuntimeError(
                     f"Telegram refused the bot token (HTTP {code}): check the "
-                    "token in solus.env") from None
+                    "token in stick.env") from None
             if code == 409 and self._conflicts > self.POLL_CONFLICT_GRACE:
                 raise RuntimeError(
                     "another process is polling this bot token (HTTP 409 "

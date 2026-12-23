@@ -15,11 +15,11 @@ from stick import walcompare
 from stick.store import Store
 
 
-def _park(st, data_dir, name="solus.db-wal.20261218-201407-503060"):
+def _park(st, data_dir, name="stick.db-wal.20261218-201407-503060"):
     d = os.path.join(data_dir, "orphans")
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, name)
-    shutil.copy(os.path.join(data_dir, "solus.db-wal"), path)
+    shutil.copy(os.path.join(data_dir, "stick.db-wal"), path)
     return path
 
 

@@ -7,8 +7,8 @@ grows to one stated rule, and `enforce()` runs on a timer
 The numbers are on request, one short line each:
 
 ```sh
-python -m stick --budget /etc/solus/config.yaml     # or --json
-sudo solus-ctl budget
+python -m stick --budget /etc/stick/config.yaml     # or --json
+sudo stick-ctl budget
 ```
 
 ```
@@ -89,4 +89,4 @@ turns a day, plus 500 days of usage rows, job output files and a log past
 its rotation point), runs the real `enforce()`, and asserts every store is
 under its bound, that what went is recorded, that a second pass has nothing
 to do, and that a fresh box does nothing. The idle measurement is behind
-`SOLUS_IDLE_TEST=1` because it sleeps a real minute.
+`STICK_IDLE_TEST=1` because it sleeps a real minute.

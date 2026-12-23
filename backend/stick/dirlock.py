@@ -1,9 +1,9 @@
 """One writer per data directory, enforced by the filesystem.
 
 THE RULE THE STORE COULD NOT ENFORCE ITSELF (main 12-19). The service has
-taken data_dir/solus.lock with flock at startup since early on, and it still
+taken data_dir/stick.lock with flock at startup since early on, and it still
 did not stop a second process from opening the same database: a root-side loop
-calling a tier explain against /var/lib/solus/data opened the store read-write
+calling a tier explain against /var/lib/stick/data opened the store read-write
 every five to ten seconds, replaced the WAL under the running service, and left
 three orphan WALs on disk with nothing said about any of them. A lock only
 binds the code that takes it, and the only code taking it was `solus` itself.
@@ -64,7 +64,7 @@ class StoreBusy(RuntimeError):
     def __init__(self, data_dir: str, holder_pid: int | None = None):
         self.data_dir = data_dir
         self.holder_pid = holder_pid
-        self.path = os.path.join(data_dir, "solus.lock")
+        self.path = os.path.join(data_dir, "stick.lock")
         msg = BUSY.format(path=self.path)
         if holder_pid:
             msg += f" (pid {holder_pid} holds it; stop that process first)"
@@ -81,7 +81,7 @@ def _errname(e: OSError) -> str:
 
 
 def _lock_path(data_dir: str) -> str:
-    return os.path.join(data_dir, "solus.lock")
+    return os.path.join(data_dir, "stick.lock")
 
 
 def _read_pid(path: str) -> int | None:
@@ -116,8 +116,8 @@ def _write_text(path: str, text: str) -> None:
 
 #: the environment the parent hands a child: the claim it already holds, so the
 #: child inherits one claim instead of being refused by a second one
-ENV_FD = "SOLUS_DIRLOCK_FD"
-ENV_DIR = "SOLUS_DIRLOCK_DIR"
+ENV_FD = "STICK_DIRLOCK_FD"
+ENV_DIR = "STICK_DIRLOCK_DIR"
 
 
 def fd_for(data_dir: str) -> int | None:

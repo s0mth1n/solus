@@ -75,7 +75,7 @@ def test_the_note_does_not_name_an_identity_the_command_did_not_have(monkeypatch
     COULD drop, while the prefix skipped the drop - so on a latched box the
     note claimed an identity the command never had. What the note says has to
     be what ran."""
-    ident = {"can_drop": True, "uid": 997, "gid": 997, "user": "solus"}
+    ident = {"can_drop": True, "uid": 997, "gid": 997, "user": "stick"}
     monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
     assert shellrun.drops(ident) is True
     assert "--reuid=997" in shellrun._exec_prefix(ident)
@@ -110,9 +110,9 @@ def test_the_result_says_the_app_user_when_the_drop_is_off(monkeypatch):
     """The note already speaks about identity, so the case where the drop does
     not happen says it in the same sentence. On his box that is every result,
     which is the point: it is true on every command."""
-    ident = {"can_drop": True, "uid": 997, "gid": 997, "user": "solus"}
+    ident = {"can_drop": True, "uid": 997, "gid": 997, "user": "stick"}
     monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
-    assert shellrun._identity_note(ident) == " (runs as solus)"
+    assert shellrun._identity_note(ident) == " (runs as stick)"
     monkeypatch.setattr(sandbox, "_DROP_FAILED", True, raising=False)
     said = shellrun._identity_note(ident)
     assert "runs as the app user" in said, said

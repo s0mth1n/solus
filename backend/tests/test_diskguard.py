@@ -14,7 +14,7 @@ from stick import diskguard as D
 def _data(tmp_path, *, db_mb=1, backups=0, out=0, logs=0, archive=0):
     d = tmp_path / "data"
     d.mkdir()
-    with open(d / "solus.db", "wb") as f:
+    with open(d / "stick.db", "wb") as f:
         f.write(b"x" * (db_mb * 1024 * 1024))
     for sub, count in (("backups", backups), ("out", out),
                        ("archive", archive)):
@@ -76,7 +76,7 @@ def test_it_never_deletes_anything(tmp_path):
     D.boot_line(Store(), d, 1)
     after = sorted(os.listdir(os.path.join(d, "backups")))
     assert after == before
-    assert os.path.exists(os.path.join(d, "solus.db"))
+    assert os.path.exists(os.path.join(d, "stick.db"))
 
 
 def test_the_threshold_is_his(tmp_path):

@@ -101,7 +101,7 @@ def test_font_env_var_is_honoured(tmp_path, monkeypatch):
     f.write_bytes(b"bytes")
     monkeypatch.setattr(dg, "DEV_FONT_SHA256",
                         hashlib.sha256(b"bytes").hexdigest())
-    monkeypatch.setenv("SOLUS_DEVANAGARI_FONT", str(f))
+    monkeypatch.setenv("STICK_DEVANAGARI_FONT", str(f))
     assert dg._dev_font(None) == str(f)
 
 
@@ -113,7 +113,7 @@ def test_font_is_never_fetched_over_the_network(tmp_path, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("network fetch attempted")
     monkeypatch.setattr(urllib.request, "urlopen", boom)
-    monkeypatch.delenv("SOLUS_DEVANAGARI_FONT", raising=False)
+    monkeypatch.delenv("STICK_DEVANAGARI_FONT", raising=False)
     assert dg._dev_font(str(tmp_path)) is None
 
 

@@ -75,8 +75,8 @@ def test_permissions_and_a_stale_lock_are_repaired(tmp_path, monkeypatch):
         p = data / name
         p.write_text("x")
         os.chmod(p, 0o644)
-    (data / "solus.lock").write_text("")            # free: nobody holds it
-    (data / "solus.pid").write_text("999999")       # a pid that is gone
+    (data / "stick.lock").write_text("")            # free: nobody holds it
+    (data / "stick.pid").write_text("999999")       # a pid that is gone
     from stick import config as config_mod
     app = doctor._Probe(config_mod.load(str(cfg)))
     rep = doctor.doctor(app, str(cfg))
@@ -88,7 +88,7 @@ def test_permissions_and_a_stale_lock_are_repaired(tmp_path, monkeypatch):
     for name in ("app_token", "secrets.key"):
         assert ((data / name).stat().st_mode & 0o777) == 0o600
         assert done[f"perm:{name}"]["ok"]
-    assert not (data / "solus.pid").exists()
+    assert not (data / "stick.pid").exists()
     assert "999999" in done["lock"]["action"]
     # re-checking finds nothing left to warn or fail about
     rep = doctor.doctor(app, str(cfg))
@@ -102,14 +102,14 @@ def test_a_live_pid_is_never_called_a_stale_lock(tmp_path, monkeypatch):
     monkeypatch.setenv("K1", "test")
     cfg, data = _write(tmp_path, port=8787)
     data.mkdir()
-    (data / "solus.lock").write_text("")
-    (data / "solus.pid").write_text(str(os.getpid()))   # this test process
+    (data / "stick.lock").write_text("")
+    (data / "stick.pid").write_text(str(os.getpid()))   # this test process
     from stick import config as config_mod
     app = doctor._Probe(config_mod.load(str(cfg)))
     rep = doctor.doctor(app, str(cfg))
     assert "lock" in _ids(rep, "ok")
     doctor.repair(app, str(cfg))
-    assert (data / "solus.pid").exists()
+    assert (data / "stick.pid").exists()
 
 
 def test_a_config_that_does_not_parse_is_not_repaired(tmp_path, monkeypatch,

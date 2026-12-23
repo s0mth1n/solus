@@ -22,7 +22,7 @@ BACKEND = os.path.dirname(HERE)
 
 
 def _stamp_file(datadir, age_s):
-    path = os.path.join(datadir, "solus.db")
+    path = os.path.join(datadir, "stick.db")
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)")
     conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('tg_last_poll', ?)",
@@ -41,7 +41,7 @@ def test_the_poll_age_reads_what_the_app_writes(tmp_path):
     other = tmp_path / "empty"
     other.mkdir()
     _stamp_file(str(other), 5)
-    conn = sqlite3.connect(os.path.join(str(other), "solus.db"))
+    conn = sqlite3.connect(os.path.join(str(other), "stick.db"))
     conn.execute("DELETE FROM kv")
     conn.commit()
     conn.close()
@@ -78,7 +78,7 @@ def test_a_poll_that_stops_completing_is_caught_by_the_poll_age(tmp_path):
         # loader reads paths.get("data", "./data") (config.py:556), so a
         # probe that sets data_dir alone writes nowhere it is looking
         "paths": {"data": str(datadir)},
-        "telegram": {"enabled": True, "token_env": "SOLUS_TG_TOKEN",
+        "telegram": {"enabled": True, "token_env": "STICK_TG_TOKEN",
                      "allowed_users": [smoke.OWNER_ID]},
         "providers": [{"name": "stub", "base_url": model.url,
                        "api_key_env": "STUB_KEY", "model": "stub-model"}],
@@ -86,8 +86,8 @@ def test_a_poll_that_stops_completing_is_caught_by_the_poll_age(tmp_path):
     }
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg))
-    env = dict(os.environ, SOLUS_TG_API=tg.url,
-               SOLUS_TG_TOKEN="123456:TESTTOKEN", STUB_KEY="x")
+    env = dict(os.environ, STICK_TG_API=tg.url,
+               STICK_TG_TOKEN="123456:TESTTOKEN", STUB_KEY="x")
     log = tmp_path / "agent.log"
     logf = open(log, "w")
     proc = subprocess.Popen([sys.executable, "-u", "-m", "stick",
@@ -96,7 +96,7 @@ def test_a_poll_that_stops_completing_is_caught_by_the_poll_age(tmp_path):
     try:
         up = False
         for _ in range(900):
-            if "solus up" in open(log).read():
+            if "stick up" in open(log).read():
                 up = True
                 break
             if proc.poll() is not None:

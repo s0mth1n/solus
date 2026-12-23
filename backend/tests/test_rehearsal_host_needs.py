@@ -100,8 +100,8 @@ def test_the_fast_venv_is_the_interpreter_running_the_rehearsal(tmp_path):
     assert rehearsal._fast_python(str(tmp_path), env) == sys.executable
     found = subprocess.run(["sh", "-c", "command -v python3"], env=env,
                            capture_output=True, text=True).stdout.strip()
-    # what install.sh does with it under SOLUS_TEST_FAST
-    venv_py = tmp_path / "opt/solus/venv/bin/python"
+    # what install.sh does with it under STICK_TEST_FAST
+    venv_py = tmp_path / "opt/stick/venv/bin/python"
     venv_py.parent.mkdir(parents=True)
     os.symlink(found, venv_py)
     seen = subprocess.run([str(venv_py), "-c",

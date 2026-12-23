@@ -769,7 +769,7 @@ def test_no_card_for_a_network_command_on_a_box_that_cannot_prove_its_sandbox(
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    monkeypatch.delenv("STICK_SHELL_NETWORK_UNSANDBOXED", raising=False)
     assert shellrun.network_needs_a_sandbox()
     for command in ("git push origin main", "pip install requests",
                     "curl -s https://api.github.com/zen"):

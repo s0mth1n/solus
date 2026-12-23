@@ -5,7 +5,7 @@ SCHEMA and creating an index on it in the same schema text meant the CREATE
 INDEX ran at open, before the column was adopted. On a store whose messages
 table predated the column that raised "no such column: msg_id" - a
 DatabaseError, which the open path took for corruption: it renamed his store
-to solus.db.corrupt-<stamp>, made a clean one, and migration then reported 0
+to stick.db.corrupt-<stamp>, made a clean one, and migration then reported 0
 to 4, so /status read "The store is at schema version 4 ... The last start
 brought it from 0 to 4" on a store it had just replaced.
 
@@ -36,11 +36,11 @@ def _data_dir(tmp_path, name="data"):
 
 def test_an_older_store_keeps_its_rows_after_open(tmp_path):
     data = _data_dir(tmp_path)
-    shutil.copy(FIXTURE, data / "solus.db")
+    shutil.copy(FIXTURE, data / "stick.db")
     st = Store(str(data))
     assert st.recovered_from is None, (
         f"the store was set aside as {st.recovered_from}")
-    assert not list(data.glob("solus.db.corrupt-*")), "his store was renamed"
+    assert not list(data.glob("stick.db.corrupt-*")), "his store was renamed"
     assert st.db.execute(
         "SELECT count(*) FROM messages").fetchone()[0] == 1, "the message is gone"
     assert st.db.execute(
@@ -50,8 +50,8 @@ def test_an_older_store_keeps_its_rows_after_open(tmp_path):
 
 def test_a_newer_store_is_refused_before_any_schema_runs(tmp_path):
     data = _data_dir(tmp_path)
-    shutil.copy(FIXTURE, data / "solus.db")
-    con = sqlite3.connect(str(data / "solus.db"))
+    shutil.copy(FIXTURE, data / "stick.db")
+    con = sqlite3.connect(str(data / "stick.db"))
     con.execute(f"PRAGMA user_version={migrations.CURRENT + 1}")
     # A TABLE THIS BUILD'S SCHEMA CREATES, REMOVED FIRST (12-19). "Before any
     # schema runs" was in this test's name and nowhere in its assertions: with
@@ -66,9 +66,9 @@ def test_a_newer_store_is_refused_before_any_schema_runs(tmp_path):
     con.close()
     with pytest.raises(migrations.TooNew):
         Store(str(data))
-    assert not list(data.glob("solus.db.corrupt-*")), (
+    assert not list(data.glob("stick.db.corrupt-*")), (
         "a too-new store was set aside instead of refused")
-    con = sqlite3.connect(str(data / "solus.db"))
+    con = sqlite3.connect(str(data / "stick.db"))
     try:
         made = con.execute(
             "SELECT count(*) FROM sqlite_master WHERE name='kv'").fetchone()[0]
@@ -89,7 +89,7 @@ def test_a_schema_error_does_not_set_the_store_aside(tmp_path, monkeypatch):
     the failure is handed on to the migration path, which can name the column.
     """
     data = _data_dir(tmp_path)
-    shutil.copy(FIXTURE, data / "solus.db")
+    shutil.copy(FIXTURE, data / "stick.db")
     calls = {"n": 0}
     real = Store._open
 
@@ -102,15 +102,15 @@ def test_a_schema_error_does_not_set_the_store_aside(tmp_path, monkeypatch):
     monkeypatch.setattr(Store, "_open", boom)
     with pytest.raises(sqlite3.OperationalError):
         Store(str(data))
-    assert (data / "solus.db").exists(), "his store was moved out of the way"
-    assert not list(data.glob("solus.db.corrupt-*")), "his store was renamed"
+    assert (data / "stick.db").exists(), "his store was moved out of the way"
+    assert not list(data.glob("stick.db.corrupt-*")), "his store was renamed"
 
 
 def test_a_damaged_file_is_still_set_aside(tmp_path):
     """And the branch that must keep working still does: a file sqlite cannot
     read is set aside and the box starts clean rather than crash-looping."""
     data = _data_dir(tmp_path)
-    (data / "solus.db").write_bytes(b"this is not a database at all" * 40)
+    (data / "stick.db").write_bytes(b"this is not a database at all" * 40)
     st = Store(str(data))
     assert st.recovered_from, "a damaged store was not set aside"
-    assert list(data.glob("solus.db.corrupt-*")), "nothing was kept aside"
+    assert list(data.glob("stick.db.corrupt-*")), "nothing was kept aside"

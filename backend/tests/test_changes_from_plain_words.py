@@ -80,7 +80,7 @@ def drive(app, text, answer="ap", mid=1):
 
 def take_copy(app, tag="tasks.ack_sent"):
     data = str(app.cfg.data_dir)
-    return migrations.backup(os.path.join(data, "solus.db"), data, tag)
+    return migrations.backup(os.path.join(data, "stick.db"), data, tag)
 
 
 # ---------- unschedule ----------
@@ -311,7 +311,7 @@ def test_updating_himself_asks_first_and_runs_once(tmp_path, monkeypatch):
     from stick import update as update_mod
     monkeypatch.setattr(update_mod, "state", lambda: {
         "managed": True, "can_run": True,
-        "command": "git -C /srv/solus pull && /srv/solus/bin/solus-ctl restart"})
+        "command": "git -C /srv/solus pull && /srv/solus/bin/stick-ctl restart"})
     calls = []
     monkeypatch.setattr(update_mod, "run",
                         lambda: (calls.append(1), {"ok": True})[1])
@@ -330,7 +330,7 @@ def test_updating_himself_asks_first_and_runs_once(tmp_path, monkeypatch):
 def test_a_denied_update_runs_nothing(tmp_path, monkeypatch):
     from stick import update as update_mod
     monkeypatch.setattr(update_mod, "state", lambda: {
-        "managed": True, "can_run": True, "command": "solus-ctl update"})
+        "managed": True, "can_run": True, "command": "stick-ctl update"})
     calls = []
     monkeypatch.setattr(update_mod, "run",
                         lambda: (calls.append(1), {"ok": True})[1])

@@ -3,11 +3,11 @@ a message.
 
 On his box a boot at 12:36:13 UTC sent two messages in the same second: a
 363-character warning that the shell's confinement "could not be checked on
-this machine (this check runs as solus, not as solus-shell)" and, beside it,
+this machine (this check runs as solus, not as stick-shell)" and, beside it,
 a message with no body at all. The same boot logged
 "[sandbox] bubblewrap=yes case=proven shell=sandboxed probe=passed", and a
 command through the product's own run path returned sandbox_state passed as
-solus-shell. So the warning was false: doctor ran as the service user, could
+stick-shell. So the warning was false: doctor ran as the service user, could
 not drop to the shell user, and reported the check it could not take as a
 failed self-check - which is what woke him (main 12-16).
 """
@@ -34,7 +34,7 @@ def test_a_check_that_cannot_drop_is_a_skip_not_a_fail(monkeypatch):
         return types.SimpleNamespace(pw_uid=os.geteuid() + 1, pw_name=name)
 
     monkeypatch.setattr(doctor, "_target_user",
-                        lambda cfg=None: ("solus-shell", "SOLUS_SHELL_USER"))
+                        lambda cfg=None: ("stick-shell", "STICK_SHELL_USER"))
     monkeypatch.setattr(pwd, "getpwnam", _pw)
     try:
         rep = doctor.confinement_report(_Cfg())

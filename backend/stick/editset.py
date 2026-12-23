@@ -30,7 +30,7 @@ from . import codepatch
 from . import repo
 
 MAX_FILES = 12                 # a bigger set is not a card, it is a wall
-JOURNAL = ".solus-editset"     # beside the work, removed on success
+JOURNAL = ".stick-editset"     # beside the work, removed on success
 
 
 class SetError(Exception):

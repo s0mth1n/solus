@@ -43,7 +43,7 @@ def test_an_existing_database_gains_the_column(tmp_path):
     must gain priority without losing the rows it has."""
     import sqlite3
     d = str(tmp_path)
-    c = sqlite3.connect(f"{d}/solus.db")
+    c = sqlite3.connect(f"{d}/stick.db")
     c.execute("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, "
               "text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, "
               "created REAL NOT NULL, done_at REAL, task_id INTEGER, "

@@ -30,7 +30,7 @@ from stick import bgjob, confinement, shellrun
 
 
 def _scratch(ws, task):
-    path = os.path.join(str(ws), ".solus-out", f"w{task}")
+    path = os.path.join(str(ws), ".stick-out", f"w{task}")
     shellrun.make_scratch(path)
     return path
 
@@ -60,7 +60,7 @@ def _drive(tmp_path, monkeypatch):
     ws.mkdir()
     data = tmp_path / "data"
     data.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     confinement.reset()
     one = _scratch(ws, 4801)
     two = _scratch(ws, 4802)

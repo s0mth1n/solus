@@ -132,7 +132,7 @@ shape of app-building test.
 ### Triage of the five reds above
 
 - `test_deploy_rehearsal.py` - box. The rehearsal clones the checkout and runs
-  `<prefix>/root/opt/solus/venv/bin/python`; the clone fails here, so that
+  `<prefix>/root/opt/stick/venv/bin/python`; the clone fails here, so that
   python does not exist. Needs a real clone and a venv build.
 - `test_docs_truth.py::test_the_real_docs_pass_today` - head, and explained. The
   claim's marker held the literal `async def compact_midturn(self, msgs: list,
@@ -251,7 +251,7 @@ greens in 1-320 have NOT been re-run, so this section says nothing about them.
 
 | Branch | What it settles |
 | --- | --- |
-| `unit-directive-is-exact` | row 106's marker: the unit is read as directives, in the source and in what the install wrote under the fake root, so appending to a value reds. Needed the fake repo to carry the real `deploy/solus.service` instead of the placeholder `UNIT` |
+| `unit-directive-is-exact` | row 106's marker: the unit is read as directives, in the source and in what the install wrote under the fake root, so appending to a value reds. Needed the fake repo to carry the real `deploy/stick.service` instead of the placeholder `UNIT` |
 | `the-funnel-never-reports-a-send-it-did-not-make` | `0ab17fa0`'s duplicate guard returned the earlier send's id for a line it suppressed, so a cap-blind warning was recorded in the kv store and the messages table while nothing went out. A suppression now answers 0, only a landed line is suppressed, and a caller that owns its own state says so with `repeat_ok` |
 | `the-dedupe-floor-is-aged-not-the-row` | the third `test_unsent_row_dropped` red: the dedupe window is five seconds on (session, words) with TWO marks, and the test aged only the row's ts. The memory floor is stamped from the wall clock, so the test's time-travel never reached it. Product right, test stale |
 | `the-failed-step-is-named-not-hidden` | `test_worker_tool_failed_not_done.py` rewritten: the run is done when the answer is there, the step that did not run is named in his words, and the record keeps `stop_reason` `tool_failed` and `failed_tools` |

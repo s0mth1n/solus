@@ -1,6 +1,6 @@
 """The deploy rehearses on a box that has never had Stick (12-16).
 
-Until now the last mile of `deploy/install.sh` (preflight, start, "solus up",
+Until now the last mile of `deploy/install.sh` (preflight, start, "stick up",
 health) could only run on his VPS: the test root skipped it and the smoke test
 built its own config by hand. These two tests run it here, into an empty root,
 with nothing of Stick in it.
@@ -53,7 +53,7 @@ def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
     result = rehearsal.run_rehearsal(fast_venv=True, timeout=420, soak=15)
     assert result["ok"], "\n".join(result["lines"])
     # and the things the row is about are the things that were checked
-    for name in ("install.sh finished clean", 'the start reached "solus up"',
+    for name in ("install.sh finished clean", 'the start reached "stick up"',
                  "config written for a VPS", "unit: restarts always, starts "
                  "on boot, not root, preflight first",
                  "health says the process is up",
@@ -85,13 +85,13 @@ def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": src,
-        "SOLUS_BRANCH": branch,
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_NO_SYSTEMD": "1",
-        "SOLUS_TG_TOKEN": "",            # the failure being planted
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": src,
+        "STICK_BRANCH": branch,
+        "STICK_TEST_FAST": "1",
+        "STICK_NO_SYSTEMD": "1",
+        "STICK_TG_TOKEN": "",            # the failure being planted
+        "STICK_TG_USER_ID": "424242",
         "NVIDIA_API_KEY": "not-a-key",
     })
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
@@ -99,8 +99,8 @@ def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     assert r.returncode != 0, r.stdout
     out = r.stdout + r.stderr
     assert "preflight failed" in out, out
-    assert "solus up" not in out
-    assert not (tmp_path / "root/var/lib/solus/data/solus.pid").exists()
+    assert "stick up" not in out
+    assert not (tmp_path / "root/var/lib/stick/data/stick.pid").exists()
 
 
 @pytest.mark.skipif(not _have_git(), reason="git is needed for the clone")
@@ -116,7 +116,7 @@ def test_a_caller_that_says_head_gets_the_commit_it_stands_on(tmp_path):
     existed. That cost the three tests above their assertions on the 12-19
     sweep.
 
-    This asks the way that caller asked: SOLUS_BRANCH=HEAD, explicitly. The
+    This asks the way that caller asked: STICK_BRANCH=HEAD, explicitly. The
     planted empty token stops the run at the preflight, so the step measured
     here is the clone; before the fix the run never reached the preflight.
     """
@@ -124,13 +124,13 @@ def test_a_caller_that_says_head_gets_the_commit_it_stands_on(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": REPO,
-        "SOLUS_BRANCH": "HEAD",          # exactly what a detached caller says
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_NO_SYSTEMD": "1",
-        "SOLUS_TG_TOKEN": "",            # stops the run at the preflight
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": REPO,
+        "STICK_BRANCH": "HEAD",          # exactly what a detached caller says
+        "STICK_TEST_FAST": "1",
+        "STICK_NO_SYSTEMD": "1",
+        "STICK_TG_TOKEN": "",            # stops the run at the preflight
+        "STICK_TG_USER_ID": "424242",
         "NVIDIA_API_KEY": "not-a-key",
     })
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
@@ -162,14 +162,14 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
-        "SOLUS_NO_SYSTEMD": "1",
-        "SOLUS_SOAK_SECONDS": "30",
-        "SOLUS_TG_TOKEN": rehearsal.FAKE_TOKEN,
-        "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
-        "SOLUS_TG_API": tg.url,
+        "STICK_ROOT": str(root), "STICK_REPO": src, "STICK_BRANCH": branch,
+        "STICK_NO_SYSTEMD": "1",
+        "STICK_SOAK_SECONDS": "30",
+        "STICK_TG_TOKEN": rehearsal.FAKE_TOKEN,
+        "STICK_TG_USER_ID": str(rehearsal.OWNER_ID),
+        "STICK_TG_API": tg.url,
         "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
-        "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+        "STICK_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
     })
     log = tmp_path / "install.log"
     with open(log, "wb") as f:
@@ -202,14 +202,14 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
         except OSError:
             pass
         time.sleep(1.0)
-        lock = root / "var/lock/solus-install.lock"
+        lock = root / "var/lock/stick-install.lock"
         assert lock.exists(), "the install lock was never made"
         free = subprocess.run(["flock", "-n", str(lock), "true"],
                               capture_output=True, timeout=10)
         assert free.returncode == 0, (
             "the lock is still held after the installer was killed: %s"
             % log.read_text(errors="replace")[-600:])
-        pid_file = root / "var/lib/solus/data/solus.pid"
+        pid_file = root / "var/lib/stick/data/stick.pid"
         assert pid_file.exists(), "the daemon should have been started"
         daemon = int(pid_file.read_text().strip())
         alive = subprocess.run(["kill", "-0", str(daemon)],
@@ -224,7 +224,7 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             pass
-        pid_file = root / "var/lib/solus/data/solus.pid"
+        pid_file = root / "var/lib/stick/data/stick.pid"
         if pid_file.exists():
             try:
                 os.kill(int(pid_file.read_text().strip()), 9)
@@ -253,14 +253,14 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
     env = dict(os.environ)
     env.update(_SAFE_GIT)
     env.update({
-        "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
-        "SOLUS_NO_SYSTEMD": "1", "SOLUS_TEST_FAST": "1",
-        "SOLUS_SOAK_SECONDS": "0",
-        "SOLUS_TG_TOKEN": rehearsal.FAKE_TOKEN,
-        "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
-        "SOLUS_TG_API": tg.url,
+        "STICK_ROOT": str(root), "STICK_REPO": src, "STICK_BRANCH": branch,
+        "STICK_NO_SYSTEMD": "1", "STICK_TEST_FAST": "1",
+        "STICK_SOAK_SECONDS": "0",
+        "STICK_TG_TOKEN": rehearsal.FAKE_TOKEN,
+        "STICK_TG_USER_ID": str(rehearsal.OWNER_ID),
+        "STICK_TG_API": tg.url,
         "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
-        "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+        "STICK_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
         "PYTHONUNBUFFERED": "1",
     })
     # to a FILE, not a pipe: on the broken code a leftover installer holds the
@@ -301,7 +301,7 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
                 cmd = f.read().decode("utf-8", "replace").replace("\0", " ")
         except OSError:
             continue
-        if str(root) in cmd and "-m solus" in cmd:
+        if str(root) in cmd and ("-m stick" in cmd or "-m solus" in cmd):
             try:
                 os.kill(int(pid), 9)
             except OSError:

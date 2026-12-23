@@ -410,7 +410,7 @@ cannot confine an arbitrary interpreter. `python3 -c
 passes the scan; nothing that reads command text can judge it.
 
 So the boundary is the sandbox, not the scan. The cloud profile must run with
-`SOLUS_REQUIRE_SANDBOX=1` (the app refuses to start unsandboxed), and the
+`STICK_REQUIRE_SANDBOX=1` (the app refuses to start unsandboxed), and the
 no-sandbox mode is a development mode only. With bwrap absent, the guardrail
 still refuses the shapes in this document, and it does not make an
 unsandboxed instance safe.

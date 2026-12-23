@@ -6,7 +6,7 @@ history, the FTS shadow tables, facts, kv, whatever a migration added) and
 prints how many matches of each kind sit in each table and column. It never
 prints, returns or logs a match, and it changes nothing.
 
-    python3 scripts/secrets_audit.py --db /path/to/solus.db
+    python3 scripts/secrets_audit.py --db /path/to/stick.db
     python3 scripts/secrets_audit.py --db ... --json
 
 Exit 0 = clean, 1 = findings. The purge, when it is wanted, is a separate
@@ -27,7 +27,7 @@ from stick.store import Store                # noqa: E402
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="secrets_audit.py")
-    ap.add_argument("--db", required=True, help="path to solus.db")
+    ap.add_argument("--db", required=True, help="path to stick.db")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if not os.path.exists(a.db):

@@ -28,11 +28,11 @@ def _source() -> str:
 def _env(tmp_path, patterns=None):
     env = dict(os.environ)
     env["HOME"] = str(tmp_path)
-    env.pop("SOLUS_PRIVACY_PATTERNS", None)
+    env.pop("STICK_PRIVACY_PATTERNS", None)
     if patterns is not None:
         p = tmp_path / "patterns"
         p.write_text(patterns, encoding="utf-8")
-        env["SOLUS_PRIVACY_PATTERNS"] = str(p)
+        env["STICK_PRIVACY_PATTERNS"] = str(p)
     return env
 
 

@@ -9,7 +9,7 @@ opens a fresh pair.
 
 That is what the box recorded four times (Dec 16 22:04:56, Dec 17 06:13:04,
 Dec 18 20:18:45, Dec 18 21:50:27) and what the VPS core-dumped on: a 0-byte
-`solus.db-wal` beside a populated `-shm` is a crash, a clean stop leaves
+`stick.db-wal` beside a populated `-shm` is a crash, a clean stop leaves
 neither. The -wal was never the file that moved.
 
 Two facts decide this file:
@@ -49,7 +49,7 @@ def _orphans(data_dir):
 def _visible(data_dir, key):
     """What any other process sees, read the way health reads."""
     con = sqlite3.connect(
-        "file:%s?mode=ro" % os.path.join(str(data_dir), "solus.db"),
+        "file:%s?mode=ro" % os.path.join(str(data_dir), "stick.db"),
         uri=True, timeout=2)
     try:
         row = con.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
@@ -59,7 +59,7 @@ def _visible(data_dir, key):
 
 
 def _unlink(data_dir, suf):
-    p = os.path.join(str(data_dir), "solus.db" + suf)
+    p = os.path.join(str(data_dir), "stick.db" + suf)
     assert os.path.exists(p), "the fixture has no " + suf + " to remove"
     os.unlink(p)
 
@@ -116,7 +116,7 @@ def test_a_replaced_database_is_still_repaired(tmp_path):
     """The other side that stays fatal: the database itself moved."""
     st = Store(str(tmp_path))
     st.kv_set("before", "1")
-    db = os.path.join(str(tmp_path), "solus.db")
+    db = os.path.join(str(tmp_path), "stick.db")
     copy = db + ".copy"
     with open(db, "rb") as fh:
         body = fh.read()
@@ -142,7 +142,7 @@ def test_the_verdict_is_read_from_targets_which_every_producer_sets(tmp_path):
     """
     st = Store(str(tmp_path))
     st.kv_set("before", "1")
-    base = os.path.join(str(tmp_path), "solus.db")
+    base = os.path.join(str(tmp_path), "stick.db")
     cases = {
         base + "-shm": True,
         base + "-wal": False,
@@ -167,7 +167,7 @@ def test_the_verdict_is_read_from_targets_which_every_producer_sets(tmp_path):
 #
 # #406's part 1 was left red on
 # test_orphan_sentence.py::test_the_line_names_the_checkpoint_period_it_can_prove
-# with targets=["solus.db-wal"]: the adoption did not happen on the alive path.
+# with targets=["stick.db-wal"]: the adoption did not happen on the alive path.
 # A wal-only verdict is NOT what the adoption handles - a lost -wal is a real
 # loss and keeps today's repair - so the only way that case can go quiet is if
 # the loop reads a field the write path's scan supplies and this verdict does
@@ -203,7 +203,7 @@ def test_the_alive_loop_repairs_a_lost_wal_it_is_told_about(tmp_path):
     reported and repaired.
     """
     app, srv = _app(tmp_path)
-    wal = os.path.join(app.store.data_dir, "solus.db-wal")
+    wal = os.path.join(app.store.data_dir, "stick.db-wal")
     reopened = []
     _one_pass(app, {"targets": [wal]}, reopened)
     srv.stop()
@@ -216,7 +216,7 @@ def test_the_alive_loop_repairs_a_lost_wal_it_is_told_about(tmp_path):
 def test_the_alive_loop_does_not_repair_a_rebuilt_wal_index(tmp_path):
     """A -shm-only verdict is adopted, and nothing is said or reopened."""
     app, srv = _app(tmp_path)
-    shm = os.path.join(app.store.data_dir, "solus.db-shm")
+    shm = os.path.join(app.store.data_dir, "stick.db-shm")
     reopened = []
     _one_pass(app, {"targets": [shm]}, reopened)
     srv.stop()

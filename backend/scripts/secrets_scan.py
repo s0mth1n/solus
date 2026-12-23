@@ -7,7 +7,7 @@ real key is caught even when its shape is unusual. A finding blocks the
 publish; a clean run prints the report the publish step cites.
 
     python3 scripts/secrets_scan.py                 # scan the repo
-    python3 scripts/secrets_scan.py --env-file /etc/solus/solus.env
+    python3 scripts/secrets_scan.py --env-file /etc/stick/stick.env
     python3 scripts/secrets_scan.py --dir PATH      # scan another tree
 
 Exit 0 = clean, 1 = findings, 2 = could not check: there was no file to

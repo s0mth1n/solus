@@ -23,7 +23,7 @@ def test_a_loose_tree_is_tightened_and_the_changes_are_named(tmp_path):
     (data / "backups").mkdir()
     log = data / "log.jsonl"
     log.write_text("{}\n", encoding="utf-8")
-    db = data / "solus.db"
+    db = data / "stick.db"
     db.write_bytes(b"x")
     for p, m in ((data, 0o755), (data / "out", 0o755),
                  (data / "backups", 0o750), (log, 0o644), (db, 0o640)):
@@ -119,13 +119,13 @@ def test_the_warning_says_what_is_true_about_reachability(tmp_path):
     app, srv = make_app(tmp_path, [])
     try:
         data = str(app.cfg.data_dir)
-        db = os.path.join(data, "solus.db")
+        db = os.path.join(data, "stick.db")
         with open(db, "ab"):
             pass
         os.chmod(db, 0o644)
         os.chmod(data, 0o755)
         rows = {c["id"]: c for c in doctor.doctor(app)["checks"]}
-        row = rows["perm:solus.db"]
+        row = rows["perm:stick.db"]
         assert "readable by anyone who can reach this folder" in row["message"]
         assert "0644" in row["message"]
         assert "only the folder's permissions keep it private" in row["message"]

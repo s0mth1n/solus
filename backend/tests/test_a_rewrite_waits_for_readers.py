@@ -20,7 +20,7 @@ _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def test_vacuum_is_off_unless_asked_for(tmp_path, monkeypatch):
     data = str(tmp_path)
-    monkeypatch.delenv("SOLUS_VACUUM", raising=False)
+    monkeypatch.delenv("STICK_VACUUM", raising=False)
     st = Store(data)
     try:
         assert st.vacuum_enabled() is False
@@ -30,7 +30,7 @@ def test_vacuum_is_off_unless_asked_for(tmp_path, monkeypatch):
         assert st.vacuum_enabled() is False
     finally:
         st.close()
-    monkeypatch.setenv("SOLUS_VACUUM", "1")
+    monkeypatch.setenv("STICK_VACUUM", "1")
     st2 = Store(data)
     try:
         assert st2.vacuum_enabled() is True
@@ -51,7 +51,7 @@ def test_a_checkpoint_does_not_truncate_while_another_process_reads(tmp_path):
              "import sys, time\n"
              "sys.path.insert(0, %r)\n" % _HERE
              + "import sqlite3\n"
-               "con = sqlite3.connect('file:%s/solus.db?mode=ro', uri=True)\n"
+               "con = sqlite3.connect('file:%s/stick.db?mode=ro', uri=True)\n"
              % data
              + "con.execute('SELECT count(*) FROM memory').fetchone()\n"
                "print('READING', flush=True)\n"
@@ -85,7 +85,7 @@ def test_a_checkpoint_truncates_when_nothing_else_has_it(tmp_path):
 def test_prune_does_not_vacuum_unless_enabled(tmp_path, monkeypatch):
     """The behaviour, not just the switch: a store with more than a quarter of
     its pages free runs prune, and VACUUM does not run."""
-    monkeypatch.delenv("SOLUS_VACUUM", raising=False)
+    monkeypatch.delenv("STICK_VACUUM", raising=False)
     data = str(tmp_path)
     st = Store(data)
     try:

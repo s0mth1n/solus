@@ -750,8 +750,8 @@ async def shell_risk_tiers(env):
     # for a command that can genuinely run either way. Before this, the marker
     # was outside anything bwrap bound, and the row only passed because the
     # product would have lied about a delete that never happened.
-    _old_ws = os.environ.get("SOLUS_WORKSPACE_ROOT")
-    os.environ["SOLUS_WORKSPACE_ROOT"] = env.tmp
+    _old_ws = os.environ.get("STICK_WORKSPACE_ROOT")
+    os.environ["STICK_WORKSPACE_ROOT"] = env.tmp
     app = env.build([])
     await env.start()
     marker = os.path.join(env.tmp, "ran.txt")
@@ -811,14 +811,14 @@ async def shell_risk_tiers(env):
     assert os.path.exists(marker) or (
         _sr.bwrap_available() and not out.startswith("denied")), \
         "an approved command did not run"
-    out, asked = await run("cat solus.db | head -c 4", "no")
+    out, asked = await run("cat stick.db | head -c 4", "no")
     assert asked == 1 and out.startswith("denied"), (out, asked)
     # the folder setting is process-wide: put it back so the next scenario is
     # not judged against this one's tmp dir
     if _old_ws is None:
-        os.environ.pop("SOLUS_WORKSPACE_ROOT", None)
+        os.environ.pop("STICK_WORKSPACE_ROOT", None)
     else:
-        os.environ["SOLUS_WORKSPACE_ROOT"] = _old_ws
+        os.environ["STICK_WORKSPACE_ROOT"] = _old_ws
 
 
 @scenario

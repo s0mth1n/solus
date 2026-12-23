@@ -60,7 +60,7 @@ def test_the_app_imports_and_the_text_passes_through_with_no_transliterator(
     script.write_text(_BLOCKED)
     env = dict(os.environ)
     env["PYTHONPATH"] = BACKEND + os.pathsep + env.get("PYTHONPATH", "")
-    env.setdefault("SOLUS_NO_TELEGRAM", "1")
+    env.setdefault("STICK_NO_TELEGRAM", "1")
     got = subprocess.run([sys.executable, str(script)], cwd=str(tmp_path),
                          capture_output=True, text=True, timeout=300, env=env)
     assert got.returncode == 0, got.stdout[-2000:] + got.stderr[-3000:]

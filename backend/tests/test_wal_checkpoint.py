@@ -104,7 +104,7 @@ def test_a_passive_checkpoint_a_reader_holds_is_not_a_failure(tmp_path):
     # pages moved rather than on busy.
     st = _fill(Store(str(tmp_path)))
     st.wal_checkpoint("TRUNCATE")            # a quiet WAL to read from
-    other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
+    other = sqlite3.connect(os.path.join(str(tmp_path), "stick.db"),
                             timeout=1.0)
     try:
         other.execute("BEGIN")
@@ -132,7 +132,7 @@ def test_a_truncate_checkpoint_that_cannot_finish_is_traced_and_explained(
     # keeps its pages and does not move, which is the shape of the deployed
     # box. The line has to say so, with the numbers, at the time it happens.
     st = _fill(Store(str(tmp_path)))
-    other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
+    other = sqlite3.connect(os.path.join(str(tmp_path), "stick.db"),
                             timeout=1.0)
     try:
         other.execute("BEGIN")
@@ -233,7 +233,7 @@ def test_a_checkpoint_cannot_stall_a_writer_for_seconds(tmp_path):
     # 250 ms busy timeout the same write waits ~340 ms at worst.
     import threading
     st = _fill(Store(str(tmp_path)))
-    other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
+    other = sqlite3.connect(os.path.join(str(tmp_path), "stick.db"),
                             timeout=5.0)
     other.execute("BEGIN")
     other.execute("SELECT count(*) FROM kv").fetchone()
@@ -263,7 +263,7 @@ def test_a_checkpoint_cannot_stall_a_writer_for_seconds(tmp_path):
 
 def test_a_checkpoint_that_waited_says_so(tmp_path):
     st = _fill(Store(str(tmp_path)))
-    other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
+    other = sqlite3.connect(os.path.join(str(tmp_path), "stick.db"),
                             timeout=5.0)
     other.execute("BEGIN")
     other.execute("SELECT count(*) FROM kv").fetchone()
@@ -339,7 +339,7 @@ def test_a_passive_checkpoint_leaves_the_wal_index_alone(tmp_path):
     # the -shm's own mtime, which a reset-and-rebackfill has to rewrite.
     st = _fill(Store(str(tmp_path)))
     st.wal_checkpoint("PASSIVE")
-    shm = os.path.join(str(tmp_path), "solus.db-shm")
+    shm = os.path.join(str(tmp_path), "stick.db-shm")
     before = os.stat(shm).st_mtime_ns
     time.sleep(0.01)
     res = st.wal_checkpoint("PASSIVE")

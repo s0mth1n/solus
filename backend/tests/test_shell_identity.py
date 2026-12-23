@@ -44,7 +44,7 @@ paths:
 
 def test_with_no_shell_user_it_says_it_runs_as_the_key_holding_user(monkeypatch,
                                                                    tmp_path):
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
     cfg, data = _box(tmp_path)
     ident = shellrun.shell_identity(data, cfg)
     assert ident["set"] is False
@@ -56,7 +56,7 @@ def test_with_no_shell_user_it_says_it_runs_as_the_key_holding_user(monkeypatch,
 
 def test_a_shell_user_that_is_not_on_the_box_is_not_claimed_as_working(
         monkeypatch, tmp_path):
-    monkeypatch.setenv("SOLUS_SHELL_USER", "no-such-user-here")
+    monkeypatch.setenv("STICK_SHELL_USER", "no-such-user-here")
     cfg, data = _box(tmp_path)
     ident = shellrun.shell_identity(data, cfg)
     assert ident["set"] is True
@@ -74,7 +74,7 @@ def test_a_real_user_that_cannot_be_dropped_to_is_not_called_isolated(
         pwd.getpwnam("nobody")
     except KeyError:
         pytest.skip("no nobody user")
-    monkeypatch.setenv("SOLUS_SHELL_USER", "nobody")
+    monkeypatch.setenv("STICK_SHELL_USER", "nobody")
     cfg, data = _box(tmp_path)
     os.chmod(data, 0o700)
     ident = shellrun.shell_identity(data, cfg)
@@ -84,7 +84,7 @@ def test_a_real_user_that_cannot_be_dropped_to_is_not_called_isolated(
 
 def test_a_shell_command_never_claims_a_drop_it_did_not_do(monkeypatch,
                                                            tmp_path):
-    monkeypatch.setenv("SOLUS_SHELL_USER", "no-such-user-here")
+    monkeypatch.setenv("STICK_SHELL_USER", "no-such-user-here")
     out = tmp_path / "out.txt"
     with open(out, "w") as f:
         rc, note = shellrun.run("printf hello", str(tmp_path), 20, f,
@@ -98,7 +98,7 @@ def test_a_shell_command_never_claims_a_drop_it_did_not_do(monkeypatch,
 
 def test_the_box_report_says_which_user_shell_runs_as(monkeypatch, tmp_path):
     cfg, data = _box(tmp_path)
-    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    monkeypatch.delenv("STICK_SHELL_USER", raising=False)
     r = boxreport.collect(cfg)
     sec = [s for s in r["sections"] if s["name"] == "shell"][0]
     assert sec["ok"] is False
@@ -111,13 +111,13 @@ def test_the_report_is_fine_when_the_shell_user_is_proven(monkeypatch,
                                                           tmp_path):
     cfg, data = _box(tmp_path)
     monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: {
-        "user": "solus-shell", "uid": 997, "gid": 997, "set": True,
+        "user": "stick-shell", "uid": 997, "gid": 997, "set": True,
         "can_drop": True, "reaches_secrets": False, "why": "",
-        "effective": "solus-shell", "runs_as_shell_user": True})
+        "effective": "stick-shell", "runs_as_shell_user": True})
     r = boxreport.collect(cfg)
     sec = [s for s in r["sections"] if s["name"] == "shell"][0]
     assert sec["ok"] is True
-    assert "solus-shell" in sec["line"]
+    assert "stick-shell" in sec["line"]
 
 
 def test_the_drop_needs_the_capability_not_root(monkeypatch):
@@ -139,7 +139,7 @@ def test_the_unit_carries_the_two_capabilities():
     """A comment is not a grant: the unit file has to carry them, or the code
     above has nothing to find at boot."""
     unit = os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "..", "deploy", "solus.service")
+        os.path.abspath(__file__))), "..", "deploy", "stick.service")
     with open(unit, encoding="utf-8") as f:
         text = f.read()
     assert "AmbientCapabilities=CAP_SETUID CAP_SETGID" in text
@@ -209,7 +209,7 @@ def test_the_scratch_is_shared_with_the_shell_user(monkeypatch, tmp_path):
     names = sorted(mine)
     if not names:
         pytest.skip("this process is in no secondary group to share with")
-    monkeypatch.setenv("SOLUS_SHELL_USER", names[0])
+    monkeypatch.setenv("STICK_SHELL_USER", names[0])
     d = tmp_path / "out" / "w1"
     shellrun.make_scratch(str(d))
     st = os.stat(d)
@@ -337,11 +337,11 @@ def test_the_report_asks_the_running_service_about_the_caps(monkeypatch,
     process that runs the commands."""
     cfg, data = _box(tmp_path)
     monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: {
-        "user": "solus-shell", "uid": 997, "gid": 989, "set": True,
+        "user": "stick-shell", "uid": 997, "gid": 989, "set": True,
         "can_drop": False, "reaches_secrets": False,
-        "why": ("solus-shell cannot read them, but this process cannot drop "
+        "why": ("stick-shell cannot read them, but this process cannot drop "
                 "to it: it has neither root nor CAP_SETUID and CAP_SETGID"),
-        "effective": "solus", "runs_as_shell_user": False})
+        "effective": "stick", "runs_as_shell_user": False})
     monkeypatch.setattr(shellrun, "service_holds_caps", lambda p: True)
     r = boxreport.collect(cfg)
     sec = [s for s in r["sections"] if s["name"] == "shell"][0]
@@ -359,7 +359,7 @@ def test_service_caps_are_read_from_the_process_not_the_caller(monkeypatch,
     """The reader itself: a pid file that names a process without the two caps
     is False, an unreadable or stale one is None, and the caller must not turn
     either into "fine"."""
-    pid_file = tmp_path / "solus.pid"
+    pid_file = tmp_path / "stick.pid"
     pid_file.write_text(str(os.getpid()))
     # this test process does not hold CAP_SETUID/CAP_SETGID
     assert shellrun.service_holds_caps(str(pid_file)) in (False, None)

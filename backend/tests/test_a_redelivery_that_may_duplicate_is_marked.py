@@ -106,7 +106,7 @@ def test_a_store_from_before_the_mark_gains_the_column(tmp_path):
     from stick.store import Store
     app, srv = make_app(tmp_path, {})
     srv.stop()
-    db = str(tmp_path / "solus.db")
+    db = str(tmp_path / "stick.db")
     import sqlite3
     con = sqlite3.connect(db)
     # rebuilt rather than DROP COLUMN: sqlite cannot reparse this table's

@@ -678,8 +678,8 @@ E        +  where False = any(<generator object test_the_ack_keeps_the_note_it_n
 
 tests/test_a_bundled_ask_keeps_its_note.py:65: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694292.974216, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694292.976053, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694292.974216, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694292.976053, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 {"ts": 1797694292.977253, "event": "turn_start", "text": "remind me at 5 to call the plumber and note that the boiler is making a noise", "photo": false, "retry": false, "msg": 1}
 {"ts": 1797694292.9778721, "event": "daily_note_from_finding", "chars": 28}
 {"ts": 1797694292.9864125, "event": "auto_remember_schedule_op_skipped", "text": "remind me at 5 to call the plumber and note that the boiler "}
@@ -712,8 +712,8 @@ E        +  where 0 = len([])
 
 tests/test_a_bundled_ask_keeps_its_note.py:80: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694293.6615405, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694293.6632283, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694293.6615405, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694293.6632283, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 {"ts": 1797694293.664481, "event": "turn_start", "text": "remind me at 5 to call the plumber and note that the boiler is making a noise", "photo": false, "retry": false, "msg": 1}
 {"ts": 1797694293.665006, "event": "daily_note_from_finding", "chars": 28}
 {"ts": 1797694293.6657798, "event": "auto_remember_schedule_op_skipped", "text": "remind me at 5 to call the plumber and note that the boiler "}
@@ -748,8 +748,8 @@ E        +  where 0 = len([])
 
 tests/test_a_bundled_ask_keeps_its_note.py:93: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694294.278114, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694294.2796862, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694294.278114, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694294.2796862, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 {"ts": 1797694294.2808702, "event": "turn_start", "text": "remind me at 5 to call the plumber and note that the boiler is making a noise", "photo": false, "retry": false, "msg": 1}
 {"ts": 1797694294.2813916, "event": "daily_note_from_finding", "chars": 28}
 {"ts": 1797694294.2821205, "event": "auto_remember_schedule_op_skipped", "text": "remind me at 5 to call the plumber and note that the boiler "}
@@ -780,8 +780,8 @@ E        +  where 0 = len([])
 
 tests/test_a_bundled_ask_keeps_its_note.py:115: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694295.5107431, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694295.5123625, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694295.5107431, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694295.5123625, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 {"ts": 1797694295.5135877, "event": "turn_start", "text": "remind me at 5 to call the plumber and note that the boiler is making a noise", "photo": false, "retry": false, "msg": 1}
 {"ts": 1797694295.514141, "event": "daily_note_from_finding", "chars": 28}
 {"ts": 1797694295.5149264, "event": "auto_remember_schedule_op_skipped", "text": "remind me at 5 to call the plumber and note that the boiler "}
@@ -1076,8 +1076,8 @@ E               No background job was started. I checked the job list and the ta
 
 tests/test_a_job_state_with_no_call_never_reaches_him.py:117: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694376.018593, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694376.020652, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694376.018593, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694376.020652, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 {"ts": 1797694376.0219622, "event": "inbound", "text": "Run this in the background: sleep 25; echo done-marker-1234 ", "cb": false, "mid": 3, "channel": "telegram"}
 {"ts": 1797694376.0223386, "event": "handle_start", "kind": "text", "text": "Run this in the background: sleep 25; echo done-marker-1234 . Tell me only once "}
 {"ts": 1797694376.022566, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1186,7 +1186,7 @@ E                 empty before this run: nothing of Stick is here
 E                 venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
 E         [1/7] install from nothing
 E                 install.sh exit 0
-E                 branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/solus, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus
+E                 branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/stick, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick
 E                 pinned to the commit 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa: what lands will be checked against it
 E                 [1/9] host packages
 E                 test root: no packages to install
@@ -1194,9 +1194,9 @@ E                 [2/9] swap for a small host
 E                 15983 MB RAM, 3071 MB swap active: nothing to do
 E                 [3/9] system user solus
 E                 test root: no system user
-E                 [3/9] shell user solus-shell
+E                 [3/9] shell user stick-shell
 E                 test root: no shell user
-E                 [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/solus
+E                 [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/stick
 E                 cloning /home/runner/work/solus/solus (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
 E                 git switch -c <new-branch-name>
 E                 git switch -
@@ -1204,9 +1204,9 @@ E                 code: 77f7d95bfb80
 E                 build stamp: 77f7d95bfb80
 E                 [5/9] python venv + dependencies
 E                 test run: venv and pip skipped
-E                 [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml
-E                 overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus/data, app api off
-E                 [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env
+E                 [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml
+E                 overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
+E                 [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env
 E                 kept the keys already in the file (names only): NVIDIA_API_KEY
 E                 the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
 E                 runuser: user solus does not exist or the user entry does not contain all the required fields
@@ -1214,27 +1214,27 @@ E                 It is required, so a shell command is refused with that reason
 E                 instead of running unconfined: the shell is unusable until this
 E                 is fixed. This is the one thing the install could not prove.
 E                 [7/9] log rotation
-E                 installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+E                 installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
 E                 [8/9] systemd unit + operator command
 E                 rehearsal: systemd is not called here; the unit above is what a VPS runs
 E                 [9/9] preflight, start, health
 E                 [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 preflight ok; starting it the way the unit does
-E                 solus up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus/install-start.log
+E                 stick up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
 E                 and a channel can reach it
 E                 watching the pulse for up to 120s: answering once is not the same as
 E                 still answering
 E                 still answering 10s after it started
 E         PASS  install.sh finished clean (9 steps)
-E         PASS  the start reached "solus up" (the process polled)
+E         PASS  the start reached "stick up" (the process polled)
 E         PASS  the bot token was never printed (not in the install output)
 E         [2/7] what it put where
-E         PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
+E         PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/stick)
 E         PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
-E         PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
-E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
-E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)
-E         PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/solus-ctl)
+E         PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml)
+E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env)
+E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
+E         PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
 E         PASS  log rotation installed
 E         [3/7] preflight, start, health (what systemd runs)
 E         FAIL  health says the process is up (process is not running (data-dir lock free, pid 16096 is gone))
@@ -1281,7 +1281,7 @@ root:   /tmp/solus-rehearsal-7gafxjey/root
         venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
 [1/7] install from nothing
         install.sh exit 0
-        branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/solus, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus
+        branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/stick, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick
         pinned to the commit 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa: what lands will be checked against it
         [1/9] host packages
         test root: no packages to install
@@ -1289,9 +1289,9 @@ root:   /tmp/solus-rehearsal-7gafxjey/root
         15983 MB RAM, 3071 MB swap active: nothing to do
         [3/9] system user solus
         test root: no system user
-        [3/9] shell user solus-shell
+        [3/9] shell user stick-shell
         test root: no shell user
-        [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/solus
+        [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/stick
         cloning /home/runner/work/solus/solus (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
         git switch -c <new-branch-name>
         git switch -
@@ -1299,9 +1299,9 @@ root:   /tmp/solus-rehearsal-7gafxjey/root
         build stamp: 77f7d95bfb80
         [5/9] python venv + dependencies
         test run: venv and pip skipped
-        [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml
-        overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus/data, app api off
-        [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env
+        [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml
+        overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
+        [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env
         kept the keys already in the file (names only): NVIDIA_API_KEY
         the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
         runuser: user solus does not exist or the user entry does not contain all the required fields
@@ -1309,27 +1309,27 @@ root:   /tmp/solus-rehearsal-7gafxjey/root
         instead of running unconfined: the shell is unusable until this
         is fixed. This is the one thing the install could not prove.
         [7/9] log rotation
-        installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+        installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
         [8/9] systemd unit + operator command
         rehearsal: systemd is not called here; the unit above is what a VPS runs
         [9/9] preflight, start, health
         [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         preflight ok; starting it the way the unit does
-        solus up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus/install-start.log
+        stick up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
         and a channel can reach it
         watching the pulse for up to 120s: answering once is not the same as
         still answering
         still answering 10s after it started
 PASS  install.sh finished clean (9 steps)
-PASS  the start reached "solus up" (the process polled)
+PASS  the start reached "stick up" (the process polled)
 PASS  the bot token was never printed (not in the install output)
 [2/7] what it put where
-PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
+PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/stick)
 PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
-PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
-PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
-PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)
-PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/solus-ctl)
+PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml)
+PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env)
+PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
+PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
 PASS  log rotation installed
 [3/7] preflight, start, health (what systemd runs)
 FAIL  health says the process is up (process is not running (data-dir lock free, pid 16096 is gone))
@@ -1989,8 +1989,8 @@ E                   FileNotFoundError: [Errno 2] No such file or directory: 'pdf
 
 /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/subprocess.py:1955: FileNotFoundError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694785.0361097, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694785.038296, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694785.0361097, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694785.038296, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 _______________ test_pdf_inline_sources_dropped_when_list_given ________________
 [gw1] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
@@ -2411,8 +2411,8 @@ E                   FileNotFoundError: [Errno 2] No such file or directory: 'pdf
 
 /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/subprocess.py:1955: FileNotFoundError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694789.0220432, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694789.023662, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694789.0220432, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694789.023662, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 _____________ test_a_rows_only_call_builds_the_table_it_was_given ______________
 [gw2] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
@@ -3055,8 +3055,8 @@ E                   FileNotFoundError: [Errno 2] No such file or directory: 'pdf
 
 /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/subprocess.py:1955: FileNotFoundError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694796.8289208, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694796.8308516, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694796.8289208, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694796.8308516, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 _______________ test_a_page_with_two_prices_says_so_on_the_page ________________
 [gw2] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
@@ -4569,8 +4569,8 @@ E                   FileNotFoundError: [Errno 2] No such file or directory: 'pdf
 
 /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/subprocess.py:1955: FileNotFoundError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694820.1153975, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694820.11754, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694820.1153975, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694820.11754, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 __________________ test_snippet_figure_kept_after_two_bounces __________________
 [gw1] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
@@ -4780,8 +4780,8 @@ E                   FileNotFoundError: [Errno 2] No such file or directory: 'pdf
 
 /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/subprocess.py:1955: FileNotFoundError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797694826.5998657, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797694826.6018841, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797694826.5998657, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797694826.6018841, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 ________ test_a_prose_document_shows_its_table_as_words_not_as_a_table _________
 [gw3] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
@@ -5443,8 +5443,8 @@ E           A diff here is a change in what the model is told. If it is intended
 
 tests/test_front_message_unchanged.py:73: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797695049.3277087, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797695049.3295872, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797695049.3277087, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797695049.3295872, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 ________________ test_no_known_option_is_left_out_of_both_lists ________________
 [gw0] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
@@ -5514,8 +5514,8 @@ E       IndexError: list index out of range
 
 tests/test_photo_pdf.py:291: IndexError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797695161.0583324, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797695161.060831, "event": "data_modes", "line": "made the data folder private: out 755->700, solus.db-shm 644->600, solus.db 644->600, solus.db-wal 644->600, log.jsonl 644->600"}
+{"ts": 1797695161.0583324, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797695161.060831, "event": "data_modes", "line": "made the data folder private: out 755->700, stick.db-shm 644->600, stick.db 644->600, stick.db-wal 644->600, log.jsonl 644->600"}
 {"ts": 1797695162.5684595, "event": "handle_start", "kind": "photo", "text": "scan these into a pdf [album of 3 photo(s)]"}
 {"ts": 1797695162.5687726, "event": "config_generation", "rev": 1, "approval": "smart"}
 {"ts": 1797695162.6474862, "event": "photo_pdf_page_lost", "page": 2}
@@ -6152,7 +6152,7 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
           venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
   [1/7] install from nothing
           install.sh exit 0
-          branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/solus, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus
+          branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/stick, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick
           pinned to the commit 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa: what lands will be checked against it
           [1/9] host packages
           test root: no packages to install
@@ -6160,9 +6160,9 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
           15983 MB RAM, 3071 MB swap active: nothing to do
           [3/9] system user solus
           test root: no system user
-          [3/9] shell user solus-shell
+          [3/9] shell user stick-shell
           test root: no shell user
-          [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/solus
+          [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/stick
           cloning /home/runner/work/solus/solus (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
           git switch -c <new-branch-name>
           git switch -
@@ -6170,9 +6170,9 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
           build stamp: 77f7d95bfb80
           [5/9] python venv + dependencies
           test run: venv and pip skipped
-          [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml
-          overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus/data, app api off
-          [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env
+          [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml
+          overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
+          [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env
           kept the keys already in the file (names only): NVIDIA_API_KEY
           the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
           runuser: user solus does not exist or the user entry does not contain all the required fields
@@ -6180,27 +6180,27 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
           instead of running unconfined: the shell is unusable until this
           is fixed. This is the one thing the install could not prove.
           [7/9] log rotation
-          installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+          installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
           [8/9] systemd unit + operator command
           rehearsal: systemd is not called here; the unit above is what a VPS runs
           [9/9] preflight, start, health
           [9/9] preflight, start, health (rehearsal: started here, not by systemd)
           preflight ok; starting it the way the unit does
-          solus up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/solus/install-start.log
+          stick up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
           and a channel can reach it
           watching the pulse for up to 120s: answering once is not the same as
           still answering
           still answering 10s after it started
   PASS  install.sh finished clean (9 steps)
-  PASS  the start reached "solus up" (the process polled)
+  PASS  the start reached "stick up" (the process polled)
   PASS  the bot token was never printed (not in the install output)
   [2/7] what it put where
-  PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/solus)
+  PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/stick)
   PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
-  PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/config.yaml)
-  PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/solus/solus.env)
-  PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/solus.service)
-  PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/solus-ctl)
+  PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml)
+  PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env)
+  PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
+  PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
   PASS  log rotation installed
   [3/7] preflight, start, health (what systemd runs)
   FAIL  health says the process is up (process is not running (data-dir lock free, pid 16096 is gone))

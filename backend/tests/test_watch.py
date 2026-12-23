@@ -68,14 +68,14 @@ class Rig:
     def __init__(self, tmp_path, *, hour=12, state="ready", app=True):
         self.data = str(tmp_path / "data")
         os.makedirs(self.data, exist_ok=True)
-        self.db = os.path.join(self.data, "solus.db")
+        self.db = os.path.join(self.data, "stick.db")
         # the watcher's own kv, on its own file, so breaking the store under
         # test does not take the bookkeeping with it
         self.store = Store(str(tmp_path / "kv.db"))
         _make_store(self.db)
-        self.lock = open(os.path.join(self.data, "solus.lock"), "w")
+        self.lock = open(os.path.join(self.data, "stick.lock"), "w")
         fcntl.flock(self.lock, fcntl.LOCK_EX)
-        open(os.path.join(self.data, "solus.pid"), "w").write(str(os.getpid()))
+        open(os.path.join(self.data, "stick.pid"), "w").write(str(os.getpid()))
         self.cfg = Cfg(self.data)
         self.llm = Llm(state)
         self.app_ok = app
@@ -200,7 +200,7 @@ def test_quiet_hours_hold_a_degraded_line_but_never_a_serve_one(tmp_path):
         rig.clock.ts = _epoch(8)
         assert rig.tick() == "sent"
         assert rig.sent == ["stick: 12 MB free - free space under "
-                           "/var/lib/solus: `journalctl --vacuum-size=50M` "
+                           "/var/lib/stick: `journalctl --vacuum-size=50M` "
                            "and clear old files in data/out."]
         assert rig.tick() == "unchanged"
         assert len(rig.sent) == 1

@@ -290,7 +290,7 @@ def _baseline(db, schema: str) -> None:
     """Adopt whatever is there: any column the current schema declares but a
     stored table lacks is added with its declared DDL. CREATE TABLE IF NOT
     EXISTS (already run before this) covers new tables; this covers new
-    columns on tables that predate them, which is what every old solus.db
+    columns on tables that predate them, which is what every old stick.db
     needs before any later migration can touch it."""
     added = add_missing_columns(db, schema)
     # the search index is derived: rebuild it for rows that predate it

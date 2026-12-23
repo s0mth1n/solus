@@ -56,7 +56,7 @@ def _build_the_process_would_report(tmp_path, prefix_backend):
     """))
     env = dict(os.environ)
     env["PATH"] = f"{nogit}:{env['PATH']}"
-    env.pop("SOLUS_BUILD", None)
+    env.pop("STICK_BUILD", None)
     r = subprocess.run(
         ["python3", "-c",
          "import sys; sys.path.insert(0, sys.argv[1]);"
@@ -71,7 +71,7 @@ def test_the_install_stamps_the_build_it_checked_out(tmp_path):
     repo, env = _box(tmp_path)
     code, out = _install(env)
     assert code == 0, out
-    prefix_backend = tmp_path / "root/opt/solus/backend"
+    prefix_backend = tmp_path / "root/opt/stick/backend"
     stamp = (prefix_backend / "stick/BUILD").read_text().strip()
     assert stamp and _head(repo).startswith(stamp), (stamp, _head(repo))
     assert "build stamp:" in out, out
@@ -88,7 +88,7 @@ def test_a_box_that_cannot_be_stamped_reports_unknown(tmp_path):
     repo, env = _box(tmp_path)
     code, out = _install(env)
     assert code == 0, out
-    prefix_backend = tmp_path / "root/opt/solus/backend"
+    prefix_backend = tmp_path / "root/opt/stick/backend"
     (prefix_backend / "stick/BUILD").unlink()
     said, _err = _build_the_process_would_report(tmp_path, prefix_backend)
     assert said == "unknown", said
@@ -107,7 +107,7 @@ def test_the_stamp_is_written_on_the_already_current_path_too(tmp_path):
     repo, env = _box(tmp_path)
     code, out = _install(env)
     assert code == 0, out
-    prefix_backend = tmp_path / "root/opt/solus/backend"
+    prefix_backend = tmp_path / "root/opt/stick/backend"
     first = (prefix_backend / "stick/BUILD").read_text().strip()
     assert first and _head(repo).startswith(first), (first, _head(repo))
 
@@ -133,7 +133,7 @@ def test_the_stamp_names_the_new_revision_after_an_update(tmp_path):
     repo, env = _box(tmp_path)
     code, out = _install(env)
     assert code == 0, out
-    prefix_backend = tmp_path / "root/opt/solus/backend"
+    prefix_backend = tmp_path / "root/opt/stick/backend"
     old_stamp = (prefix_backend / "stick/BUILD").read_text().strip()
     old_head = _head(repo)
     assert old_head.startswith(old_stamp), (old_stamp, old_head)

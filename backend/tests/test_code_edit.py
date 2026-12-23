@@ -136,7 +136,7 @@ def test_the_original_file_is_untouched_by_a_revert(tmp_path):
     before = open(p).read()
     cp.edit(p, "    return n * 2\n", "    return n * \n")
     assert open(p).read() == before
-    assert not os.path.exists(p + ".solus-edit")   # no temp left behind
+    assert not os.path.exists(p + ".stick-edit")   # no temp left behind
 
 
 def test_an_unknown_language_is_not_claimed_to_be_checked(tmp_path):

@@ -39,7 +39,7 @@ def test_the_store_hook_says_it_once_on_the_orphaned_path(tmp_path):
     try:
         app.store.kv_set("probe", "0")          # a healthy write first
         for suf in ("-wal", "-shm"):            # the event: the files go
-            f = str(tmp_path / ("solus.db" + suf))
+            f = str(tmp_path / ("stick.db" + suf))
             if __import__("os").path.exists(f):
                 __import__("os").unlink(f)
         app.store.reopen = lambda why: {"ok": False, "err": "the files are gone"}

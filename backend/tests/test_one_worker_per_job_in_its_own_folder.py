@@ -2,7 +2,7 @@
 
 The rule has three parts, and the issue's premise is that none of them is
 built. What is in the tree: `shellrun.scratch_root()` is
-`<workspace>/.solus-out`, `shellrun.task_scratch(id)` is `.solus-out/w<id>`,
+`<workspace>/.stick-out`, `shellrun.task_scratch(id)` is `.stick-out/w<id>`,
 and `remove_task_scratch(id)` removes it - called from the `finally` of
 `agent._worker`, which is the coroutine `_start_worker` runs for every job.
 
@@ -28,7 +28,7 @@ def _scratch(tid):
 def _app_with_workspace(tmp_path, monkeypatch, worker_script):
     ws = tmp_path / "ws"
     ws.mkdir(exist_ok=True)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     return make_app(tmp_path, {"worker": worker_script})
 
 
@@ -85,7 +85,7 @@ def test_two_jobs_have_two_folders(tmp_path, monkeypatch):
     files and not one."""
     ws = tmp_path / "ws"
     ws.mkdir(exist_ok=True)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     one, two = _scratch(43), _scratch(44)
     assert one != two
     for folder, body in ((one, "job one\n"), (two, "job two\n")):
@@ -173,7 +173,7 @@ def test_a_parked_jobs_folder_is_gone(tmp_path, monkeypatch):
 def test_the_cleanup_cannot_reach_a_file_the_owner_kept(tmp_path, monkeypatch):
     """The third part: what the cleanup deletes is the scratch, and a
     deliverable is not in it. The delivered tree is
-    `<data_dir>/out/w<id>` and the scratch is `<workspace>/.solus-out/w<id>`,
+    `<data_dir>/out/w<id>` and the scratch is `<workspace>/.stick-out/w<id>`,
     so removing the scratch cannot take a file the owner kept."""
     app, srv = _app_with_workspace(
         tmp_path, monkeypatch, [{"content": "unused"}])

@@ -18,7 +18,7 @@ from stick import lookup_metrics as lm  # noqa: E402
 
 
 def _store(tmp_path, rows=(), imported=()):
-    p = tmp_path / "solus.db"
+    p = tmp_path / "stick.db"
     con = sqlite3.connect(str(p))
     con.executescript("""
         CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -421,7 +421,7 @@ def test_register_and_specs(tmp_path, monkeypatch):
     class A:
         class cfg:
             data_dir = str(tmp_path)
-    monkeypatch.delenv("SOLUS_ARC_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("STICK_ARC_TOKEN_FILE", raising=False)
     pt = phone.register(A)
     assert A.phone is pt
     assert pt.mcp.token_file == str(tmp_path / "arc_token")

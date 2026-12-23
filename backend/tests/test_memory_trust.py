@@ -90,7 +90,7 @@ def test_summary_versions_keep_old_and_restore(tmp_path):
 
 def test_old_db_gets_new_columns(tmp_path):
     import sqlite3
-    p = tmp_path / "solus.db"
+    p = tmp_path / "stick.db"
     c = sqlite3.connect(p)
     c.execute("CREATE TABLE memory (id INTEGER PRIMARY KEY AUTOINCREMENT, "
               "kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'confirmed', "

@@ -70,5 +70,5 @@ def test_naming_the_slow_file_or_its_node_id_does_unskip_it():
 
 
 def test_the_environment_switch_still_unskips_everything(monkeypatch):
-    monkeypatch.setenv("SOLUS_RUN_SLOW", "1")
-    assert not _skipped("tests/"), "SOLUS_RUN_SLOW=1 must still run it"
+    monkeypatch.setenv("STICK_RUN_SLOW", "1")
+    assert not _skipped("tests/"), "STICK_RUN_SLOW=1 must still run it"

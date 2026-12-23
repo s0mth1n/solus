@@ -39,12 +39,12 @@ def _snapshot(store, tmp_path, stamp):
 
 
 def _wedge(tmp_path):
-    """Leave a file sqlite cannot read where solus.db lives."""
+    """Leave a file sqlite cannot read where stick.db lives."""
     for suf in ("-wal", "-shm"):
-        p = tmp_path / f"solus.db{suf}"
+        p = tmp_path / f"stick.db{suf}"
         if p.exists():
             p.unlink()
-    with open(tmp_path / "solus.db", "wb") as f:
+    with open(tmp_path / "stick.db", "wb") as f:
         f.write(b"this is not sqlite at all" * 100)
 
 
@@ -216,7 +216,7 @@ def test_a_corrupt_db_restores_from_a_copy_taken_before_a_migration(
     st = Store(str(tmp_path))
     st.remember("fact", "the good fact")
     st.close()
-    pre = migrations.backup(os.path.join(str(tmp_path), "solus.db"),
+    pre = migrations.backup(os.path.join(str(tmp_path), "stick.db"),
                             str(tmp_path), "tasks.ack_sent")
     assert pre and os.path.exists(pre)
     con = sqlite3.connect(pre)          # the schema moved on under the copy
@@ -245,7 +245,7 @@ def test_a_broken_copy_from_before_a_migration_is_not_offered(tmp_path):
     st = Store(str(tmp_path))
     st.remember("fact", "doomed")
     st.close()
-    pre = migrations.backup(os.path.join(str(tmp_path), "solus.db"),
+    pre = migrations.backup(os.path.join(str(tmp_path), "stick.db"),
                             str(tmp_path), "tasks.ack_sent")
     size = os.path.getsize(pre)
     with open(pre, "r+b") as f:

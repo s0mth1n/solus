@@ -8,7 +8,7 @@ Store._vec_recall; this measures its behaviour and changes nothing.
 The answer matters because two honest measurements disagreed - one fact
 row cleared the floor on 1 of 8 phrasings, another on 7 of 8 - and both
 were reported as if they described the lane. They describe their own fact
-row. Run: `python3 tools/floor_matrix.py` with SOLUS_EMBED_MODEL set to a
+row. Run: `python3 tools/floor_matrix.py` with STICK_EMBED_MODEL set to a
 directory holding model.onnx and tokenizer.json.
 """
 import os
@@ -42,9 +42,9 @@ QUERIES = [
 
 
 def main() -> int:
-    data_dir = os.environ.get("SOLUS_EMBED_MODEL") or "."
+    data_dir = os.environ.get("STICK_EMBED_MODEL") or "."
     if not embed.available(data_dir):
-        print("no model: set SOLUS_EMBED_MODEL to a directory holding "
+        print("no model: set STICK_EMBED_MODEL to a directory holding "
               "model.onnx and tokenizer.json. Not measuring.")
         return 2
     qvecs = [(q, embed.embed([q], data_dir)[0]) for q in QUERIES]

@@ -1,8 +1,8 @@
 """The project was called solus until 12-22; an install from before then keeps working.
 
 Its unit runs `python -m solus` and a script of his may import
-solus.something. Both still reach stick. (Its SOLUS_* settings keep their
-names until the install itself moves to the new layout.)
+solus.something. Both still reach stick. Its STICK_* settings, paths and database move with
+the installer (tests/test_the_server_moves_to_stick.py).
 """
 import subprocess
 import sys

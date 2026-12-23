@@ -34,7 +34,7 @@ POLICY = ("archive_retention_days", "archive_max_unprotected_rows")
 def _data_dir(explicit: str = "") -> str:
     if explicit:
         return os.path.abspath(os.path.expanduser(explicit))
-    env = os.environ.get("SOLUS_DATA_DIR") or os.environ.get("SOLUS_HOME")
+    env = os.environ.get("STICK_DATA_DIR") or os.environ.get("STICK_HOME")
     if env:
         return os.path.abspath(os.path.expanduser(env))
     return os.path.join(os.path.expanduser("~"), ".solus")
@@ -48,7 +48,7 @@ def stored_report(data_dir: str):
     command must not make the file it was asked to read.
     """
     import sqlite3
-    path = os.path.join(data_dir, "solus.db")
+    path = os.path.join(data_dir, "stick.db")
     if not os.path.exists(path):
         return None
     try:
@@ -92,8 +92,8 @@ def main(argv=None) -> int:
         description="Print the last retention report the store wrote. "
                     "Reads only; runs no retention and writes nothing.")
     ap.add_argument("--data", default="",
-                    help="the data folder (default: $SOLUS_DATA_DIR, else "
-                         "~/.solus)")
+                    help="the data folder (default: $STICK_DATA_DIR, else "
+                         "~/.stick)")
     ap.add_argument("--json", action="store_true",
                     help="print the stored record itself")
     args = ap.parse_args(argv)

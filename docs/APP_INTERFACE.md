@@ -42,8 +42,8 @@ front door to the same agent loop, same chat id, same store.
   HTTP: see below.
 - GET /v1/health -> {"ok": true, "version": str, "build": git sha, "paused": bool}
 - Telegram (opt-in, off unless telegram.enabled is true): the bot token goes
-  in the env SOLUS_TG_TOKEN (never the main config), optional
-  SOLUS_TG_ALLOWED_USERS csv. An unknown person who messages the bot gets
+  in the env STICK_TG_TOKEN (never the main config), optional
+  STICK_TG_ALLOWED_USERS csv. An unknown person who messages the bot gets
   a pairing code; the owner approves it. Once an owner exists, strangers
   get one "this bot is private" decline per day instead of a code, and
   button taps from anyone not allowed are answered with a refusal toast:
@@ -445,7 +445,7 @@ remembered for it, and only `safe_tools` skip the prompt. safe_tools must be rea
 All GET, read-only, bearer token like the rest.
 - `/v1/status`: version, build, python, uptime_s, paused, providers (state per provider), queue (running_workers, waiting_for_slot, tasks_running, worker_slots, pending_approvals), storage (db_bytes, log_bytes, disk_free_bytes), heartbeat_minutes, last_errors (newest 10, redacted).
 - `/v1/doctor`: `{ok, summary, checks[{id, level ok|warn|fail, message, fix}]}`. Checks: the data folder missing or one of its subfolders (`data_dir`, `dir:out`, `dir:backups`), the data-dir lock held/free/stale (`lock`), usable providers and missing key env vars, all providers cooling off, heartbeat off, no front door, app API not on loopback, Telegram token, accessibility service reachable (phone on), unapproved or changed mcp.json, token files readable by others, low disk, big database, paused, and config values the loader replaced with a default or that cannot work (`config:approval_mode`, `config:services.app_port`, `config:gateway.port`, `config:timezone`).
-- `python -m stick doctor [config] [--fix] [--json]` prints the same checks without starting the agent (the database is opened read-only). `--fix` repairs only the checks whose fix cannot lose data: a missing data folder or subfolder, a mode loosened on the data folder or a secrets file, a stale `solus.pid` left by a dead process, and an invalid `approval_mode` / port written back to its default (one scalar edited in place; comments and every other line survive). It prints each change and re-checks. A config that does not load, a database and a backup stay report-only. Exit 0 when nothing fails.
+- `python -m stick doctor [config] [--fix] [--json]` prints the same checks without starting the agent (the database is opened read-only). `--fix` repairs only the checks whose fix cannot lose data: a missing data folder or subfolder, a mode loosened on the data folder or a secrets file, a stale `stick.pid` left by a dead process, and an invalid `approval_mode` / port written back to its default (one scalar edited in place; comments and every other line survive). It prints each change and re-checks. A config that does not load, a database and a backup stay report-only. Exit 0 when nothing fails.
 - `/v1/diagnostics`: status + doctor + masked config + last 50 errors, for a bug report. Key values, tokens and message text are never included.
 ### Eval harness
 `scripts/eval.sh` (or `python3 -m evals`) runs end-to-end scenarios against a scripted fake model and a fake phone, through the real app, tools, store and HTTP app API. Options: `--only NAME`, `--json FILE`, `--timeout S`. Prints PASS/FAIL/SKIP per scenario and exits 1 on any FAIL. Scenarios: chat round trip, own-number text with approval card (yes and no), schedule with approval (yes and no), skill import as draft (plus injection and http refused, then approve), history delete and undo (one message and a whole day), budget pause. A scenario needing a module the build lacks is SKIP with the reason. Add one by writing an `async def` in `evals/scenarios.py` with `@scenario`.

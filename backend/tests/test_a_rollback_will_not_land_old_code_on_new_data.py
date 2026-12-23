@@ -51,7 +51,7 @@ def test_a_newer_store_with_no_backup_is_the_refusal(tmp_path):
 
 def test_a_newer_store_with_a_backup_restores_it_with_the_code(tmp_path):
     d = _dir_with_store(tmp_path)
-    _record(d, schema=3, backup="/var/lib/solus/backups/pre-migration-x.db")
+    _record(d, schema=3, backup="/var/lib/stick/backups/pre-migration-x.db")
     plan = upgrade.rollback_plan(d)
     assert plan["action"] == "restore", plan
     assert plan["backup"].endswith("pre-migration-x.db"), plan
@@ -79,7 +79,7 @@ def test_a_store_at_the_targets_schema_rolls_back_the_code_only(tmp_path):
     """
     import sqlite3
     d = _dir_with_store(tmp_path)
-    con = sqlite3.connect(os.path.join(d, "solus.db"))
+    con = sqlite3.connect(os.path.join(d, "stick.db"))
     con.execute("PRAGMA user_version=3")
     con.commit()
     con.close()

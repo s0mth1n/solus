@@ -22,7 +22,7 @@ import signal
 import subprocess
 
 #: the unit the deploy kit installs (deploy/, DEPLOY.md)
-UNIT = "solus"
+UNIT = "stick"
 
 #: the three fields that describe the last main process's exit
 FIELDS = ("Result", "ExecMainCode", "ExecMainStatus")

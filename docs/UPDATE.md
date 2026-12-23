@@ -11,9 +11,9 @@ box and useless when the box is a VPS and he is not, so `/update` exists.
 ## What it says
 
 ```
-Installed: 8518334 on solus/self-update in /opt/solus.
+Installed: 8518334 on solus/self-update in /opt/stick.
 An update runs exactly this:
-bash /opt/solus/deploy/install.sh --upgrade
+bash /opt/stick/deploy/install.sh --upgrade
 Say `/update now` and I will show it for approval first. It fetches the branch,
 runs the migration on a copy before touching anything, records what it
 replaced, and restarts. Your data and config are not touched.
@@ -22,8 +22,8 @@ replaced, and restarts. Your data and config are not touched.
 And when it cannot:
 
 ```
-I cannot update this box yet: no GitHub token on the box (SOLUS_GIT_TOKEN is
-not set and there is no /etc/solus/git-token), so the fetch would wait for a
+I cannot update this box yet: no GitHub token on the box (STICK_GIT_TOKEN is
+not set and there is no /etc/stick/git-token), so the fetch would wait for a
 password.
 ```
 
@@ -36,17 +36,17 @@ update itself" with the reason.
 The same thing without chat:
 
 ```sh
-sudo solus-ctl update          # what is installed, and whether it can update
-sudo solus-ctl update now      # the upgrade, exactly as /update runs it
+sudo stick-ctl update          # what is installed, and whether it can update
+sudo stick-ctl update now      # the upgrade, exactly as /update runs it
 ```
 
-`solus-ctl report` carries a line too, so "can this box update itself" is on
+`stick-ctl report` carries a line too, so "can this box update itself" is on
 the screen the operator already reads:
 
 ```
-[ok  ] update: can (8518334 on main, runs sudo -n bash /opt/solus/deploy/install.sh --upgrade)
+[ok  ] update: can (8518334 on main, runs sudo -n bash /opt/stick/deploy/install.sh --upgrade)
 [BAD ] update: cannot at 8518334: the installer needs root, and this account has no
-        sudo rule for it: run the installer once to add /etc/sudoers.d/solus-update
+        sudo rule for it: run the installer once to add /etc/sudoers.d/stick-update
 ```
 
 ## The card
@@ -67,8 +67,8 @@ The installer needs root; the service runs as a normal user. So the installer
 writes one sudoers rule, for exactly one command and nothing else:
 
 ```
-# /etc/sudoers.d/solus-update, 0440, validated with visudo before it is written
-solus ALL=(root) NOPASSWD: /bin/bash /opt/solus/deploy/install.sh --upgrade
+# /etc/sudoers.d/stick-update, 0440, validated with visudo before it is written
+solus ALL=(root) NOPASSWD: /bin/bash /opt/stick/deploy/install.sh --upgrade
 ```
 
 `/update` then runs `sudo -n`, which never prompts: a missing rule fails at
@@ -76,9 +76,9 @@ once instead of leaving a card nobody can complete. When there is no rule and
 the process is not root, `/update` says so and raises no card at all:
 
 ```
-Installed: 8518334 on solus/self-update in /opt/solus.
+Installed: 8518334 on solus/self-update in /opt/stick.
 I cannot update this box yet: the installer needs root, and this account has no
-sudo rule for it: run the installer once to add /etc/sudoers.d/solus-update, or
+sudo rule for it: run the installer once to add /etc/sudoers.d/stick-update, or
 update from a shell on the box.
 ```
 
@@ -87,8 +87,8 @@ starts anything, and the installer refuses at its own root check even if
 something did run it as the wrong user:
 
 ```
-$ bash /opt/solus/deploy/install.sh --upgrade
-install: run as root: sudo SOLUS_GIT_TOKEN=... bash deploy/install.sh
+$ bash /opt/stick/deploy/install.sh --upgrade
+install: run as root: sudo STICK_GIT_TOKEN=... bash deploy/install.sh
 ```
 
 If `visudo` is missing at install time, no rule is written and the installer
@@ -97,15 +97,15 @@ box still works.
 
 The rule appears on the next install or upgrade run, so on a box that was
 installed before it existed, `/update` refusing and naming
-`/etc/sudoers.d/solus-update` is expected, not a fault.
+`/etc/sudoers.d/stick-update` is expected, not a fault.
 
 ## Where the token comes from
 
 The clone's remote is plain https, so a fetch with no credential waits for a
 password that nobody is there to type. The installer therefore keeps the token
-it was given in `/etc/solus/git-token` (0600, owned by the service user) and
-sets `SOLUS_GIT_TOKEN_FILE` to it in the env file. Shell commands run as
-`solus-shell`, a different user, so that file is not in their reach
+it was given in `/etc/stick/git-token` (0600, owned by the service user) and
+sets `STICK_GIT_TOKEN_FILE` to it in the env file. Shell commands run as
+`stick-shell`, a different user, so that file is not in their reach
 (docs/SHELL-IDENTITY.md).
 
 Without a token nothing is guessed at and nothing half-runs: `/update` says the

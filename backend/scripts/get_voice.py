@@ -69,8 +69,8 @@ def main(argv=None) -> int:
     out = args.dir
     if not out:
         # <paths.data>/tts is where tts.local_dir() looks by default; the
-        # config is read only from SOLUS_CONFIG, the path the service uses
-        cfg_path = os.environ.get("SOLUS_CONFIG", "")
+        # config is read only from STICK_CONFIG, the path the service uses
+        cfg_path = os.environ.get("STICK_CONFIG", "")
         data = ""
         if cfg_path and os.path.exists(cfg_path):
             sys.path.insert(0, os.path.dirname(os.path.dirname(

@@ -140,7 +140,7 @@ def test_rung_two_is_landlock_and_the_wall_really_bites(monkeypatch, tmp_path):
         pytest.skip("no landlock on this box")
     data = tmp_path / "data"
     data.mkdir()
-    canary = data / "solus.db"
+    canary = data / "stick.db"
     canary.write_text("HIS MEMORY\n")
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -341,7 +341,7 @@ def test_the_unconfined_note_and_the_identity_note_never_disagree(
     ran as the user that holds the keys") while shellrun appended the identity
     the command really had, so a box where the drop to the shell user works
     produced "... it ran as the user that holds the keys ... (runs as
-    solus-shell)" - two clauses contradicting each other in one string.
+    stick-shell)" - two clauses contradicting each other in one string.
     Integration measured it by handing shell_identity a droppable identity.
     Who the command ran as is one fact, measured at launch, and the identity
     note is where it is said.
@@ -351,7 +351,7 @@ def test_the_unconfined_note_and_the_identity_note_never_disagree(
     _no_firejail(monkeypatch)
     monkeypatch.setattr(shellrun, "shell_identity",
                         lambda *a, **k: {"can_drop": True, "set": True,
-                                         "user": "solus-shell", "uid": 996,
+                                         "user": "stick-shell", "uid": 996,
                                          "gid": 989, "why": ""})
     # the drop itself is faked out: this test is about the sentence, and a
     # real setpriv to a uid that may not exist on the test box would fail the
@@ -363,8 +363,8 @@ def test_the_unconfined_note_and_the_identity_note_never_disagree(
     rc, note, out = _go("echo hi", str(ws), str(tmp_path / "data"))
     assert rc == 0 and "hi" in out, (rc, out)
     # the identity clause says who it really ran as, once
-    assert "runs as solus-shell" in note, note
-    assert note.count("solus-shell") == 1, note
+    assert "runs as stick-shell" in note, note
+    assert note.count("stick-shell") == 1, note
     # and the rung's own clause makes no claim about identity at all
     assert "holds the keys" not in note, note
     assert "nothing confined this command" in note, note
@@ -383,16 +383,16 @@ def test_his_folder_is_in_the_wall_read_write_as_bwrap_binds_it(
     his.mkdir()
     data = tmp_path / "data"
     data.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(his))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(his))
     got = {(r["path"], r["access"])
            for r in confinement.landlock_rules(str(work), str(data))}
     assert (str(his), "rw") in got, sorted(got)
     assert (str(work), "rw") in got
     # a folder that is not there is not named (bwrap would not bind it)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "nope"))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "nope"))
     got = {r["path"] for r in confinement.landlock_rules(str(work), str(data))}
     assert str(tmp_path / "nope") not in got
     # and a folder that covers the store is refused, never walled in
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
     with pytest.raises(landlock.UnsafeWorkspace):
         confinement.landlock_rules(str(work), str(data))

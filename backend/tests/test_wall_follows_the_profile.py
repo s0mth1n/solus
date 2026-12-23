@@ -52,7 +52,7 @@ def _have_landlock():
 def test_a_box_that_never_asked_for_a_sandbox_gets_no_wall(tmp_path,
                                                            monkeypatch):
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
     (tmp_path / "Stick-live").mkdir()
     (tmp_path / "data" / "out").mkdir(parents=True)
     ctx, app = _ctx(tmp_path, sandbox=False)
@@ -76,11 +76,11 @@ def test_a_sandbox_that_was_asked_for_and_cannot_be_proven_still_confines(
     if not _have_landlock():
         pytest.skip("no landlock on this kernel, so there is no wall to build")
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
     (tmp_path / "Stick-live").mkdir()
     data = tmp_path / "data"
     (data / "out").mkdir(parents=True)
-    (data / "solus.db").write_text("HIS MEMORY: a fact he told me\n")
+    (data / "stick.db").write_text("HIS MEMORY: a fact he told me\n")
     ctx, app = _ctx(tmp_path, sandbox=True)
     wall, why = tools._wall_for(ctx, str(data / "out"))
     assert why == "", why
@@ -89,7 +89,7 @@ def test_a_sandbox_that_was_asked_for_and_cannot_be_proven_still_confines(
     assert first["path"] == str(data / "out") and first["access"] == "rw"
     # the command's folder is writable, the store beside it is not: the wall
     # is on the path, so a string built at run time is stopped too
-    built = "".join("chr(%d)+" % ord(c) for c in str(data / "solus.db"))[:-1]
+    built = "".join("chr(%d)+" % ord(c) for c in str(data / "stick.db"))[:-1]
     out = run(run_tool("shell", {"command": 'python3 -c "print(open(' + built
                                  + ').read())"'}, ctx, app))
     assert "HIS MEMORY" not in out, out
@@ -102,7 +102,7 @@ def test_the_snippet_and_the_detached_job_follow_the_same_rule(tmp_path,
     """One predicate, three doors: a wall on one and not the others would be
     the same funnel bypass this row is about."""
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
     (tmp_path / "Stick-live").mkdir()
     (tmp_path / "data" / "out").mkdir(parents=True)
     ctx, app = _ctx(tmp_path, sandbox=False)

@@ -2,7 +2,7 @@
 can see.
 
 Live 12-18 on his box, 06:55 IST: health said the agent's descriptors pointed
-at /var/lib/solus/data/solus.db-shm (deleted) and solus.db-wal (deleted) and
+at /var/lib/stick/data/stick.db-shm (deleted) and stick.db-wal (deleted) and
 told the operator to restart it, which the operator did. The restart is the
 proof the process could not repair itself: every write it made between the
 unlink and the restart went into an inode no other process could open, and
@@ -29,7 +29,7 @@ def _unlink_sides(data_dir):
     """The event: the live -wal and -shm are removed under the connection."""
     gone = []
     for suf in ("-wal", "-shm"):
-        p = os.path.join(str(data_dir), "solus.db" + suf)
+        p = os.path.join(str(data_dir), "stick.db" + suf)
         if os.path.exists(p):
             os.unlink(p)
             gone.append(p)
@@ -39,7 +39,7 @@ def _unlink_sides(data_dir):
 def _read(db_dir, key):
     """What any other process sees: a read-only connection, as health uses."""
     con = sqlite3.connect(
-        "file:%s?mode=ro" % os.path.join(str(db_dir), "solus.db"),
+        "file:%s?mode=ro" % os.path.join(str(db_dir), "stick.db"),
         uri=True, timeout=2)
     try:
         row = con.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
@@ -183,7 +183,7 @@ def test_a_detection_with_an_empty_wal_is_still_recorded(tmp_path):
     st = Store(str(tmp_path))
     st.kv_set("marker", "before")
     st.wal_checkpoint("TRUNCATE")
-    wal = os.path.join(str(tmp_path), "solus.db-wal")
+    wal = os.path.join(str(tmp_path), "stick.db-wal")
     assert os.path.getsize(wal) == 0, "the fixture left frames in the WAL"
 
     _unlink_sides(tmp_path)
@@ -292,7 +292,7 @@ def test_taking_a_corrupt_store_aside_is_written_down(tmp_path):
     boot sentence to him. That made it impossible to rule in or out from the
     journal, which is where anyone investigating this fault looks first.
     """
-    (tmp_path / "solus.db").write_bytes(b"this is not a database\n" * 200)
+    (tmp_path / "stick.db").write_bytes(b"this is not a database\n" * 200)
     st = Store(str(tmp_path))
     try:
         events = _log(tmp_path)
@@ -305,7 +305,7 @@ def test_taking_a_corrupt_store_aside_is_written_down(tmp_path):
         # WHAT A PERSON NEEDS AT 3AM: which file, moved where, why it thought
         # it was corrupt, what came back, and whether anything was lost
         assert got.get("aside"), got
-        assert [m for m in got.get("moved") or [] if m.endswith("solus.db")], \
+        assert [m for m in got.get("moved") or [] if m.endswith("stick.db")], \
             got
         assert got.get("why"), got
         assert got.get("reopened_with"), got
@@ -327,7 +327,7 @@ def test_a_store_it_cannot_check_is_not_taken_aside(tmp_path, monkeypatch):
     import pytest
     import stick.store as sm
 
-    (tmp_path / "solus.db").write_bytes(b"this is not a database\n" * 200)
+    (tmp_path / "stick.db").write_bytes(b"this is not a database\n" * 200)
     real = sm.sqlite3.connect
 
     def io_error(*a, **k):
@@ -338,7 +338,7 @@ def test_a_store_it_cannot_check_is_not_taken_aside(tmp_path, monkeypatch):
         Store(str(tmp_path))
     monkeypatch.setattr(sm.sqlite3, "connect", real)
 
-    assert (tmp_path / "solus.db").exists(), (
+    assert (tmp_path / "stick.db").exists(), (
         "the store was renamed aside on a check it could not make")
     left = [p.name for p in tmp_path.iterdir() if ".corrupt-" in p.name]
     assert not left, (
@@ -517,7 +517,7 @@ def test_health_names_an_orphan_that_was_never_announced(tmp_path):
 
     d = tmp_path / "data"
     (d / "orphans").mkdir(parents=True)
-    orphan = d / "orphans" / "solus.db-wal.20261218-201407-503060"
+    orphan = d / "orphans" / "stick.db-wal.20261218-201407-503060"
     orphan.write_bytes(b"\x37\x7f\x06\x82" + b"x" * 4000)
 
     got = H._orphans(str(d))

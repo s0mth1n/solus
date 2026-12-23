@@ -6,11 +6,11 @@ from stick.store import Store
 
 def test_garbage_db_is_set_aside_and_store_starts_clean(tmp_path):
     d = str(tmp_path)
-    with open(os.path.join(d, "solus.db"), "wb") as f:
+    with open(os.path.join(d, "stick.db"), "wb") as f:
         f.write(b"this is not a sqlite file" * 100)
     st = Store(d)
     assert st.recovered_from and os.path.exists(st.recovered_from)
-    assert st.recovered_from.startswith(os.path.join(d, "solus.db.corrupt-"))
+    assert st.recovered_from.startswith(os.path.join(d, "stick.db.corrupt-"))
     st.remember("fact", "works after recovery", status="confirmed", source="t")
     assert st.db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
     st.close()
@@ -38,7 +38,7 @@ def _filled(d):
 def test_truncated_db_opens_or_is_set_aside_never_crashes(tmp_path):
     d = str(tmp_path)
     _filled(d)
-    p = os.path.join(d, "solus.db")
+    p = os.path.join(d, "stick.db")
     size = os.path.getsize(p)
     with open(p, "r+b") as f:
         f.truncate(size // 2)
@@ -71,7 +71,7 @@ def test_truncated_db_opens_or_is_set_aside_never_crashes(tmp_path):
 def test_zeroed_header_is_set_aside(tmp_path):
     d = str(tmp_path)
     _filled(d)
-    p = os.path.join(d, "solus.db")
+    p = os.path.join(d, "stick.db")
     with open(p, "r+b") as f:
         f.write(b"\x00" * 200)
     st = Store(d)
@@ -82,15 +82,15 @@ def test_zeroed_header_is_set_aside(tmp_path):
 def test_stale_wal_and_shm_files_do_not_block_start(tmp_path):
     d = str(tmp_path)
     _filled(d)
-    open(os.path.join(d, "solus.db-wal"), "wb").write(b"junk" * 100)
-    open(os.path.join(d, "solus.db-shm"), "wb").write(b"junk" * 100)
+    open(os.path.join(d, "stick.db-wal"), "wb").write(b"junk" * 100)
+    open(os.path.join(d, "stick.db-shm"), "wb").write(b"junk" * 100)
     st = Store(d)
     st.db.execute("SELECT 1").fetchone()
     st.close()
     # THE JUNK IS THE POINT (#167): a store that opened while leaving the
     # stale files in place would pass the call above and pay for it on every
     # start after this one.
-    for name in ("solus.db-wal", "solus.db-shm"):
+    for name in ("stick.db-wal", "stick.db-shm"):
         path = os.path.join(d, name)
         if os.path.exists(path):
             with open(path, "rb") as fh:

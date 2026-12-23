@@ -119,7 +119,7 @@ def _store_from_before(tmp_path):
     """A store at schema version 3 whose memory table has neither column."""
     data = tmp_path / "data"
     (data / "backups").mkdir(parents=True)
-    path = data / "solus.db"
+    path = data / "stick.db"
     con = sqlite3.connect(str(path))
     con.executescript(BEFORE_THIS_BRANCH)
     con.execute("INSERT INTO memory(kind, text, ts, source, trust) VALUES "

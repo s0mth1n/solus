@@ -156,7 +156,7 @@ def write_devset(path: str, asks) -> int:
 
 
 def main(argv=None) -> int:
-    """One command: python3 -m stick.lookup_asks --store data/solus.db \\
+    """One command: python3 -m stick.lookup_asks --store data/stick.db \\
     --owner "Tester" --out /tmp/devset.json
 
     Exits 2 when no asks came out, because an empty dev set written to disk

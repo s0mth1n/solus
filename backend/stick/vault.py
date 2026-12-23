@@ -600,7 +600,7 @@ def git_init(data_dir: str) -> bool:
     if rc:
         return False
     _git(data_dir, "config", "user.email", "solus@localhost")
-    _git(data_dir, "config", "user.name", "solus")
+    _git(data_dir, "config", "user.name", "stick")
     return True
 
 

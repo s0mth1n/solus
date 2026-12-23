@@ -23,7 +23,7 @@ CONFIG = """\
 deployment: "test"
 telegram:
   enabled: false
-  token_env: SOLUS_TG_TOKEN
+  token_env: STICK_TG_TOKEN
   allowed_users: []
 services:
   app_api: true
@@ -48,7 +48,7 @@ def _data(tmp_path, loops_state=None):
     """A data dir with the kv table health reads, and an optional registry."""
     data = tmp_path / "data"
     data.mkdir(exist_ok=True)
-    con = sqlite3.connect(data / "solus.db")
+    con = sqlite3.connect(data / "stick.db")
     con.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
     if loops_state is not None:
         con.execute("INSERT INTO kv(k, v) VALUES ('loops_state', ?)",
@@ -62,12 +62,12 @@ def _hold_lock(data):
     """A live process, from health's point of view: the lock is held.
 
     WHEN THIS PROCESS ALREADY HOLDS IT (12-19) the flock below blocks, because
-    the store takes solus.lock itself when it opens for writing and the tests
+    the store takes stick.lock itself when it opens for writing and the tests
     here open one. That is the condition this helper exists to create, so it
     returns a handle that closes cleanly rather than failing the test it is
     setting up.
     """
-    f = open(data / "solus.lock", "w")
+    f = open(data / "stick.lock", "w")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -144,7 +144,7 @@ def test_a_registry_that_is_not_the_shape_expected_does_not_raise(tmp_path):
     """A health check that throws when a loop is missing is worse than a
     stale line, so a corrupt value answers "no registry yet"."""
     data = _data(tmp_path)
-    con = sqlite3.connect(data / "solus.db")
+    con = sqlite3.connect(data / "stick.db")
     con.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('loops_state', ?)",
                 ("not json at all",))
     con.commit()
@@ -217,7 +217,7 @@ def test_a_stuck_loop_is_named_from_the_flag_the_agent_writes(tmp_path):
     now = 1797460000.0
     data = _data(tmp_path, {"at": now, "running": {"loop:schedule": now},
                             "ended": {}})
-    con = sqlite3.connect(data / "solus.db")
+    con = sqlite3.connect(data / "stick.db")
     con.execute("INSERT INTO kv(k, v) VALUES ('loop_stuck:schedule', ?)",
                 ("no turn for 300s",))
     con.commit()

@@ -31,7 +31,7 @@ Full history made no real difference (95 vs 94 still failing between a shallow a
 
 ### Things the run showed that are not test failures
 
-- **Some tests write to the host's real `/var/lib/solus-work`.** It appeared on this box during the suite (created at 06:07 UTC, in the first minute of the run), owned by root. On your VPS that path is the live shell workspace, so the suite should not be run there.
+- **Some tests write to the host's real `/var/lib/stick-work`.** It appeared on this box during the suite (created at 06:07 UTC, in the first minute of the run), owned by root. On your VPS that path is the live shell workspace, so the suite should not be run there.
 - **The suite leaves processes running after it ends.** Twelve minutes after pytest exited, these were still alive, orphaned to pid 1: `scripts/score_audit.py --resolve .../test_the_score_command_answers0/score-audit.pickle.new` (started by `test_score_audit`), a child `python3 -m pytest tests/test_fixes.py -q -p no:cacheprovider --timeout=180` it had started, and a `sleep 31337`. The `sleep 31337` was left behind again by each re-run. I stopped them by pid.
 - **`test_deploy_rehearsal.py`'s two failures in the suite run** happened before I installed the runtime packages into the system python3, which the fast rehearsal needs (see below). They may pass on a box whose system python3 has `requirements.txt` installed.
 
@@ -44,7 +44,7 @@ Two things differ from what you expected:
 - **The command as given does not import.** `from tests import rehearsal` fails with `ImportError: cannot import name 'rehearsal' from 'tests'`. The module is `backend/stick/rehearsal.py`, so the run that counts used `from stick import rehearsal; print(rehearsal.main(fast_venv=True, soak=20))`. That is also what `python -m stick --rehearse` calls.
 - **It has 32 checks, not 13.** The transcript prints 35 PASS/FAIL lines because the three poll-age checks run twice; `main()` counts 32 distinct names.
 
-Before running it I read `stick/rehearsal.py` and the paths it drives in `deploy/install.sh`. With `SOLUS_ROOT` set, every path the installer writes (prefix, etc, data, unit, bin, logrotate, sudoers, swapfile, fstab) is under that root; host packages, system users and the apparmor step are skipped; `SOLUS_NO_SYSTEMD=1` keeps systemd out; the clone is from the local checkout; and Telegram and the model are loopback stubs. Nothing touched `/opt/solus`, `/var/lib/solus` or any server.
+Before running it I read `stick/rehearsal.py` and the paths it drives in `deploy/install.sh`. With `STICK_ROOT` set, every path the installer writes (prefix, etc, data, unit, bin, logrotate, sudoers, swapfile, fstab) is under that root; host packages, system users and the apparmor step are skipped; `STICK_NO_SYSTEMD=1` keeps systemd out; the clone is from the local checkout; and Telegram and the model are loopback stubs. Nothing touched `/opt/stick`, `/var/lib/stick` or any server.
 
 `fast_venv=True` symlinks the prefix's `venv/bin/python` to whatever `python3` is first on PATH. A symlinked venv interpreter does not keep its venv, so the installed agent runs on the **system** python3's packages. The first real attempt (run 2 in `rehearsal-output.md`) failed 23 of 32 checks with `ModuleNotFoundError: No module named 'httpx'` for exactly that reason. After `pip install -r backend/requirements.txt` into the system python3, it passed 32/32. One check reads weakly under `fast_venv`: "the venv imports the package" resolved `solus` from the source checkout (`/home/claude/solus/backend/stick/__init__.py`), not from the installed prefix.
 
@@ -52,7 +52,7 @@ Before running it I read `stick/rehearsal.py` and the paths it drives in `deploy
 
 ```
 PASS  install.sh finished clean (9 steps)
-PASS  the start reached "solus up" (the process polled)
+PASS  the start reached "stick up" (the process polled)
 PASS  the bot token was never printed (not in the install output)
 PASS  code in the prefix
 PASS  the venv imports the package
@@ -191,7 +191,7 @@ tests/test_a_sentence_may_not_assert_history.py::test_the_run_marks_a_copy_it_co
 tests/test_drop_latch.py::test_a_passing_probe_still_reports_that_the_drop_is_off  [still fails non-root: sandbox]
     tests/test_drop_latch.py:98: AssertionError: {'state': 'unavailable', 'reason': 'launcher_missing', 'detail': '', 'no_proc': False, ...}
 tests/test_a_store_that_cannot_write_is_visible.py::test_health_reports_a_store_that_cannot_be_written  [passes non-root]
-    tests/test_a_store_that_cannot_write_is_visible.py:141: AssertionError: {'ok': True, 'writable': True, 'path': '/tmp/pytest-of-root/pytest-0/popen-gw0/test_health_reports_a_store_th0/data/solus.db', 'error': ''}
+    tests/test_a_store_that_cannot_write_is_visible.py:141: AssertionError: {'ok': True, 'writable': True, 'path': '/tmp/pytest-of-root/pytest-0/popen-gw0/test_health_reports_a_store_th0/data/stick.db', 'error': ''}
 tests/test_deny_keys.py::test_a_snippet_that_opens_a_key_file_is_refused  [passes non-root]
     tests/test_deny_keys.py:159: assert "holds the app's own credentials" in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 tests/test_deny_keys.py::test_a_normal_snippet_still_runs  [passes non-root]
@@ -205,9 +205,9 @@ tests/test_alive_age_is_this_process.py::test_a_restart_does_not_show_the_previo
 tests/test_alive_age_is_this_process.py::test_a_pulse_from_this_process_is_shown  [passes non-root]
     tests/test_alive_age_is_this_process.py:46: AssertionError: {'alive_age_s': 346.7, 'wal_age_s': 0.0, 'orphaned': False, 'targets': [], ...}
 tests/test_e2e.py::test_delegate_worker_file_delivery  [passes non-root]
-    tests/test_e2e.py:150: AssertionError: chain did not finish: [('text', 'Backup: none has been taken yet - the weekly job makes the first one, or run <code>solus-ctl backups</code> after it has.'), ('text', 'A self-check failed at boot:\n- No f
+    tests/test_e2e.py:150: AssertionError: chain did not finish: [('text', 'Backup: none has been taken yet - the weekly job makes the first one, or run <code>stick-ctl backups</code> after it has.'), ('text', 'A self-check failed at boot:\n- No f
 tests/test_egress.py::test_a_shell_command_cannot_open_its_own_socket  [still fails non-root: sandbox]
-    tests/test_egress.py:85: assert ('unreachable' in "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/solus-work/.so...onnect(('1.1.1.1', 80))\n    ~~~~~~~~~^^^^^^^^^^^^^^^^^\npermissionerror:
+    tests/test_egress.py:85: assert ('unreachable' in "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.so...onnect(('1.1.1.1', 80))\n    ~~~~~~~~~^^^^^^^^^^^^^^^^^\npermissionerror:
 tests/test_core_regress.py::test_deny_blocks_command_and_task_still_ends  [still fails non-root: sandbox]
     tests/test_core_regress.py:157: assert False
 tests/test_core_regress.py::test_stale_approval_tap_after_resolution_is_harmless  [still fails non-root: other]
@@ -223,7 +223,7 @@ tests/test_fixes.py::test_a_page_under_the_extract_budget_is_still_stored  [stil
 tests/test_core_regress.py::test_never_always_commands_do_not_get_standing_rule  [still fails non-root: other]
     tests/test_core_regress.py:200: assert False
 tests/test_deploy_rehearsal.py::test_the_install_leaves_no_installer_process_behind  [passes non-root]
-    tests/test_deploy_rehearsal.py:257: AssertionError: mp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/var/lib/solus
+    tests/test_deploy_rehearsal.py:257: AssertionError: mp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/var/lib/stick
 tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason  [still fails non-root: other]
     tests/test_eval_harness.py:15: AssertionError: [{'name': 'shell_risk_tiers', 'what': 'K1-K3: through the real worker dispatch, reads run unasked, scratch', 'status':... own network. Nothing was run and nothing was changed. Use a tool that has a networ
 tests/test_fixes.py::test_a_fetched_page_keeps_the_lines_the_page_lays_out  [still fails non-root: other]
@@ -259,11 +259,11 @@ tests/test_fixes.py::test_search_all_down_is_one_fast_clear_error  [still fails 
 tests/test_fixes.py::test_search_429_marks_engine_down_and_moves_on  [still fails non-root: network]
     tests/test_fixes.py:704: AssertionError: assert 'Goa S' in 'error: search is unreachable from this network right now (bing:refused (address), searx:searx.be:refused (address), s...ng. Use web_fetch on a URL you already know, or write the report
 tests/test_fixes.py::test_a_missing_file_in_the_task_folder_is_missing_not_denied  [passes non-root]
-    tests/test_fixes.py:22372: AssertionError: /var/lib/solus-work/.solus-out/w7/invoices/oct.pdf
+    tests/test_fixes.py:22372: AssertionError: /var/lib/stick-work/.stick-out/w7/invoices/oct.pdf
 tests/test_guards_fail_closed.py::test_a_relative_path_that_names_another_workers_scratch_is_denied  [passes non-root]
     tests/test_guards_fail_closed.py:37: AssertionError: ('out/w1/secret.txt', None)
 tests/test_guards_fail_closed.py::test_the_reroot_does_not_raise_on_a_relative_path  [passes non-root]
-    tests/test_guards_fail_closed.py:81: AssertionError: /var/lib/solus-work/.solus-out/w2/fruit_names.txt
+    tests/test_guards_fail_closed.py:81: AssertionError: /var/lib/stick-work/.stick-out/w2/fruit_names.txt
 tests/test_guards_fail_closed.py::test_write_file_denies_before_the_reroot_ever_runs  [passes non-root]
     ?: AttributeError: '_Ctx' object has no attribute 'files'
 tests/test_guards_fail_closed.py::test_ordinary_worker_paths_are_still_allowed  [passes non-root]
@@ -271,7 +271,7 @@ tests/test_guards_fail_closed.py::test_ordinary_worker_paths_are_still_allowed  
 tests/test_fixes.py::test_every_task_in_a_batch_gets_its_own_progress_line  [still fails non-root: other]
     tests/test_fixes.py:22768: AssertionError: []
 tests/test_doctor_confinement_honest.py::test_a_check_that_cannot_drop_is_a_skip_not_a_fail  [passes non-root]
-    tests/test_doctor_confinement_honest.py:43: AssertionError: The shell's confinement could not be checked on this machine (the check could not be run as solus-shell (setpriv: failed to parse reuid: 'solus-shell')), so it is not known to be confined. A shell command
+    tests/test_doctor_confinement_honest.py:43: AssertionError: The shell's confinement could not be checked on this machine (the check could not be run as stick-shell (setpriv: failed to parse reuid: 'stick-shell')), so it is not known to be confined. A shell command
 tests/test_fixes.py::test_migrate_does_not_open_a_live_store_at_all  [still fails non-root: other]
     tests/test_fixes.py:23175: TypeError: 'dict' object cannot be interpreted as an integer
 tests/test_fixes.py::test_migrate_reaches_the_probe_with_a_live_store  [still fails non-root: other]
@@ -355,7 +355,7 @@ tests/test_shell_isolation.py::test_one_shell_crash_leaves_the_sibling_job  [pas
 tests/test_shell_isolation.py::test_an_unreadable_config_is_not_a_config_that_says_no  [still fails non-root: sandbox]
     tests/test_shell_isolation.py:241: AssertionError: (0, ' (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/tmpc0yuzf06, and denies its TCP connects (UDP is not covered: landlock has no rule for it))', 'hi
 tests/test_shell_network_gate.py::test_the_network_is_never_granted_by_the_first_word  [still fails non-root: sandbox]
-    tests/test_shell_network_gate.py:62: AssertionError: exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/solus-work/.solus-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for i
+    tests/test_shell_network_gate.py:62: AssertionError: exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for i
 tests/test_shell_network_gate.py::test_the_turn_cards_the_network_and_the_grant_is_used_once  [still fails non-root: other]
     tests/test_shell_network_gate.py:159: AssertionError: no card was offered for a command that wants the network
 tests/test_skill_import.py::test_live_raw_githubusercontent_import  [still fails non-root: network]
@@ -377,7 +377,7 @@ tests/test_phone.py::test_shell_output_and_exit_code  [still fails non-root: san
 tests/test_score_audit.py::test_a_test_that_goes_red_when_its_code_is_broken_is_proven  [still fails non-root: other]
     tests/test_score_audit.py:159: AssertionError: {'tests': ['tests/test_risk.py'], 'literals': ['stick/risk.py::def cannot_see(cmd: str, depth: int = 0) -> str:'], 're...ne_yes / FAILED tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_ca
 tests/test_store_claims_the_dir.py::test_a_read_only_data_dir_does_not_crash_the_lock_path  [passes non-root]
-    tests/test_store_claims_the_dir.py:202: AssertionError: {'data_dir': '/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_read_only_data_dir_does0/ro', 'path': '/tmp/pytest-of-root...es0/ro/solus.lock', 'key': '/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_read_only
+    tests/test_store_claims_the_dir.py:202: AssertionError: {'data_dir': '/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_read_only_data_dir_does0/ro', 'path': '/tmp/pytest-of-root...es0/ro/stick.lock', 'key': '/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_read_only
 tests/test_phone_regress.py::test_file_done_bare_name_of_file_made_by_shell_is_delivered  [passes non-root]
     tests/test_phone_regress.py:86: assert False
 tests/test_stub_shape.py::test_every_stub_provides_what_the_method_it_stands_in_for_reads  [still fails non-root: other]
@@ -387,9 +387,9 @@ tests/test_phone_regress.py::test_file_done_ends_a_one_file_task  [passes non-ro
 tests/test_the_turn_a_restart_cut.py::test_a_turn_that_dies_every_boot_stops_being_announced  [still fails non-root: other]
     tests/test_the_turn_a_restart_cut.py:60: AssertionError: ['I restarted while I was working on "research the best llm apis and compare them". It did not finish. Say retry and I\'ll run it again.']
 tests/test_upgrade_rehearsal.py::test_an_existing_install_upgrades_and_keeps_his_data  [still fails non-root: sandbox]
-    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/solus-upgrade-9548268_/root/opt/solus/backend'
+    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/solus-upgrade-9548268_/root/opt/stick/backend'
 tests/test_update.py::test_the_card_quotes_the_command_that_will_actually_run  [passes non-root]
-    tests/test_update.py:109: AssertionError: assert '-n bash' in 'bash /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_card_quotes_the_comma0/opt/solus/deploy/install.sh --upgrade'
+    tests/test_update.py:109: AssertionError: assert '-n bash' in 'bash /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_card_quotes_the_comma0/opt/stick/deploy/install.sh --upgrade'
 tests/test_phone_regress.py::test_read_back_request_surfaces_the_workers_answer  [passes non-root]
     tests/test_phone_regress.py:502: assert False
 tests/test_update.py::test_without_root_or_a_sudo_rule_it_refuses_and_changes_nothing  [passes non-root]
@@ -397,7 +397,7 @@ tests/test_update.py::test_without_root_or_a_sudo_rule_it_refuses_and_changes_no
 tests/test_update.py::test_the_privileged_path_runs_the_installer_as_root  [passes non-root]
     tests/test_update.py:193: AssertionError: assert 'root' == 'sudo'
 tests/test_update_card.py::test_update_now_asks_first_and_a_denial_runs_nothing  [passes non-root]
-    tests/test_update_card.py:98: AssertionError: assert '-n bash' in 'bash /tmp/pytest-of-root/pytest-0/popen-gw3/test_update_now_asks_first_and0/opt/solus/deploy/install.sh --upgrade'
+    tests/test_update_card.py:98: AssertionError: assert '-n bash' in 'bash /tmp/pytest-of-root/pytest-0/popen-gw3/test_update_now_asks_first_and0/opt/stick/deploy/install.sh --upgrade'
 tests/test_update_card.py::test_without_root_it_does_not_raise_a_card_that_cannot_work  [passes non-root]
     tests/test_update_card.py:139: AssertionError: assert [{'task': 5, ...y': 'update'}] == []
 tests/test_upgrade.py::test_an_upgrade_keeps_his_data_config_and_keys  [passes non-root]
@@ -451,7 +451,7 @@ tests/test_worker_scratch.py::test_worker_cannot_write_another_workers_scratch  
 tests/test_worker_scratch.py::test_worker_lists_own_scratch_by_default  [passes non-root]
     tests/test_worker_scratch.py:64: AssertionError: assert False
 tests/test_worker_scratch.py::test_shell_cwd_is_worker_scratch  [passes non-root]
-    tests/test_worker_scratch.py:77: AssertionError: assert '/var/lib/sol....solus-out/w5' == '/tmp/pytest-...scrat0/out/w5'
+    tests/test_worker_scratch.py:77: AssertionError: assert '/var/lib/sol....stick-out/w5' == '/tmp/pytest-...scrat0/out/w5'
 tests/test_worker_scratch.py::test_worker_bare_filename_lands_in_own_scratch  [passes non-root]
     tests/test_worker_scratch.py:96: AssertionError: assert False
 tests/test_worker_process.py::test_worker_subprocess_timeout_kills_the_group  [still fails non-root: other]
@@ -463,7 +463,7 @@ tests/test_worker_process.py::test_a_nonzero_shell_with_files_delivers_them_and_
 tests/test_worker_process.py::test_a_write_outside_the_workers_scratch_is_refused_before_it_runs  [passes non-root]
     tests/test_worker_process.py:343: AssertionError: a write inside the worker's own scratch was refused
 tests/test_worker_process.py::test_write_file_result_never_carries_a_host_path  [passes non-root]
-    tests/test_worker_process.py:467: AssertionError: wrote ../../../../../var/lib/solus-work/.solus-out/w1/notes.txt
+    tests/test_worker_process.py:467: AssertionError: wrote ../../../../../var/lib/stick-work/.stick-out/w1/notes.txt
 tests/test_write_ledger.py::test_a_code_snippet_is_recorded_too  [passes non-root]
     tests/test_write_ledger.py:129: AssertionError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_write_ledger.py::test_a_deletion_is_recorded_as_absent  [passes non-root]

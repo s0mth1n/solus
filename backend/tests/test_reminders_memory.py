@@ -141,7 +141,7 @@ def test_reminders_fire_in_due_order(tmp_path):
 
 def test_old_database_gets_new_reminder_columns(tmp_path):
     import sqlite3
-    db = sqlite3.connect(str(tmp_path / "solus.db"))
+    db = sqlite3.connect(str(tmp_path / "stick.db"))
     db.execute("CREATE TABLE reminders (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                " due REAL NOT NULL, msg_id INTEGER, text TEXT NOT NULL,"
                " fired INTEGER NOT NULL DEFAULT 0)")

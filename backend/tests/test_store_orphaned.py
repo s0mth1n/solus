@@ -1,6 +1,6 @@
 """A store whose -wal is unlinked under it must not go silent.
 
-Live 12-17 on his box: /proc/<pid>/fd showed solus.db-wal (deleted), 362 KB
+Live 12-17 on his box: /proc/<pid>/fd showed stick.db-wal (deleted), 362 KB
 and still being committed to every 20 s, while the file on disk was a new,
 empty one created 3.5 minutes earlier. Every write the agent made from then
 on SUCCEEDED, was invisible to health, the doctor and the box report, and was
@@ -25,7 +25,7 @@ def _unlink_sides(data_dir):
     """The event: the live -wal and -shm are replaced under the connection."""
     gone = []
     for suf in ("-wal", "-shm"):
-        p = os.path.join(str(data_dir), "solus.db" + suf)
+        p = os.path.join(str(data_dir), "stick.db" + suf)
         if os.path.exists(p):
             os.unlink(p)
             gone.append(p)
@@ -35,7 +35,7 @@ def _unlink_sides(data_dir):
 def _fresh_pulse(data_dir):
     """What any other process sees: a read-only connection, as health uses."""
     con = sqlite3.connect(
-        "file:%s?mode=ro" % os.path.join(str(data_dir), "solus.db"),
+        "file:%s?mode=ro" % os.path.join(str(data_dir), "stick.db"),
         uri=True, timeout=2)
     try:
         row = con.execute("SELECT v FROM kv WHERE k='alive_ts'").fetchone()
@@ -90,7 +90,7 @@ def test_while_orphaned_a_connection_writes_where_nobody_can_read(tmp_path):
     """
     st = Store(str(tmp_path))
     st.kv_set("alive_ts", "1")
-    db = os.path.join(str(tmp_path), "solus.db")
+    db = os.path.join(str(tmp_path), "stick.db")
     other = sqlite3.connect(db)             # a plain connection, as a second
     try:                                    # writer opens this store
         other.execute("SELECT 1 FROM kv").fetchone()
@@ -132,7 +132,7 @@ def test_health_does_not_write_to_a_store_an_agent_holds(tmp_path):
 
     st = Store(str(tmp_path))
     st.kv_set("alive_ts", str(time.time()))
-    # THE STORE ABOVE IS THE HOLDER NOW (12-19). This used to take solus.lock
+    # THE STORE ABOVE IS THE HOLDER NOW (12-19). This used to take stick.lock
     # by hand to stand in for a live agent; the store takes that claim itself
     # when it opens for writing, so the hand-rolled flock now collides with
     # the claim and blocks. The condition the test needs - a live holder on
@@ -146,7 +146,7 @@ def test_health_does_not_write_to_a_store_an_agent_holds(tmp_path):
 def test_health_names_the_orphaned_store_in_the_incidents_own_state(tmp_path):
     """THE FIXTURE HAS TO BE THE INCIDENT, not a convenient version of it.
 
-    On the box the path solus.db-wal was a new, empty file whose mtime was
+    On the box the path stick.db-wal was a new, empty file whose mtime was
     frozen at 23:50:28, because the agent was writing into the deleted inode
     it still held open. A rule that compares freshness sees both halves stale
     and says "not orphaned", while every write the agent makes goes nowhere.
@@ -161,7 +161,7 @@ def test_health_names_the_orphaned_store_in_the_incidents_own_state(tmp_path):
     # now, and this test is about the reading, not the repair. The connection
     # is left holding the deleted inode, which is the state the reading has to
     # be right about.
-    wal = os.path.join(str(tmp_path), "solus.db-wal")
+    wal = os.path.join(str(tmp_path), "stick.db-wal")
     # the other process's open created a new, EMPTY -wal at the path; the
     # agent's own descriptors still point at the deleted inode
     open(wal, "w").close()
@@ -186,18 +186,18 @@ def test_a_replayed_write_that_landed_is_not_written_twice(tmp_path):
     DID land - the -shm is unlinked under it and the data is in an intact
     -wal - and the replay then inserts the same row a second time, with the
     same values and the same timestamp. Measured on main 12-20: removing only
-    solus.db-shm and writing one row left TWO identical rows, which is the
+    stick.db-shm and writing one row left TWO identical rows, which is the
     shape tests/test_e2e.py::test_delegate_worker_file_delivery carries on CI
     (two rows for one send, one timestamp).
     """
     st = Store(str(tmp_path))
     st.file_sent("first.pdf", "/x/first.pdf", task_id=1)
-    shm = os.path.join(str(tmp_path), "solus.db-shm")
+    shm = os.path.join(str(tmp_path), "stick.db-shm")
     assert os.path.exists(shm), "the fixture has no -shm to remove"
     os.unlink(shm)
     st.file_sent("second.pdf", "/x/second.pdf", task_id=1)
     con = sqlite3.connect(
-        "file:%s?mode=ro" % os.path.join(str(tmp_path), "solus.db"),
+        "file:%s?mode=ro" % os.path.join(str(tmp_path), "stick.db"),
         uri=True, timeout=2)
     try:
         rows = [r[0] for r in con.execute(

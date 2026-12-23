@@ -29,7 +29,7 @@ def _repo(tmp_path):
         deployment: "x"
         telegram:
           enabled: false
-          token_env: SOLUS_TG_TOKEN
+          token_env: STICK_TG_TOKEN
           allowed_users: []
         paths:
           data: ./data
@@ -38,8 +38,8 @@ def _repo(tmp_path):
         services:
           app_api: false
     """))
-    (src / "deploy" / "solus.service").write_text("UNIT\n")
-    (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
+    (src / "deploy" / "stick.service").write_text("UNIT\n")
+    (src / "deploy" / "stick.logrotate").write_text("LOGROTATE\n")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
     subprocess.run(["git", "add", "-A"], cwd=src, check=True)
     subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a",
@@ -62,12 +62,12 @@ def _env(tmp_path, repo, bin_dir):
     env = dict(os.environ)
     env.update({
         "PATH": f"{bin_dir}:{env['PATH']}",
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": str(repo),
-        "SOLUS_BRANCH": "main",
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_TG_TOKEN": "123:fake",
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": str(repo),
+        "STICK_BRANCH": "main",
+        "STICK_TEST_FAST": "1",
+        "STICK_TG_TOKEN": "123:fake",
+        "STICK_TG_USER_ID": "424242",
         "OPENROUTER_API_KEY": "sk-or-test",
     })
     return env
@@ -92,16 +92,16 @@ def test_the_install_writes_a_manifest_of_what_it_created(tmp_path):
     r = _run(env)
     assert r.returncode == 0, r.stdout + r.stderr
     root = tmp_path / "root"
-    manifest = root / "etc/solus/install-manifest.txt"
+    manifest = root / "etc/stick/install-manifest.txt"
     assert manifest.exists()
     entries = manifest.read_text().split()
     # the things an uninstall has to know about, or they stay on the box
-    assert str(root / "opt/solus") in entries
-    assert str(root / "etc/systemd/system/solus.service") in entries
-    assert str(root / "usr/local/bin/solus-ctl") in entries
-    assert f"logrotate:{root}/etc/logrotate.d/solus" in entries
+    assert str(root / "opt/stick") in entries
+    assert str(root / "etc/systemd/system/stick.service") in entries
+    assert str(root / "usr/local/bin/stick-ctl") in entries
+    assert f"logrotate:{root}/etc/logrotate.d/stick" in entries
     # and not his data: that is his
-    assert str(root / "var/lib/solus") not in entries
+    assert str(root / "var/lib/stick") not in entries
 
 
 def test_uninstall_leaves_only_what_he_put_there(tmp_path):
@@ -111,7 +111,7 @@ def test_uninstall_leaves_only_what_he_put_there(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     root = tmp_path / "root"
     # something of his, next to the config
-    his = root / "etc/solus/notes-of-mine.txt"
+    his = root / "etc/stick/notes-of-mine.txt"
     his.write_text("mine\n")
     before = _tree(root)
 
@@ -119,17 +119,17 @@ def test_uninstall_leaves_only_what_he_put_there(tmp_path):
     assert u.returncode == 0, u.stdout + u.stderr
     after = _tree(root)
     # every path the install made is gone
-    assert not (root / "opt/solus").exists()
-    assert not (root / "etc/systemd/system/solus.service").exists()
-    assert not (root / "usr/local/bin/solus-ctl").exists()
-    assert not (root / "etc/logrotate.d/solus").exists()
+    assert not (root / "opt/stick").exists()
+    assert not (root / "etc/systemd/system/stick.service").exists()
+    assert not (root / "usr/local/bin/stick-ctl").exists()
+    assert not (root / "etc/logrotate.d/stick").exists()
     # his data and config are kept, and so is the one file he wrote
-    assert (root / "var/lib/solus").is_dir()
-    assert (root / "etc/solus/config.yaml").exists()
+    assert (root / "var/lib/stick").is_dir()
+    assert (root / "etc/stick/config.yaml").exists()
     assert his.exists()
     # and it says what it removed
     assert "removed:" in u.stdout
-    assert "solus.service" in u.stdout
+    assert "stick.service" in u.stdout
     assert "kept:" in u.stdout
     assert "nothing else was touched" in u.stdout
     # nothing of the install's is left that was not there before
@@ -144,8 +144,8 @@ def test_purge_removes_his_data_too_and_only_when_asked(tmp_path):
     root = tmp_path / "root"
     u = _run(env, "--uninstall", "--purge")
     assert u.returncode == 0, u.stdout + u.stderr
-    assert not (root / "var/lib/solus").exists()
-    assert not (root / "etc/solus").exists()
+    assert not (root / "var/lib/stick").exists()
+    assert not (root / "etc/stick").exists()
     assert "--purge" in u.stdout
 
 
@@ -172,7 +172,7 @@ def test_an_uninstall_says_when_the_install_it_reads_never_finished(tmp_path):
     r = _run(env)
     assert r.returncode == 0, r.stdout + r.stderr
     root = tmp_path / "root"
-    manifest = root / "etc/solus/install-manifest.txt"
+    manifest = root / "etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
@@ -180,4 +180,4 @@ def test_an_uninstall_says_when_the_install_it_reads_never_finished(tmp_path):
     assert u.returncode == 0, u.stdout + u.stderr
     assert "stopped before its last step" in u.stdout, u.stdout
     # and it still removed what the manifest did name
-    assert not (root / "opt/solus").exists()
+    assert not (root / "opt/stick").exists()

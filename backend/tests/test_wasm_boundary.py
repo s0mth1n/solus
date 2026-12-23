@@ -96,7 +96,7 @@ def test_a_wasm_run_never_works_in_the_data_folder(tmp_path, monkeypatch):
     sandbox binds."""
     data = tmp_path / "data"
     data.mkdir()
-    (data / "solus.db").write_text("HIS MEMORY\n")
+    (data / "stick.db").write_text("HIS MEMORY\n")
     (data / "add.wasm").write_bytes(ADD_WASM)
     seen = {}
 
@@ -132,25 +132,25 @@ def _data_with_a_store(tmp_path, monkeypatch):
     measuring a different refusal than the one it names."""
     data = tmp_path / "data"
     data.mkdir()
-    (data / "solus.db").write_text("HIS MEMORY\n")
+    (data / "stick.db").write_text("HIS MEMORY\n")
     (data / "add.wasm").write_bytes(ADD_WASM)
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     return data
 
 
 def test_the_store_comes_back_when_the_bind_guard_is_taken_out(tmp_path,
                                                                monkeypatch):
     """PROOF 1, the exposure is real: with the guard removed, the run the
-    product would make binds the data folder and `cat solus.db` returns the
+    product would make binds the data folder and `cat stick.db` returns the
     store. Measured here rather than argued from what bwrap says it binds."""
     if not shellrun.bwrap_available():
         pytest.skip("no bubblewrap on this box")
     data = _data_with_a_store(tmp_path, monkeypatch)
     monkeypatch.setattr(landlock, "covers_store", lambda *a, **k: "")
     with tempfile.TemporaryFile("w+") as f:
-        rc, note = shellrun.run("cat solus.db", str(data), 20, f,
+        rc, note = shellrun.run("cat stick.db", str(data), 20, f,
                                 sandbox=True, net=False, data_dir=str(data))
         f.seek(0)
         out = f.read()
@@ -166,7 +166,7 @@ def test_the_same_run_is_refused_with_the_guard_in_place(tmp_path,
         pytest.skip("no bubblewrap on this box")
     data = _data_with_a_store(tmp_path, monkeypatch)
     with tempfile.TemporaryFile("w+") as f:
-        rc, note = shellrun.run("cat solus.db", str(data), 20, f,
+        rc, note = shellrun.run("cat stick.db", str(data), 20, f,
                                 sandbox=True, net=False, data_dir=str(data))
         f.seek(0)
         out = f.read()

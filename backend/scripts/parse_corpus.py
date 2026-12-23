@@ -5,7 +5,7 @@ Stage 1 of the parse migration: the parser is not authoritative for anything
 yet. This is how its bugs show up while the model path still writes the
 document, and it is the cheapest check in the plan (main 12-10, AR31).
 
-    python scripts/parse_corpus.py --store /path/solus.db
+    python scripts/parse_corpus.py --store /path/stick.db
     python scripts/parse_corpus.py --dir /path/to/page-texts
     python scripts/parse_corpus.py --store ... --json out.json
 """

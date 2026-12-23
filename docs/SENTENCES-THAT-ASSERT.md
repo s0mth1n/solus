@@ -220,7 +220,7 @@ test_run10.py, test_the_guard_judges_our_own_words.py. test_receipt_order and
 test_run10 now also assert the negative - no line promises a result.
 
 **The app's own credentials: a decision, not an error.** A tool naming
-`solus.env`, the token file or a key file beside them now gets `I will not
+`stick.env`, the token file or a key file beside them now gets `I will not
 read that file. It holds the app's own credentials, and reading them is not
 something I do.` - true whether or not a call was made, and short enough to
 read as a decision. Consequence, said plainly: the sentence no longer names

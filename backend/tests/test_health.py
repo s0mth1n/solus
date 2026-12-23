@@ -22,7 +22,7 @@ CONFIG = """\
 deployment: "test"
 telegram:
   enabled: {tg}
-  token_env: SOLUS_TG_TOKEN
+  token_env: STICK_TG_TOKEN
   allowed_users: {ids}
 services:
   app_api: true
@@ -62,7 +62,7 @@ def _running(tmp_path, *, db=True, listen=None):
     os.makedirs(data, exist_ok=True)
     if db:
         import sqlite3
-        con = sqlite3.connect(data / "solus.db")
+        con = sqlite3.connect(data / "stick.db")
         con.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
         con.commit()
         con.close()
@@ -73,7 +73,7 @@ def test_up_when_the_lock_is_held(tmp_path):
     import fcntl
     import socket
     path, data = _running(tmp_path)
-    lock = data / "solus.lock"
+    lock = data / "stick.lock"
     lock.write_text("")
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -103,8 +103,8 @@ def test_up_when_the_lock_is_held(tmp_path):
 def test_a_store_that_will_not_open_is_a_problem(tmp_path):
     import fcntl
     path, data = _running(tmp_path, db=False)
-    (data / "solus.db").write_text("not a database")
-    lock = data / "solus.lock"
+    (data / "stick.db").write_text("not a database")
+    lock = data / "stick.lock"
     lock.write_text("")
     fd = os.open(lock, os.O_RDWR)
     try:
@@ -117,14 +117,14 @@ def test_a_store_that_will_not_open_is_a_problem(tmp_path):
 
 
 def test_empty_allowlist_with_silent_strangers_is_a_problem(tmp_path):
-    os.environ["SOLUS_TG_TOKEN"] = "123:abc"
+    os.environ["STICK_TG_TOKEN"] = "123:abc"
     try:
         h = H.health(_cfg(tmp_path, tg="true", ids="[]"), probe_telegram=False)
         assert any("allowlist is empty" in p for p in h["problems"])
         assert h["telegram"]["token"] == "set"
         assert "123:abc" not in str(h)
     finally:
-        os.environ.pop("SOLUS_TG_TOKEN", None)
+        os.environ.pop("STICK_TG_TOKEN", None)
 
 
 def test_token_file_is_read_when_the_env_is_empty(tmp_path):
@@ -134,12 +134,12 @@ def test_token_file_is_read_when_the_env_is_empty(tmp_path):
     os.makedirs(data, exist_ok=True)
     (data / "telegram_token").write_text("999:from-the-file\n")
     os.chmod(data / "telegram_token", 0o600)
-    os.environ.pop("SOLUS_TG_TOKEN", None)
+    os.environ.pop("STICK_TG_TOKEN", None)
     assert load(p).telegram_token == "999:from-the-file"
 
 
 def test_render_never_prints_the_token(tmp_path):
-    os.environ["SOLUS_TG_TOKEN"] = "123:secret-token-value"
+    os.environ["STICK_TG_TOKEN"] = "123:secret-token-value"
     try:
         h = H.health(_cfg(tmp_path, tg="true", ids="[42]"),
                      probe_telegram=False)
@@ -148,7 +148,7 @@ def test_render_never_prints_the_token(tmp_path):
         assert "token set" in text
         assert "allowlist 1" in text
     finally:
-        os.environ.pop("SOLUS_TG_TOKEN", None)
+        os.environ.pop("STICK_TG_TOKEN", None)
 
 
 @pytest.mark.timeout(60)
@@ -223,7 +223,7 @@ def test_stranger_message_is_logged_with_its_id_and_ignored(capsys):
 
 def test_a_live_process_is_up_even_without_the_lock_file(tmp_path):
     """The proof box said "process is down (data-dir lock missing)" while the
-    process was active and had just said "solus up". The lock is one way to see
+    process was active and had just said "stick up". The lock is one way to see
     a live process; the pid file and the process behind it are the other."""
     import os
     import subprocess
@@ -236,7 +236,7 @@ def test_a_live_process_is_up_even_without_the_lock_file(tmp_path):
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
                              "stick"], )
     try:
-        (data / "solus.pid").write_text(str(proc.pid))
+        (data / "stick.pid").write_text(str(proc.pid))
         assert health.lock_state(str(data)) == "missing"
         assert health._alive(proc.pid) is True
     finally:
@@ -253,7 +253,7 @@ def test_a_working_agent_with_no_channel_is_degraded_not_failed(tmp_path):
     to ask "is this healthy" said FAILED about a box that works."""
     import fcntl
     path, data = _running(tmp_path)
-    lock = data / "solus.lock"
+    lock = data / "stick.lock"
     lock.write_text("")
     fd = os.open(lock, os.O_RDWR)
     try:
@@ -291,7 +291,7 @@ def test_a_healthy_box_still_reads_ok(tmp_path):
     from stick.config import load
 
     path, data = _running(tmp_path)
-    lock = data / "solus.lock"
+    lock = data / "stick.lock"
     lock.write_text("")
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -314,8 +314,8 @@ def test_up_with_a_broken_store_is_failed_not_degraded(tmp_path):
     must not soften it."""
     import fcntl
     path, data = _running(tmp_path, db=False)
-    (data / "solus.db").write_text("not a database")
-    lock = data / "solus.lock"
+    (data / "stick.db").write_text("not a database")
+    lock = data / "stick.lock"
     lock.write_text("")
     fd = os.open(lock, os.O_RDWR)
     try:

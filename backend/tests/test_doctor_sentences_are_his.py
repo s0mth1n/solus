@@ -45,7 +45,7 @@ def test_an_env_file_that_cannot_be_checked_says_why_not_what(monkeypatch,
                                                               tmp_path):
     """The file has to exist first: a path that is not there is the "absent"
     branch, which is a different answer and a correct one."""
-    env = tmp_path / "solus.env"
+    env = tmp_path / "stick.env"
     env.write_text("A=1\n", encoding="utf-8")
     monkeypatch.setattr(subprocess, "run", _boom)
     state, why = doctor._env_unreadable_inside("launcher", "/tmp", str(env))

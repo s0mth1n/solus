@@ -86,8 +86,8 @@ def test_a_path_that_only_shares_a_prefix_is_rewritten(tmp_path):
 def test_a_real_path_under_a_pass_through_root_is_left_alone(tmp_path):
     out = str(tmp_path)
     new, moved = shellrun.reroute_absolute_paths(
-        "cat /etc/solus/key /tmp/x /usr/bin/env", out)
-    assert new == "cat /etc/solus/key /tmp/x /usr/bin/env", new
+        "cat /etc/stick/key /tmp/x /usr/bin/env", out)
+    assert new == "cat /etc/stick/key /tmp/x /usr/bin/env", new
     assert moved == [], moved
 
 

@@ -44,7 +44,7 @@ def test_no_app_source_says_solus():
             for name in files:
                 if name.endswith((".kt", ".xml")):
                     text = _read(dirpath, name)
-                    # SOLUS_* setting names stay until the install moves
+                    # STICK_* setting names stay until the install moves
                     if re.search(r"solus(?!_)", text, re.I):
                         bad.append(os.path.relpath(os.path.join(dirpath, name), ROOT))
     assert bad == []

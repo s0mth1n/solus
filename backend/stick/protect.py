@@ -29,7 +29,7 @@ _NAME = re.compile(
 _SAMPLES = ["mcp.json", "config.json", "config.yaml", ".env", ".env.local",
             "arc_token", "app_token", "estop", "authorized_keys",
             "token", "secret", "credentials", "password", "tokens.json",
-            "x_token", "x_secret", "solus.db", "store.sqlite", "cert.pem",
+            "x_token", "x_secret", "stick.db", "store.sqlite", "cert.pem",
             "id_rsa", "id_ed25519"]
 _GLOB = re.compile(r"[*?\[]")
 

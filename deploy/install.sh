@@ -1,51 +1,51 @@
 #!/usr/bin/env bash
 # One command from a fresh Linux VPS to a running Stick.
 #
-#   sudo bash deploy/install.sh --secrets /root/solus-secrets
+#   sudo bash deploy/install.sh --secrets /root/stick-secrets
 #
 # THE SECRETS GO IN A FILE, NEVER ON THE COMMAND LINE (main 12-16). systemd
 # records the command line of every session scope in the journal, so
-# `sudo SOLUS_TG_TOKEN=... bash install.sh` writes the bot token and the
+# `sudo STICK_TG_TOKEN=... bash install.sh` writes the bot token and the
 # provider key into /var/log/journal in plain text, where they outlive the
 # install. The file is a shell fragment, root-owned and 0600:
 #
-#   install -m 600 /dev/null /root/solus-secrets
-#   printf 'SOLUS_GIT_TOKEN=%s\nSOLUS_TG_TOKEN=%s\nSOLUS_TG_USER_ID=%s\n' \
-#       "<pat>" "<token>" "<id>" >> /root/solus-secrets
+#   install -m 600 /dev/null /root/stick-secrets
+#   printf 'STICK_GIT_TOKEN=%s\nSTICK_TG_TOKEN=%s\nSTICK_TG_USER_ID=%s\n' \
+#       "<pat>" "<token>" "<id>" >> /root/stick-secrets
 #
 # The environment form is still read when it is set, because a caller may
 # have it from a file already; it is not what this script tells you to type,
 # and a value that arrives on the command line is called out in the log.
 #
-# It installs the host packages, creates the solus system user, puts the code
-# in /opt/solus, builds the venv, writes /etc/solus/config.yaml and
-# /etc/solus/solus.env, installs and starts the systemd unit, then runs the
+# It installs the host packages, creates the stick system user, puts the code
+# in /opt/stick, builds the venv, writes /etc/stick/config.yaml and
+# /etc/stick/stick.env, installs and starts the systemd unit, then runs the
 # preflight and the health check. Re-running it is the update path: the code
 # is refreshed, the venv topped up, config and keys left as they are, and the
 # service restarted only if the preflight passes.
 #
 # Everything it needs comes from these environment variables (all optional,
 # the ones without a value are reported as the next thing to do):
-#   SOLUS_GIT_TOKEN    GitHub PAT, for cloning the private repo and updating
-#   SOLUS_TG_TOKEN     the BotFather bot token
-#   SOLUS_TG_USER_ID   the owner's numeric Telegram user id, or several
+#   STICK_GIT_TOKEN    GitHub PAT, for cloning the private repo and updating
+#   STICK_TG_TOKEN     the BotFather bot token
+#   STICK_TG_USER_ID   the owner's numeric Telegram user id, or several
 #                      comma-separated (one per account) - every id in
 #                      the list is on the allowlist
-#   SOLUS_BRANCH       branch to deploy (default main)
+#   STICK_BRANCH       branch to deploy (default main)
 #   OPENROUTER_API_KEY / NVIDIA_API_KEY / NVIDIA_API_KEY_2 / GROQ_API_KEY /
 #   ZAI_API_KEY        model provider keys, written to the env file
-#   SOLUS_DRY_RUN=1    print the steps, change nothing (used by the tests)
+#   STICK_DRY_RUN=1    print the steps, change nothing (used by the tests)
 #
-# Paths are fixed and the systemd unit in deploy/solus.service assumes them:
-#   /opt/solus  code + venv      /etc/solus  config.yaml + solus.env
-#   /var/lib/solus  the data dir (the agent's memory, database, backups)
+# Paths are fixed and the systemd unit in deploy/stick.service assumes them:
+#   /opt/stick  code + venv      /etc/stick  config.yaml + stick.env
+#   /var/lib/stick  the data dir (the agent's memory, database, backups)
 set -euo pipefail
 
 # a secret on the command line is already in the journal: say so, once, and
 # carry on - refusing would leave the operator with no install and the token
 # still recorded
 _secret_on_line() {
-  printf '%s\n' "$1" | grep -qE '(SOLUS_[A-Z_]*(TOKEN|KEY|PAT)|OPENROUTER_API_KEY|NVIDIA_API_KEY|GROQ_API_KEY|ZAI_API_KEY)='
+  printf '%s\n' "$1" | grep -qE '(STICK_[A-Z_]*(TOKEN|KEY|PAT)|OPENROUTER_API_KEY|NVIDIA_API_KEY|GROQ_API_KEY|ZAI_API_KEY)='
 }
 _self=$(tr '\0' ' ' < /proc/self/cmdline 2>/dev/null || true)
 _parent=$(ps -o args= -p "${PPID:-0}" 2>/dev/null || true)
@@ -80,11 +80,11 @@ while [ $# -gt 0 ]; do
       # 12-17): `install.sh <sha>` matched nothing, was dropped, and the install
       # deployed the branch and reported success - so an operator who named a
       # commit got the code that was already on the box and a green line saying
-      # it was done. The ref is SOLUS_BRANCH; anything else stops the run.
+      # it was done. The ref is STICK_BRANCH; anything else stops the run.
       printf 'install: "%s" is not an option this script knows.\n' "$1" >&2
       printf '  Dropping it and carrying on is how an install reports success for\n' >&2
       printf '  something it never did, so this run stops here instead.\n' >&2
-      printf '  The ref to deploy is an environment variable: SOLUS_BRANCH=<branch-or-sha>\n' >&2
+      printf '  The ref to deploy is an environment variable: STICK_BRANCH=<branch-or-sha>\n' >&2
       printf '  The options are --upgrade, --rollback, --uninstall, --purge\n' >&2
       printf '  and --secrets FILE. Nothing was changed.\n' >&2
       exit 2 ;;
@@ -97,23 +97,33 @@ if [ -n "${SEEN_SECRETS:-}" ]; then
   . "$SEEN_SECRETS"
   set +a
 fi
+# A SECRETS FILE OR A SHELL FROM BEFORE THE MOVE TO STICK (12-23) NAMES SOLUS_*
+# SETTINGS. Each one is read under its STICK_* name unless that is set already,
+# and then dropped, so /root/solus-secrets written for the old installer still
+# carries his token and keys into this one.
+for _v in $(env | sed -n 's/^SOLUS_\([A-Za-z0-9_]*\)=.*/\1/p'); do
+  if [ -z "$(eval "printf %s \"\${STICK_${_v}+x}\"")" ]; then
+    eval "export STICK_${_v}=\"\${SOLUS_${_v}}\""
+  fi
+  unset "SOLUS_${_v}"
+done
 
-ROOT="${SOLUS_ROOT:-}"          # a temp root for the tests; empty on a real host
-PREFIX="${ROOT}${SOLUS_PREFIX:-/opt/solus}"
-ETC="${ROOT}${SOLUS_ETC:-/etc/solus}"
-DATA="${ROOT}${SOLUS_DATA:-/var/lib/solus}"
+ROOT="${STICK_ROOT:-}"          # a temp root for the tests; empty on a real host
+PREFIX="${ROOT}${STICK_PREFIX:-/opt/stick}"
+ETC="${ROOT}${STICK_ETC:-/etc/stick}"
+DATA="${ROOT}${STICK_DATA:-/var/lib/stick}"
 DATADIR="$DATA/data"            # where config.paths.data points: the db,
                                 # the backups and the upgrade record live here
 UNIT_DIR="${ROOT}/etc/systemd/system"
 BIN_DIR="${ROOT}/usr/local/bin"
 LOGROTATE_DIR="${ROOT}/etc/logrotate.d"
-USER_NAME="${SOLUS_USER:-solus}"
-SHELL_USER="${SOLUS_SHELL_USER_NAME:-solus-shell}"   # runs shell commands
+USER_NAME="${STICK_USER:-stick}"
+SHELL_USER="${STICK_SHELL_USER_NAME:-stick-shell}"   # runs shell commands
 # the branch deployed defaults to the one this script is running from, so
 # running it out of a checkout installs that checkout's branch, not main
-BRANCH="${SOLUS_BRANCH:-}"
-REPO="${SOLUS_REPO:-https://github.com/s0mth1n/solus.git}"
-DRY="${SOLUS_DRY_RUN:-0}"
+BRANCH="${STICK_BRANCH:-}"
+REPO="${STICK_REPO:-https://github.com/s0mth1n/solus.git}"
+DRY="${STICK_DRY_RUN:-0}"
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -z "$BRANCH" ]; then
@@ -132,7 +142,7 @@ if [ -z "$BRANCH" ]; then
   BRANCH="${BRANCH:-main}"
 fi
 # THE WORD HEAD IS NOT A BRANCH, WHOEVER SAYS IT (12-19). The fallback above
-# only ran for a caller that left SOLUS_BRANCH unset, so a caller that passed
+# only ran for a caller that left STICK_BRANCH unset, so a caller that passed
 # its own `rev-parse --abbrev-ref HEAD` answer back - which is what every
 # detached caller does, and what the rehearsal did - handed this script the
 # literal word HEAD, and the run reached `git clone --branch HEAD` and died
@@ -172,7 +182,7 @@ health_report() {
 # on his box; the last one booted, printed its line, satisfied systemd and
 # health, and stopped answering two minutes later because one Telegram read
 # hung with no deadline. So the install waits and asks again.
-#   SOLUS_SOAK_SECONDS  how long to wait before the second read (default 120)
+#   STICK_SOAK_SECONDS  how long to wait before the second read (default 120)
 # A SHORT ENVIRONMENT IS NOT A BROKEN BUILD (main 12-16): a venv thirty
 # packages short does not fail loudly, it makes every import that needs one of
 # them fail as a test, and a box with a short environment was read as a box
@@ -193,7 +203,7 @@ env_guard() {
     return 0
   fi
   _dep_rc=0
-  _dep_said=$(cd "$_prefix/backend" && "$_prefix/venv/bin/python" -m solus.envcheck \
+  _dep_said=$(cd "$_prefix/backend" && "$_prefix/venv/bin/python" -m stick.envcheck \
       "$_req" 2>&1) || _dep_rc=$?
   if [ "$_dep_rc" -ne 0 ]; then
     printf '\ninstall: %s\n' "$_dep_said"
@@ -204,9 +214,9 @@ env_guard() {
 }
 
 soak_check() {
-  soak="${SOLUS_SOAK_SECONDS:-120}"
+  soak="${STICK_SOAK_SECONDS:-120}"
   if [ "$soak" -le 0 ] 2>/dev/null; then
-    printf '  soak skipped (SOLUS_SOAK_SECONDS=%s)\n' "$soak"
+    printf '  soak skipped (STICK_SOAK_SECONDS=%s)\n' "$soak"
     return 0
   fi
   printf '  watching the pulse for up to %ss: answering once is not the same as\n' "$soak"
@@ -227,8 +237,8 @@ soak_check() {
     # dead. Measured on wayset-gpu: the holder was this sleep.
     ( exec 9>&- ; sleep 5 )
     _waited=$((_waited + 5))
-    if [ -x /usr/local/bin/solus-health.sh ]; then
-      _age=$( /usr/local/bin/solus-health.sh 2>/dev/null | head -1 \
+    if [ -x /usr/local/bin/stick-health.sh ]; then
+      _age=$( /usr/local/bin/stick-health.sh 2>/dev/null | head -1 \
               | awk '{print $4}' | cut -d. -f1 )
       case "${_age:-}" in
         ''|*[!0-9]*) _fresh=0 ;;
@@ -243,7 +253,7 @@ soak_check() {
       [ "$_fresh" -ge 2 ] && break
     fi
   done
-  _pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || echo "")
+  _pid=$(cat "$DATADIR/stick.pid" 2>/dev/null || echo "")
   if [ -z "$_pid" ] || ! kill -0 "$_pid" 2>/dev/null; then
     printf '\ninstall: it is gone %ss after it started (pid %s).\n' \
       "$soak" "${_pid:-?}"
@@ -251,7 +261,7 @@ soak_check() {
       printf 'Last lines of %s:\n\n' "$startlog"
       tail -20 "$startlog" 2>/dev/null || true
     else
-      printf 'See: journalctl -u solus -n 40\n'
+      printf 'See: journalctl -u stick -n 40\n'
     fi
     return 1
   fi
@@ -260,7 +270,7 @@ soak_check() {
   # waits forever has not caught it, it has joined it. The bound is this
   # shell's own, not timeout(1): a deadline that only works when coreutils
   # happens to be on PATH is not a deadline.
-  _ht="${SOLUS_SOAK_HEALTH_TIMEOUT:-60}"
+  _ht="${STICK_SOAK_HEALTH_TIMEOUT:-60}"
   # AND THE WHOLE GROUP, NOT JUST THE PROCESS (main 12-16): killing the
   # health call leaves whatever it spawned running, which on a wedged box is
   # the thing that matters. The read runs in its own process group (job
@@ -269,7 +279,7 @@ soak_check() {
   _rc=0
   set -m
   _hout=$(mktemp)
-  ( exec 9>&- ; cd "$PREFIX/backend" && exec "$PREFIX/venv/bin/python" -m solus \
+  ( exec 9>&- ; cd "$PREFIX/backend" && exec "$PREFIX/venv/bin/python" -m stick \
       --health "$ETC/config.yaml" ) > "$_hout" 2>&1 &
   _hp=$!
   set +m
@@ -305,7 +315,7 @@ soak_check() {
       printf 'Last lines of %s:\n\n' "$startlog"
       tail -20 "$startlog" 2>/dev/null || true
     else
-      printf 'See: journalctl -u solus -n 40\n'
+      printf 'See: journalctl -u stick -n 40\n'
     fi
     return 1
   fi
@@ -319,7 +329,7 @@ record_migration_backup() {
   [ -f "$DATADIR/.previous-version" ] || return 0
   newest=$(ls -t "$DATADIR"/backups/pre-migration-*.db 2>/dev/null | head -1 || true)
   [ -n "$newest" ] || return 0
-  "$(solus_py)" - "$DATADIR" "$newest" <<'PYEOF'
+  "$(stick_py)" - "$DATADIR" "$newest" <<'PYEOF'
 import json, os, sys
 data, backup = sys.argv[1], sys.argv[2]
 path = os.path.join(data, ".previous-version")
@@ -338,7 +348,7 @@ PYEOF
 
 # the interpreter that can import this package: the venv when it exists (an
 # upgrade), plain python3 before the venv is built (a first install)
-solus_py() {
+stick_py() {
   if [ -x "$PREFIX/venv/bin/python" ]; then echo "$PREFIX/venv/bin/python"
   else echo python3; fi
 }
@@ -387,7 +397,7 @@ config_says_app_port() {
 
 # THE RUNNING PROCESS'S BUILD, ASKED OVER ITS OWN API (main 12-18).
 #
-# Not through `-m solus --running-build`: that would import the code on disk,
+# Not through `-m stick --running-build`: that would import the code on disk,
 # and on the deploy that first carries this change the disk code is the version
 # that has never heard of the flag - its __main__ falls through to starting the
 # agent, which is a second process on one data dir in the middle of an install.
@@ -428,7 +438,7 @@ RBASK
 # same - the operator's reason for re-running it is usually that the agent is
 # not answering, and it interrupted the agent again.
 #
-# So the process writes its own answer at boot, beside solus.pid: the build it
+# So the process writes its own answer at boot, beside stick.pid: the build it
 # loaded, its pid, and the kernel's start time for that pid (runningbuild.py).
 # This reads that line and takes it only when /proc still shows the pid as that
 # same process - same start time, so a pid the kernel has since handed to
@@ -607,14 +617,14 @@ finish() {
 # ---------------------------------------------------------------- 0. checks
 # a dry run changes nothing, so it needs no root
 [ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] || [ -n "$ROOT" ] \
-  || die "run as root: sudo SOLUS_GIT_TOKEN=... bash $0"
+  || die "run as root: sudo STICK_GIT_TOKEN=... bash $0"
 
 # uninstall: the unit and the code go, his data and config stay unless
 # --purge. Never touches the data directory without the flag.
 if [ "$MODE" = "uninstall" ]; then
   say "Stick uninstall"
   if [ "$DRY" = "1" ]; then
-    printf '  would stop and disable solus, remove the unit, %s\n' "$PREFIX"
+    printf '  would stop and disable stick, remove the unit, %s\n' "$PREFIX"
     if [ "${PURGE:-0}" = "1" ]; then
       printf '  would also remove %s and %s (--purge)\n' "$DATA" "$ETC"
     else
@@ -622,8 +632,8 @@ if [ "$MODE" = "uninstall" ]; then
     fi
     exit 0
   fi
-  systemctl stop solus 2>/dev/null || true
-  systemctl disable solus 2>/dev/null || true
+  systemctl stop stick 2>/dev/null || true
+  systemctl disable stick 2>/dev/null || true
   manifest="$ETC/install-manifest.txt"
   removed=""
   if [ -f "$manifest" ]; then
@@ -659,10 +669,10 @@ if [ "$MODE" = "uninstall" ]; then
   else
     # an install from before the manifest: the paths the doc names, and say so
     printf '  no install manifest: removing the paths this script has always made\n'
-    rm -f "$UNIT_DIR/solus.service" "$BIN_DIR/solus-ctl" \
-      "$LOGROTATE_DIR/solus" 2>/dev/null || true
+    rm -f "$UNIT_DIR/stick.service" "$BIN_DIR/stick-ctl" \
+      "$LOGROTATE_DIR/stick" 2>/dev/null || true
     rm -rf "$PREFIX"
-    removed=" unit, solus-ctl, the code"
+    removed=" unit, stick-ctl, the code"
   fi
   systemctl daemon-reload 2>/dev/null || true
   if grep -qxF "$INCOMPLETE" "$manifest" 2>/dev/null; then
@@ -689,11 +699,18 @@ if [ "$MODE" = "rollback" ]; then
   say "Stick rollback"
   prev="$DATADIR/.previous-version"
   [ -f "$prev" ] || die "no previous version recorded at $prev: nothing to roll back to (it is written by an upgrade)"
-  py=$(solus_py)
+  py=$(stick_py)
   rev=$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1])).get("revision",""))' "$prev")
   was=$("$py" -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("version","?"),"("+d.get("build","?")+")")' "$prev")
-  now=$("$py" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"],"("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+  now=$("$py" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import releases;i=releases.info();print(i["version"],"("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
   [ -n "$rev" ] || die "$prev has no revision recorded"
+  # A VERSION FROM BEFORE THE MOVE TO STICK CANNOT COME BACK (12-23). It was
+  # written for /opt/solus, the solus user and SOLUS_* settings, which the move
+  # renamed; put back here it would start against paths that are gone. The
+  # unit file is the mark: the moved layout ships deploy/stick.service.
+  if ! git -C "$PREFIX" cat-file -e "$rev:deploy/stick.service" 2>/dev/null; then
+    die "$was is from before the move to Stick, so it cannot be rolled back to: its code expects /opt/solus and the solus user, which this box no longer has. Nothing was changed. To run the old version again, restore the copy of /opt/solus, /etc/solus and /var/lib/solus taken before the upgrade."
+  fi
   printf '  now %s, going back to %s\n' "$now" "$was"
   if [ "$DRY" = "1" ]; then
     printf '  would restore the data if the schema moved, then check out %s\n' "$rev"
@@ -704,7 +721,7 @@ if [ "$MODE" = "rollback" ]; then
   plan=$(PYTHONPATH="$PREFIX/backend" "$py" -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from solus import upgrade
+from stick import upgrade
 print(json.dumps(upgrade.rollback_plan(sys.argv[2])))' "$PREFIX/backend" "$DATADIR")
   action=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["action"])' "$plan")
   reason=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["reason"])' "$plan")
@@ -716,12 +733,12 @@ print(json.dumps(upgrade.rollback_plan(sys.argv[2])))' "$PREFIX/backend" "$DATAD
     PYTHONPATH="$PREFIX/backend" "$py" -c '
 import sys
 sys.path.insert(0, sys.argv[1])
-from solus import upgrade
+from stick import upgrade
 print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
       "$PREFIX/backend" "$backup" "$DATADIR"
   fi
   run git -C "$PREFIX" checkout --quiet -f "$rev"
-  if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
+  if [ "${STICK_TEST_FAST:-0}" = "1" ]; then
     printf '  test run: pip skipped\n'
   else
     run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 120 -r "$PREFIX/backend/requirements.txt"
@@ -731,15 +748,15 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
   # for a prefix the old code does not build: bwrap then refused to start and
   # the service died on a box that had just been rolled back. A rollback that
   # leaves the box unable to start is worse than no rollback.
-  if [ -f "$PREFIX/deploy/solus.service" ] && [ -d "$UNIT_DIR" ]; then
-    run install -m 0644 "$PREFIX/deploy/solus.service" "$UNIT_DIR/solus.service"
+  if [ -f "$PREFIX/deploy/stick.service" ] && [ -d "$UNIT_DIR" ]; then
+    run install -m 0644 "$PREFIX/deploy/stick.service" "$UNIT_DIR/stick.service"
     printf '  the unit file went back with the code\n'
   fi
   rm -f "$DATADIR/.previous-version"
-  if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+  if [ "${STICK_NO_SYSTEMD:-0}" = "1" ]; then
     # a rehearsal box has no systemd: stop the running instance and start the
     # old code the way the unit would, so a rollback can be exercised here
-    old_pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || true)
+    old_pid=$(cat "$DATADIR/stick.pid" 2>/dev/null || true)
     if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
       kill -TERM "$old_pid" 2>/dev/null || true
       for _ in $(seq 1 60); do
@@ -753,17 +770,17 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
     # the same detach as the rehearsal start: -f, so the rollback leaves no
     # installer process behind holding the install lock
     ( exec 9>&- ; cd "$PREFIX/backend" && setsid -f "$PREFIX/venv/bin/python" \
-        -m solus "$ETC/config.yaml" >> "$startlog" 2>&1 ) || true
+        -m stick "$ETC/config.yaml" >> "$startlog" 2>&1 ) || true
     up=0
     for _ in $(seq 1 120); do
-      if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
+      if grep -q 'stick up' "$startlog" 2>/dev/null; then up=1; break; fi
       sleep 0.5
     done
-    [ "$up" = "1" ] || { printf '\ninstall: the old code never reached "solus up"\n'; tail -20 "$startlog"; exit 1; }
-    printf '  solus up on the old code (pid %s)\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')"
+    [ "$up" = "1" ] || { printf '\ninstall: the old code never reached "stick up"\n'; tail -20 "$startlog"; exit 1; }
+    printf '  stick up on the old code (pid %s)\n' "$(cat "$DATADIR/stick.pid" 2>/dev/null || echo '?')"
   else
     run systemctl daemon-reload
-    run systemctl restart solus
+    run systemctl restart stick
   fi
   printf '  rolled back to %s; config and keys were not touched\n' "$was"
   exit 0
@@ -773,7 +790,7 @@ fi
 # and dpkg locks and one died halfway. A lock of our own says which it is, in
 # words, instead of letting the package manager's error be the explanation.
 if [ "$DRY" != "1" ]; then
-  LOCKFILE="${ROOT}/var/lock/solus-install.lock"
+  LOCKFILE="${ROOT}/var/lock/stick-install.lock"
   mkdir -p "$(dirname "$LOCKFILE")" 2>/dev/null || true
   exec 9>"$LOCKFILE" || true
   if ! flock -n 9; then
@@ -784,12 +801,98 @@ if [ "$DRY" != "1" ]; then
   fi
 fi
 
+# ------------------------------------------ 0. an install from before Stick
+# THE PROJECT WAS CALLED SOLUS UNTIL 12-22. A box installed before then has
+# /opt/solus, /etc/solus, /var/lib/solus, the solus and solus-shell users, the
+# solus unit, solus-ctl and SOLUS_* names in its env file. This moves all of it
+# to the Stick names once, before anything else reads a path, and keeps his
+# data, keys and config as they are apart from the names. It runs only when the
+# old layout is there and the new one is not; with both, it stops and says so
+# rather than choosing. After it, the old code cannot be put back with a
+# rollback: the paths it was written for are gone.
+OLD_PREFIX="${ROOT}/opt/solus"
+OLD_ETC="${ROOT}/etc/solus"
+OLD_DATA="${ROOT}/var/lib/solus"
+OLD_WORK="${ROOT}/var/lib/solus-work"
+NEW_WORK="${ROOT}/var/lib/stick-work"
+_old_there=0
+for _d in "$OLD_PREFIX" "$OLD_ETC" "$OLD_DATA"; do [ -e "$_d" ] && _old_there=1; done
+if [ "$_old_there" = "1" ]; then
+  _new_there=0
+  for _d in "$PREFIX" "$ETC" "$DATA"; do [ -e "$_d" ] && _new_there=1; done
+  if [ "$_new_there" = "1" ]; then
+    printf 'install: both the old solus layout and the new stick one are on this box\n' >&2
+    printf '  (%s and %s). Nothing was moved or changed. Move the one you no longer\n' "$OLD_PREFIX" "$PREFIX" >&2
+    printf '  want out of the way, then run this again.\n' >&2
+    exit 1
+  fi
+  say "moving the solus install to the Stick names"
+  if [ "$DRY" = "1" ]; then
+    printf '  would stop the solus unit and move %s, %s and %s\n' "$OLD_PREFIX" "$OLD_ETC" "$OLD_DATA"
+  else
+    if [ "${STICK_NO_SYSTEMD:-0}" != "1" ] && [ -z "$ROOT" ]; then
+      systemctl stop solus 2>/dev/null || true
+      systemctl disable solus 2>/dev/null || true
+    fi
+    # a process from the old layout still running would keep writing to the
+    # old paths while they move: the pid it left says which one
+    _oldpid=$(cat "$OLD_DATA/data/solus.pid" 2>/dev/null || true)
+    if [ -n "$_oldpid" ] && kill -0 "$_oldpid" 2>/dev/null \
+        && grep -qa solus "/proc/$_oldpid/cmdline" 2>/dev/null; then
+      kill "$_oldpid" 2>/dev/null || true
+      for _i in $(seq 1 50); do kill -0 "$_oldpid" 2>/dev/null || break; sleep 0.2; done
+    fi
+    mkdir -p "$(dirname "$PREFIX")" "$(dirname "$ETC")" "$(dirname "$DATA")"
+    [ -e "$OLD_PREFIX" ] && mv "$OLD_PREFIX" "$PREFIX"
+    [ -e "$OLD_ETC" ] && mv "$OLD_ETC" "$ETC"
+    [ -e "$OLD_DATA" ] && mv "$OLD_DATA" "$DATA"
+    [ -e "$OLD_WORK" ] && [ ! -e "$NEW_WORK" ] && mv "$OLD_WORK" "$NEW_WORK"
+    # a venv records its own path in every script it holds (pip's first line
+    # names /opt/solus/venv/bin/python), so a moved one is rebuilt, not reused
+    rm -rf "$PREFIX/venv"
+    if [ -f "$ETC/solus.env" ]; then
+      sed -e 's/^SOLUS_/STICK_/' -e 's/^export SOLUS_/export STICK_/' \
+        -e 's#/etc/solus#/etc/stick#g; s#/opt/solus#/opt/stick#g; s#/var/lib/solus#/var/lib/stick#g' \
+        "$ETC/solus.env" > "$ETC/stick.env.moving"
+      chmod --reference="$ETC/solus.env" "$ETC/stick.env.moving" 2>/dev/null || chmod 600 "$ETC/stick.env.moving"
+      chown --reference="$ETC/solus.env" "$ETC/stick.env.moving" 2>/dev/null || true
+      mv "$ETC/stick.env.moving" "$ETC/stick.env"
+      rm -f "$ETC/solus.env"
+    fi
+    for _cfg in "$ETC"/config*.yaml; do
+      [ -f "$_cfg" ] || continue
+      sed -i -e 's/SOLUS_/STICK_/g' \
+        -e 's#/etc/solus#/etc/stick#g; s#/opt/solus#/opt/stick#g; s#/var/lib/solus#/var/lib/stick#g' "$_cfg"
+    done
+    for _suf in "" -wal -shm; do
+      if [ -e "$DATADIR/solus.db$_suf" ] && [ ! -e "$DATADIR/stick.db$_suf" ]; then
+        mv "$DATADIR/solus.db$_suf" "$DATADIR/stick.db$_suf"
+      fi
+    done
+    rm -f "$DATADIR/solus.pid" "$DATADIR/solus.lock"
+    if [ -z "$ROOT" ]; then
+      if id -u solus >/dev/null 2>&1 && ! id -u stick >/dev/null 2>&1; then
+        usermod -l stick -d "$DATA" solus && groupmod -n stick solus 2>/dev/null || true
+      fi
+      if id -u solus-shell >/dev/null 2>&1 && ! id -u stick-shell >/dev/null 2>&1; then
+        usermod -l stick-shell solus-shell && groupmod -n stick-shell solus-shell 2>/dev/null || true
+      fi
+    fi
+    rm -f "$UNIT_DIR/solus.service" "$BIN_DIR/solus-ctl" "$BIN_DIR/solus-health.sh" \
+      "$LOGROTATE_DIR/solus" "${ROOT}/etc/sudoers.d/solus-update"
+    if [ "${STICK_NO_SYSTEMD:-0}" != "1" ] && [ -z "$ROOT" ]; then
+      systemctl daemon-reload 2>/dev/null || true
+    fi
+    printf '  moved: %s, %s, %s; settings, database and users now use the Stick names\n' "$PREFIX" "$ETC" "$DATA"
+  fi
+fi
+
 mark_incomplete
 # WHAT WAS THERE BEFORE (main 12-16): a re-run over a box that is already right
 # must not restart a healthy service. These two checksums are how the last step
 # knows whether anything it wrote actually differs.
-UNIT_BEFORE=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
-ENV_BEFORE=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
+UNIT_BEFORE=$(md5sum "$UNIT_DIR/stick.service" 2>/dev/null | cut -d" " -f1) || true
+ENV_BEFORE=$(md5sum "$ETC/stick.env" 2>/dev/null | cut -d" " -f1) || true
 say "Stick install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 if [ -n "$REF_SHA" ]; then
@@ -850,9 +953,9 @@ fstab="${ROOT}/etc/fstab"
 # 1 GiB /swapfile dated 12-16 that was in no /proc/swaps at all, so it had no
 # swap while a rehearsal installed into it, and the deploy was OOM-killed
 # twice. A file on disk is a leftover, not swap: the active areas are read
-# from /proc/swaps, and a test root stages its own table with SOLUS_SWAPS_FILE
+# from /proc/swaps, and a test root stages its own table with STICK_SWAPS_FILE
 # so a case never depends on the host it runs on.
-swaps_file="${SOLUS_SWAPS_FILE:-/proc/swaps}"
+swaps_file="${STICK_SWAPS_FILE:-/proc/swaps}"
 swap_mb=0
 if [ -r "$swaps_file" ]; then
   swap_mb=$(awk 'NR > 1 { s += $3 } END { printf "%d", s / 1024 }' \
@@ -963,7 +1066,7 @@ run install -d $OWNER -m 0700 "$DATA/data"
 # command that runs as the same user can read every one of them. So it runs as
 # its own user, which is in no group that reaches any of it.
 step 3/9 "shell user ${SHELL_USER}"
-SHELL_WORK="${ROOT}/var/lib/solus-work"
+SHELL_WORK="${ROOT}/var/lib/stick-work"
 SHELL_OK=0
 if [ -n "$ROOT" ]; then
   printf '  test root: no shell user\n'
@@ -1023,8 +1126,8 @@ if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
   # a folder he set himself gets the same treatment, never a move: shared with
   # the shell user's group and setgid, or said plainly if that cannot be done
   his_folder=""
-  if [ -f "$ETC/solus.env" ]; then
-    his_folder=$(sed -n 's/^SOLUS_WORKSPACE_ROOT=//p' "$ETC/solus.env" 2>/dev/null | tail -1)
+  if [ -f "$ETC/stick.env" ]; then
+    his_folder=$(sed -n 's/^STICK_WORKSPACE_ROOT=//p' "$ETC/stick.env" 2>/dev/null | tail -1)
   fi
   if [ -n "$his_folder" ] && [ "$his_folder" != "$SHELL_WORK" ]; then
     if [ -d "$his_folder" ]; then
@@ -1050,16 +1153,16 @@ step 4/9 "code in $PREFIX"
 if [ "$DRY" != "1" ]; then
   # an upgrade run from the box needs a credential too: without one the fetch
   # waits for a password nobody is there to type
-  if [ -z "${SOLUS_GIT_TOKEN:-}" ] && [ -f "$ETC/git-token" ]; then
-    SOLUS_GIT_TOKEN=$(cat "$ETC/git-token")
+  if [ -z "${STICK_GIT_TOKEN:-}" ] && [ -f "$ETC/git-token" ]; then
+    STICK_GIT_TOKEN=$(cat "$ETC/git-token")
   fi
   ASKPASS=""
-  if [ -n "${SOLUS_GIT_TOKEN:-}" ]; then
+  if [ -n "${STICK_GIT_TOKEN:-}" ]; then
     # the token goes in a 0600 helper, never in argv: `ps` is world-readable
     ASKPASS=$(mktemp)
     chmod 700 "$ASKPASS"
     printf '#!/bin/sh\ncase "$1" in *sername*) echo x-access-token ;; *) echo "%s" ;; esac\n' \
-      "$SOLUS_GIT_TOKEN" > "$ASKPASS"
+      "$STICK_GIT_TOKEN" > "$ASKPASS"
     export GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0
   fi
   cleanup() { if [ -n "${ASKPASS:-}" ]; then rm -f "$ASKPASS"; fi; return 0; }
@@ -1221,7 +1324,7 @@ if [ "$DRY" != "1" ]; then
       # actually running it. A stopped service stayed stopped here, and the
       # installer said everything was fine: re-running it is what an operator
       # does when the agent is not answering, so it has to leave it answering.
-      was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || true)
+      was=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);exec("try:\n from stick import releases\nexcept ImportError:\n from solus import releases");i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || true)
       if [ -n "$was" ]; then
         printf '  already current: %s, the code needs nothing\n' "$was"
       else
@@ -1234,9 +1337,9 @@ if [ "$DRY" != "1" ]; then
         printf '  but what version that is could not be read: %s/VERSION, or the venv\n' "$PREFIX"
         printf '  that reads it, is not there yet. No version is claimed for this box.\n'
       fi
-      if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+      if [ "${STICK_NO_SYSTEMD:-0}" = "1" ]; then
         printf '  rehearsal: systemd is not called here\n'
-      elif systemctl is-active --quiet solus 2>/dev/null; then
+      elif systemctl is-active --quiet stick 2>/dev/null; then
         if ! must_restart_for_build; then
           printf '  and the service is running this code\n'
         else
@@ -1249,12 +1352,12 @@ if [ "$DRY" != "1" ]; then
         fi
       else
         printf '  but the service is NOT running: starting it\n'
-        set -a; . "$ETC/solus.env"; set +a
+        set -a; . "$ETC/stick.env"; set +a
         if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
-            "$PREFIX/venv/bin/python" -m solus --check "$ETC/config.yaml" ); then
+            "$PREFIX/venv/bin/python" -m stick --check "$ETC/config.yaml" ); then
           die "the service is not running and the preflight refused to start it (above)"
         fi
-        systemctl restart solus || die "the service did not start; see: journalctl -u solus -n 40"
+        systemctl restart stick || die "the service did not start; see: journalctl -u stick -n 40"
         printf '  started; it was already on %s\n' "$was"
       fi
       # THE CODE IS ONLY PART OF THE BOX (main 12-16). This used to exit here
@@ -1262,7 +1365,7 @@ if [ "$DRY" != "1" ]; then
       # right code never installed the unit, the env file, the sudoers rule or
       # the AppArmor profile - and then marked itself complete. The manifest
       # ended up describing the run instead of the box, and an uninstall from
-      # it left the code, the unit and solus-ctl behind. The code needs
+      # it left the code, the unit and stick-ctl behind. The code needs
       # nothing, so skip the update-only work below and carry on.
       CODE_CURRENT=1
     fi
@@ -1276,18 +1379,18 @@ if [ "$DRY" != "1" ]; then
     # BEFORE anything changes: would the new build's migrations run on his
     # data? They are run on a copy, so a failure costs nothing and the old
     # version keeps running
-    if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
+    if [ -f "$DATADIR/stick.db" ] && [ -f "$ETC/config.yaml" ]; then
       step 4b/9 "upgrade preflight"
       wt=$(mktemp -d)
       if git -C "$PREFIX" worktree add --detach --quiet "$wt" \
           "${REF_SHA:-origin/$BRANCH}" 2>/dev/null; then
-        # run it from the worktree: `-m solus` imports from the working
+        # run it from the worktree: `-m stick` imports from the working
         # directory first, and the working directory here is not that tree
-        if ! ( cd "$wt/backend" && PYTHONPATH="$wt/backend" "$(solus_py)" \
-            -m solus --upgrade-check "$ETC/config.yaml" ); then
+        if ! ( cd "$wt/backend" && PYTHONPATH="$wt/backend" "$(stick_py)" \
+            -m stick --upgrade-check "$ETC/config.yaml" ); then
           git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
             || rm -rf "$wt"
-          was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+          was=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);exec("try:\n from stick import releases\nexcept ImportError:\n from solus import releases");i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
           die "the upgrade cannot run: a migration failed above. Nothing was changed; still running $was"
         fi
         git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
@@ -1299,11 +1402,14 @@ if [ "$DRY" != "1" ]; then
 
     # remember what we are replacing: the version, the build, the revision and
     # the schema, so --rollback knows whether the data moved under it
-    schema_now=$("$(solus_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/solus.db" 2>/dev/null || echo 0)
-    "$(solus_py)" - "$DATADIR" "$PREFIX" "$old_rev" "$schema_now" <<'PYEOF'
+    schema_now=$("$(stick_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/stick.db" 2>/dev/null || echo 0)
+    "$(stick_py)" - "$DATADIR" "$PREFIX" "$old_rev" "$schema_now" <<'PYEOF'
 import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[2], "backend"))
-from solus import releases
+try:
+    from stick import releases
+except ImportError:      # the code on disk predates the rename (12-22)
+    from solus import releases
 data, prefix, rev, schema = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 os.makedirs(data, exist_ok=True)
 i = releases.info()
@@ -1336,9 +1442,9 @@ PYEOF
     # also not stop the service just to discover there was nothing to do, which
     # would turn every upgrade into downtime: the schema on disk is read from the
     # store itself, read-only, and compared with what this code wants.
-    if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
-      schema_on_disk=$("$(solus_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/solus.db" 2>/dev/null || echo "")
-      schema_in_code=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import migrations;print(migrations.CURRENT)' "$PREFIX/backend" 2>/dev/null || echo "")
+    if [ -f "$DATADIR/stick.db" ] && [ -f "$ETC/config.yaml" ]; then
+      schema_on_disk=$("$(stick_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/stick.db" 2>/dev/null || echo "")
+      schema_in_code=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);exec("try:\n from stick import migrations\nexcept ImportError:\n from solus import migrations");print(migrations.CURRENT)' "$PREFIX/backend" 2>/dev/null || echo "")
       if [ -n "$schema_on_disk" ] && [ -n "$schema_in_code" ] \
           && [ "$schema_on_disk" = "$schema_in_code" ]; then
         printf '  the data is at schema %s and this code wants %s: nothing to migrate\n' \
@@ -1348,15 +1454,15 @@ PYEOF
         printf '  the data is at schema %s and this code wants %s: migrating\n' \
           "${schema_on_disk:-unknown}" "${schema_in_code:-unknown}"
         SERVICE_STOPPED=0
-        if [ "${SOLUS_NO_SYSTEMD:-0}" != "1" ] && systemctl is-active --quiet solus 2>/dev/null; then
+        if [ "${STICK_NO_SYSTEMD:-0}" != "1" ] && systemctl is-active --quiet stick 2>/dev/null; then
           printf '  stopping the service: a migration cannot run against a live store\n'
-          systemctl stop solus || die "the service could not be stopped, so the migration was not attempted. Nothing was changed; it is still running the old code."
+          systemctl stop stick || die "the service could not be stopped, so the migration was not attempted. Nothing was changed; it is still running the old code."
           SERVICE_STOPPED=1
         fi
         if ! ( cd "$PREFIX/backend" && PYTHONPATH="$PREFIX/backend" \
-            "$(solus_py)" -m solus --migrate "$ETC/config.yaml" ); then
+            "$(stick_py)" -m stick --migrate "$ETC/config.yaml" ); then
           if [ "$SERVICE_STOPPED" = "1" ]; then
-            die "the migration failed (above). The code is the new revision, the data is not migrated, and the service is STOPPED: run this command again to retry, or 'systemctl start solus' to go back to the old code with the data as it was"
+            die "the migration failed (above). The code is the new revision, the data is not migrated, and the service is STOPPED: run this command again to retry, or 'systemctl start stick' to go back to the old code with the data as it was"
           fi
           die "the migration failed (above). The code is the new revision but the data is not migrated; run --rollback to go back"
         fi
@@ -1403,7 +1509,7 @@ fi
 printf '  code: %s\n' "${_head_now:0:12}"
 
 # STAMP THE BUILD THE PROCESS WILL REPORT (main 12-18). buildinfo asks the
-# environment, then solus/BUILD, then git in the package directory - and on
+# environment, then stick/BUILD, then git in the package directory - and on
 # this box the git fallback cannot work: the process runs as $USER_NAME, the
 # checkout is owned by root, and git refuses with "detected dubious ownership",
 # so /status reported version 1.0.0 with build "unknown" while the code on disk
@@ -1428,7 +1534,7 @@ if [ -d "$_pkgdir" ] && [ -n "$_head_now" ]; then
 fi
 
 step 5/9 "python venv + dependencies"
-if [ "${SOLUS_TEST_FAST:-0}" = "1" ] && [ "$DRY" != "1" ]; then
+if [ "${STICK_TEST_FAST:-0}" = "1" ] && [ "$DRY" != "1" ]; then
   printf '  test run: venv and pip skipped\n'
   mkdir -p "$PREFIX/venv/bin"
   ln -sf "$(command -v python3)" "$PREFIX/venv/bin/python"
@@ -1507,7 +1613,7 @@ else
   env_guard "$PREFIX" "$PREFIX/backend/requirements.txt" || _dep_rc=$?
   if [ "$_dep_rc" -ne 0 ]; then
     unfinished "$_dep_rc" \
-      "python -m solus.envcheck $PREFIX/backend/requirements.txt"
+      "python -m stick.envcheck $PREFIX/backend/requirements.txt"
     exit "$_dep_rc"
   fi
 fi
@@ -1516,7 +1622,7 @@ fi
 step 6/9 "config $ETC/config.yaml"
 run install -d -m 0755 "$ETC"
 if [ -f "$ETC/config.yaml" ]; then
-  printf '  exists: left as it is (edit it and restart solus)\n'
+  printf '  exists: left as it is (edit it and restart stick)\n'
 elif [ "$DRY" = "1" ]; then
   printf '  would write it from config.example.yaml with the deploy overrides\n'
 else
@@ -1531,8 +1637,8 @@ else
     -e '/^services:/,/^[a-z]/{s|^  app_api: .*|  app_api: false|}' \
     "$ETC/config.yaml"
   # the allowlist is the one line that must not be guessed: set it here
-  if [ -n "${SOLUS_TG_USER_ID:-}" ]; then
-    sed -i -E "s|^  allowed_users: .*|  allowed_users: [${SOLUS_TG_USER_ID}]|" \
+  if [ -n "${STICK_TG_USER_ID:-}" ]; then
+    sed -i -E "s|^  allowed_users: .*|  allowed_users: [${STICK_TG_USER_ID}]|" \
       "$ETC/config.yaml"
   fi
   # the edits above are the deploy: prove they landed before starting anything
@@ -1555,8 +1661,8 @@ PY
 fi
 
 # ----------------------------------------------------------- 7. the env file
-step 7/9 "keys in $ETC/solus.env"
-envfile="$ETC/solus.env"
+step 7/9 "keys in $ETC/stick.env"
+envfile="$ETC/stick.env"
 if [ "$DRY" = "1" ]; then
   printf '  would write %s (0600, owner %s) with the keys from the environment\n' "$envfile" "$USER_NAME"
 else
@@ -1579,10 +1685,10 @@ PY
   }
   # where the key files are, so the deny rules can refuse a command that
   # names them without guessing at a path
-  set_kv SOLUS_ENV_FILE "$envfile"
-  set_kv SOLUS_TG_TOKEN "${SOLUS_TG_TOKEN:-}"
-  set_kv SOLUS_TG_ENABLED 1
-  set_kv SOLUS_TG_ALLOWED_USERS "${SOLUS_TG_USER_ID:-}"
+  set_kv STICK_ENV_FILE "$envfile"
+  set_kv STICK_TG_TOKEN "${STICK_TG_TOKEN:-}"
+  set_kv STICK_TG_ENABLED 1
+  set_kv STICK_TG_ALLOWED_USERS "${STICK_TG_USER_ID:-}"
   # A KEY ALREADY IN THE FILE IS HIS (main 12-16). set_kv writes nothing when
   # it was given nothing, so an upgrade run without the keys in its
   # environment leaves the file's keys alone rather than blanking them - a
@@ -1602,9 +1708,9 @@ PY
   # nothing matches, and with pipefail and set -e that turned a keyless install
   # - the one the README documents - into a silent abort at step 7 of 9.
   kept=$( { sed -n 's/^\([A-Z][A-Z0-9_]*\)=.\(.*\)$/\1/p' "$envfile" 2>/dev/null \
-    | grep -vxF -f <(printf '%s\n' SOLUS_ENV_FILE SOLUS_TG_TOKEN \
-        SOLUS_TG_ENABLED SOLUS_TG_ALLOWED_USERS SOLUS_SHELL_USER \
-        SOLUS_WORKSPACE_ROOT SOLUS_REQUIRE_SANDBOX SOLUS_GIT_TOKEN_FILE) \
+    | grep -vxF -f <(printf '%s\n' STICK_ENV_FILE STICK_TG_TOKEN \
+        STICK_TG_ENABLED STICK_TG_ALLOWED_USERS STICK_SHELL_USER \
+        STICK_WORKSPACE_ROOT STICK_REQUIRE_SANDBOX STICK_GIT_TOKEN_FILE) \
     | tr '\n' ' '; } || true)
   if [ -n "${kept// /}" ]; then
     printf '  kept the keys already in the file (names only):%s\n' \
@@ -1615,12 +1721,12 @@ PY
     printf '  overwritten, and any key already in the file is still there\n'
   fi
   # Prove it the way the SERVICE will see it: as that user, with the workspace
-  # the unit gets. Probing as root without SOLUS_WORKSPACE_ROOT measured a box
+  # the unit gets. Probing as root without STICK_WORKSPACE_ROOT measured a box
   # the app never runs on, said no, and the install left the sandbox optional.
   # REQUIRED, ALWAYS (main 12-16): a sandbox that cannot be applied is a
   # refusal, not a fallback. A command the model wrote, running unconfined on a
   # box that also holds his keys, is worse than a command that will not run.
-  set_kv SOLUS_REQUIRE_SANDBOX 1
+  set_kv STICK_REQUIRE_SANDBOX 1
   # THE REASON, NOT A SENTENCE (main 12-16): "could not be proven" alone sent
   # the next person hunting for a missing package that is installed. The probe
   # now says which of the three it was and quotes its own error.
@@ -1647,14 +1753,14 @@ PY
   proof_as_user() {
     runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
          set -a; [ -f $envfile ] && . $envfile; set +a; \
-         SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
+         STICK_WORKSPACE_ROOT=$SHELL_WORK STICK_SHELL_USER=$SHELL_USER \
          PYTHONPATH=$PREFIX/backend exec $PREFIX/venv/bin/python \
          $proof_py $SHELL_WORK" 2>&1
   }
-  proof_py=/tmp/solus-install-proof-$$.py
+  proof_py=/tmp/stick-install-proof-$$.py
   ( umask 022; cat > "$proof_py" <<'PROOF'
 import os, shutil, sys, tempfile, time
-from solus import bgjob, shellrun
+from stick import bgjob, shellrun
 
 ws = sys.argv[1]
 why = shellrun.sandbox_reason()
@@ -1667,9 +1773,9 @@ print("sandbox: proven")
 # namespace (the working folder covered the data folder), and the log folder
 # does not need to be reachable once the job drops: the child reports its exit
 # code on its own stdout, which the parent owns.
-d = tempfile.mkdtemp(prefix="solus-install-proof-")
+d = tempfile.mkdtemp(prefix="stick-install-proof-")
 try:
-    r = bgjob.start("echo solus-job-proof", data_dir=d, cwd=ws,
+    r = bgjob.start("echo stick-job-proof", data_dir=d, cwd=ws,
                     sandbox=True, require=True)
     if r.get("refused"):
         print("job: refused: " + str(r["refused"]))
@@ -1682,7 +1788,7 @@ try:
             break
         time.sleep(0.25)
     tail = "\n".join(st.get("tail") or [])
-    if st.get("status") == "finished" and "solus-job-proof" in tail:
+    if st.get("status") == "finished" and "stick-job-proof" in tail:
         print("job: ok")
     else:
         print("job: " + str(st.get("status") or "?") + " exit="
@@ -1696,19 +1802,19 @@ PROOF
   proof_out=""
   proof_in_unit=0
   proof_how="without the unit's capabilities: systemd-run is not on this box"
-  if [ "${SOLUS_NO_SYSTEMD:-0}" != "1" ] \
+  if [ "${STICK_NO_SYSTEMD:-0}" != "1" ] \
      && command -v systemd-run >/dev/null 2>&1; then
     # no is-system-running gate: "degraded" is a normal state on this host and
     # it is not a reason to stop asking the only question that matters
     proof_in_unit=1
     proof_how="in a transient unit carrying the unit's capabilities"
-    proof_out=$(systemd-run -q --unit="solus-probe-$$" --uid="$USER_NAME" \
+    proof_out=$(systemd-run -q --unit="stick-probe-$$" --uid="$USER_NAME" \
         --wait --pipe \
         --property=AmbientCapabilities="CAP_SETUID CAP_SETGID" \
         --property=CapabilityBoundingSet="CAP_SETUID CAP_SETGID" \
-        --property=Environment=SOLUS_WORKSPACE_ROOT="$SHELL_WORK" \
-        --property=Environment=SOLUS_SHELL_USER="$SHELL_USER" \
-        --property=Environment=SOLUS_REQUIRE_SANDBOX=1 \
+        --property=Environment=STICK_WORKSPACE_ROOT="$SHELL_WORK" \
+        --property=Environment=STICK_SHELL_USER="$SHELL_USER" \
+        --property=Environment=STICK_REQUIRE_SANDBOX=1 \
         --property=Environment=PYTHONPATH="$PREFIX/backend" \
         --property=WorkingDirectory="$PREFIX/backend" \
         "$PREFIX/venv/bin/python" "$proof_py" "$SHELL_WORK" 2>&1) || true
@@ -1754,18 +1860,18 @@ PROOF
   # kept so the box can update itself later, and only ever in a 0600 file the
   # service user owns: shell commands run as another user, so it is not in
   # their reach
-  if [ -n "${SOLUS_GIT_TOKEN:-}" ]; then
+  if [ -n "${STICK_GIT_TOKEN:-}" ]; then
     tokfile="$ETC/git-token"
-    ( umask 077; printf '%s\n' "$SOLUS_GIT_TOKEN" > "$tokfile" )
+    ( umask 077; printf '%s\n' "$STICK_GIT_TOKEN" > "$tokfile" )
     chmod 0600 "$tokfile"
     [ -n "$ROOT" ] || chown "$USER_NAME" "$tokfile" 2>/dev/null || true
     record "$tokfile"
-    set_kv SOLUS_GIT_TOKEN_FILE "$tokfile"
+    set_kv STICK_GIT_TOKEN_FILE "$tokfile"
     printf '  the git token is in %s (0600) so /update can fetch without one\n' \
       "$tokfile"
   fi
   if [ "$SHELL_OK" = "1" ]; then
-    set_kv SOLUS_SHELL_USER "$SHELL_USER"
+    set_kv STICK_SHELL_USER "$SHELL_USER"
   fi
   # THE WORKSPACE IS A HOST PATH, AND IT IS NAMED WHETHER OR NOT THE SHELL
   # USER WORKS (main 12-16). This was inside the SHELL_OK branch, so on a box
@@ -1773,15 +1879,15 @@ PROOF
   # app fell back to its default - which used to be the Android shared-storage
   # path. The install creates the folder either way, so the setting follows.
   if ! grep -q '^ *workspace_root:' "$ETC/config.yaml" 2>/dev/null; then
-    set_kv SOLUS_WORKSPACE_ROOT "$SHELL_WORK"
+    set_kv STICK_WORKSPACE_ROOT "$SHELL_WORK"
   fi
-  if ! grep -q '^SOLUS_TG_TOKEN=.\+' "$envfile"; then
-    printf '  no bot token yet: SOLUS_TG_TOKEN is empty, so the preflight will stop here.\n'
+  if ! grep -q '^STICK_TG_TOKEN=.\+' "$envfile"; then
+    printf '  no bot token yet: STICK_TG_TOKEN is empty, so the preflight will stop here.\n'
     printf '  Create a bot with @BotFather, then run:\n'
-    printf '    sudo SOLUS_TG_TOKEN=<token> SOLUS_TG_USER_ID=<your numeric id> bash %s\n' "$0"
+    printf '    sudo STICK_TG_TOKEN=<token> STICK_TG_USER_ID=<your numeric id> bash %s\n' "$0"
   fi
-  if ! grep -q '^SOLUS_TG_ALLOWED_USERS=.\+' "$envfile"; then
-    printf '  no allowlist yet: SOLUS_TG_ALLOWED_USERS is empty (unknown senders are ignored).\n'
+  if ! grep -q '^STICK_TG_ALLOWED_USERS=.\+' "$envfile"; then
+    printf '  no allowlist yet: STICK_TG_ALLOWED_USERS is empty (unknown senders are ignored).\n'
   fi
 fi
 
@@ -1808,7 +1914,7 @@ if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] && command -v runuser >/dev/null 2>&1
     printf '  shell commands will run as %s, the user that holds the keys.\n' \
       "$USER_NAME"
     SHELL_OK=0
-    sed -i '/^SOLUS_SHELL_USER=/d' "$envfile"
+    sed -i '/^STICK_SHELL_USER=/d' "$envfile"
   else
     printf '  %s cannot read the env file, the config or the data dir\n' \
       "$SHELL_USER"
@@ -1828,14 +1934,14 @@ fi
 # sudoers rule, for exactly this command and no other, is how the service user
 # gets it: `sudo -n` then fails at once when the rule is absent instead of
 # leaving a card that cannot work.
-SUDOERS="${ROOT}/etc/sudoers.d/solus-update"
+SUDOERS="${ROOT}/etc/sudoers.d/stick-update"
 if [ "$DRY" = "1" ]; then
   printf '  would write %s (one NOPASSWD rule for the upgrade)\n' "$SUDOERS"
 elif [ -z "$ROOT" ]; then
   if command -v visudo >/dev/null 2>&1; then
     install -d -m 0750 "$(dirname "$SUDOERS")"
     cat > "$SUDOERS.tmp" <<SUDO
-# written by solus/deploy/install.sh: /update runs the installer's own upgrade
+# written by stick/deploy/install.sh: /update runs the installer's own upgrade
 ${USER_NAME} ALL=(root) NOPASSWD: /bin/bash ${PREFIX}/deploy/install.sh --upgrade
 SUDO
     if visudo -c -q -f "$SUDOERS.tmp" >/dev/null 2>&1; then
@@ -1857,93 +1963,93 @@ fi
 
 # ----------------------------------------------------------- 7b. log rotation
 step 7/9 "log rotation"
-if [ -f "$PREFIX/deploy/solus.logrotate" ]; then
+if [ -f "$PREFIX/deploy/stick.logrotate" ]; then
   run install -d -m 0755 "$LOGROTATE_DIR"
-  run install -m 0644 "$PREFIX/deploy/solus.logrotate" "$LOGROTATE_DIR/solus"
-  record "logrotate:$LOGROTATE_DIR/solus"
-  printf '  installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)\n'
+  run install -m 0644 "$PREFIX/deploy/stick.logrotate" "$LOGROTATE_DIR/stick"
+  record "logrotate:$LOGROTATE_DIR/stick"
+  printf '  installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)\n'
 fi
 
 # -------------------------------------------------------------- 8. the unit
 step 8/9 "systemd unit + operator command"
 run install -d -m 0755 "$UNIT_DIR"
-run install -m 0644 "$PREFIX/deploy/solus.service" "$UNIT_DIR/solus.service"
-record "$UNIT_DIR/solus.service"
+run install -m 0644 "$PREFIX/deploy/stick.service" "$UNIT_DIR/stick.service"
+record "$UNIT_DIR/stick.service"
 if [ "$DRY" != "1" ]; then
   install -d -m 0755 "$BIN_DIR"
-  cat > "$BIN_DIR/solus-ctl" <<'SH'
+  cat > "$BIN_DIR/stick-ctl" <<'SH'
 #!/bin/sh
-# Stick operator commands: solus-ctl health | check | budget | version |
+# Stick operator commands: stick-ctl health | check | budget | version |
 # whats-new | backups | smoke | logs | restart | doctor
 set -e
-cfg=/etc/solus/config.yaml
-# the package lives in /opt/solus/backend and is not installed into the venv,
-# so every `python -m solus` below runs from there. Without this, solus-ctl
-# dies with "No module named solus" from any other directory, which is every
+cfg=/etc/stick/config.yaml
+# the package lives in /opt/stick/backend and is not installed into the venv,
+# so every `python -m stick` below runs from there. Without this, stick-ctl
+# dies with "No module named stick" from any other directory, which is every
 # directory he would run it from.
-cd /opt/solus/backend || {
-  echo "solus-ctl: /opt/solus/backend is missing; is Stick installed?" >&2
+cd /opt/stick/backend || {
+  echo "stick-ctl: /opt/stick/backend is missing; is Stick installed?" >&2
   exit 1
 }
-as_solus() {
-  set -a; . /etc/solus/solus.env; set +a
+as_stick() {
+  set -a; . /etc/stick/stick.env; set +a
   if command -v runuser >/dev/null 2>&1; then
-    exec runuser -u solus -- /opt/solus/venv/bin/python -m solus "$@" "$cfg"
+    exec runuser -u stick -- /opt/stick/venv/bin/python -m stick "$@" "$cfg"
   fi
-  exec sudo -u solus /opt/solus/venv/bin/python -m solus "$@" "$cfg"
+  exec sudo -u stick /opt/stick/venv/bin/python -m stick "$@" "$cfg"
 }
 case "${1:-health}" in
-  health)  shift 0; as_solus --health ;;
-  check)   shift 0; as_solus --check ;;
-  budget)  shift 0; as_solus --budget ;;
-  version) shift 0; exec /opt/solus/venv/bin/python -m solus --version ;;
-  whats-new) shift 0; as_solus --whats-new ;;
-  backups) shift 0; as_solus --backup-check ;;
-  report)  shift 0; as_solus --status ;;
+  health)  shift 0; as_stick --health ;;
+  check)   shift 0; as_stick --check ;;
+  budget)  shift 0; as_stick --budget ;;
+  version) shift 0; exec /opt/stick/venv/bin/python -m stick --version ;;
+  whats-new) shift 0; as_stick --whats-new ;;
+  backups) shift 0; as_stick --backup-check ;;
+  report)  shift 0; as_stick --status ;;
   # the checks, and with --fix the repairs that cannot lose data; --dry-run
   # lists the repairs and changes nothing. No mode before this reached them.
-  doctor)  shift; as_solus --doctor "$@" ;;
-  update)  shift; as_solus --update "$@" ;;
-  smoke)   shift 0; as_solus --smoke ;;
-  logs)    exec journalctl -u solus -f --no-pager ;;
-  restart|start|stop|status) exec systemctl "$1" solus ;;
-  *) echo "usage: solus-ctl health|check|report|budget|version|whats-new|backups|smoke|update|logs|restart|start|stop|status|doctor" >&2; exit 2 ;;
+  doctor)  shift; as_stick --doctor "$@" ;;
+  update)  shift; as_stick --update "$@" ;;
+  smoke)   shift 0; as_stick --smoke ;;
+  logs)    exec journalctl -u stick -f --no-pager ;;
+  restart|start|stop|status) exec systemctl "$1" stick ;;
+  *) echo "usage: stick-ctl health|check|report|budget|version|whats-new|backups|smoke|update|logs|restart|start|stop|status|doctor" >&2; exit 2 ;;
 esac
 SH
-  chmod 0755 "$BIN_DIR/solus-ctl"
-  record "$BIN_DIR/solus-ctl"
+  chmod 0755 "$BIN_DIR/stick-ctl"
+  record "$BIN_DIR/stick-ctl"
 fi
-if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+if [ "${STICK_NO_SYSTEMD:-0}" = "1" ]; then
   # a rehearsal box has no systemd and no root: the unit file is installed
   # and checked, and step 9 starts the process the way the unit would
   printf '  rehearsal: systemd is not called here; the unit above is what a VPS runs\n'
 else
   run systemctl daemon-reload
-  run systemctl enable solus
+  run systemctl enable stick
 fi
 
 # ------------------------------------------------- 9. preflight, start, health
 step 9/9 "preflight, start, health"
 if [ "$DRY" = "1" ]; then
-  printf '  would run --check, then systemctl restart solus, then --health\n'
+  printf '  would run --check, then systemctl restart stick, then --health\n'
   printf '\ninstall: dry run finished, nothing changed\n'
   exit 0
 fi
 
-if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+if [ "${STICK_NO_SYSTEMD:-0}" = "1" ]; then
   # a rehearsal: the same three things systemd does (preflight, start, health),
   # run here instead, because this box has no systemd to run them. This is the
   # only way the last mile of the deploy gets exercised off his VPS.
   step 9/9 "preflight, start, health (rehearsal: started here, not by systemd)"
   set -a; . "$envfile"; set +a
-  if ! ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+  if ! ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m stick \
         --check "$ETC/config.yaml" ); then
     printf '\ninstall: the preflight failed (above). Nothing was started.\n'
     exit 1
   fi
   # systemctl restart stops the old one first; do the same, or the new
   # process refuses to start on a lock the old one still holds
-  old_pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || true)
+  old_pid=$(cat "$DATADIR/stick.pid" 2>/dev/null || true)
   if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
     printf '  stopping the running instance (pid %s) first\n' "$old_pid"
     kill -TERM "$old_pid" 2>/dev/null || true
@@ -1963,26 +2069,26 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   # SETSID -f, NOT setsid (12-17): plain setsid leaves the app as this shell's
   # child, so the shell sat in wait() on the daemon after printing
   # "install: done" - a survivor the test could see, and the holder of
-  # var/lock/solus-install.lock, so the next install refused with "another
+  # var/lock/stick-install.lock, so the next install refused with "another
   # install is running on this box" about an install that had finished.
   # -f makes setsid fork first, so the daemon is reparented to init and this
   # shell has nothing left to wait for.
   ( exec 9>&- ; cd "$PREFIX/backend" && setsid -f "$PREFIX/venv/bin/python" \
-      -m solus "$ETC/config.yaml" >> "$startlog" 2>&1 ) || true
+      -m stick "$ETC/config.yaml" >> "$startlog" 2>&1 ) || true
   up=0
   for _ in $(seq 1 120); do
-    if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
+    if grep -q 'stick up' "$startlog" 2>/dev/null; then up=1; break; fi
     sleep 0.5
   done
   if [ "$up" != "1" ]; then
-    printf '\ninstall: it never reached "solus up". Last lines:\n\n'
+    printf '\ninstall: it never reached "stick up". Last lines:\n\n'
     tail -40 "$startlog" || true
     exit 1
   fi
-  printf '  solus up (pid %s), log %s\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')" "$startlog"
+  printf '  stick up (pid %s), log %s\n' "$(cat "$DATADIR/stick.pid" 2>/dev/null || echo '?')" "$startlog"
   # HEALTH FAILS THE INSTALL (main 12-16). This ran from the installer's own
-  # directory without the cd, printed "No module named solus", and the
-  # "|| true" threw that away - so the install said "solus up, health" about
+  # directory without the cd, printed "No module named stick", and the
+  # "|| true" threw that away - so the install said "stick up, health" about
   # a check that never ran. An installer that reports success it did not
   # measure is worse than one with no health step at all.
   # JUDGED LIKE THE PRODUCTION PATH (12-17). This block used to fail on
@@ -1993,7 +2099,7 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   # was the defect, not either judgement on its own: both now read the same
   # three-way status - ok, degraded (up, store open, no channel: finished),
   # FAILED (the agent itself is not working: not finished).
-  H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+  H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m stick \
       --health "$ETC/config.yaml" ) 2>&1 || true )
   health_report "$H"
   if printf '%s' "$H" | grep -q 'status:    FAILED'; then
@@ -2018,7 +2124,7 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
     printf 'reach it yet:\n'
     printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p'
     printf '  A bot token Telegram rejects is the usual cause. Put a working one in\n'
-    printf '  %s and start it again.\n' "$ETC/solus.env"
+    printf '  %s and start it again.\n' "$ETC/stick.env"
   fi
   if ! soak_check; then
     printf '\ninstall: it passed the boot check and did not stay healthy.\n'
@@ -2026,15 +2132,15 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   fi
   record_migration_backup
   mark_complete
-  printf '\ninstall: rehearsal run finished (preflight, start, solus up, health)\n'
+  printf '\ninstall: rehearsal run finished (preflight, start, stick up, health)\n'
   exit 0
 fi
 
-if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
+if [ "${STICK_TEST_FAST:-0}" = "1" ]; then
   # a test root: no systemd, no real service, so only the unit install and
   # the enable/restart calls are exercised (the fake systemctl records them)
-  UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
-  ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
+  UNIT_AFTER=$(md5sum "$UNIT_DIR/stick.service" 2>/dev/null | cut -d" " -f1) || true
+  ENV_AFTER=$(md5sum "$ETC/stick.env" 2>/dev/null | cut -d" " -f1) || true
   if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
      && [ "$ENV_BEFORE" = "$ENV_AFTER" ] && ! must_restart_for_build; then
     # the same rule the real path uses: nothing written differs AND the process
@@ -2042,7 +2148,7 @@ if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
     printf '  nothing changed: not restarting it\n'
   else
     why_restart
-    run systemctl restart solus
+    run systemctl restart stick
   fi
   record_migration_backup
   mark_complete
@@ -2051,27 +2157,27 @@ if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
 fi
 
 # the preflight runs exactly as the unit will: same user, same env file, and
-# the same working directory. `-m solus` imports from the current directory,
-# so without the cd it fails "No module named solus" on a box where the unit
+# the same working directory. `-m stick` imports from the current directory,
+# so without the cd it fails "No module named stick" on a box where the unit
 # itself starts fine.
 set -a; . "$envfile"; set +a
 if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
-      "$PREFIX/venv/bin/python" -m solus --check "$ETC/config.yaml" ); then
+      "$PREFIX/venv/bin/python" -m stick --check "$ETC/config.yaml" ); then
   printf '\ninstall: the preflight failed (above). Nothing was started.\n'
   printf 'Fix %s or %s, then re-run this script.\n' "$ETC/config.yaml" "$envfile"
   exit 1
 fi
 
 # only lines this boot wrote count: the journal still holds every earlier
-# "solus up", and grepping it returned at once on a box that had been installed
+# "stick up", and grepping it returned at once on a box that had been installed
 # before, so health ran against a process that had not started yet.
 T0=$(date +%s)
 RESTARTED=0
-UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
-ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
+UNIT_AFTER=$(md5sum "$UNIT_DIR/stick.service" 2>/dev/null | cut -d" " -f1) || true
+ENV_AFTER=$(md5sum "$ETC/stick.env" 2>/dev/null | cut -d" " -f1) || true
 if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
    && [ "$ENV_BEFORE" = "$ENV_AFTER" ] && ! must_restart_for_build \
-   && systemctl is-active --quiet solus 2>/dev/null; then
+   && systemctl is-active --quiet stick 2>/dev/null; then
   # NOTHING CHANGED AND IT IS RUNNING: the install is a no-op, and a restart
   # would be a real interruption to a working agent for no gain. The box was
   # still checked - preflight above, health below - so "no-op" means proven,
@@ -2079,13 +2185,13 @@ if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
   printf '  nothing changed and the service is running this code: not restarting it\n'
 else
   why_restart
-  systemctl restart solus
+  systemctl restart stick
   RESTARTED=1
 fi
 if [ "$RESTARTED" = "0" ]; then
   # This was not restarted, so it cannot write a new boot line. Confirm it is
   # still active with the cheap systemd check and skip the restart-only poll.
-  if ! systemctl is-active --quiet solus 2>/dev/null; then
+  if ! systemctl is-active --quiet stick 2>/dev/null; then
     printf '\ninstall: the service was not restarted and is no longer active.\n' >&2
     exit 1
   fi
@@ -2102,12 +2208,12 @@ up=0
 seen=""
 quiet=0
 elapsed=0
-QUIET_MAX=${SOLUS_UP_QUIET:-120}      # seconds of silence before giving up
-HARD_MAX=${SOLUS_UP_MAX:-900}         # a ceiling, for a crash loop that talks
+QUIET_MAX=${STICK_UP_QUIET:-120}      # seconds of silence before giving up
+HARD_MAX=${STICK_UP_MAX:-900}         # a ceiling, for a crash loop that talks
 last=""
 while [ "$elapsed" -lt "$HARD_MAX" ]; do
-  log=$(journalctl -u solus --since "@$T0" --no-pager -n 200 2>/dev/null || true)
-  if printf '%s' "$log" | grep -q 'solus up'; then up=1; break; fi
+  log=$(journalctl -u stick --since "@$T0" --no-pager -n 200 2>/dev/null || true)
+  if printf '%s' "$log" | grep -q 'stick up'; then up=1; break; fi
   if [ "$log" != "$seen" ]; then
     seen="$log"
     quiet=0
@@ -2116,7 +2222,7 @@ while [ "$elapsed" -lt "$HARD_MAX" ]; do
     quiet=$((quiet + 1))
   fi
   if [ "$quiet" -ge "$QUIET_MAX" ]; then break; fi
-  if ! systemctl is-active --quiet solus; then break; fi
+  if ! systemctl is-active --quiet stick; then break; fi
   if [ $((elapsed % 30)) -eq 0 ] && [ "$elapsed" -gt 0 ]; then
     printf '  still booting: %ss in, last line: %s\n' "$elapsed" "${last:-none}"
   fi
@@ -2132,21 +2238,21 @@ if [ "$up" != "1" ]; then
       "$quiet" "$elapsed"
   else
     printf '\ninstall: the service was still starting after %ss, and never\n' "$elapsed"
-    printf 'reached "solus up".\n'
+    printf 'reached "stick up".\n'
   fi
   printf 'That line is the long poll starting, and without it nothing answers him.\n'
   printf '\nthe unit, as systemd sees it:\n'
-  systemctl status solus --no-pager -l 2>&1 | tail -12 || true
-  _log=$(journalctl -u solus --no-pager -n 60 2>&1 || true)
+  systemctl status stick --no-pager -l 2>&1 | tail -12 || true
+  _log=$(journalctl -u stick --no-pager -n 60 2>&1 || true)
   if [ -z "$_log" ] && [ -f "$DATADIR/log.jsonl" ]; then
     _log=$(tail -n 40 "$DATADIR/log.jsonl" 2>&1 || true)
     _src="the app's own $DATADIR/log.jsonl"
   else
-    _src="journalctl -u solus"
+    _src="journalctl -u stick"
   fi
   printf '\nthe last lines the service wrote (read from %s):\n' "$_src"
   if [ -z "$_log" ]; then
-    printf '  (nothing: the journal has no lines for solus and the app wrote no\n'
+    printf '  (nothing: the journal has no lines for stick and the app wrote no\n'
     printf '  log.jsonl, so it either never started or it stopped before its\n'
     printf '  first line. systemctl status above is all there is.)\n'
   else
@@ -2162,7 +2268,7 @@ record_migration_backup || true
 # The install is judged on whether the agent is up with its store open, not on
 # whether a channel can reach it. A bot token Telegram rejects is his to
 # replace, and failing the install for it reported a working box as broken.
-H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m stick \
     --health "$ETC/config.yaml" ) 2>&1 || true )
 health_report "$H"
 if printf '%s' "$H" | grep -q 'process:   up' \
@@ -2182,7 +2288,7 @@ if printf '%s' "$H" | grep -q 'process:   up' \
   # skipped the install check entirely - the deploy then told the world "no
   # channel can reach it yet" about a box that had one. The soak has now seen
   # the pulse move twice, so the reading the decision is made on is taken here.
-  H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+  H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m stick \
       --health "$ETC/config.yaml" ) 2>&1 || true )
   health_report "$H"
 
@@ -2194,7 +2300,7 @@ if printf '%s' "$H" | grep -q 'process:   up' \
   # case that still finishes, because the health line above already said so.
   if printf '%s' "$H" | grep -q 'status:    ok'; then
     if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
-          "$PREFIX/venv/bin/python" -m solus --install-check \
+          "$PREFIX/venv/bin/python" -m stick --install-check \
           "$ETC/config.yaml" ); then
       printf '\ninstall: the agent is running but could not answer a real message.\n' >&2
       printf 'That is not a finished install: he would send something and hear\n' >&2
@@ -2230,7 +2336,7 @@ if printf '%s' "$H" | grep -q 'process:   up' \
     printf 'reach it yet:\n'
     printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p'
     printf '  A bot token Telegram rejects is the usual cause. Put a working one in\n'
-    printf '  %s and restart it: systemctl restart solus\n' "$ETC/solus.env"
+    printf '  %s and restart it: systemctl restart stick\n' "$ETC/stick.env"
   fi
   finish 0
 fi
@@ -2240,11 +2346,11 @@ exit 1
 cat <<EOF
 
 Next:
-  logs     solus-ctl logs
-  health   solus-ctl health
-  smoke    solus-ctl smoke        (fake token, mocked model: proves the path)
-  restart  solus-ctl restart
-  update   sudo bash $PREFIX/deploy/install.sh --secrets /root/solus-secrets
+  logs     stick-ctl logs
+  health   stick-ctl health
+  smoke    stick-ctl smoke        (fake token, mocked model: proves the path)
+  restart  stick-ctl restart
+  update   sudo bash $PREFIX/deploy/install.sh --secrets /root/stick-secrets
 
 Message the bot on Telegram from the allowed account to use it.
 EOF

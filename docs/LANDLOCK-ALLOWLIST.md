@@ -11,7 +11,7 @@ tool breaks.
 **Only on a box where bubblewrap cannot prove itself.** On a box where bwrap
 passes - his box - bwrap is the confinement and this wall is not armed at all.
 The namespace there does not contain the store, the secrets store or
-`/etc/solus`: they are absent, not denied, every child inherits that, and
+`/etc/stick`: they are absent, not denied, every child inherits that, and
 nothing inside has a capability. The shapes a name-based floor misses are
 caught there by the namespace. So the list below describes the fallback box,
 not his.
@@ -22,7 +22,7 @@ read-write. `allow_list()` refuses such a folder with `UnsafeWorkspace`, and
 bwrap cannot refuse it, so `shellrun.bwrap_argv()` calls the same predicate
 (`landlock.covers_store()`) before it builds the argv and refuses the command.
 Measured 12-17 with bwrap passing and the wall not armed:
-`SOLUS_WORKSPACE_ROOT` at the data dir made `cat solus.db` return the store
+`STICK_WORKSPACE_ROOT` at the data dir made `cat stick.db` return the store
 through the shell tool.
 
 The rule that decides it: **allow the config files a tool needs to RUN; never
@@ -68,7 +68,7 @@ readable.
 | `/dev/null` | read-write | the stream every command discards into |
 | `/dev/zero`, `/dev/urandom`, `/dev/random` | read-only | zeroes and randomness |
 | `/proc` | read-only | every interpreter reads it. **This leaves `/proc/<pid>/environ` readable to the same uid**, which is why the unconfined floor keeps its own arm for that spelling even with the wall up |
-| `/etc` as a folder | **refused** | his provider keys and bot token are in `/etc/solus/solus.env` |
+| `/etc` as a folder | **refused** | his provider keys and bot token are in `/etc/stick/stick.env` |
 | `$HOME` as a folder | **refused** | for the same shape of reason |
 | `/tmp` | **refused** | `TMPDIR` points into the scratch instead |
 | the data dir | **refused** | the store and the secrets store live in it |
@@ -78,7 +78,7 @@ readable.
 `allow_list()` raises `UnsafeWorkspace` when the writable folder is the data
 dir or an ancestor of it. Without that, the safety of the wall rests on
 `tools.py` happening to pass the scratch: gate 6 showed that with the folder
-set to the data dir, `cat solus.db` returned the file. A caller that passes the
+set to the data dir, `cat stick.db` returned the file. A caller that passes the
 wrong folder now gets a refusal that says so instead of a wall that pretends.
 
 That predicate is shared with the bwrap path (`landlock.covers_store()`), so
@@ -88,7 +88,7 @@ will not bind either.
 ## What was accepted on his box (12-17)
 
 The shape the wall must not break: `sandbox_state` reads passed with `no_proc`
-and bwrap, `workspace_root` is `/var/lib/solus-work`, and through
+and bwrap, `workspace_root` is `/var/lib/stick-work`, and through
 `shellrun.run` as solus a bare `echo ok`, a write to `/tmp`, and a mkdir plus a
 write in the working folder all return rc 0, with `/proc` absent inside the
 namespace by design. A wall that makes any of those three fail is an outage,
@@ -101,7 +101,7 @@ literal path and `FileNotFoundError` built from character codes.
 
 Measured with the wall up, on a box that needs it: `git init`, `git commit`,
 `git status` and `git log` all rc 0 (they were 128 before the config lines),
-`python3 -c` rc 0, and the store and `/etc/solus/solus.env` denied by literal
+`python3 -c` rc 0, and the store and `/etc/stick/stick.env` denied by literal
 path and by a path built from character codes.
 
 # The network half (ABI 4)

@@ -147,15 +147,15 @@ def registered(app, port):
     """A PhoneTools built the way the agent builds it, on the fake socket."""
     import os as _os
     from stick import phone as phonemod
-    old = _os.environ.get("SOLUS_APP_PORT")
-    _os.environ["SOLUS_APP_PORT"] = str(port)
+    old = _os.environ.get("STICK_APP_PORT")
+    _os.environ["STICK_APP_PORT"] = str(port)
     try:
         return phonemod.register(app)
     finally:
         if old is None:
-            _os.environ.pop("SOLUS_APP_PORT", None)
+            _os.environ.pop("STICK_APP_PORT", None)
         else:
-            _os.environ["SOLUS_APP_PORT"] = old
+            _os.environ["STICK_APP_PORT"] = old
 
 
 def shot_through_register(tmp_path, result, where=""):

@@ -145,7 +145,7 @@ def _remember(keep: str, path: str, root: str = "") -> None:
 def _write(path: str, text: str) -> None:
     """Write beside the file and swap it in: a half-written file is worse
     than no edit."""
-    tmp = path + ".solus-edit"
+    tmp = path + ".stick-edit"
     with open(tmp, "w", encoding="utf-8", errors="surrogateescape",
               newline="") as fh:
         fh.write(text)

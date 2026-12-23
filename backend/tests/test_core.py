@@ -1595,7 +1595,7 @@ def test_default_worker_cap_four_queues_the_extras(tmp_path):
 def test_old_db_migrates(tmp_path):
     """A v0.1 database (memory without status) upgrades without breaking."""
     import sqlite3
-    db_path = os.path.join(str(tmp_path), "solus.db")
+    db_path = os.path.join(str(tmp_path), "stick.db")
     os.makedirs(os.path.join(str(tmp_path), "out"), exist_ok=True)
     old = sqlite3.connect(db_path)
     old.executescript("""
@@ -3004,7 +3004,7 @@ def test_old_db_migrates_and_every_handler_runs(tmp_path):
     import sqlite3 as _sq
     data = tmp_path / "data"
     data.mkdir()
-    db = _sq.connect(str(data / "solus.db"))
+    db = _sq.connect(str(data / "stick.db"))
     db.executescript("""
     CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,
         session TEXT, role TEXT, content TEXT, ts REAL);

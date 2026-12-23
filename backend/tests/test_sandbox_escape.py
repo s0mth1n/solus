@@ -181,7 +181,7 @@ def test_a_symlink_out_of_the_workspace_is_refused(monkeypatch):
         with open(os.path.join(outside, "secret"), "w", encoding="utf-8") as f:
             f.write("not yours")
         os.symlink(outside, os.path.join(ws, "link"))
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", ws)
+        monkeypatch.setenv("STICK_WORKSPACE_ROOT", ws)
         shellrun._STATE.clear()
         bad = shellrun.confine_cmd("cat link/secret", ws, confined=True)
         assert bad and bad[0][2] in ("outside", "unready")
@@ -237,14 +237,14 @@ def test_the_probe_checks_the_network_too():
 
 def test_the_probe_uses_the_real_workspace_and_checks_the_keys(tmp_path):
     """Probing a private temp folder proved bwrap can confine something. On the
-    proof box that passed while a real command in /var/lib/solus-work read the
+    proof box that passed while a real command in /var/lib/stick-work read the
     keys. The probe now runs the argv a real command gets, in the folder it
     gets, and reads the env file from inside."""
     from stick import sandbox
     src = open(sandbox.__file__).read()
     assert "os.path.realpath(workspace) if os.path.isdir(workspace)" in src
-    script = sandbox._probe_script("/tmp/canary", "/etc/solus/solus.env")
-    assert "/etc/solus/solus.env" in script
+    script = sandbox._probe_script("/tmp/canary", "/etc/stick/stick.env")
+    assert "/etc/stick/stick.env" in script
     assert "test -r" in script
 
 
@@ -304,9 +304,9 @@ def test_the_note_is_on_every_run_that_has_no_proc(monkeypatch, tmp_path):
         "state": "passed", "reason": "", "detail": "", "no_proc": True,
         "launcher": "/bin/bwrap"})
     monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: {
-        "user": "solus-shell", "uid": 997, "gid": 997, "set": True,
+        "user": "stick-shell", "uid": 997, "gid": 997, "set": True,
         "can_drop": False, "reaches_secrets": False, "why": "",
-        "effective": "solus", "runs_as_shell_user": False})
+        "effective": "stick", "runs_as_shell_user": False})
     for _ in range(2):
         with tempfile.TemporaryFile("w+") as f:
             rc, note = shellrun.run("true", str(tmp_path), 20, f,

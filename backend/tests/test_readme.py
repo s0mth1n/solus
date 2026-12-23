@@ -111,7 +111,7 @@ def test_every_command_in_the_readme_runs_as_written():
 
 def test_the_readme_commands_are_the_ones_the_tools_have():
     """The commands the README tells him to run exist: --version and
-    --whats-new are real flags, solus-ctl has a health and a budget mode."""
+    --whats-new are real flags, stick-ctl has a health and a budget mode."""
     text = _read(README)
     for flag in ("--version", "--whats-new"):
         if flag in text:
@@ -121,7 +121,7 @@ def test_the_readme_commands_are_the_ones_the_tools_have():
                                env={**os.environ, "PYTHONPATH": BACKEND})
             assert r.returncode == 0, f"{flag}: {r.stderr}"
             assert "stick " in r.stdout
-    if "solus-ctl health" in text:
+    if "stick-ctl health" in text:
         ctl = _read(os.path.join(ROOT, "deploy", "install.sh"))
         assert "health)" in ctl and "budget)" in ctl
 

@@ -23,7 +23,7 @@ def _box(tmp_path, *, backup=True, bad_backup=False):
         s.close()
     if backup:
         snap = data / "backups" / f"solus-{time.strftime('%Y%m%d-%H%M%S')}.db"
-        src = sqlite3.connect(str(data / "solus.db"))
+        src = sqlite3.connect(str(data / "stick.db"))
         out = sqlite3.connect(str(snap))
         src.backup(out)
         out.close()
@@ -129,11 +129,11 @@ def test_the_screen_says_which_file_it_could_not_read(tmp_path, monkeypatch):
                                  "launcher_missing"})
     monkeypatch.setattr(shellrun, "require_sandbox_state", lambda: {
         "state": "cannot_tell",
-        "reason": "the config at /etc/solus/config.yaml could not be read "
+        "reason": "the config at /etc/stick/config.yaml could not be read "
                   "(PermissionError), so this box cannot tell whether shell "
                   "commands must be confined"})
     r = boxreport.collect(cfg)
     sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
     assert "could not be read" in sec["line"]
     assert "refused rather than run unconfined" in sec["line"]
-    assert "SOLUS_REQUIRE_SANDBOX is set" not in sec["line"]
+    assert "STICK_REQUIRE_SANDBOX is set" not in sec["line"]

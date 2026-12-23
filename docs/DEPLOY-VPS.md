@@ -8,18 +8,18 @@ anything.
 ## 1. The one command
 
 ```sh
-sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<bot token> SOLUS_TG_USER_ID=<your id> \
+sudo STICK_GIT_TOKEN=<pat> STICK_TG_TOKEN=<bot token> STICK_TG_USER_ID=<your id> \
   bash deploy/install.sh
 ```
 
 Run it from a checkout of this repo (`git clone` it anywhere first, for
-example `/root/solus`). `SOLUS_GIT_TOKEN` is the classic PAT with `repo`; it
+example `/root/solus`). `STICK_GIT_TOKEN` is the classic PAT with `repo`; it
 is used only for the clone and is never written into the tree or passed in
 argv.
 
-Optional: `SOLUS_BRANCH` (default: the branch the script runs from),
+Optional: `STICK_BRANCH` (default: the branch the script runs from),
 `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, `GROQ_API_KEY`,
-`ZAI_API_KEY`. Preview without changing anything: `SOLUS_DRY_RUN=1`.
+`ZAI_API_KEY`. Preview without changing anything: `STICK_DRY_RUN=1`.
 
 What it does, printing a step line for each:
 
@@ -28,35 +28,35 @@ What it does, printing a step line for each:
 2. a 1 GB swapfile if the box has under 1.5 GB of RAM and no swap
    (`fallocate` + `mkswap` + `swapon`, and the fstab line, because on 512 MB
    a pip install or a memory spike otherwise takes the agent down with it)
-3. the `solus` system user (nologin, home `/var/lib/solus`)
-4. the code in `/opt/solus`
+3. the `solus` system user (nologin, home `/var/lib/stick`)
+4. the code in `/opt/stick`
 5. the venv and `backend/requirements.txt`
-6. `/etc/solus/config.yaml` (0640, group `solus`) and the data dirs
-   (`/var/lib/solus` 0750)
-7. `/etc/solus/solus.env` (0600, owner `solus`) with the keys from the
+6. `/etc/stick/config.yaml` (0640, group `solus`) and the data dirs
+   (`/var/lib/stick` 0750)
+7. `/etc/stick/stick.env` (0600, owner `solus`) with the keys from the
    environment
-8. the logrotate rule `/etc/logrotate.d/solus`
-9. the unit `/etc/systemd/system/solus.service`, `enable` + `restart`, then
+8. the logrotate rule `/etc/logrotate.d/stick`
+9. the unit `/etc/systemd/system/stick.service`, `enable` + `restart`, then
    the preflight (`--check`) and the health check
 
-Paths are fixed, and `deploy/solus.service` assumes them:
+Paths are fixed, and `deploy/stick.service` assumes them:
 
 | what | where |
 | --- | --- |
-| code + venv | `/opt/solus` |
-| config + keys | `/etc/solus/config.yaml`, `/etc/solus/solus.env` |
-| data (memory, db, backups) | `/var/lib/solus/data` |
-| unit | `/etc/systemd/system/solus.service` |
-| operator command | `/usr/local/bin/solus-ctl` |
+| code + venv | `/opt/stick` |
+| config + keys | `/etc/stick/config.yaml`, `/etc/stick/stick.env` |
+| data (memory, db, backups) | `/var/lib/stick/data` |
+| unit | `/etc/systemd/system/stick.service` |
+| operator command | `/usr/local/bin/stick-ctl` |
 | logs | the journal, `/var/log/journal` |
-| log rotation | `/etc/logrotate.d/solus` |
+| log rotation | `/etc/logrotate.d/stick` |
 
 The installer writes the config for a VPS: `telegram.enabled: true`, your
 numeric Telegram id in `allowed_users` (several, comma-separated, if you have
-more than one account), `paths.data` under `/var/lib/solus`, `app_api` off
+more than one account), `paths.data` under `/var/lib/stick`, `app_api` off
 unless you have a phone app pointed at the box, `limits.workers` by host size
 (2 on a Nano; in-process workers, the providers do the heavy lifting), and
-`deployment: "the owner's VPS (systemd)"`. Edit `/etc/solus/config.yaml` afterwards for anything else.
+`deployment: "the owner's VPS (systemd)"`. Edit `/etc/stick/config.yaml` afterwards for anything else.
 
 `bubblewrap` gives each shell command a read-only host and no network. If it
 is missing, Stick runs the shell with plain limits and says so in `doctor`.
@@ -78,13 +78,13 @@ idles around 150-250 MB.
 
 ```sh
 systemctl status solus
-journalctl -u solus -f          # logs; "solus up" means polling started
-sudo solus-ctl restart          # also: start, stop, status
-sudo solus-ctl logs             # journalctl follow
+journalctl -u solus -f          # logs; "stick up" means polling started
+sudo stick-ctl restart          # also: start, stop, status
+sudo stick-ctl logs             # journalctl follow
 ```
 
 Logs go to the journal, which rotates itself. `logrotate` also covers
-`/var/lib/solus/log.jsonl` and `/var/lib/solus/data/log.jsonl`: weekly, four
+`/var/lib/stick/log.jsonl` and `/var/lib/stick/data/log.jsonl`: weekly, four
 kept, compressed, `copytruncate` so the running process keeps its handle.
 Nothing grows without bound.
 
@@ -95,7 +95,7 @@ runs this same installer into an empty root with no root or systemd needed, then
 proves the preflight, the start, a first answer and a restart
 (docs/REHEARSAL.md). It rehearses the committed tree, so commit first.
 
-`solus-ctl` is written by the installer and works from anywhere on the box.
+`stick-ctl` is written by the installer and works from anywhere on the box.
 Every mode it has:
 
 | mode | what it does |
@@ -120,8 +120,8 @@ and fails if they disagree.
 ## 3. Health
 
 ```sh
-sudo solus-ctl health
-sudo -u solus /opt/solus/venv/bin/python -m stick --health /etc/solus/config.yaml --json
+sudo stick-ctl health
+sudo -u solus /opt/stick/venv/bin/python -m stick --health /etc/stick/config.yaml --json
 ```
 
 It answers four things and exits non-zero if any is wrong:
@@ -136,7 +136,7 @@ status:    ok
 ```
 
 - **process**: the data-dir lock is held by a live process, with its pid
-- **store**: `solus.db` opens read-only and `kv` reads. A database that exists
+- **store**: `stick.db` opens read-only and `kv` reads. A database that exists
   but will not open is the failure a running process hides until it restarts,
   so it is checked rather than assumed
 - **channel**: Telegram `getMe` answered, or the app API is listening on its
@@ -149,12 +149,12 @@ After a restart the same command should show `process: up` with a new pid and
 
 ## 4. Upgrade
 
-Run the same command again. The code in `/opt/solus` is refreshed to
-`origin/<branch>`, the venv is topped up, `config.yaml` and `solus.env` are
+Run the same command again. The code in `/opt/stick` is refreshed to
+`origin/<branch>`, the venv is topped up, `config.yaml` and `stick.env` are
 left alone (a missing key is appended, an existing one is never rewritten),
 the unit is reinstalled, and the service is restarted only if the preflight
 passes. The data directory is not touched. Before the code is replaced, the
-revision being replaced is written to `/opt/solus/.previous-revision`.
+revision being replaced is written to `/opt/stick/.previous-revision`.
 
 If the new code fails its preflight the service is not restarted, so the old
 process keeps running on the old code, and `--rollback` puts the files back to
@@ -162,7 +162,7 @@ match it.
 
 The same upgrade can be run from chat: `/update` says what is installed and
 what it would run, `/update now` puts that command behind an approval card.
-It needs the token the installer keeps in `/etc/solus/git-token`
+It needs the token the installer keeps in `/etc/stick/git-token`
 (docs/UPDATE.md).
 
 ## 5. Rollback
@@ -183,7 +183,7 @@ sudo bash deploy/install.sh --uninstall --purge   # removes it too
 ```
 
 Without `--purge`: stops and disables the service, removes the unit,
-`solus-ctl` and `/opt/solus`. `/var/lib/solus` and `/etc/solus` stay, and the
+`stick-ctl` and `/opt/stick`. `/var/lib/stick` and `/etc/stick` stay, and the
 script prints that they are untouched. Reinstalling later finds the same
 memory, database and config.
 
@@ -191,7 +191,7 @@ With `--purge`: removes those two directories as well. That is the only path
 that deletes the agent's memory, and it has to be asked for by name.
 
 Both forms remove exactly what the install recorded making, from
-`/etc/solus/install-manifest.txt` (the code, the unit, `solus-ctl`, the
+`/etc/stick/install-manifest.txt` (the code, the unit, `stick-ctl`, the
 rotation rule, the shell user and its folder, the swapfile line), print each
 one as it goes, and say what they kept. Anything that is not in the manifest is
 not touched. docs/UNINSTALL.md has the detail.
@@ -200,8 +200,8 @@ not touched. docs/UNINSTALL.md has the detail.
 
 ```sh
 journalctl -u solus -n 100 --no-pager
-sudo solus-ctl check
-sudo solus-ctl health
+sudo stick-ctl check
+sudo stick-ctl health
 ```
 
 `--check` says what in the config does not load (exits 0 and prints "ok" when
@@ -214,7 +214,7 @@ are in HOSTING.md.
 
 ## Sandbox is required in production
 
-Run the cloud profile with `SOLUS_REQUIRE_SANDBOX=1`. The path guardrail in
+Run the cloud profile with `STICK_REQUIRE_SANDBOX=1`. The path guardrail in
 `stick/shellrun.py` (confine / confine_cmd) is a guardrail, not the boundary:
 it refuses traversals, symlinks out of his folder, variable-built paths, writes
 to system roots and the bare root, and it cannot confine an arbitrary
@@ -225,7 +225,7 @@ app refuses to start unsandboxed when this is set.
 Secrets at rest: data/secrets.json is encrypted with data/secrets.key
 (0600). Back the key up with the data dir or the stored secrets are
 unreadable after a restore; never copy the key into the repo, a chat or a
-snapshot you share. `solus doctor` flags either file if its mode loosens; `python -m stick doctor /etc/solus/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `solus.pid` left by a killed process.
+snapshot you share. `solus doctor` flags either file if its mode loosens; `python -m stick doctor /etc/stick/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `stick.pid` left by a killed process.
 
 ## Recompute after the merge, never before
 

@@ -57,8 +57,8 @@ def _read_rows(db_path: str, data_dir: str = "") -> list:
 def _scratch_copy(data_dir: str) -> tuple:
     """A throwaway directory holding the live database, copied consistently."""
     tmp = tempfile.mkdtemp(prefix="solus-walimport-")
-    live = os.path.join(data_dir, "solus.db")
-    copy = os.path.join(tmp, "solus.db")
+    live = os.path.join(data_dir, "stick.db")
+    copy = os.path.join(tmp, "stick.db")
     src = _live_connect(data_dir)
     # READERS BLOCK WRITERS IN A ROLLBACK JOURNAL (main 12-19): in WAL a reader
     # never stops the agent writing, but with the journal-mode switch on, this
@@ -89,7 +89,7 @@ def _live_connect(data_dir: str):
     """A connection to the live database that creates nothing in its directory.
 
     MEASURED, NOT ASSUMED (12-19): a plain mode=ro connection to a quiet WAL
-    database CREATES solus.db-shm and solus.db-wal in the data dir. On this box
+    database CREATES stick.db-shm and stick.db-wal in the data dir. On this box
     that is the exact class of file that has been biting all night, so a dry
     run must not make them. Three cases, chosen from what is on disk:
 
@@ -101,7 +101,7 @@ def _live_connect(data_dir: str):
         would read stale pages and miss the WAL, so mode=ro is used and the
         -shm it creates is the price of reading the truth.
     """
-    path = os.path.join(data_dir, "solus.db")
+    path = os.path.join(data_dir, "stick.db")
     shm = path + "-shm"
     wal = path + "-wal"
     try:

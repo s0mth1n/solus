@@ -3,7 +3,7 @@
 An upgrade is the same command as the install:
 
 ```sh
-sudo SOLUS_GIT_TOKEN=<pat> bash deploy/install.sh
+sudo STICK_GIT_TOKEN=<pat> bash deploy/install.sh
 ```
 
 It keeps the data directory, the config and the keys, brings the schema
@@ -35,7 +35,7 @@ the previous version back, with the data it had.
 ## What a rollback does
 
 ```sh
-sudo SOLUS_GIT_TOKEN=<pat> bash deploy/install.sh --rollback
+sudo STICK_GIT_TOKEN=<pat> bash deploy/install.sh --rollback
 ```
 
 It reads `.previous-version` and decides between two real cases, saying which
@@ -51,7 +51,7 @@ before it acts:
 
 If the schema moved and no backup was recorded, it refuses and says to
 restore one by hand. The replaced database file is kept aside as
-`solus.db.replaced-<stamp>`, never deleted: an upgrade that went wrong is
+`stick.db.replaced-<stamp>`, never deleted: an upgrade that went wrong is
 evidence.
 
 Config and keys are never touched by either direction.
@@ -97,8 +97,8 @@ working tree and a second release commit on top:
 ## The commands this relies on
 
 ```sh
-python -m stick --upgrade-check /etc/solus/config.yaml   # would the migrations run?
-python -m stick --migrate /etc/solus/config.yaml         # bring the data up now
+python -m stick --upgrade-check /etc/stick/config.yaml   # would the migrations run?
+python -m stick --migrate /etc/stick/config.yaml         # bring the data up now
 ```
 
 `--upgrade-check` runs the migrations on a copy and touches nothing.

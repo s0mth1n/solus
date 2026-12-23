@@ -128,7 +128,7 @@ def _rows(db_path: str) -> dict:
 def sample(app, turn: int) -> dict:
     """One reading of the things that can grow."""
     data_dir = str(getattr(app.cfg, "data_dir", "") or "")
-    db = os.path.join(data_dir, "solus.db")
+    db = os.path.join(data_dir, "stick.db")
     return {"turn": turn,
             "rss_mb": round(_rss_mb(), 1),
             "fds": _fds(),

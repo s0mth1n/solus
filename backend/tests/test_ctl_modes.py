@@ -1,4 +1,4 @@
-"""solus-ctl's modes and the table that documents them have to agree.
+"""stick-ctl's modes and the table that documents them have to agree.
 
 The operator command is written by deploy/install.sh and described in
 docs/DEPLOY-VPS.md. A mode nobody documented is a mode nobody will use, and a
@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 INSTALL = os.path.join(ROOT, "deploy", "install.sh")
 DOC = os.path.join(ROOT, "docs", "DEPLOY-VPS.md")
 
-# the case labels inside the solus-ctl writer
+# the case labels inside the stick-ctl writer
 _LABELS = re.compile(r"^  (?P<modes>[a-z|-]+)\)\s", re.M)
 _ROW_MODE = re.compile(r"`(?P<mode>[a-z][a-z-]+)`")
 
@@ -29,7 +29,7 @@ def _documented() -> set:
 
 def _ctl_text() -> str:
     text = open(INSTALL, encoding="utf-8").read()
-    start = text.index("cat > \"$BIN_DIR/solus-ctl\"")
+    start = text.index("cat > \"$BIN_DIR/stick-ctl\"")
     return text[start:text.index("SH\n", start)]
 
 
@@ -46,7 +46,7 @@ def test_every_mode_the_installer_writes_is_documented():
     documented = _documented()
     assert documented, "the doc has no mode table"
     missing = _modes() - documented
-    assert not missing, f"undocumented solus-ctl modes: {sorted(missing)}"
+    assert not missing, f"undocumented stick-ctl modes: {sorted(missing)}"
 
 
 def test_every_documented_mode_exists():
@@ -57,7 +57,7 @@ def test_every_documented_mode_exists():
 
 def test_the_usage_line_lists_the_modes():
     ctl = _ctl_text()
-    usage = re.search(r'echo "usage: solus-ctl (?P<list>[^"]+)"', ctl)
+    usage = re.search(r'echo "usage: stick-ctl (?P<list>[^"]+)"', ctl)
     assert usage
     listed = set(usage.group("list").split("|"))
     assert listed == _modes(), (sorted(listed), sorted(_modes()))

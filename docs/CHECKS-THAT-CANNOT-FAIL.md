@@ -115,7 +115,7 @@ These are the rules worth applying by hand, in the order they paid off today.
      `ImportError` on 12-21.
    - `tests/test_a_job_is_the_first_thing_to_touch_its_scratch.py` skipped
      from inside a `try` that had already run two assertions, so on a host
-     with no `solus-shell` group the test reported skipped having half-run and
+     with no `stick-shell` group the test reported skipped having half-run and
      the mode assertion's pass was invisible. Split on 12-21 into the mode
      check, which never skips, and the group-owner check, which decides before
      it starts a job.

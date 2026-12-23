@@ -105,7 +105,7 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         deployment: "x"
         telegram:
           enabled: false
-          token_env: SOLUS_TG_TOKEN
+          token_env: STICK_TG_TOKEN
           allowed_users: []
         paths:
           data: ./data
@@ -119,9 +119,9 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         pkg.mkdir()
         (pkg / "__init__.py").write_text("")
         # THE OLD NAME COMES TOO (12-22): the real tree keeps backend/solus as a
-        # name for stick, and the installer still runs `python -m solus` and
-        # `from solus import ...` so that an install of an older revision works
-        # with the same script. A fixture without it is not the tree.
+        # name for stick, so code and a version record written before the move
+        # still import, and the installer's snippets fall back to `solus` on an
+        # older checkout. A fixture without it is not the tree.
         import shutil as _sh
         (src / "backend" / "solus").mkdir()
         for _n in ("__init__.py", "__main__.py"):
@@ -159,7 +159,7 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
             + (f"    print('problem:   {problem}')\n" if problem else "")
             + "if len(sys.argv) > 1 and sys.argv[1].endswith('.yaml'):\n"
             "    # the rehearsal path starts the app itself and waits for this\n"
-            "    print('solus up')\n"
+            "    print('stick up')\n"
             # --health EXITS NON-ZERO WHEN IT REPORTS A PROBLEM (12-17): the
             # real one does, for a token Telegram rejects and for a network
             # hiccup alike, and that exit code is exactly what the rehearsal
@@ -180,8 +180,8 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         # records the version being replaced before it moves the checkout, and
         # releases.info() reads VERSION from the repo root.
         (src / "VERSION").write_text("1.0.0\n")
-    (src / "deploy" / "solus.service").write_text("UNIT\n")
-    (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
+    (src / "deploy" / "stick.service").write_text("UNIT\n")
+    (src / "deploy" / "stick.logrotate").write_text("LOGROTATE\n")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
     subprocess.run(["git", "add", "-A"], cwd=src, check=True)
     subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a",
@@ -199,14 +199,14 @@ def _env(tmp_path, repo, bin_dir, **extra):
     if not swaps.exists():
         swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n")
     env.update({
-        "SOLUS_SWAPS_FILE": str(swaps),
+        "STICK_SWAPS_FILE": str(swaps),
         "PATH": f"{bin_dir}:{env['PATH']}",
-        "SOLUS_ROOT": str(tmp_path / "root"),
-        "SOLUS_REPO": str(repo),
-        "SOLUS_BRANCH": "main",
-        "SOLUS_TEST_FAST": "1",
-        "SOLUS_TG_TOKEN": "123:fake",
-        "SOLUS_TG_USER_ID": "424242",
+        "STICK_ROOT": str(tmp_path / "root"),
+        "STICK_REPO": str(repo),
+        "STICK_BRANCH": "main",
+        "STICK_TEST_FAST": "1",
+        "STICK_TG_TOKEN": "123:fake",
+        "STICK_TG_USER_ID": "424242",
         "OPENROUTER_API_KEY": "sk-or-test",
         "PYTHONPATH": "",
     })
@@ -305,7 +305,7 @@ def _point_the_box_at(tmp_path, api, on=True):
     alone, so a box that turned it on is this edit plus the token the app
     writes when it first serves.
     """
-    cfg = tmp_path / "root/etc/solus/config.yaml"
+    cfg = tmp_path / "root/etc/stick/config.yaml"
     text = cfg.read_text()
     if on:
         assert "app_api: false" in text, text
@@ -314,7 +314,7 @@ def _point_the_box_at(tmp_path, api, on=True):
             text = text.replace("  app_api: true",
                                 "  app_api: true\n  app_port: %d" % api.port)
         cfg.write_text(text)
-    data = tmp_path / "root/var/lib/solus/data"
+    data = tmp_path / "root/var/lib/stick/data"
     data.mkdir(parents=True, exist_ok=True)
     (data / "app_token").write_text("tok-123", encoding="utf-8")
 

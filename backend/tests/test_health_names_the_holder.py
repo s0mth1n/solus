@@ -3,7 +3,7 @@ nothing.
 
 Live 12-18 on his box: health caught the fault exactly - "the agent is writing
 to a database file this process cannot see: its descriptor points at
-/var/lib/solus/data/solus.db-shm (deleted), ... Restart it." - and then said
+/var/lib/stick/data/stick.db-shm (deleted), ... Restart it." - and then said
 "who removes them is not yet named". That sentence is true of a process that
 has exited and useless to an operator standing in front of a box: it does not
 say whether anything else has the store open now, whether anything was looked
@@ -24,7 +24,7 @@ CONFIG = """\
 deployment: "test"
 telegram:
   enabled: false
-  token_env: SOLUS_TG_TOKEN
+  token_env: STICK_TG_TOKEN
   allowed_users: []
 services:
   app_api: true
@@ -54,11 +54,11 @@ def _box(tmp_path):
     st = Store(str(data))
     st.kv_set("alive_ts", "1")
     for suf in ("-wal", "-shm"):
-        p = data / ("solus.db" + suf)
+        p = data / ("stick.db" + suf)
         if p.exists():
             p.unlink()
-    (data / "solus.pid").write_text(str(os.getpid()))
-    # THE LOCK IS THE STORE'S NOW (12-19): it claims data/solus.lock when it
+    (data / "stick.pid").write_text(str(os.getpid()))
+    # THE LOCK IS THE STORE'S NOW (12-19): it claims data/stick.lock when it
     # opens, so this fixture does not take a second flock of the same file -
     # two descriptors in one process conflict by design, and the claim that
     # matters is already held by the Store above.
@@ -88,7 +88,7 @@ def test_health_names_the_other_process_holding_the_store(tmp_path):
          "    pass\n"          # the orphaned store answers nothing: the point
          #                        is the connection and the files it holds open
          "print('holding', flush=True)\n"
-         "time.sleep(30)\n", os.path.join(data, "solus.db")],
+         "time.sleep(30)\n", os.path.join(data, "stick.db")],
         stdout=subprocess.PIPE, text=True)
     try:
         assert holder.stdout.readline().strip() == "holding"

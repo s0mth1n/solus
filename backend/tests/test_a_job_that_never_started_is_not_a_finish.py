@@ -3,7 +3,7 @@
 On the deployed box a background `sleep 300` was started and two seconds later
 the watcher said it had run for 2s over this line, from the job's own log:
 
-    bwrap: Can't chdir to /var/lib/solus-work/.solus-out/w40: Permission denied
+    bwrap: Can't chdir to /var/lib/stick-work/.stick-out/w40: Permission denied
 
 The command never ran. The task row was stored done, and the sentence he was
 given was that the command "was started in the background and has completed.
@@ -33,7 +33,7 @@ import time
 from stick import bgjob, procs, tools
 from test_core import make_app, run
 
-LIVE = ("bwrap: Can't chdir to /var/lib/solus-work/.solus-out/w40: "
+LIVE = ("bwrap: Can't chdir to /var/lib/stick-work/.stick-out/w40: "
         "Permission denied")
 JID = "1797000000-k100-12345"
 TOKEN = bgjob.MARKER + JID

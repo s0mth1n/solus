@@ -24,7 +24,7 @@ dry-run paths exit before this decision and the real path already requires
 systemd - so no case keeps the old files-only rule.
 
 The box's own install runs step 9 for real (systemd, the journal, the soak) at
-over 95 s a run, which is why these take the SOLUS_TEST_FAST path; both paths
+over 95 s a run, which is why these take the STICK_TEST_FAST path; both paths
 carry the same rule, must_restart_for_build.
 """
 import subprocess
@@ -80,7 +80,7 @@ def test_an_install_restarts_a_process_that_reports_an_older_build(tmp_path):
     repo, env, log = _box(tmp_path)
     code, out = _install(env)
     assert code == 0, out
-    assert "restart solus" in log.read_text(), out      # a first install starts it
+    assert "restart stick" in log.read_text(), out      # a first install starts it
 
     api = _Api()
     try:
@@ -91,7 +91,7 @@ def test_an_install_restarts_a_process_that_reports_an_older_build(tmp_path):
         assert code == 0, out
         assert api.seen and api.seen[0][0] == "/v1/health", api.seen
         assert api.seen[0][1] == "Bearer tok-123", api.seen
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert "0" * 7 in out, out                  # the build it reported
         assert _head_short(repo) in out, out        # and the one on disk
         assert "nothing changed: not restarting it" not in out, out
@@ -114,7 +114,7 @@ def test_an_install_leaves_a_process_that_reports_this_code_alone(tmp_path):
         code, out = _install(env)
         assert code == 0, out
         assert "nothing changed: not restarting it" in out, out
-        assert "restart solus" not in log.read_text(), out
+        assert "restart stick" not in log.read_text(), out
     finally:
         api.stop()
 
@@ -132,7 +132,7 @@ def test_noop_install_skips_the_boot_wait_and_returns_promptly(tmp_path):
         _point_the_box_at(tmp_path, api)
         api.build = _head_short(repo)
         log.write_text("")
-        venv_bin = Path(env["SOLUS_ROOT"]) / "opt/solus/venv/bin"
+        venv_bin = Path(env["STICK_ROOT"]) / "opt/stick/venv/bin"
         pip = venv_bin / "pip"
         pip.write_text("#!/bin/sh\nexit 0\n")
         pip.chmod(0o755)
@@ -144,9 +144,9 @@ def test_noop_install_skips_the_boot_wait_and_returns_promptly(tmp_path):
         # sandbox proof that cannot run under this host's systemd-less PID 1.
         _shim(bin_dir, "systemd-run",
               "#!/bin/sh\nprintf 'sandbox: proven\\njob: ok\\n'\n")
-        env.pop("SOLUS_TEST_FAST")
-        env["SOLUS_SOAK_SECONDS"] = "0"
-        env["SOLUS_UP_QUIET"] = "3"
+        env.pop("STICK_TEST_FAST")
+        env["STICK_SOAK_SECONDS"] = "0"
+        env["STICK_UP_QUIET"] = "3"
 
         started = time.monotonic()
         code, out = _install(env)
@@ -157,8 +157,8 @@ def test_noop_install_skips_the_boot_wait_and_returns_promptly(tmp_path):
         assert "still booting:" not in out, out
         assert not journal_calls.exists(), out
         assert elapsed < 2, f"no-op took {elapsed:.2f}s: {out}"
-        assert log.read_text().count("is-active --quiet solus") >= 2, out
-        assert "restart solus" not in log.read_text(), out
+        assert log.read_text().count("is-active --quiet stick") >= 2, out
+        assert "restart stick" not in log.read_text(), out
     finally:
         api.stop()
 
@@ -181,7 +181,7 @@ def test_a_real_upgrade_still_waits_and_fails_without_a_boot_line(tmp_path):
         subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
                         "-c", "user.name=a", "commit", "-qm", "upgrade"],
                        check=True)
-        venv_bin = Path(env["SOLUS_ROOT"]) / "opt/solus/venv/bin"
+        venv_bin = Path(env["STICK_ROOT"]) / "opt/stick/venv/bin"
         pip = venv_bin / "pip"
         pip.write_text("#!/bin/sh\nexit 0\n")
         pip.chmod(0o755)
@@ -189,10 +189,10 @@ def test_a_real_upgrade_still_waits_and_fails_without_a_boot_line(tmp_path):
         bin_dir = Path(env["PATH"].split(":", 1)[0])
         _shim(bin_dir, "journalctl",
               f"#!/bin/sh\necho called >> {journal_calls}\nexit 0\n")
-        env.pop("SOLUS_TEST_FAST")
-        env["SOLUS_SOAK_SECONDS"] = "0"
-        env["SOLUS_UP_QUIET"] = "3"
-        env["SOLUS_UP_MAX"] = "10"
+        env.pop("STICK_TEST_FAST")
+        env["STICK_SOAK_SECONDS"] = "0"
+        env["STICK_UP_QUIET"] = "3"
+        env["STICK_UP_MAX"] = "10"
         log.write_text("")
 
         started = time.monotonic()
@@ -202,7 +202,7 @@ def test_a_real_upgrade_still_waits_and_fails_without_a_boot_line(tmp_path):
         assert "waiting for the long poll" in out, out
         assert "service went quiet" in out, out
         assert journal_calls.exists(), out
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert elapsed >= 1, f"restart path did not wait: {elapsed:.2f}s"
     finally:
         api.stop()
@@ -222,7 +222,7 @@ def test_an_install_restarts_when_the_api_is_on_and_says_nothing(tmp_path):
         log.write_text("")
         code, out = _install(env)
         assert code == 0, out
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert "did not answer" in out, out
         assert "could not be" in out, out
     finally:
@@ -241,7 +241,7 @@ def test_an_install_restarts_a_box_that_cannot_be_asked(tmp_path):
     log.write_text("")
     code, out = _install(env)                   # app_api: false, as written
     assert code == 0, out
-    assert "restart solus" in log.read_text(), out
+    assert "restart stick" in log.read_text(), out
     assert "the app API is off" in out, out
     assert "so it is restarted rather than assumed" in out, out
     assert "nothing changed: not restarting it" not in out, out
@@ -265,7 +265,7 @@ def test_a_process_that_reports_unknown_is_not_this_code(tmp_path):
         log.write_text("")
         code, out = _install(env)
         assert code == 0, out
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert "unknown" in out, out
         assert "nothing changed: not restarting it" not in out, out
     finally:

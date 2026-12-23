@@ -45,7 +45,7 @@ Updated at the end of every batch. Provenance and licences per feature: docs/PRO
 | D906 | Absolute-path shell writes (mkdir /data, > /data/x) exit 0, land nowhere | done (f038e9c: rerouted under scratch, tool result names the real path) |
 | D907 | file_done registration lost: artifact filter dropped the deliverable, retry's fresh ctx saw files=0 | done (ca0423b) |
 | D908 | worker_process_mode: off unquoted parses as YAML bool, fell to auto | done (ca0423b) |
-| D909 | Owner's plaintext key stays in solus.db history (S8 follow-up) | open |
+| D909 | Owner's plaintext key stays in stick.db history (S8 follow-up) | open |
 | D910 | Shell-created file without file_done still fails the no-file check | open |
 | D911 | Duplicate delivery: 4 attachments for 2 files, plus null attachments | open |
 | D912 | "STATUS: DONE (Part of this is unfinished.)" leaks and contradicts itself | done (68e765a) |
