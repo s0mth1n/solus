@@ -15055,12 +15055,18 @@ def _his_rules(app) -> str:
     there goes with it.
     """
     rules = app.store.rules()
-    covers = ("A standing rule covers one exact command that is offline, "
-              "inside my folder and touches nothing protected. Anything "
-              "that uses the network, a protected file, or one I always ask "
-              "about is asked every time.")
+    # IN HIS WORDS, NOT KEY FORM (row 144): "the lookup tool on the mail
+    # server", never mcp:mail:lookup:3f2a9c1e
+    from .agent import _rule_words
+    covers = ("A standing rule can cover an ordinary command that stays in "
+              "my folder, or a tool that only reads. It never covers a send, "
+              "a payment, a delete or anything that acts on a device - those "
+              "are asked every time. Say \"ask me again before ...\" to take "
+              "one back.")
     if rules:
-        return "Standing approvals:\n" + "\n".join(rules) + "\n\n" + covers
+        return ("Standing approvals:\n"
+                + "\n".join("- " + _rule_words(k)[1] for k in rules)
+                + "\n\n" + covers)
     return "No standing approvals.\n\n" + covers
 
 

@@ -9475,6 +9475,15 @@ class Store:
         return [r[0] for r in self.db.execute(
             "SELECT action_key FROM rules ORDER BY action_key").fetchall()]
 
+    def rule_revoke(self, action_key: str) -> bool:
+        """Take a standing approval back: the same table the grant wrote, so
+        no reader keeps a copy (Goose update_user_permission and OpenMausBot
+        dropRemovedGrants, Apache-2.0, the design). True when a rule went."""
+        cur = self.db.execute("DELETE FROM rules WHERE action_key=?",
+                              (str(action_key),))
+        self.db.commit()
+        return (cur.rowcount or 0) > 0
+
     # ---- schedules ----
 
     def schedule_add(self, every_seconds, next_due: float, text: str,

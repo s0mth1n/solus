@@ -657,6 +657,22 @@ _TOOL_NEVER_SAVE_WORDS = frozenset((
     "install", "uninstall", "invite", "share", "reply", "comment", "refund",
     "open", "execute", "exec", "shell", "run", "write", "create", "update",
     "move", "rename", "kill", "launch", "start", "stop",
+    # SENDS AND MONEY UNDER OTHER NAMES (row 144): OpenMausBot's outbound
+    # verbs (packages/phone-protocol/src/outbound.ts, Apache-2.0, the word
+    # list only) - a raw API endpoint tool can do any of them
+    "respond", "forward", "broadcast", "tweet", "retweet", "charge",
+    "payout", "checkout", "withdraw", "deposit", "wire", "trade", "sell",
+    "swap", "invest", "bet", "donate", "subscribe", "renew", "invoke",
+))
+
+# A HOME SERVER'S TOOLS ACT ON THINGS IN HIS HOUSE (row 144). HassTurnOn read
+# as hass, turn, on and was saveable, so one Always ran his lights with no card.
+# The words are Home Assistant's own intent names (helpers/intent.py and the
+# light, vacuum, fan, lawn_mower and humidifier intents, Apache-2.0).
+_TOOL_DEVICE_WORDS = frozenset((
+    "hass", "turn", "toggle", "switch", "light", "lock", "unlock",
+    "thermostat", "climate", "fan", "humidifier", "vacuum", "mower",
+    "garage", "door", "alarm", "arm", "disarm", "volume", "mute", "media",
 ))
 
 
@@ -670,17 +686,28 @@ def _tool_name_words(name: str) -> list:
     return [w.lower() for w in out if w]
 
 
-def tool_standing_key(name: str, key: str = "") -> tuple[str, str]:
+def tool_standing_key(name: str, key: str = "",
+                      annotations: dict | None = None) -> tuple[str, str]:
     """(the key a standing approval would use for this tool, why it can
-    never have one). Keyed by the tool, never by its arguments (#233)."""
+    never have one). Keyed by the tool, never by its arguments (#233).
+
+    `annotations` is what the tool's server says about it (the MCP
+    ToolAnnotations). It is read deny-only: a tool its own server calls
+    destructive gets no rule, and nothing a server says about itself ever
+    turns a refusal into a key - readOnlyHint loosens nothing."""
     name = str(name or "")
     if not name:
         return "", "there is no tool to name"
     if name.startswith("phone_"):
         return "", "it acts on his phone"
     for w in _tool_name_words(name):
+        if w in _TOOL_DEVICE_WORDS:
+            return "", "it acts on a device"
         if w in _TOOL_NEVER_SAVE_WORDS:
             return "", "it can " + w
+    if isinstance(annotations, dict) and \
+            annotations.get("destructiveHint") is True:
+        return "", "its server says it can destroy data"
     k = (str(key or "") or ("tool:" + name)).strip()
     if len(k) > 80:
         return "", "its name is too long to key a rule on"
@@ -22624,6 +22651,34 @@ class Stick:
                     reply_to=item.get("message_id"), path="always_plain")
                 self.trace("always_plain_refused", why=_why)
                 return True
+        if isinstance(text, str) and _ASK_AGAIN_PLAIN.search(text):
+            _keys = list(self.store.rules())
+            _hit = _rules_matching(_keys, text)
+            if len(_hit) == 1:
+                self.store.rule_revoke(_hit[0])
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "Done. I'll ask before using "
+                    + _rule_words(_hit[0])[1] + " again.",
+                    reply_to=item.get("message_id"), path="ask_again_plain")
+                self.trace("ask_again_plain", key=_hit[0])
+                return True
+            if not _keys:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "Nothing is saved, so I already ask about every one of "
+                    "those.", reply_to=item.get("message_id"),
+                    path="ask_again_plain")
+                self.trace("ask_again_plain", key="", saved=0)
+                return True
+            _show = _hit or _keys
+            self.store.add_message(CHAT_SESSION, "user", text)
+            await self._send_and_record(
+                "Which one should I ask about again? Saved: "
+                + "; ".join(_rule_words(k)[1] for k in _show[:8]) + ".",
+                reply_to=item.get("message_id"), path="ask_again_plain")
+            self.trace("ask_again_plain_which", n=len(_show))
+            return True
         if isinstance(text, str) and _PAUSE_PLAIN.match(text):
             self.pause(text.strip()[:200])
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -40577,7 +40632,8 @@ class Stick:
                 # tool is not. A tool that sends, posts, pays, deletes or acts
                 # on a device is never covered, and the card says why.
                 _key, _why = tool_standing_key(
-                    name, getattr(mcp, "action_key", lambda _n: "")(name))
+                    name, getattr(mcp, "action_key", lambda _n: "")(name),
+                    getattr(mcp, "annotations", lambda _n: {})(name))
                 self._standing_key = _key
                 self._standing_key_why = _why
                 if _key and self.store.rule_allows(_key):
@@ -43440,6 +43496,55 @@ _PAUSE_PLAIN = re.compile(
     r"|stop (?:" + _AUTO_WORK.replace("everything|", "") + r")(?: for now)?"
     r"|go quiet(?: for now)?"
     r")\s*[.!]*\s*$", re.I)
+# "ASK ME AGAIN BEFORE ..." TAKES A SAVED YES BACK (row 144). A rule he can
+# give in words he can take back in words; nothing else ever removed one.
+_ASK_AGAIN_PLAIN = re.compile(
+    r"(?i)\b(?:(?:ask|check with)(?: me)? (?:again|first|every time|each "
+    r"time)\b[^.!?\n]{0,20}?\b(?:before|about|when|for)\b"
+    r"|stop (?:running|using|calling) \S.{0,60}?\bwithout (?:asking|"
+    r"checking)\b)")
+_ASK_AGAIN_FILLER = frozenset((
+    "ask", "me", "again", "first", "every", "time", "each", "before", "about",
+    "when", "for", "using", "use", "the", "a", "an", "that", "this", "tool",
+    "on", "server", "stop", "running", "calling", "without", "asking",
+    "checking", "check", "with", "please", "my", "to", "you", "run", "of",
+    "it", "in", "from", "mcp",
+))
+
+
+def _rule_words(key: str) -> tuple[list, str]:
+    """(the words a saved rule answers to, how to say it to him). An MCP rule
+    is mcp:<server>:<tool>[:<fingerprint>]; a command rule is shell:<cmd>."""
+    k = str(key or "")
+    if k.startswith("mcp:"):
+        parts = k.split(":")
+        server = parts[1] if len(parts) > 1 else ""
+        tool = parts[2] if len(parts) > 2 else ""
+        words = _tool_name_words(server) + _tool_name_words(tool)
+        return words, f"the {tool} tool on the {server} server"
+    if k.startswith("shell:"):
+        cmd = k[len("shell:"):]
+        return _tool_name_words(cmd), cmd
+    if k.startswith("tool:"):
+        t = k[len("tool:"):]
+        return _tool_name_words(t), f"the {t} tool"
+    return _tool_name_words(k), k
+
+
+def _rules_matching(keys: list, text: str) -> list:
+    """The saved rules that every word he named points at ("the mail lookup"
+    is the lookup tool on the mail server; "mail" alone is every mail rule)."""
+    said = [w for w in _tool_name_words(text) if w not in _ASK_AGAIN_FILLER]
+    if not said:
+        return []
+    out = []
+    for k in keys:
+        words = set(_rule_words(k)[0])
+        if all(w in words or w.rstrip("s") in words for w in said):
+            out.append(k)
+    return out
+
+
 _ALWAYS_PLAIN = re.compile(
     r"(?i)\b(?:always|from now on|every time|going forward)\b"
     r"[^.!?\n]{0,60}?\b(?:without asking|without asking me|don'?t ask|"

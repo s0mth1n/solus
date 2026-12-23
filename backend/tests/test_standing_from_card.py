@@ -206,5 +206,7 @@ def test_rules_says_what_a_standing_rule_covers(tmp_path):
     said = " ".join(_tool_results(srv))
     srv.stop()
     assert "No standing approvals." in said, said
-    assert "one exact command that is offline, inside my folder" in said, said
+    # since #233 a rule can also cover a tool, so "one exact command" stopped
+    # being true; the sentence now says what a rule can never cover (row 144)
+    assert "never covers a send, a payment, a delete" in said, said
     assert "asked every time" in said, said

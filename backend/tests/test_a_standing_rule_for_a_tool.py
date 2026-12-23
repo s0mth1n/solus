@@ -30,7 +30,8 @@ def test_the_card_offers_a_rule_keyed_by_the_tool(tmp_path):
     asked = []
     app._ask_approval = _deny(asked)
     assert _call(app, "mcp__mail__lookup", {}).startswith("denied")
-    assert asked[0][1] == "mcp:mail:lookup"     # the Always button's key
+    # the Always button's key
+    assert asked[0][1] == app.mcp.action_key("mcp__mail__lookup")
     srv.stop()
 
 
@@ -38,7 +39,7 @@ def test_a_granted_rule_skips_the_card_for_that_tool_only(tmp_path):
     app, srv = _gate_app(tmp_path)
     asked = []
     app._ask_approval = _deny(asked)
-    app.store.rule_grant("mcp:mail:lookup")
+    app.store.rule_grant(app.mcp.action_key("mcp__mail__lookup"))
     assert "done" in _call(app, "mcp__mail__lookup", {})
     assert not asked                            # the rule answered it
     # the same server, a different tool: still asked
@@ -53,7 +54,8 @@ def test_a_send_tool_refuses_the_rule_and_says_why(tmp_path):
     app, srv = _gate_app(tmp_path)
     asked = []
     app._ask_approval = _deny(asked)
-    app.store.rule_grant("mcp:mail:send_mail")  # written by hand, still no
+    # written by hand, still no
+    app.store.rule_grant(app.mcp.action_key("mcp__mail__send_mail"))
     assert _call(app, "mcp__mail__send_mail", {}).startswith("denied")
     summary, key, kw = asked[0]
     assert key == ""                            # no Always button
@@ -105,11 +107,12 @@ def test_plain_words_write_the_same_rule_the_button_would(tmp_path):
     """The phrase is read while the card is still open, so the key is live.
     The card itself is tested above; what is under test here is the words."""
     app, srv = _gate_app(tmp_path)
-    app._standing_key = "mcp:mail:lookup"
+    key = app.mcp.action_key("mcp__mail__lookup")   # the key the card set
+    app._standing_key = key
     app._standing_key_why = ""
     handled, sent = _say(app, "you can always run that one without asking")
     assert handled and sent and "won't ask" in sent[0]
-    assert app.store.rule_allows("mcp:mail:lookup")
+    assert app.store.rule_allows(key)
     asked = []
     app._ask_approval = _deny(asked)
     assert "done" in _call(app, "mcp__mail__lookup", {})
