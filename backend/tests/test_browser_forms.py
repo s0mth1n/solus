@@ -12,6 +12,7 @@ import time
 import pytest
 
 from stick import browser as B
+import cdp_port  # noqa: E402
 
 CHROME = shutil.which("google-chrome") or shutil.which("chromium")
 pytestmark = pytest.mark.skipif(not CHROME, reason="no Chrome")
@@ -118,7 +119,7 @@ def run_site(tmp_path, fn):
     reap_orphan_chrome(str(tmp_path.parents[1]))   # strays from killed runs
     orig = B.check_url
     B.check_url = lambda u: u
-    b = B.Browser(endpoint="http://127.0.0.1:9444", chromium=CHROME,
+    b = B.Browser(endpoint=cdp_port.endpoint(), chromium=CHROME,
                   profile_dir=str(tmp_path / "prof"),
                   download_dir=str(tmp_path / "dl"),
                   upload_roots=[str(files)])
