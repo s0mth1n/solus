@@ -1138,3 +1138,102 @@ async def phone_coordinate_tap_uses_current_screen(env):
     await asyncio.wait_for(task, 10)
     assert carded, "a tap on a Send button went out judged against a stale screen"
     assert pt.sock.taps == [], pt.sock.taps
+
+
+def _day_last_user(body):
+    for m in reversed(body.get("messages") or []):
+        if m.get("role") == "user":
+            return str(m.get("content") or "").lower()
+    return ""
+
+
+def _day_tool_since_user(body):
+    for m in reversed(body.get("messages") or []):
+        if m.get("role") == "tool":
+            return True
+        if m.get("role") == "user":
+            return False
+    return False
+
+
+@scenario
+async def a_day_with_stick(env):
+    """A day of ordinary use on one box, over the app API: a reminder, a
+    todo, what's on tomorrow, a decision and the question about it, a job
+    that is steered and then stopped, and an edited message. Found three
+    defects when first run (12-23; tests/test_what_a_day_of_use_found.py)."""
+    def front(body):
+        u, t = _day_last_user(body), _day_tool_since_user(body)
+        if "answer with one word: amend or new" in u:
+            return {"content": "AMEND"}
+        if "remind me" in u:
+            return ({"content": "Done."} if t else {"tool_calls": [(
+                "set_reminder", {"when": "tomorrow at 9am",
+                                 "text": "call the plumber"})]})
+        if "what's on tomorrow" in u:
+            return ({"content": "Here is tomorrow."} if t else
+                    {"tool_calls": [("day_view", {"day": "tomorrow"})]})
+        if "find me a dentist" in u:
+            return ({"content": "On it."} if t else {"tool_calls": [(
+                "delegate_task", {"title": "Find a dentist",
+                                  "brief": "find a dentist near Koramangala"})]})
+        return {"content": "Okay."}
+
+    def worker(body):
+        if any(m.get("role") == "tool" for m in body.get("messages") or []):
+            return {"content": "STATUS: DONE\nSmile Care is open."}
+        return {"tool_calls": [("shell", {"command": "sleep 8"})]}
+
+    def memory(body):
+        if "thinkpad" in _day_last_user(body):
+            return {"content": "decision: buy the ThinkPad | about laptop | "
+                               "because the keyboard is better"}
+        return {"content": "NOTHING"}
+
+    app = env.build({"front": [front], "worker": [worker],
+                     "memory": [memory]})
+    app.cfg.timezone = "Asia/Calcutta"
+    app.cfg.auto_memory = True          # on in production
+    await env.start()
+
+    async def ask(text, reply=True):
+        since = (env.events() or [{"seq": 0}])[-1].get("seq", 0)
+        await _say(env, text)
+        if reply:
+            await env.wait_for(lambda: [e for e in env.events(since)
+                                        if e["type"] == "reply"],
+                               f"a reply to {text!r}")
+        return [e.get("text") or "" for e in env.events(since)
+                if e["type"] == "reply"]
+
+    said = await ask("remind me tomorrow at 9am to call the plumber")
+    assert any("tomorrow" in s and "minutes" not in s for s in said), said
+    await ask("add buy printer ink to my todo list")
+    todos = [r[0] for r in app.store.db.execute("SELECT text FROM todos")]
+    assert any("printer ink" in t for t in todos), todos
+    await ask("what's on tomorrow?")
+    day = "\n".join(str(m.get("content")) for b in env.srv.requests
+                    for m in b.get("messages", []) if m.get("role") == "tool")
+    assert "call the plumber" in day and "printer ink" in day, day[-400:]
+    await ask("let's go with the ThinkPad, the keyboard is better")
+    await env.wait_for(lambda: app.store.db.execute(
+        "SELECT 1 FROM decisions").fetchone(), "a decision in the ledger")
+    await ask("find me a dentist near Koramangala")
+    await env.wait_for(lambda: app.store.running_tasks(), "a running job")
+    await asyncio.sleep(1)
+    await ask("actually only ones open on saturdays", reply=False)
+    await env.wait_for(lambda: [r for r in app.store.db.execute(
+        "SELECT text FROM task_notes") if "saturday" in r[0].lower()],
+        "the steer as a note on the job")
+    said = await ask("stop")
+    assert any(s.startswith("Stopped") for s in said), said
+    await asyncio.sleep(9)
+    late = [e for e in env.events() if "Smile Care" in (e.get("text") or "")]
+    assert not late, late
+    await app.handle({"text": "suggest a name for my grey cat",
+                      "message_id": 500})
+    await app.handle({"text": "suggest a name for my black cat",
+                      "message_id": 500, "edited": True})
+    live = " ".join(r[0] for r in app.store.db.execute(
+        "SELECT content FROM messages WHERE session='chat'"))
+    assert "black cat" in live and "grey cat" not in live, live[-300:]

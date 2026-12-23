@@ -3045,6 +3045,28 @@ _FACT_STOP = frozenset(
     "where which will would should could can".split())
 
 
+def _reminder_wait(due: float, now: float) -> str:
+    """How far off a reminder is, said the way he would say it.
+
+    "in 925.245 minutes" was printed for a reminder set for tomorrow morning:
+    the exact float, in a unit nobody counts past an hour, and no day, so 09:00
+    could be read as today. Under an hour and a half it is whole minutes; later
+    today it is hours; another day names the day instead of a wait."""
+    from .dates import day_in, fmt_in, zone
+    secs = max(0.0, float(due) - float(now))
+    mins = int(round(secs / 60.0))
+    tz = zone()
+    if day_in(tz, due) != day_in(tz, now):
+        if day_in(tz, due) == day_in(tz, now + 86400):
+            return " tomorrow"
+        return " on " + fmt_in(tz, due, "%a %d %b")
+    if mins <= 90:
+        mins = max(1, mins)
+        return f" (in {mins} minute{'' if mins == 1 else 's'})"
+    hours = round(secs / 3600.0)
+    return f" (in about {hours} hours)"
+
+
 def grounded_in(fact: str, source: str, need: float = 0.6) -> bool:
     """True when enough of the fact's content words appear in the source
     text (prefix match on 4 letters, so plurals and tenses still count).
@@ -12566,7 +12588,7 @@ async def _set_reminder(args, ctx, app):
             # must be answered naming both halves.  The ack is composed and
             # sent here, so it is the only place that can name the second
             # half before the reply does - and the reply may never come.
-            _line = f"Reminder set for {clock} (in {minutes:g} {unit}): {what}"
+            _line = f"Reminder set for {clock}{_reminder_wait(_due, _now_app)}: {what}"
             # THE NOTE HALF IS KEPT BEFORE IT IS NAMED (IC-H3, 12-19). This
             # clause used to come from the cue in his message alone, so a
             # bundled ask was answered "and noted that invoice 4471 is

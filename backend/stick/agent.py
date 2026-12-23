@@ -17364,7 +17364,7 @@ class Stick:
             elif low.startswith("because "):
                 why = p[8:].strip()
         if not what or tools.looks_secret(what) \
-                or not tools.grounded_in(what, text):
+                or not _decision_grounded(what, text):
             self.trace("decision_rejected", text=what[:60])
             return ""
         if why and (tools.looks_secret(why)
@@ -45154,7 +45154,9 @@ _PRUNE_PLAIN = re.compile(
     r"what was pruned)[?.! ]*$", re.I)
 _TODO_ADD_PLAIN = re.compile(
     r"^\s*(?:add|put)\s+(?P<what>.+?)\s+(?:to|on)\s+my\s+"
-    r"(?:todo|to-do|todos|to-dos|list)\s*"
+    # "my todo list" is the commonest way to say it (found end to end 12-23:
+    # it fell through to the model, which had no tool to add one)
+    r"(?:(?:todo|to-do|to do)(?:\s+list)?|todos|to-dos|list)\s*"
     r"(?P<tag>![a-z]+|with \w+ priority)?\s*[.!]?\s*$", re.I)
 # THE TWO DOORS #485 TOOK WITH THE DISPATCHER (#514). /ack and /project were
 # in no table, so nothing named them a door, and both behaviours went with the
@@ -53502,6 +53504,19 @@ _DECIDE_ASK = re.compile(
 # could store as his fact what he was asking about. The tail is the question:
 # a comma, an auxiliary with or without n't, and a pronoun; or a bare ", right",
 # ", yeah" or ", no" at the end.
+def _decision_grounded(what: str, text: str) -> bool:
+    """A decision is his when its words are his. The verb is the extractor's
+    to choose ("buy the ThinkPad" for "let's go with the ThinkPad"), so a
+    two-word decision whose only other word is the thing he named failed the
+    60% share and was dropped. The share stays the rule; failing it, what
+    follows the leading verb must be entirely his words, so the thing decided
+    on can never be invented."""
+    if tools.grounded_in(what, text):
+        return True
+    rest = " ".join(str(what or "").split()[1:])
+    return bool(rest) and tools.grounded_in(rest, text, need=1.0)
+
+
 _TAG_QUESTION = re.compile(
     r"(?i),\s*(?:(?:is|are|was|were|do|does|did|have|has|had|will|would|"
     r"can|could|should)(?:n'?t| not)?\s+(?:it|they|we|you|i|there|that|he|"
