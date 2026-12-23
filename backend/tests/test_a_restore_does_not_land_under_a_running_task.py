@@ -29,7 +29,7 @@ def said(app):
 
 def take_copy(app):
     data = str(app.cfg.data_dir)
-    path = migrations.backup(os.path.join(data, "solus.db"), data,
+    path = migrations.backup(os.path.join(data, "stick.db"), data,
                              "tasks.ack_sent")
     return os.path.basename(path)
 

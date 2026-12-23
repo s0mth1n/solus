@@ -22,8 +22,8 @@ THE PROTECTED SET IS THE DENY RULE'S OWN FUNCTION, CALLED (condition 3). It
 does not re-derive a list. deny.refuse_command() is the same check every other
 tool goes through, so "a place no tool may touch" has one definition in this
 tree and this predicate cannot drift from it. Measured on the deployed shape
-(EnvironmentFile=/etc/solus/solus.env, config /etc/solus/config.yaml, data
-/var/lib/solus, per deploy/solus.service and install.sh), that function refuses
+(EnvironmentFile=/etc/stick/stick.env, config /etc/stick/config.yaml, data
+/var/lib/stick, per deploy/stick.service and install.sh), that function refuses
 the env file, the git token file, the config, the data dir with its databases
 and private files, and ~/.ssh. An earlier version of this module rebuilt the
 set from deny.secret_files() and deny.extra_roots() and missed ~/.ssh
@@ -47,7 +47,7 @@ getting its quoting wrong) and three of them were real bypasses once.
 IT IS A CONJUNCTION, NOT A PROPERTY. The box measured on 12-17 holds because
 three separate things hold at once: bubblewrap is present at /usr/bin/bwrap,
 the drop to the shell user works in-process at command launch, and
-SOLUS_REQUIRE_SANDBOX, set to 1, makes a failed probe refuse instead of
+STICK_REQUIRE_SANDBOX, set to 1, makes a failed probe refuse instead of
 run. None of
 the three is a property of the deployment; any one of them going missing is
 exactly the case this predicate covers. A reader who takes "the sandbox works"

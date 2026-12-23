@@ -32,7 +32,7 @@ def _words(e: BaseException) -> str:
     """The sentence, not the class name.
 
     Everything written into out["error"] here is pasted into the one line he
-    reads - at boot, in /status, and in `solus-ctl backups` - so a type name
+    reads - at boot, in /status, and in `stick-ctl backups` - so a type name
     in it is a crash in the middle of a sentence (main 12-16). The class name
     was never in a trace from here, so nothing is lost by dropping it.
     """
@@ -250,7 +250,7 @@ def line(r: dict, stale_days: int = STALE_DAYS) -> str:
     he needs when a migration is what went wrong."""
     if not r.get("snapshot"):
         return ("backup: none has been taken yet - the weekly job makes the "
-                "first one, or run `solus-ctl backups` after it has.")
+                "first one, or run `stick-ctl backups` after it has.")
     if r.get("kind") == "pre-migration":
         tag = r.get("tag") or "a migration"
         head = (f"backup: newest is a pre-migration copy "

@@ -1,6 +1,6 @@
 """One writer per data directory, and the reader that must still get in.
 
-The service has taken data_dir/solus.lock with flock since early on and it did
+The service has taken data_dir/stick.lock with flock since early on and it did
 not stop a root-side loop from opening the same database read-write every five
 to ten seconds, replacing the WAL under the running service and leaving three
 orphan WALs with nothing said. A lock only binds the code that takes it, and
@@ -79,7 +79,7 @@ def test_a_reader_in_that_second_process_still_succeeds(tmp_path):
     holder = Store(str(tmp_path))
     try:
         holder.remember("fact", "the backup should be able to read this")
-        db = os.path.join(str(tmp_path), "solus.db")
+        db = os.path.join(str(tmp_path), "stick.db")
         out = _child(
             "import sqlite3\n"
             "from stick import dirlock\n"
@@ -159,7 +159,7 @@ def test_the_state_reads_from_the_file_not_from_this_process(tmp_path):
     st = Store(str(tmp_path))
     try:
         assert dirlock.state(str(tmp_path)) == "held"
-        with open(os.path.join(str(tmp_path), "solus.lock"),
+        with open(os.path.join(str(tmp_path), "stick.lock"),
                   encoding="utf-8") as fh:
             assert str(os.getpid()) in fh.read()
     finally:
@@ -173,7 +173,7 @@ def test_a_lock_file_that_cannot_be_opened_still_starts(tmp_path):
     path itself (main 12-19)."""
     if os.geteuid() == 0:
         pytest.skip("root can open anything, so this cannot be shown here")
-    lock = tmp_path / "solus.lock"
+    lock = tmp_path / "stick.lock"
     lock.write_text("pid 1\n")
     os.chmod(lock, 0o000)
     st = Store(str(tmp_path))

@@ -36,7 +36,7 @@ def main() -> int:
         return 2
     data_dir = sys.argv[1]
     apply = "--yes" in sys.argv[2:]
-    db = sqlite3.connect(os.path.join(data_dir, "solus.db"))
+    db = sqlite3.connect(os.path.join(data_dir, "stick.db"))
     try:
         rows = db.execute(
             "SELECT id, kind, trust, source, text FROM memory"

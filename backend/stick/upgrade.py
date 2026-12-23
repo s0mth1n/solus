@@ -55,7 +55,7 @@ def record_previous(data_dir: str, *, version: str, build: str,
 def current(data_dir: str) -> dict:
     """The version running now, and the schema the data dir is at."""
     from . import releases, migrations
-    db = os.path.join(data_dir, "solus.db")
+    db = os.path.join(data_dir, "stick.db")
     schema = 0
     try:
         if os.path.exists(db):
@@ -79,14 +79,14 @@ def preflight(data_dir: str, *, new_schema_text: str = "") -> dict:
     be made at all: an upgrade that cannot be proven must not run.
     """
     from . import migrations
-    live = os.path.join(data_dir, "solus.db")
+    live = os.path.join(data_dir, "stick.db")
     out = {"ok": True, "from": 0, "to": 0, "pending": [], "failed": None}
     if not os.path.exists(live):
         # nothing to migrate: a first install is not an upgrade
         out["to"] = migrations.CURRENT
         return out
     tmp = tempfile.mkdtemp(prefix="solus-preflight-")
-    copy = os.path.join(tmp, "solus.db")
+    copy = os.path.join(tmp, "stick.db")
     try:
         try:
             src = sqlite3.connect(f"file:{live}?mode=ro", uri=True,
@@ -164,7 +164,7 @@ def rollback_plan(data_dir: str, *, old_schema: int | None = None) -> dict:
 def restore(backup: str, data_dir: str) -> str:
     """Put a pre-migration backup back as the live database. The current file
     is kept aside, never deleted: an upgrade that went wrong is evidence."""
-    live = os.path.join(data_dir, "solus.db")
+    live = os.path.join(data_dir, "stick.db")
     if not backup or not os.path.exists(backup):
         raise FileNotFoundError(f"no backup at {backup!r}")
     probe = sqlite3.connect(backup)

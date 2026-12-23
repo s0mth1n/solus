@@ -27,7 +27,7 @@ def _app(tmp_path):
 
 def _one_pass(app, ok=True):
     """Run the alive loop exactly once with the store reported orphaned."""
-    app.store.orphaned = lambda: {"targets": ["solus.db-wal"]}
+    app.store.orphaned = lambda: {"targets": ["stick.db-wal"]}
     app.store.reopen = lambda why: {"ok": ok, "err": ""}
 
     def beat(name):

@@ -4,9 +4,9 @@ Three things a full suite run did to the host, all found on a run and not
 argued:
 
 1. IT WROTE TO LIVE PATHS. shellrun.workspace_root() defaults to
-   /var/lib/solus-work, which on the deployed box is the agent's real shell
+   /var/lib/stick-work, which on the deployed box is the agent's real shell
    workspace, and it appeared within the first minute of a root run. conftest
-   pins SOLUS_WORKSPACE_ROOT to a path that cannot exist, but a test that
+   pins STICK_WORKSPACE_ROOT to a path that cannot exist, but a test that
    clears the variable, or a code path that falls back to the default, still
    reached the real one - and as root nothing stops it. So the suite process
    carries an audit hook: any write, create, delete, chmod, rename or child cwd
@@ -64,10 +64,10 @@ import time
 import weakref
 
 #: never written by a test: the live workspace, the live data, the installed
-#: code and its config. Prefix match on a path boundary, so /var/lib/solus
-#: does not cover /var/lib/solus-workspace-of-someone-else.
-LIVE_PATHS = ("/var/lib/solus-work", "/var/lib/solus", "/opt/solus",
-              "/etc/solus")
+#: code and its config. Prefix match on a path boundary, so /var/lib/stick
+#: does not cover /var/lib/stick-workspace-of-someone-else.
+LIVE_PATHS = ("/var/lib/stick-work", "/var/lib/stick", "/opt/stick",
+              "/etc/stick")
 
 HITS: list = []          # (event, path) - the per-test fixture reads it
 _ARMED = [False]
@@ -125,7 +125,7 @@ def _audit(event, args):
                 traceback.print_stack(file=sys.stderr)
             raise PermissionError(
                 f"the test suite may not touch the live path {hit} ({event}); "
-                "set SOLUS_WORKSPACE_ROOT or a tmp path for this test")
+                "set STICK_WORKSPACE_ROOT or a tmp path for this test")
 
 
 def arm() -> None:
@@ -145,7 +145,7 @@ def arm() -> None:
 
 
 # ------------------------------------------------------------- processes
-TAG_VAR = "SOLUS_TEST_PROCESS_TAG"
+TAG_VAR = "STICK_TEST_PROCESS_TAG"
 _SEQ = [0]
 
 

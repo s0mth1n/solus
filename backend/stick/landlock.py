@@ -22,7 +22,7 @@ together.
 WHAT IT MUST NOT BREAK (accepted on his box, 12-17). The shape that was
 working before this module existed, and which the wall must not take away:
 sandbox_state reads passed with no_proc and bwrap, workspace_root is
-/var/lib/solus-work, and through shellrun.run as solus a bare `echo ok`, a
+/var/lib/stick-work, and through shellrun.run as solus a bare `echo ok`, a
 write to /tmp, and a mkdir plus a write in the working folder all return rc 0,
 with /proc absent inside the namespace by design. That is the acceptance the
 next change is measured against: a wall that makes any of those three fail is
@@ -33,13 +33,13 @@ whole rather than the venv: on his box the venv's python3 is a symlink to
 WHERE IT IS ARMED, AND WHAT THAT MEANS FOR THE CLAIM. Only on a box where
 bubblewrap cannot prove itself. On a box where bwrap passes - his box - bwrap
 is the confinement and this wall is not armed at all: the namespace does not
-contain the store, the secrets store or /etc/solus (measured 12-17: absent,
+contain the store, the secrets store or /etc/stick (measured 12-17: absent,
 not denied, and every child inherits that, with no capability inside). The
 shapes a name-based floor misses are caught THERE, by the namespace, not by
 this module. What this module still does on such a box is one predicate and
 no wall: bwrap binds whatever it is handed, so a workspace or working folder
 that covers the data dir would put the store inside the namespace (measured:
-`cat solus.db` returned it), and covers_store() is what refuses that bind.
+`cat stick.db` returned it), and covers_store() is what refuses that bind.
 The wall itself is the answer for the box that cannot run a namespace.
 
 WHAT IT CANNOT DO, said plainly:
@@ -219,8 +219,8 @@ def covers_store(data_dir: str, folder: str) -> str:
     answers both, and both refuse with the same sentence.
 
     Measured on this box with bwrap passing and the wall not armed:
-    SOLUS_WORKSPACE_ROOT set to the data dir put the store inside the
-    namespace and `cat solus.db` returned it through the shell tool. The wall
+    STICK_WORKSPACE_ROOT set to the data dir put the store inside the
+    namespace and `cat stick.db` returned it through the shell tool. The wall
     refused that shape; bwrap did not.
     """
     data_dir = str(data_dir or "")
@@ -242,7 +242,7 @@ def allow_list(cfg, workspace: str, extra_rw=()) -> list:
 
     Deliberately NOT in the list, each for a reason:
       - `/etc` as a folder: his provider keys and bot token are in
-        /etc/solus/solus.env, so allowing the folder hands them over.
+        /etc/stick/stick.env, so allowing the folder hands them over.
       - `$HOME` as a folder, for the same shape of reason.
       - `/tmp`: TMPDIR points into the scratch instead.
       - the data dir, and the store and secrets store in it.
@@ -269,7 +269,7 @@ def allow_list(cfg, workspace: str, extra_rw=()) -> list:
     # A WALL AROUND THE STORE IS NOT A WALL (12-17). The real path is only
     # safe because tools.py sets the working folder to the scratch, and that
     # is a fact about a caller rather than about this module: with the folder
-    # set to the data dir, `cat solus.db` returned the file. So the module
+    # set to the data dir, `cat stick.db` returned the file. So the module
     # refuses to build a wall whose writable folder is the data dir or an
     # ancestor of it, and the caller has to say so instead of pretending.
     unsafe = covers_store(getattr(cfg, "data_dir", ""), workspace)

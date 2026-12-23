@@ -18,9 +18,9 @@ import subprocess
 from stick import bgjob, sandbox, shellrun
 
 
-IDENT = {"user": "solus-shell", "uid": 997, "gid": 989, "set": True,
+IDENT = {"user": "stick-shell", "uid": 997, "gid": 989, "set": True,
          "can_drop": True, "reaches_secrets": False, "why": "",
-         "effective": "solus-shell", "runs_as_shell_user": True}
+         "effective": "stick-shell", "runs_as_shell_user": True}
 
 
 def _box(monkeypatch, tmp_path, *, can_drop=True, bwrap=None):

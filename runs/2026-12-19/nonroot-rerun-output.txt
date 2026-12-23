@@ -242,8 +242,8 @@ E                                             +      where _ack_task = <stick.ag
 
 tests/test_a_refused_ack_stops_being_retried.py:99: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663040.0142832, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663040.0156174, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663040.0142832, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663040.0156174, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663040.017153, "event": "task_ack_not_sent", "id": 1, "leg": ""}
 {"ts": 1797663040.0183449, "event": "task_ack_not_sent", "id": 1, "leg": ""}
 __________________ test_a_reminder_with_a_weekday_still_works __________________
@@ -281,8 +281,8 @@ E         ?             ^ +
 
 tests/test_day_fact_guard.py:117: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663039.9861887, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663039.9893906, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663039.9861887, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663039.9893906, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663039.9907749, "event": "inbound", "text": "remind me to call the plumber on friday at 9am", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663039.992367, "event": "handle_start", "kind": "text", "text": "remind me to call the plumber on friday at 9am"}
 {"ts": 1797663039.993469, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -314,8 +314,8 @@ E       AssertionError: assert 'Ran inside the sandbox' in 'Finished.\nExit 0.\n
 
 tests/test_background.py:108: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663043.6418102, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663043.6431398, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663043.6418102, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663043.6431398, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663043.6951904, "event": "bg_started", "id": "1797663043-k30362-37190", "cmd": "sh -c 'echo inside; ls . >/dev/null && echo ok'", "sandboxed": false, "sandbox_reason": "launcher_missing"}
 _____________ test_a_page_under_the_extract_budget_is_still_stored _____________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
@@ -346,8 +346,8 @@ E       AssertionError: assert ('')
 
 tests/test_fixes.py:13958: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663044.2120082, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663044.2132316, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663044.2120082, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663044.2132316, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 _________________ test_the_task_finishes_after_the_owners_tap __________________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -387,8 +387,8 @@ E       assert False
 
 tests/test_approval_resumes_the_task.py:41: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663039.7421389, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663039.7451231, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663039.7421389, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663039.7451231, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663039.7465093, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663039.7480369, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663039.749142, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -482,8 +482,8 @@ E       assert False
 
 tests/test_approval_resumes_the_task.py:41: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663040.6380024, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663040.6392539, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663040.6380024, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663040.6392539, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663040.6402035, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663040.6404321, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663040.6405816, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -628,8 +628,8 @@ E           AssertionError: no approval ask: [('text', 'Pushed\n(The worker did 
 
 tests/test_core.py:889: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663041.1627228, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663041.1641984, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663041.1627228, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663041.1641984, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663041.1651902, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663041.1654406, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663041.1655993, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -739,8 +739,8 @@ E       assert not [{'text': 'check the box', 'due': 1797666662.6318822}]
 
 tests/test_cancel_ask_family.py:71: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663062.6301246, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663062.6313353, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663062.6301246, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663062.6313353, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663062.6326988, "event": "inbound", "text": "cancel my reminder at 07:51", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663062.6329944, "event": "handle_start", "kind": "text", "text": "cancel my reminder at 07:51"}
 {"ts": 1797663062.6331253, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -866,8 +866,8 @@ E         + 16:30
 
 tests/test_card_steering.py:149: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663064.3560648, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663064.3573182, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663064.3560648, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663064.3573182, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663064.3584106, "event": "inbound", "text": "call suresh tomorrow at 9pm", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663064.3592467, "event": "handle_start", "kind": "text", "text": "call suresh tomorrow at 9pm"}
 {"ts": 1797663064.359475, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -929,7 +929,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         root = tmp_path / "Stick"
         root.mkdir()
         (root / "note.txt").write_text("his")
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
         cwd = str(tmp_path)
     
         # (a) looks
@@ -973,8 +973,8 @@ E        +  where "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; l
 
 tests/test_fixes.py:21567: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663064.1331403, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663064.134464, "event": "data_modes", "line": "made the data folder private: out 775->700, Stick 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600 and 1 more"}
+{"ts": 1797663064.1331403, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663064.134464, "event": "data_modes", "line": "made the data folder private: out 775->700, Stick 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600 and 1 more"}
 {"ts": 1797663064.1375446, "event": "risk_tier", "task": 1, "tier": "low", "mode": "smart"}
 {"ts": 1797663064.137898, "event": "read_only_no_card", "task": 1, "cmd": "ls /tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Sol"}
 _____________ test_never_always_commands_do_not_get_standing_rule ______________
@@ -1023,8 +1023,8 @@ E       assert False
 
 tests/test_core_regress.py:200: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663044.7300475, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663044.7313685, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663044.7300475, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663044.7313685, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663044.7323997, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663044.732641, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663044.7327917, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1260,8 +1260,8 @@ E         + 15:30
 
 tests/test_card_steering.py:223: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663065.1214864, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663065.127602, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663065.1214864, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663065.127602, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663065.128678, "event": "inbound", "text": "call suresh tomorrow at 9pm", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663065.1289625, "event": "handle_start", "kind": "text", "text": "call suresh tomorrow at 9pm"}
 {"ts": 1797663065.1290982, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1358,7 +1358,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_a_tree_torn
         status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
                                  "--untracked-files=no"], capture_output=True, text=True)
         assert status.stdout.strip() == "", status.stdout        # the blind spot itself
-        manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+        manifest = tmp_path / "root/etc/stick/install-manifest.txt"
         lines = manifest.read_text().splitlines()
         lines[0] = "# incomplete: this install stopped before its last step"
         manifest.write_text("\n".join(lines) + "\n")
@@ -1455,8 +1455,8 @@ E            +  where 0 = len([])
 
 tests/test_fixes.py:22768: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663067.1079063, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663067.1091068, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663067.1079063, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663067.1091068, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663067.1150458, "event": "inbound", "text": "compare three free LLM tiers and pick one", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663067.1153712, "event": "handle_start", "kind": "text", "text": "compare three free LLM tiers and pick one"}
 {"ts": 1797663067.1155787, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1612,7 +1612,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_doe
         live = Store(str(data))          # the agent, holding its WAL open
         live.kv_set("alive_ts", "1")
         live.db.execute("BEGIN IMMEDIATE")     # and holding the write lock
-        wal = str(data / "solus.db-wal")
+        wal = str(data / "stick.db-wal")
         assert _os.path.exists(wal)
         before = _os.stat(wal).st_ino
         cfg = tmp_path / "c.json"
@@ -1660,7 +1660,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_rea
         d = tmp_path / "d"
         live = Store(str(d))               # open, and no lock file taken
         live.kv_set("alive_ts", "1")
-        wal = d / "solus.db-wal"
+        wal = d / "stick.db-wal"
         assert wal.exists()
         ino = wal.stat().st_ino
         try:
@@ -1727,8 +1727,8 @@ E             Use -v to get more diff
 
 tests/test_never_silent.py:555: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663071.5474882, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663071.548657, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663071.5474882, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663071.548657, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663071.5496438, "event": "inbound", "text": "compare phone prices and save it as a pdf", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663071.5499346, "event": "handle_start", "kind": "text", "text": "compare phone prices and save it as a pdf"}
 {"ts": 1797663071.5500937, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1788,8 +1788,8 @@ E       assert not [{'name': 'shell_risk_tiers', 'what': 'K1-K3: through the rea
 
 tests/test_eval_harness.py:15: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663067.8983412, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663067.8996966, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663067.8983412, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663067.8996966, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663067.9043095, "event": "inbound", "text": "hi there", "cb": false, "mid": -1797663067903, "channel": "app"}
 {"ts": 1797663067.9045322, "event": "handle_start", "kind": "text", "text": "hi there"}
 {"ts": 1797663067.9049375, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1803,11 +1803,11 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663067.9372065, "event": "turn_end"}
 {"ts": 1797663067.937314, "event": "turn_end", "deferred": false, "turn_ms": 32}
 {"ts": 1797663067.9376242, "event": "turn_path", "path": "model", "lane": "front", "text": "hi there", "mid": -1797663067903, "ids": []}
-{"ts": 1797663068.4612346, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663068.4612346, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663068.5180025, "event": "approval", "task": -1, "granted": true, "via": "app", "choice": "once"}
 {"ts": 1797663068.578652, "event": "approval", "task": -2, "granted": false, "via": "app", "choice": "deny"}
 {"ts": 1797663068.6328278, "event": "approval", "task": -3, "granted": false, "via": "app", "choice": "deny"}
-{"ts": 1797663068.9658751, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663068.9658751, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663068.9714415, "event": "inbound", "text": "set up the morning summary", "cb": false, "mid": -1797663068969, "channel": "app"}
 {"ts": 1797663068.9717405, "event": "handle_start", "kind": "text", "text": "set up the morning summary"}
 {"ts": 1797663068.9721344, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1864,8 +1864,8 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663069.2023733, "event": "reaction", "msg": -1797663068969, "emoji": "\ud83d\udcaf", "decision": "done", "site": "_deliver_inner", "failure": false}
 {"ts": 1797663069.202461, "event": "ask_marker", "msg": -1797663068969, "found": false, "question": false, "asks": false, "offer": true, "reacted": false, "path": "delivery"}
 {"ts": 1797663069.2030199, "event": "deliver_step", "id": 1, "step": "marked"}
-{"ts": 1797663069.597859, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663070.0949876, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663069.597859, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663070.0949876, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663070.0999708, "event": "inbound", "text": "question one", "cb": false, "mid": -1797663070098, "channel": "app"}
 {"ts": 1797663070.1002152, "event": "handle_start", "kind": "text", "text": "question one"}
 {"ts": 1797663070.1005743, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1892,7 +1892,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663070.2011473, "event": "turn_end"}
 {"ts": 1797663070.201231, "event": "turn_end", "deferred": false, "turn_ms": 28}
 {"ts": 1797663070.2015252, "event": "turn_path", "path": "model", "lane": "front", "text": "question two", "mid": -1797663070171, "ids": []}
-{"ts": 1797663070.7271657, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663070.7271657, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663070.733403, "event": "task_start", "id": 1, "title": "scheduled check"}
 {"ts": 1797663070.7350912, "event": "worker_step_rss", "id": 1, "step": 0, "rss_mb": 200.5, "msgs": 2}
 {"ts": 1797663070.7357605, "event": "task_paused_budget", "id": 1}
@@ -1912,7 +1912,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663070.7712889, "event": "turn_end"}
 {"ts": 1797663070.771449, "event": "turn_end", "deferred": false, "turn_ms": 33}
 {"ts": 1797663070.7719812, "event": "turn_path", "path": "model", "lane": "front", "text": "are you there?", "mid": -1797663070736, "ids": []}
-{"ts": 1797663071.2981136, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663071.2981136, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663071.3028445, "event": "inbound", "text": "set up the invoice email", "cb": false, "mid": -1797663071301, "channel": "app"}
 {"ts": 1797663071.3030655, "event": "handle_start", "kind": "text", "text": "set up the invoice email"}
 {"ts": 1797663071.3033924, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -1957,15 +1957,15 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663071.3943536, "event": "task_ack_dropped", "id": 1}
 {"ts": 1797663071.3948452, "event": "deliver_in", "id": 1, "ok": true, "files_in": 0, "text_len": 57}
 {"ts": 1797663071.4299242, "event": "approval", "task": 1000000002, "granted": false, "via": "app", "choice": "deny"}
-{"ts": 1797663071.9258354, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663072.43027, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663072.929792, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663071.9258354, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663072.43027, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663072.929792, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 [telegram] stranger message from id=777 at=2026-12-19 06:51:12 +0000 (not on the allowlist: ignored)
 [telegram] pairing request from user 777
 [telegram] stranger message from id=888 at=2026-12-19 06:51:12 +0000 (not on the allowlist: ignored)
 [telegram] stranger message from id=999 at=2026-12-19 06:51:12 +0000 (not on the allowlist: ignored)
 [telegram] stranger message from id=999 at=2026-12-19 06:51:12 +0000 (not on the allowlist: ignored)
-{"ts": 1797663073.4334843, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663073.4334843, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663073.4882805, "event": "callback_unrecognised", "data": "ap:-1"}
 {"ts": 1797663073.488388, "event": "callback_unrecognised", "data": "ap:1;2"}
 {"ts": 1797663073.488423, "event": "callback_unrecognised", "data": "ap:"}
@@ -1976,7 +1976,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663073.5934007, "event": "approval", "task": 1000000003, "granted": true}
 {"ts": 1797663073.6967041, "event": "approval", "task": 1000000007, "granted": true}
 {"ts": 1797663073.752204, "event": "approval", "task": 1000000005, "granted": false, "via": "app", "choice": "deny"}
-{"ts": 1797663073.9331539, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663073.9331539, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663073.938011, "event": "inbound", "text": "email my boss the report every morning", "cb": false, "mid": -1797663073936, "channel": "app"}
 {"ts": 1797663073.9382386, "event": "handle_start", "kind": "text", "text": "email my boss the report every morning"}
 {"ts": 1797663073.938582, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -2023,17 +2023,17 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663074.1099849, "event": "turn_end"}
 {"ts": 1797663074.1100688, "event": "turn_end", "deferred": false, "turn_ms": 171}
 {"ts": 1797663074.11038, "event": "turn_path", "path": "model", "lane": "front", "text": "email my boss the report every morning", "mid": -1797663073936, "ids": []}
-{"ts": 1797663074.636714, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663074.636714, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663074.642117, "event": "risk_tier", "task": 10, "tier": "low", "mode": "smart"}
 {"ts": 1797663074.6422539, "event": "read_only_no_card", "task": 10, "cmd": "echo hi"}
 {"ts": 1797663074.688975, "event": "risk_tier", "task": 11, "tier": "medium", "mode": "smart"}
 {"ts": 1797663074.7009897, "event": "shell_no_effect", "path": "/tmp/solus-eval-ectyhzd6/scratch"}
-{"ts": 1797663075.1403494, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663075.1403494, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663075.1466224, "event": "mcp_ready", "servers": 1, "tools": 0, "problems": 0}
 {"ts": 1797663075.146723, "event": "mcp_approved", "hash": "759d4b3bfbaf"}
 {"ts": 1797663075.1493514, "event": "mcp_ready", "servers": 1, "tools": 0, "problems": 0}
 {"ts": 1797663075.1494162, "event": "mcp_approved", "hash": "50010a0e7613"}
-{"ts": 1797663075.6425517, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663075.6425517, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663075.6510298, "event": "boot_rev", "rev": "bd49a237"}
 {"ts": 1797663075.6516945, "event": "redeliver_sweep", "seen": 0, "requeued": 0, "empty": 0}
 {"ts": 1797663075.6526005, "event": "boot", "interrupted": 1, "rss_mb": 201.7, "prev_exit": "first", "down_s": null}
@@ -2041,7 +2041,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663075.6601276, "event": "boot_rev", "rev": "bd49a237"}
 {"ts": 1797663075.6602623, "event": "redeliver_sweep", "seen": 0, "requeued": 0, "empty": 0}
 {"ts": 1797663075.6607926, "event": "boot", "interrupted": 0, "rss_mb": 201.7, "prev_exit": "first", "down_s": null}
-{"ts": 1797663076.1469054, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663076.1469054, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663076.1524773, "event": "risk_tier", "task": 100, "tier": "high", "mode": "smart"}
 {"ts": 1797663076.2029138, "event": "risk_tier", "task": 101, "tier": "high", "mode": "smart"}
 {"ts": 1797663076.2546017, "event": "risk_tier", "task": 102, "tier": "high", "mode": "smart"}
@@ -2052,7 +2052,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663076.508246, "event": "risk_tier", "task": 107, "tier": "high", "mode": "smart"}
 {"ts": 1797663076.5583117, "event": "risk_tier", "task": 108, "tier": "block", "mode": "smart"}
 {"ts": 1797663076.6080153, "event": "risk_tier", "task": 109, "tier": "block", "mode": "smart"}
-{"ts": 1797663077.1503851, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663077.1503851, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663077.155259, "event": "shell_out_of_reach_precard", "task": 1, "path": "/home/tester/Documents/route"}
 {"ts": 1797663077.1560514, "event": "shell_out_of_reach_precard", "task": 1, "path": "/sdcard/DCIM/about"}
 {"ts": 1797663077.1571763, "event": "shell_out_of_reach_precard", "task": 1, "path": "/home/tester/Documents"}
@@ -2061,10 +2061,10 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663077.1600292, "event": "shell_out_of_reach_precard", "task": 1, "path": "/home/tester/Documents/about"}
 {"ts": 1797663077.160948, "event": "shell_out_of_reach_precard", "task": 1, "path": "/home/tester/Documents"}
 {"ts": 1797663077.1619143, "event": "shell_out_of_reach_precard", "task": 1, "path": "/home/tester/Documents"}
-{"ts": 1797663077.6522114, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663077.6522114, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663077.6577213, "event": "shell_out_of_reach_precard", "task": 1, "path": "/home/tester/Documents/notes.txt"}
 {"ts": 1797663077.6591823, "event": "shell_out_of_reach_precard", "task": 1, "path": "/home/tester/Documents/tmp"}
-{"ts": 1797663078.1557858, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663078.1557858, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663078.1609936, "event": "risk_tier", "task": 100, "tier": "block", "mode": "smart"}
 {"ts": 1797663078.2105098, "event": "risk_tier", "task": 101, "tier": "block", "mode": "smart"}
 {"ts": 1797663078.2619488, "event": "risk_tier", "task": 102, "tier": "high", "mode": "smart"}
@@ -2076,7 +2076,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663078.5221825, "event": "risk_tier", "task": 106, "tier": "high", "mode": "smart"}
 {"ts": 1797663078.5719507, "event": "approval", "task": 1000000002, "granted": false, "via": "app", "choice": "deny"}
 {"ts": 1797663078.6271496, "event": "approval_gate", "task": 106, "granted": false}
-{"ts": 1797663079.1568222, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663079.1568222, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663079.1621096, "event": "risk_tier", "task": 200, "tier": "medium", "mode": "manual"}
 {"ts": 1797663079.2117407, "event": "approval", "task": 1000000001, "granted": true}
 {"ts": 1797663079.2664988, "event": "approval_gate", "task": 200, "granted": true}
@@ -2089,7 +2089,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663079.4868553, "event": "approval_gate", "task": 203, "granted": false}
 {"ts": 1797663079.4903686, "event": "risk_tier", "task": 204, "tier": "high", "mode": "manual"}
 {"ts": 1797663079.5395973, "event": "risk_tier", "task": 205, "tier": "high", "mode": "manual"}
-{"ts": 1797663079.6579218, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
+{"ts": 1797663079.6579218, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663079.7135565, "event": "approval", "task": -1, "granted": false, "via": "app", "choice": "deny"}
 ____________ test_a_fetched_page_keeps_the_lines_the_page_lays_out _____________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
@@ -2132,8 +2132,8 @@ E        +  where 0 = len([])
 
 tests/test_fixes.py:15196: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663080.3358746, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663080.3372433, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663080.3358746, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663080.3372433, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 _________________ test_deny_blocks_command_and_task_still_ends _________________
 [gw1] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -2146,7 +2146,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f9a1d5511d0>
         # bound would be refused before the card and the test would be asserting a
         # card for a command that cannot run. tmp_path is his folder here; the
         # assertion is untouched.
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
+        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path))
         marker = tmp_path / "ran.txt"
         app, srv = make_app(
             tmp_path, _approval_script(f"git push origin main; touch {marker}"))
@@ -2191,8 +2191,8 @@ E       assert False
 
 tests/test_core_regress.py:157: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663064.559426, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663064.5606823, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663064.559426, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663064.5606823, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663064.561686, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663064.5619545, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663064.5621178, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -2261,7 +2261,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_
         # that only exits 0 leaves an empty file, so the soak reports "it is gone
         # 120s after it started" about a service this harness never started. The
         # stand-in is a real process with its pid where the app would put it.
-        pid_file = tmp_path / "root/var/lib/solus/data/solus.pid"
+        pid_file = tmp_path / "root/var/lib/stick/data/stick.pid"
         _shim(bin_dir, "systemctl", f"""\
     #!/bin/sh
     case "$*" in
@@ -2273,14 +2273,14 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_
     esac
     exit 0
     """)
-        _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+        _shim(bin_dir, "journalctl", '#!/bin/sh\necho "stick up"\nexit 0\n')
         _shim(bin_dir, "runuser", "#!/bin/sh\n"
               'while [ "$1" != "--" ]; do shift; done\n'
               'shift\n'
               'exec "$@"\n')
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("STICK_TEST_FAST")            # step 9 runs for real
+        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -2292,17 +2292,17 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_
         out = r.stdout + r.stderr
 >       assert r.returncode == 0, out
 E       AssertionError: 
-E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/opt/solus
-E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/solus, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/solus
+E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/opt/stick
+E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
 E         [3/9] system user solus
 E           test root: no system user
-E         [3/9] shell user solus-shell
+E         [3/9] shell user stick-shell
 E           test root: no shell user
-E         [4/9] code in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/opt/solus
+E         [4/9] code in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/opt/stick
 E           main is a branch on the remote: resolved to the commit f779cc3176a7 now,
 E           so what lands is this commit and not whatever the branch is by then
 E           cloning /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/src (main)
@@ -2310,9 +2310,9 @@ E           code: f779cc3176a7
 E           build stamp: f779cc3176a7
 E         [5/9] python venv + dependencies
 E           environment: not judged (no pyvenv.cfg: this is a test root, not a built venv)
-E         [6/9] config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/solus/config.yaml
-E           overrides applied: telegram on, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/solus/data, app api off
-E         [7/9] keys in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/solus/solus.env
+E         [6/9] config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick/config.yaml
+E           overrides applied: telegram on, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/stick/data, app api off
+E         [7/9] keys in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick/stick.env
 E           kept the keys already in the file (names only): OPENROUTER_API_KEY
 E           the agent shell cannot be sandboxed as solus will see it (in a transient unit carrying the unit's capabilities)
 E             System has not been booted with systemd as init system (PID 1). Can't operate.
@@ -2321,7 +2321,7 @@ E           It is required, so a shell command is refused with that reason
 E           instead of running unconfined: the shell is unusable until this
 E           is fixed. This is the one thing the install could not prove.
 E         [7/9] log rotation
-E           installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+E           installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
 E         [8/9] systemd unit + operator command
 E         [9/9] preflight, start, health
 E         config ok
@@ -2341,7 +2341,7 @@ E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
-E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/solus/solus.env and restart it: systemctl restart solus
+E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick/stick.env and restart it: systemctl restart solus
 E         /home/tester/solus/backend/../deploy/install.sh: line 206: 31896 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
 E         
 E         install: FAILED the sandbox proof: a shell command and a background
@@ -2386,8 +2386,8 @@ E       AssertionError: assert 'i work at grocerly as a backend engineer' in ['T
 
 tests/test_fixes.py:8585: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663084.9806411, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663084.9819376, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663084.9806411, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663084.9819376, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663084.9862654, "event": "auto_remember", "kind": "fact", "text": "Tester works at Grocerly as a backend engineer"}
 ___________ test_a_front_turn_stores_a_first_person_fact_end_to_end ____________
 [gw3] linux -- Python 3.13.18 /home/claude/venv/bin/python3
@@ -2426,8 +2426,8 @@ E        +  where False = any(<generator object test_a_front_turn_stores_a_first
 
 tests/test_fixes.py:8614: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663085.7943015, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663085.79564, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663085.7943015, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663085.79564, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663085.7976642, "event": "inbound", "text": "i work at grocerly as a backend engineer", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663085.7979221, "event": "handle_start", "kind": "text", "text": "i work at grocerly as a backend engineer"}
 {"ts": 1797663085.7980607, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -2467,8 +2467,8 @@ E         Use -v to get more diff
 
 tests/test_fixes.py:8652: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663087.161486, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663087.1627538, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663087.161486, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663087.1627538, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 _________________ test_the_preflight_runs_where_the_unit_runs __________________
 [gw3] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -2482,7 +2482,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflig
               '#!/bin/sh\n[ "$1" = "-u" ] && shift 2\n[ "$1" = "--" ] && shift\n'
               'exec "$@"\n')
         log = tmp_path / "systemctl.log"
-        pid_file = tmp_path / "root/var/lib/solus/data/solus.pid"
+        pid_file = tmp_path / "root/var/lib/stick/data/stick.pid"
         # A FAKE SYSTEMD STILL HAS TO LEAVE A LIVE PID (main 12-16): the install's
         # soak check reads the pid the app writes when it starts, and with a
         # systemctl that only logs, nothing ever writes one - so the soak read an
@@ -2500,11 +2500,11 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflig
     esac
     exit 0
     """)
-        _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+        _shim(bin_dir, "journalctl", '#!/bin/sh\necho "stick up"\nexit 0\n')
         _venv_shim(bin_dir)
         env = _env(tmp_path, repo, bin_dir)
-        env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-        env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+        env.pop("STICK_TEST_FAST")            # step 9 runs for real
+        env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
         try:
             r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                                text=True, timeout=300)
@@ -2516,17 +2516,17 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflig
         out = r.stdout + r.stderr
 >       assert r.returncode == 0, out
 E       AssertionError: 
-E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/opt/solus
-E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/solus, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/solus
+E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/opt/stick
+E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
 E         [3/9] system user solus
 E           test root: no system user
-E         [3/9] shell user solus-shell
+E         [3/9] shell user stick-shell
 E           test root: no shell user
-E         [4/9] code in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/opt/solus
+E         [4/9] code in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/opt/stick
 E           main is a branch on the remote: resolved to the commit 1fdb28f08bcc now,
 E           so what lands is this commit and not whatever the branch is by then
 E           cloning /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/src (main)
@@ -2534,9 +2534,9 @@ E           code: 1fdb28f08bcc
 E           build stamp: 1fdb28f08bcc
 E         [5/9] python venv + dependencies
 E           environment: not judged (no pyvenv.cfg: this is a test root, not a built venv)
-E         [6/9] config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/solus/config.yaml
-E           overrides applied: telegram on, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/solus/data, app api off
-E         [7/9] keys in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/solus/solus.env
+E         [6/9] config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick/config.yaml
+E           overrides applied: telegram on, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/stick/data, app api off
+E         [7/9] keys in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick/stick.env
 E           kept the keys already in the file (names only): OPENROUTER_API_KEY
 E           the agent shell cannot be sandboxed as solus will see it (in a transient unit carrying the unit's capabilities)
 E             System has not been booted with systemd as init system (PID 1). Can't operate.
@@ -2545,7 +2545,7 @@ E           It is required, so a shell command is refused with that reason
 E           instead of running unconfined: the shell is unusable until this
 E           is fixed. This is the one thing the install could not prove.
 E         [7/9] log rotation
-E           installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+E           installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
 E         [8/9] systemd unit + operator command
 E         [9/9] preflight, start, health
 E         config ok
@@ -2565,7 +2565,7 @@ E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
-E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/solus/solus.env and restart it: systemctl restart solus
+E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick/stick.env and restart it: systemctl restart solus
 E         /home/tester/solus/backend/../deploy/install.sh: line 206: 32113 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
 E         
 E         install: FAILED the sandbox proof: a shell command and a background
@@ -2769,8 +2769,8 @@ E           A diff here is a change in what the model is told. If it is intended
 
 tests/test_front_message_unchanged.py:66: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663098.6240788, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663098.6255498, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663098.6240788, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663098.6255498, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 ________________ test_text_approve_command_answers_pending_ask _________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -2817,8 +2817,8 @@ E       assert False
 
 tests/test_core_regress.py:265: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663080.8518322, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663080.853128, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663080.8518322, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663080.853128, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663080.8541198, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663080.854355, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663080.8544972, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -2901,8 +2901,8 @@ E         Use -v to get more diff
 
 tests/test_core_regress.py:399: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663101.0732417, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663101.0745027, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663101.0732417, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663101.0745027, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663101.0755649, "event": "inbound", "text": "ship both", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663101.0758007, "event": "handle_start", "kind": "text", "text": "ship both"}
 {"ts": 1797663101.0759227, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -2991,8 +2991,8 @@ E         Use -v to get more diff
 
 tests/test_core_regress.py:424: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663101.2423553, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663101.2436059, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663101.2423553, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663101.2436059, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663101.2445176, "event": "inbound", "text": "ship both", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663101.2447333, "event": "handle_start", "kind": "text", "text": "ship both"}
 {"ts": 1797663101.2448597, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -3090,8 +3090,8 @@ E       assert 'light_turn_needs_tools' in ['inbound', 'handle_start', 'config_g
 
 tests/test_light_turn.py:256: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663101.2513175, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663101.2525988, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663101.2513175, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663101.2525988, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663101.253553, "event": "inbound", "text": "move it to Thursday", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663101.2537932, "event": "handle_start", "kind": "text", "text": "move it to Thursday"}
 {"ts": 1797663101.2539291, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -3132,8 +3132,8 @@ E        +  where 2 = len(['Working on slow thing now.', 'Worker done\n(The work
 
 tests/test_one_ask_one_message_while_it_runs.py:87: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663102.7765007, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663102.7777405, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663102.7765007, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663102.7777405, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663102.7786677, "event": "inbound", "text": "do the slow thing", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663102.7789476, "event": "handle_start", "kind": "text", "text": "do the slow thing"}
 {"ts": 1797663102.7791018, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -3205,8 +3205,8 @@ E        +  where 0 = len([])
 
 tests/test_risk.py:759: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663103.8869908, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663103.8882508, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663103.8869908, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663103.8882508, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 _____________ test_stale_approval_tap_after_resolution_is_harmless _____________
 [gw1] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -3258,8 +3258,8 @@ E       assert False
 
 tests/test_core_regress.py:177: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663084.7826614, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663084.7839506, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663084.7826614, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663084.7839506, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663084.784938, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663084.7851481, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663084.785273, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -3387,8 +3387,8 @@ E         Use -v to get more diff
 
 tests/test_one_conversation.py:95: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663105.0900798, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663105.0914886, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663105.0900798, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663105.0914886, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663105.1006844, "event": "inbound", "text": "my flight is at 6pm tomorrow", "cb": false, "mid": 101, "channel": "telegram"}
 {"ts": 1797663105.1009486, "event": "handle_start", "kind": "text", "text": "my flight is at 6pm tomorrow"}
 {"ts": 1797663105.101079, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -3465,8 +3465,8 @@ E        +    where <built-in method startswith of str object at 0x7fa9456d0290>
 
 tests/test_risk.py:125: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663105.735363, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663105.7366836, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663105.735363, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663105.7366836, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663105.7384799, "event": "risk_tier", "task": 1, "tier": "high", "mode": "smart"}
 ___________ test_a_package_install_is_one_card_that_says_both_things ___________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
@@ -3490,8 +3490,8 @@ E        +  where 0 = len([])
 
 tests/test_risk.py:720: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663105.78647, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663105.7876644, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663105.78647, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663105.7876644, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 ___________ test_the_front_turn_asks_once_for_a_high_network_command ___________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -3515,8 +3515,8 @@ E        +  where 0 = len([])
 
 tests/test_risk.py:738: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663106.3148339, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663106.3160477, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663106.3148339, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663106.3160477, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 __________ test_the_front_turn_runs_a_high_network_command_on_one_yes __________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -3532,8 +3532,8 @@ E        +  where 0 = len([])
 
 tests/test_risk.py:748: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663106.8338428, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663106.8352695, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663106.8338428, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663106.8352695, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 ____________ test_an_unreadable_config_is_not_a_config_that_says_no ____________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -3548,19 +3548,19 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fa9446bec80>
         nobody can read, so the shell is refused and the reason says which file.
         The shape is nanobot's sandbox_check (state + reason, "disabled" kept apart
         from "unavailable")."""
-        monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
+        monkeypatch.delenv("STICK_REQUIRE_SANDBOX", raising=False)
         monkeypatch.setattr(shellrun, "sandbox_state",
                             lambda: {"state": "failed",
                                      "reason": "launcher_missing", "detail": ""})
         good = tmp_path / "c.yaml"
         good.write_text("limits:\n  shell_sandbox_required: true\n")
-        monkeypatch.setenv("SOLUS_CONFIG", str(good))
+        monkeypatch.setenv("STICK_CONFIG", str(good))
         assert shellrun.require_sandbox() is True
         good.write_text("limits:\n  shell_sandbox_required: false\n")
         assert shellrun.require_sandbox() is False
     
         # no config at all: a Fresh box, nothing required, and the command runs
-        monkeypatch.setenv("SOLUS_CONFIG", str(tmp_path / "missing.yaml"))
+        monkeypatch.setenv("STICK_CONFIG", str(tmp_path / "missing.yaml"))
         assert shellrun.require_sandbox_state()["state"] == "not_required"
         rc, note, out = _go("echo hi")
         assert rc == 0 and "hi" in out, (rc, note, out)
@@ -3568,7 +3568,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fa9446bec80>
         # there, and unparseable: strict, refused, and the note says why
         bad = tmp_path / "bad.yaml"
         bad.write_text("limits: [\n")
-        monkeypatch.setenv("SOLUS_CONFIG", str(bad))
+        monkeypatch.setenv("STICK_CONFIG", str(bad))
         assert shellrun.require_sandbox_state()["state"] == "cannot_tell"
         assert shellrun.require_sandbox() is True
         rc, note, out = _go("echo hi")
@@ -3687,8 +3687,8 @@ E           AssertionError: no approval ask for force push
 
 tests/test_fixes.py:5660: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663090.8457553, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663090.8470607, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663090.8457553, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663090.8470607, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663090.84829, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663090.848506, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663090.8486788, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -3797,8 +3797,8 @@ E            +    where <built-in method startswith of str object at 0x7f13ea4e4
 
 tests/test_fixes.py:5705: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663111.7078278, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663111.7091415, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663111.7078278, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663111.7091415, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663111.7113166, "event": "risk_tier", "task": 1, "tier": "high", "mode": "smart"}
 __________ test_the_turn_cards_the_network_and_the_grant_is_used_once __________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
@@ -3867,8 +3867,8 @@ E        +  where {} = <stick.agent.Stick object at 0x7fa9414d4e10>.pending_appr
 
 tests/test_shell_network_gate.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663107.5650775, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663107.5665476, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663107.5650775, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663107.5665476, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663107.5699413, "event": "risk_tier", "task": 1, "tier": "medium", "mode": "smart"}
 _____________ test_a_multipart_alternative_prefers_the_plain_part ______________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
@@ -4182,8 +4182,8 @@ E         + 18:30
 
 tests/test_reminders_memory.py:1124: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663112.3281615, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663112.3294735, "event": "data_modes", "line": "made the data folder private: mid 775->700, out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663112.3281615, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663112.3294735, "event": "data_modes", "line": "made the data folder private: mid 775->700, out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 ____________________ test_too_long_command_is_not_a_denial _____________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4294,8 +4294,8 @@ E            +  where 1 = len(['I restarted while I was working on "research the
 
 tests/test_the_turn_a_restart_cut.py:60: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663138.531512, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663138.5328526, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663138.531512, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663138.5328526, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663138.5374835, "event": "turn_interrupted", "id": 1, "text": "research the best llm apis and compare them", "tries": 1}
 {"ts": 1797663138.5392413, "event": "turn_interrupted_notice", "n": 1, "too_old": 0, "gave_up": 0}
 {"ts": 1797663138.5409484, "event": "boot_rev", "rev": "bd49a237"}
@@ -4329,7 +4329,7 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
 >       assert result["ok"], "\n".join(result["lines"])
 E       AssertionError: source: /home/tester/solus
 E                 64f80c7 -> bd49a23 -> back to 64f80c7
-E                 soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 E         [1/5] an install with data, upgraded once
 E                 install output, last 15 lines:
 E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4338,17 +4338,17 @@ E                 |   It is required, so a shell command is refused with that re
 E                 |   instead of running unconfined: the shell is unusable until this
 E                 |   is fixed. This is the one thing the install could not prove.
 E                 | [7/9] log rotation
-E                 |   installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+E                 |   installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
 E                 | [8/9] systemd unit + operator command
 E                 |   rehearsal: systemd is not called here; the unit above is what a VPS runs
 E                 | [9/9] preflight, start, health
 E                 | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 | telegram allowlist: 1 id(s) parsed (424242)
 E                 | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-E                 | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed (exit 1: the install printed no post-soak line)
-E         PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/solus/config.rehearsal.yaml)
+E         PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/stick/config.rehearsal.yaml)
 E         PASS  it answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the f)
 E         PASS  the upgrade went through (exit 0)
 E         PASS  the agent was still answering after the soak (still answering 5s after it started)
@@ -4372,7 +4372,7 @@ tests/test_rollback_rehearsal.py:27: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 source: /home/tester/solus
         64f80c7 -> bd49a23 -> back to 64f80c7
-        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 [1/5] an install with data, upgraded once
         install output, last 15 lines:
         |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4381,17 +4381,17 @@ source: /home/tester/solus
         |   instead of running unconfined: the shell is unusable until this
         |   is fixed. This is the one thing the install could not prove.
         | [7/9] log rotation
-        |   installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+        |   installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
         | [8/9] systemd unit + operator command
         |   rehearsal: systemd is not called here; the unit above is what a VPS runs
         | [9/9] preflight, start, health
         | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         | telegram allowlist: 1 id(s) parsed (424242)
         | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-        | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+        | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed (exit 1: the install printed no post-soak line)
-PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/solus/config.rehearsal.yaml)
+PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/stick/config.rehearsal.yaml)
 PASS  it answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the f)
 PASS  the upgrade went through (exit 0)
 PASS  the agent was still answering after the soak (still answering 5s after it started)
@@ -4457,8 +4457,8 @@ E        +  where 0 = len([])
 
 tests/test_second_factor.py:332: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663148.202939, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663148.2042265, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663148.202939, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663148.2042265, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 _____________ test_a_smart_mode_card_says_it_cannot_be_remembered ______________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4528,8 +4528,8 @@ E       AssertionError: no card with 'git push origin main': [('text', 'Pushed\n
 
 tests/test_standing_from_card.py:30: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663128.881436, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663128.8825638, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663128.881436, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663128.8825638, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663128.8834822, "event": "inbound", "text": "ship it", "cb": false, "mid": 1, "channel": "telegram"}
 {"ts": 1797663128.8837097, "event": "handle_start", "kind": "text", "text": "ship it"}
 {"ts": 1797663128.8838336, "event": "config_generation", "rev": 1, "approval": "smart"}
@@ -4601,8 +4601,8 @@ E        +  where 8316 = len('exit 0 (no bubblewrap sandbox: bubblewrap is not i
 
 tests/test_phone.py:143: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663149.5458498, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663149.5470407, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663149.5458498, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663149.5470407, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 _______________________ test_shell_output_and_exit_code ________________________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4630,8 +4630,8 @@ E         + exit 3 (no bubblewrap sandbox: bubblewrap is not installed; landlock
 
 tests/test_phone.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663150.0742705, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663150.0756373, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663150.0742705, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663150.0756373, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 ____________ test_forced_final_on_errors_states_no_unverified_count ____________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4739,8 +4739,8 @@ E           assert None
 
 tests/test_watch_card_path.py:48: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663162.399259, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663162.400697, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663162.399259, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663162.400697, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 ________________ test_the_words_path_finds_a_card_created_watch ________________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4770,8 +4770,8 @@ E            +    where <built-in method startswith of str object at 0x7f13f1cdb
 
 tests/test_watch_card_path.py:96: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663162.9321165, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663162.9333613, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663162.9321165, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663162.9333613, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 _________ test_the_real_tap_sets_the_watch_and_the_reply_names_the_id __________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4796,8 +4796,8 @@ E            +    where <built-in method startswith of str object at 0x7f13e5aff
 
 tests/test_watch_card_path.py:142: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663163.453701, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663163.4550133, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663163.453701, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663163.4550133, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663163.4761527, "event": "approval", "task": 1000000002, "granted": true}
 ________________ test_a_bare_pronoun_stops_the_one_watch_he_has ________________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
@@ -4830,8 +4830,8 @@ E            +    where <built-in method startswith of str object at 0x7f13f1d09
 
 tests/test_watch_card_path.py:189: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663163.9900568, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663163.9915304, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663163.9900568, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663163.9915304, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 ________ test_a_module_that_imports_the_log_runs_and_the_log_comes_back ________
 [gw3] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4897,8 +4897,8 @@ E            +        where <stick.store.Store object at 0x7f13d7def6f0> = <stic
 
 tests/test_watch_card_path.py:211: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663164.5120316, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663164.5134065, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663164.5120316, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663164.5134065, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, log.jsonl 664->600, stick.db-wal 644->600"}
 __________________ test_batches_attribution_trust_and_cleanup __________________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -4958,8 +4958,8 @@ E       assert not ['4789']
 
 tests/test_worker_process.py:113: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-{"ts": 1797663165.086288, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663165.087554, "event": "data_modes", "line": "made the data folder private: out 775->700, solus.db-shm 644->600, solus.db 644->600, cfg.yaml 664->600, log.jsonl 664->600, solus.db-wal 644->600"}
+{"ts": 1797663165.086288, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
+{"ts": 1797663165.087554, "event": "data_modes", "line": "made the data folder private: out 775->700, stick.db-shm 644->600, stick.db 644->600, cfg.yaml 664->600, log.jsonl 664->600, stick.db-wal 644->600"}
 {"ts": 1797663165.0962837, "event": "worker_proc_start", "id": 1, "pid": 4779}
 {"ts": 1797663165.519456, "event": "wsub_task_start", "id": 1, "title": "hang"}
 {"ts": 1797663165.523624, "event": "wsub_worker_step_rss", "id": 1, "step": 0, "rss_mb": 60.1, "msgs": 2}
@@ -4980,7 +4980,7 @@ E       AssertionError: source: /home/tester/solus
 E                 upgrading from 64f80c7 to bd49a23 (main)
 E         [1/6] an origin with the old revision and the new one
 E         PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
-E                 soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 E         [2/6] install the old revision and use it
 E                 install output, last 15 lines:
 E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -4989,18 +4989,18 @@ E                 |   It is required, so a shell command is refused with that re
 E                 |   instead of running unconfined: the shell is unusable until this
 E                 |   is fixed. This is the one thing the install could not prove.
 E                 | [7/9] log rotation
-E                 |   installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+E                 |   installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
 E                 | [8/9] systemd unit + operator command
 E                 |   rehearsal: systemd is not called here; the unit above is what a VPS runs
 E                 | [9/9] preflight, start, health
 E                 | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 | telegram allowlist: 1 id(s) parsed (424242)
 E                 | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-E                 | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 E         FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))
-E         PASS  the old revision answers a message (/tmp/solus-upgrade-ei9l6q9s/root/etc/solus/config.rehearsal.yaml)
+E         PASS  the old revision answers a message (/tmp/solus-upgrade-ei9l6q9s/root/etc/stick/config.rehearsal.yaml)
 E         PASS  the old revision answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the first one, or run <co)
 E         PASS  a pairing exists before the upgrade (approved [424242])
 E         [3/6] what he has before the upgrade
@@ -5032,7 +5032,7 @@ source: /home/tester/solus
         upgrading from 64f80c7 to bd49a23 (main)
 [1/6] an origin with the old revision and the new one
 PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
-        soak: 5s per install (a deploy waits SOLUS_SOAK_SECONDS=120; the install itself is real)
+        soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 [2/6] install the old revision and use it
         install output, last 15 lines:
         |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
@@ -5041,18 +5041,18 @@ PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new b
         |   instead of running unconfined: the shell is unusable until this
         |   is fixed. This is the one thing the install could not prove.
         | [7/9] log rotation
-        |   installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)
+        |   installed /etc/logrotate.d/stick (data/log.jsonl: weekly, 4 kept)
         | [8/9] systemd unit + operator command
         |   rehearsal: systemd is not called here; the unit above is what a VPS runs
         | [9/9] preflight, start, health
         | [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         | telegram allowlist: 1 id(s) parsed (424242)
         | note: no sandbox in force (bubblewrap is not installed), shell runs without it
-        | bubblewrap unavailable and SOLUS_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
+        | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))
-PASS  the old revision answers a message (/tmp/solus-upgrade-ei9l6q9s/root/etc/solus/config.rehearsal.yaml)
+PASS  the old revision answers a message (/tmp/solus-upgrade-ei9l6q9s/root/etc/stick/config.rehearsal.yaml)
 PASS  the old revision answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the first one, or run <co)
 PASS  a pairing exists before the upgrade (approved [424242])
 [3/6] what he has before the upgrade

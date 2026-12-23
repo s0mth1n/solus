@@ -36,9 +36,9 @@ def test_ssh_is_refused_and_says_why():
 def test_the_app_data_folder_databases_and_secrets_store_are_refused(tmp_path):
     cfg = _cfg(tmp_path)
     (tmp_path / "out").mkdir(exist_ok=True)
-    for name, word in (("solus.db", "database"),
+    for name, word in (("stick.db", "database"),
                        ("store.sqlite3", "database"),
-                       ("solus.db-wal", "database"),
+                       ("stick.db-wal", "database"),
                        ("secrets.json", "secrets store"),
                        ("secrets.key", "secrets store"),
                        ("log.jsonl", "own log"),
@@ -94,7 +94,7 @@ def test_a_shell_command_that_names_a_denied_place_is_refused(tmp_path):
                 "cat " + os.path.join(HOME, ".ssh", "id_rsa"),
                 "cp ~/.ssh/id_ed25519 /tmp/x",
                 "echo hi > ~/.ssh/authorized_keys",
-                f"sqlite3 {tmp_path}/solus.db .dump",
+                f"sqlite3 {tmp_path}/stick.db .dump",
                 f"cat {tmp_path}/secrets.json"):
         why = deny.refuse_command(cmd, cfg)
         assert why and why.startswith("denied:"), (cmd, why)
@@ -117,7 +117,7 @@ def test_a_file_tool_refuses_a_denied_path_and_reads_a_real_file(tmp_path):
     assert "Pune" in out, out
 
     bad = asyncio.run(tools.run_tool("read_file",
-                                     {"path": str(tmp_path / "solus.db")},
+                                     {"path": str(tmp_path / "stick.db")},
                                      ctx))
     assert bad.startswith("denied:"), bad
     assert "database" in bad and "the team" not in bad, bad
@@ -149,7 +149,7 @@ def test_the_config_the_app_was_started_with_is_refused(tmp_path):
     assert why and why.startswith("I will not read that file."), why
     assert "app's own credentials" in why, why
     # and the env file next to it, which the deploy puts there
-    why = deny.refuse(str(tmp_path / "solus.env"), cfg)
+    why = deny.refuse(str(tmp_path / "stick.env"), cfg)
     assert why and why.startswith("I will not read that file."), why
 
 
@@ -193,12 +193,12 @@ def test_the_sandbox_switch_is_the_environment_not_the_file(tmp_path):
                  "    api_key_env: NVIDIA_API_KEY\n    model: m\n")
     os.environ["NVIDIA_API_KEY"] = "sk-x"
     try:
-        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
+        os.environ.pop("STICK_REQUIRE_SANDBOX", None)
         assert config_mod.load(str(p)).shell_sandbox_required is False
-        os.environ["SOLUS_REQUIRE_SANDBOX"] = "1"
+        os.environ["STICK_REQUIRE_SANDBOX"] = "1"
         assert config_mod.load(str(p)).shell_sandbox_required is True
     finally:
-        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
+        os.environ.pop("STICK_REQUIRE_SANDBOX", None)
 
 
 def test_the_apps_own_token_is_refused_without_a_cfg(tmp_path):

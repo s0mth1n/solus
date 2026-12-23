@@ -4,7 +4,7 @@ A worker that builds its deliverable with a shell redirect (`> notes.txt`)
 never calls file_done, so the only way that file reaches the owner is
 `_task_scratch_files`, which scans the task's scratch for what is actually
 there. The scratch moved from `<data_dir>/out/w<tid>` to
-`<workspace>/.solus-out/w<tid>` on 12-16 (shellrun.scratch_root says why: the
+`<workspace>/.stick-out/w<tid>` on 12-16 (shellrun.scratch_root says why: the
 data dir is 0750 and bwrap runs as the shell user), and this reader was left
 walking the old path, so on a normal box it found nothing.
 
@@ -30,7 +30,7 @@ def _worker_file(root, name="notes.txt", text="the fare was 4120\n"):
 def test_a_file_in_the_workspace_scratch_is_found(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     app, _srv = make_app(tmp_path, {})
     want = _worker_file(shellrun.task_scratch(7))
 
@@ -44,7 +44,7 @@ def test_a_file_in_the_workspace_scratch_is_found(tmp_path, monkeypatch):
 def test_a_file_in_the_data_dir_fallback_is_still_found(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     app, _srv = make_app(tmp_path, {})
     fallback = os.path.join(app.cfg.data_dir, "out", "w7")
     want = _worker_file(fallback)

@@ -29,7 +29,7 @@ def _soak_text(install=None) -> str:
 
 
 def _box(tmp_path, answers_then_hangs: bool, spawn_child: bool = False):
-    prefix = tmp_path / "opt" / "solus"
+    prefix = tmp_path / "opt" / "stick"
     (prefix / "venv" / "bin").mkdir(parents=True)
     (prefix / "backend").mkdir()
     data = tmp_path / "data"
@@ -70,7 +70,7 @@ def _box(tmp_path, answers_then_hangs: bool, spawn_child: bool = False):
     py.chmod(0o755)
     # a live pid, because the soak checks it is still there
     holder = subprocess.Popen(["sleep", "60"])
-    (data / "solus.pid").write_text(str(holder.pid))
+    (data / "stick.pid").write_text(str(holder.pid))
     return prefix, data, etc, holder
 
 
@@ -80,8 +80,8 @@ def _run(tmp_path, answers_then_hangs, install=None, spawn_child=False,
     script = (
         "set -u\n"
         f"DATADIR={data}\nPREFIX={prefix}\nETC={etc}\nstartlog=''\n"
-        "SOLUS_SOAK_SECONDS=1\n"
-        f"SOLUS_SOAK_HEALTH_TIMEOUT={health_timeout}\n"
+        "STICK_SOAK_SECONDS=1\n"
+        f"STICK_SOAK_HEALTH_TIMEOUT={health_timeout}\n"
         + _soak_text(install) + "\nsoak_check\n")
     try:
         p = subprocess.run(["bash", "-c", script], capture_output=True,

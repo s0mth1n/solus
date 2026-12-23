@@ -1,6 +1,6 @@
 """The install.sh cases whose clock is load-bearing.
 
-test_an_install_with_no_working_channel_still_finishes pops SOLUS_TEST_FAST so
+test_an_install_with_no_working_channel_still_finishes pops STICK_TEST_FAST so
 step 9 runs for real, and the fake service needs actual seconds to come up.
 Shimming sleep to make it faster (measured 2026-12-16: scaled 50x, 2.76 s)
 makes install.sh report "the service is up and did not stay healthy" and exit 1,
@@ -72,7 +72,7 @@ def test_an_install_with_no_working_channel_still_finishes(tmp_path):
     # that only exits 0 leaves an empty file, so the soak reports "it is gone
     # 120s after it started" about a service this harness never started. The
     # stand-in is a real process with its pid where the app would put it.
-    pid_file = tmp_path / "root/var/lib/solus/data/solus.pid"
+    pid_file = tmp_path / "root/var/lib/stick/data/stick.pid"
     _shim(bin_dir, "systemctl", f"""\
 #!/bin/sh
 case "$*" in
@@ -84,15 +84,15 @@ case "$*" in
 esac
 exit 0
 """)
-    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "stick up"\nexit 0\n')
     _shim(bin_dir, "runuser", "#!/bin/sh\n"
           'while [ "$1" != "--" ]; do shift; done\n'
           'shift\n'
           'exec "$@"\n')
     unit_log = _shim_systemd_run(bin_dir, tmp_path)
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+    env.pop("STICK_TEST_FAST")            # step 9 runs for real
+    env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
     try:
         r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                            text=True, timeout=300)
@@ -108,7 +108,7 @@ exit 0
     assert "no channel can" in out, out
     assert "Put a working one in" in out, out
     assert "--uid=solus" in unit_log.read_text()   # the shim, not the host's
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     assert manifest.read_text().splitlines()[0].startswith("# complete"), \
         manifest.read_text()
 
@@ -121,7 +121,7 @@ def test_the_preflight_runs_where_the_unit_runs(tmp_path):
           '#!/bin/sh\n[ "$1" = "-u" ] && shift 2\n[ "$1" = "--" ] && shift\n'
           'exec "$@"\n')
     log = tmp_path / "systemctl.log"
-    pid_file = tmp_path / "root/var/lib/solus/data/solus.pid"
+    pid_file = tmp_path / "root/var/lib/stick/data/stick.pid"
     # A FAKE SYSTEMD STILL HAS TO LEAVE A LIVE PID (main 12-16): the install's
     # soak check reads the pid the app writes when it starts, and with a
     # systemctl that only logs, nothing ever writes one - so the soak read an
@@ -139,12 +139,12 @@ case "$*" in
 esac
 exit 0
 """)
-    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "stick up"\nexit 0\n')
     _venv_shim(bin_dir)
     unit_log = _shim_systemd_run(bin_dir, tmp_path)
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+    env.pop("STICK_TEST_FAST")            # step 9 runs for real
+    env["STICK_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
     try:
         r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                            text=True, timeout=300)
@@ -172,14 +172,14 @@ def test_a_failed_health_does_not_finish_as_success(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
-    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "stick up"\nexit 0\n')
     _shim(bin_dir, "runuser", "#!/bin/sh\n"
           'while [ "$1" != "--" ]; do shift; done\n'
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST")
+    env["STICK_SOAK_SECONDS"] = "0"
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
     out = r.stdout + r.stderr
@@ -193,9 +193,9 @@ def _rehearsal_env(tmp_path, repo, bin_dir, **extra):
     It is the path the repo's own tests and any box without systemd take, and
     it used to judge the install on --health's exit code."""
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST", None)
-    env["SOLUS_NO_SYSTEMD"] = "1"
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST", None)
+    env["STICK_NO_SYSTEMD"] = "1"
+    env["STICK_SOAK_SECONDS"] = "0"
     env.update({k: str(v) for k, v in extra.items()})
     return env
 

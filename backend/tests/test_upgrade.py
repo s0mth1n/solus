@@ -6,7 +6,7 @@ migration that cannot run. The install script runs for real into a temp root,
 so the whole path is the one a box takes.
 
 The systemctl here is not a recorder: it starts and stops a real stub process
-that writes solus.pid and the build record the way the agent does at its own
+that writes stick.pid and the build record the way the agent does at its own
 boot, because the install's no-op rule asks the running process which build it
 loaded. A box with nothing running cannot answer, and every re-run restarts it
 - which is correct, and cannot show a no-op.
@@ -128,7 +128,7 @@ except OSError:
 
 os.makedirs(data, exist_ok=True)
 record = os.path.join(data, ".running-build")
-pid_path = os.path.join(data, "solus.pid")
+pid_path = os.path.join(data, "stick.pid")
 with open(pid_path, "w") as f:
     f.write(str(os.getpid()))
 with open(record, "w") as f:
@@ -156,7 +156,7 @@ def _fakebin(tmp_path):
     The install's no-op rule asks the running process which build it loaded, so
     a box with nothing running cannot answer and every re-run restarts - which
     is right, and cannot show a no-op. This is the smallest service that can be
-    started, stopped and asked: a real process that writes solus.pid and the
+    started, stopped and asked: a real process that writes stick.pid and the
     boot record from the build stamp in the tree, as the agent does at its own
     boot. `restart` does not return until the record is there, so a run that
     follows sees a booted process and not a race.
@@ -187,12 +187,12 @@ def _fakebin(tmp_path):
             alive && kill "$pid" 2>/dev/null
             rm -f {pidfile}
             sleep 0.1
-            nohup python3 {stub} "$SOLUS_ROOT/var/lib/solus/data" \\
-              "$SOLUS_ROOT/opt/solus" {pidfile} >/dev/null 2>&1 &
+            nohup python3 {stub} "$STICK_ROOT/var/lib/stick/data" \\
+              "$STICK_ROOT/opt/stick" {pidfile} >/dev/null 2>&1 &
             echo $! > {pidfile}
             i=0
             while [ $i -lt 100 ]; do
-              [ -f "$SOLUS_ROOT/var/lib/solus/data/.running-build" ] && break
+              [ -f "$STICK_ROOT/var/lib/stick/data/.running-build" ] && break
               sleep 0.05; i=$((i+1))
             done
             exit 0 ;;
@@ -208,10 +208,10 @@ def _fakebin(tmp_path):
 def _env(tmp_path, repo, fakebin):
     e = dict(os.environ)
     e.update({"PATH": f"{fakebin}:{e['PATH']}",
-              "SOLUS_ROOT": str(tmp_path / "root"),
-              "SOLUS_REPO": str(repo), "SOLUS_BRANCH": "main",
-              "SOLUS_TEST_FAST": "1",
-              "SOLUS_TG_TOKEN": "123:fake", "SOLUS_TG_USER_ID": "424242",
+              "STICK_ROOT": str(tmp_path / "root"),
+              "STICK_REPO": str(repo), "STICK_BRANCH": "main",
+              "STICK_TEST_FAST": "1",
+              "STICK_TG_TOKEN": "123:fake", "STICK_TG_USER_ID": "424242",
               "OPENROUTER_API_KEY": "sk-or-test"})
     return e
 
@@ -229,13 +229,13 @@ def box(tmp_path):
     r = _install(tmp_path, bare, fakebin)
     assert r.returncode == 0, r.stdout + r.stderr
     root = tmp_path / "root"
-    data = root / "var/lib/solus"
+    data = root / "var/lib/stick"
     # his data, written by the running version: the db lives in the dir the
     # config's paths.data points at, and the upgrade record sits beside it
     import sqlite3
     datadir = data / "data"
     os.makedirs(datadir / "backups", exist_ok=True)
-    db = datadir / "solus.db"
+    db = datadir / "stick.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, "
                 "v TEXT NOT NULL)")
@@ -244,8 +244,8 @@ def box(tmp_path):
     con.execute("PRAGMA user_version=3")
     con.commit()
     con.close()
-    cfg = (root / "etc/solus/config.yaml").read_text()
-    keys = (root / "etc/solus/solus.env").read_text()
+    cfg = (root / "etc/stick/config.yaml").read_text()
+    keys = (root / "etc/stick/stick.env").read_text()
     yield {"tmp": tmp_path, "src": src, "bare": bare, "fakebin": fakebin,
            "log": log, "root": root, "data": data, "datadir": datadir,
            "db": db, "cfg": cfg, "keys": keys}
@@ -276,7 +276,7 @@ def _pid(box):
 
 
 def _head(box):
-    return _git(box["root"] / "opt/solus", "rev-parse", "HEAD")
+    return _git(box["root"] / "opt/stick", "rev-parse", "HEAD")
 
 
 def _running_build(box):
@@ -312,14 +312,14 @@ def test_an_upgrade_keeps_his_data_config_and_keys(box):
     assert r.returncode == 0, r.stdout + r.stderr
     # it is the new version now
     assert "upgrade preflight" in r.stdout
-    assert (box["root"] / "opt/solus/VERSION").read_text().strip() == "1.0.1"
+    assert (box["root"] / "opt/stick/VERSION").read_text().strip() == "1.0.1"
     # his data is there, and the migration really ran on it
     kv = _read_kv(box["db"])
     assert kv["his_memory"] == "he likes tea"
     assert kv["upgraded_to"] == "1.0.1"
     # config and keys are untouched
-    assert (box["root"] / "etc/solus/config.yaml").read_text() == box["cfg"]
-    assert (box["root"] / "etc/solus/solus.env").read_text() == box["keys"]
+    assert (box["root"] / "etc/stick/config.yaml").read_text() == box["cfg"]
+    assert (box["root"] / "etc/stick/stick.env").read_text() == box["keys"]
     # and the version it came from is recorded, with the backup
     rec = json.loads((box["datadir"] / ".previous-version").read_text())
     assert rec["version"] == "1.0.0"
@@ -333,15 +333,15 @@ def test_a_rollback_puts_the_previous_version_back_with_the_same_data(box):
     r = _install(box["tmp"], box["bare"], box["fakebin"], "--rollback")
     assert r.returncode == 0, r.stdout + r.stderr
     # the code is the old version again
-    assert (box["root"] / "opt/solus/VERSION").read_text().strip() == "1.0.0"
+    assert (box["root"] / "opt/stick/VERSION").read_text().strip() == "1.0.0"
     # the data went back with it, because the old build reads schema 3
     assert "restored" in r.stdout
     kv = _read_kv(box["db"])
     assert kv["his_memory"] == "he likes tea"
     assert "upgraded_to" not in kv
     # config and keys were never touched
-    assert (box["root"] / "etc/solus/config.yaml").read_text() == box["cfg"]
-    assert (box["root"] / "etc/solus/solus.env").read_text() == box["keys"]
+    assert (box["root"] / "etc/stick/config.yaml").read_text() == box["cfg"]
+    assert (box["root"] / "etc/stick/stick.env").read_text() == box["keys"]
     # and the record is consumed, so a second rollback says there is nothing
     assert not (box["datadir"] / ".previous-version").exists()
 
@@ -356,7 +356,7 @@ def test_a_migration_that_cannot_run_changes_nothing(box):
     assert "this migration cannot run" in out
     assert "still running" in out
     # the code is still the old version, and his data is exactly as it was
-    assert (box["root"] / "opt/solus/VERSION").read_text().strip() == "1.0.0"
+    assert (box["root"] / "opt/stick/VERSION").read_text().strip() == "1.0.0"
     assert _read_kv(box["db"]) == before
     assert not (box["datadir"] / ".previous-version").exists()
 
@@ -385,9 +385,9 @@ def test_a_second_upgrade_is_a_no_op(box):
     assert _restarts(box) == restarts, box["log"].read_text()
     assert _pid(box) == pid
     # and nothing was installed over it
-    assert (box["root"] / "etc/solus/config.yaml").read_text() == box["cfg"]
-    assert (box["root"] / "etc/solus/solus.env").read_text() == box["keys"]
-    assert (box["root"] / "opt/solus/VERSION").read_text().strip() == "1.0.1"
+    assert (box["root"] / "etc/stick/config.yaml").read_text() == box["cfg"]
+    assert (box["root"] / "etc/stick/stick.env").read_text() == box["keys"]
+    assert (box["root"] / "opt/stick/VERSION").read_text().strip() == "1.0.1"
     # the process it left alone is still on the code the upgrade put there
     assert _running_build(box) == _head(box)[:12]
 
@@ -446,13 +446,13 @@ def test_a_real_upgrade_restarts_once_and_the_process_is_on_the_new_sha(box):
     assert _restarts(box) == before_restarts + 1, box["log"].read_text()
     new_head = _head(box)
     assert new_head != before_head
-    assert (box["root"] / "opt/solus/VERSION").read_text().strip() == "1.0.1"
+    assert (box["root"] / "opt/stick/VERSION").read_text().strip() == "1.0.1"
     # a new process, on the commit that landed: the record is the line it
     # wrote at its own boot, and /proc says the pid in it is the live one
     assert _pid(box) != before_pid
     assert _running_build(box) == new_head[:12]
     # the stamp it loaded agrees, so the two cannot drift apart quietly
-    assert (box["root"] / "opt/solus/backend/stick/BUILD").read_text() \
+    assert (box["root"] / "opt/stick/backend/stick/BUILD").read_text() \
         .strip() == new_head[:12]
     # and the migration really ran on his data, so this was an upgrade and not
     # a reinstall
@@ -471,7 +471,7 @@ def test_a_no_op_restarts_when_the_code_moved_under_the_process(box):
     before_pid = _pid(box)
     before_restarts = _restarts(box)
     _commit_version(box["src"], box["bare"], "1.0.2")
-    prefix = box["root"] / "opt/solus"
+    prefix = box["root"] / "opt/stick"
     _git(prefix, "fetch", "-q", "origin")
     want = _git(box["src"], "rev-parse", "HEAD")
     _git(prefix, "checkout", "-q", "-f", "--detach", want)

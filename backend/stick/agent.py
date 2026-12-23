@@ -3751,7 +3751,7 @@ class Stick:
         while not self._stopping:
             self._beat("alive")
             # THE PULSE THAT NOBODY COULD READ (main 12-17): on his box this
-            # loop was writing every 20 s into a solus.db-wal that had been
+            # loop was writing every 20 s into a stick.db-wal that had been
             # unlinked under the process, so every other reader - health, the
             # doctor, the box report - saw alive_ts frozen and said the alive
             # loop and the poller had stopped. They had not. The loop cannot
@@ -3787,7 +3787,7 @@ class Stick:
                     # BOUNDED BY THE CHECKPOINT, NOT BY A GUESS (main 12-17):
                     # what the app knows is that its fds point at files no
                     # longer in the directory. Everything checkpointed before
-                    # the last pass is in solus.db and intact; only what was
+                    # the last pass is in stick.db and intact; only what was
                     # written since then existed in the WAL it lost. So the
                     # sentence names the interval it can prove instead of
                     # "the last few minutes", and does not say the bytes are
@@ -6483,7 +6483,7 @@ class Stick:
             # read-only connection cannot unlink anything, whatever the cause.
             src = sqlite3.connect(
                 "file:%s?mode=ro" % os.path.join(self.cfg.data_dir,
-                                                 "solus.db"), uri=True)
+                                                 "stick.db"), uri=True)
             try:
                 out = sqlite3.connect(dst)
                 try:
@@ -7854,7 +7854,7 @@ class Stick:
 
         The store is the running process's own: an outside writer must never
         touch it. A single UPDATE from another process was measured dropping
-        this key, because opening solus.db takes the -wal away from the process
+        this key, because opening stick.db takes the -wal away from the process
         that owns it and re-creates it. Reads from outside are safe; writes are
         not.
         """
@@ -7867,7 +7867,7 @@ class Stick:
         """Why this box cannot poll at all, or "" when it can (12-21).
 
         NOT "is the token good": that is the Bot API's answer, and the ladder
-        in _poll_supervisor is what says "check the token in solus.env". This
+        in _poll_supervisor is what says "check the token in stick.env". This
         is the one fact knowable without asking anyone - a client built with
         no token cannot get an update - and it is the half of #465 that keeps
         a runner which cannot have a token from starting a poller at all. A
@@ -20354,7 +20354,7 @@ class Stick:
                 await self._say(
                     "That looked like an API key, so I redacted it "
                     "before anything was stored. Keys belong in the "
-                    "env file (/etc/solus/solus.env), not pasted in "
+                    "env file (/etc/stick/stick.env), not pasted in "
                     "chat.",
                     reply_to=item.get("message_id"))
         _cfg = getattr(self, "cfg", None)
@@ -25911,7 +25911,7 @@ class Stick:
                              f"{last['title'][:40]}")
             try:
                 mb = os.path.getsize(os.path.join(
-                    self.cfg.data_dir, "solus.db")) / (1024 * 1024)
+                    self.cfg.data_dir, "stick.db")) / (1024 * 1024)
                 lines.append(f"db {mb:.1f} MB")
             except OSError:
                 pass
@@ -27823,7 +27823,7 @@ class Stick:
                          f"{last['title'][:40]}")
         try:
             mb = os.path.getsize(os.path.join(
-                self.cfg.data_dir, "solus.db")) / (1024 * 1024)
+                self.cfg.data_dir, "stick.db")) / (1024 * 1024)
             lines.append(f"db {mb:.1f} MB")
         except OSError:
             pass
@@ -36971,7 +36971,7 @@ class Stick:
             if v:
                 env[p.api_key_env] = v   # the model keys the loop needs
         # THE MODE THE APP IS USING IS THE MODE THE WORKER ASKS FOR (12-21):
-        # wanted_journal_mode() reads SOLUS_JOURNAL_MODE from THIS process's
+        # wanted_journal_mode() reads STICK_JOURNAL_MODE from THIS process's
         # environment first, and scrub_env()'s allowlist does not carry it, so
         # an app launched with a mode set and a worker launched without it
         # asked for two different modes on one store. A mode change is refused
@@ -36981,19 +36981,19 @@ class Stick:
         if os.environ.get(_jmode_env):
             env[_jmode_env] = os.environ[_jmode_env]
         env[self.cfg.telegram_token_env] = "worker-no-token"
-        env["SOLUS_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
+        env["STICK_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
         # THE FOLDER SETTING REACHES THE WORKER TOO (main 12-12, FAIL 1): it
         # reached the app and not the worker, so in the worker workspace_root()
         # fell back to the default and a real delete in a configured folder was
         # refused as "needs storage access". Passed the same way the config is.
         try:
-            env["SOLUS_WORKSPACE_ROOT"] = shellrun.workspace_root()
+            env["STICK_WORKSPACE_ROOT"] = shellrun.workspace_root()
         except Exception:  # noqa: BLE001
             pass
         env["PYTHONPATH"] = _child_pythonpath(
             sys.path, os.path.dirname(os.path.abspath(__file__)))
         if max_steps is not None:
-            env["SOLUS_WORKER_MAX_STEPS"] = str(max_steps)
+            env["STICK_WORKER_MAX_STEPS"] = str(max_steps)
         mem_mb = int(getattr(self.cfg, "worker_mem_mb", 384) or 384)
         # THE CEILING THIS PLATFORM CAN ACTUALLY HOLD (issue #300). RLIMIT_AS
         # caps address space, and on bionic a 384 MB cap aborts the child
@@ -37021,7 +37021,7 @@ class Stick:
                    mb=mem_mb, as_mb=as_cap, why=as_why)
         # the child enforces the resident ceiling itself: the one that works
         # where RLIMIT_AS cannot (workerd.start_memory_watch)
-        env["SOLUS_WORKER_MEM_MB"] = str(mem_mb)
+        env["STICK_WORKER_MEM_MB"] = str(mem_mb)
 
         def _limits() -> None:
             import resource

@@ -9,13 +9,13 @@
 #
 #   scripts/publish_mirror.sh <code-commit> [push-url]
 #
-# push-url defaults to $SOLUS_PUSH_URL. The URL may carry a token; it is never
+# push-url defaults to $STICK_PUSH_URL. The URL may carry a token; it is never
 # printed.
 set -e
 cd "$(dirname "$0")/.."
 COMMIT=${1:?usage: publish_mirror.sh <code-commit> [push-url]}
-URL=${2:-$SOLUS_PUSH_URL}
-[ -n "$URL" ] || { echo "publish_mirror: no push url (set SOLUS_PUSH_URL)" >&2; exit 2; }
+URL=${2:-$STICK_PUSH_URL}
+[ -n "$URL" ] || { echo "publish_mirror: no push url (set STICK_PUSH_URL)" >&2; exit 2; }
 FULL=$(git rev-parse "$COMMIT^{commit}")
 # the trunk commit this publish will hang the pointer on, read BEFORE anything
 # is pushed: an unreadable trunk is a refusal, not a guess (builder 12-11)

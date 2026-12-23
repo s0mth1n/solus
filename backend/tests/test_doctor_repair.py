@@ -41,7 +41,7 @@ def test_a_config_that_does_not_parse_is_a_fail_not_a_pass(tmp_path):
 
 def test_a_store_that_will_not_open_is_a_fail(tmp_path):
     app, srv = _app(tmp_path)
-    db = os.path.join(app.cfg.data_dir, "solus.db")
+    db = os.path.join(app.cfg.data_dir, "stick.db")
     app.store.close()
     with open(db, "wb") as f:
         f.write(b"this is not a database" * 100)
@@ -100,7 +100,7 @@ def test_a_fresh_box_reports_skip_not_fail_for_a_store_it_has_not_made(tmp_path)
     from stick import doctor as d
     app, srv = _app(tmp_path)
     app.store.close()
-    os.remove(os.path.join(app.cfg.data_dir, "solus.db"))
+    os.remove(os.path.join(app.cfg.data_dir, "stick.db"))
     rep = d.doctor(app)
     srv.stop()
     assert _check(rep, "store")["level"] == "skip"

@@ -10,7 +10,7 @@ found" and exit 128, before the venv existed.
 Every case here runs the real deploy/install.sh as a subprocess against a
 throwaway repo, the way test_install_vps_defects.py does, with one difference:
 the script is started from a checkout whose HEAD is detached, which is a state
-no other install test puts it in. SOLUS_BRANCH is removed from the environment
+no other install test puts it in. STICK_BRANCH is removed from the environment
 in all of them, because the ref is what the script is supposed to work out for
 itself here.
 
@@ -63,7 +63,7 @@ def _install(tmp_path, src, repo):
     env = _env(tmp_path, repo, bin_dir)
     # nothing names the ref: the script has to read it off the checkout it is
     # running in, which is the whole subject of this file
-    env.pop("SOLUS_BRANCH", None)
+    env.pop("STICK_BRANCH", None)
     return subprocess.run(["bash", str(src / "deploy" / "install.sh")],
                           env=env, capture_output=True, text=True,
                           timeout=300)
@@ -80,7 +80,7 @@ def test_an_install_from_a_detached_checkout_installs_that_commit(tmp_path):
     assert r.returncode == 0, out
     assert "install: test run finished" in out, out
 
-    prefix = tmp_path / "root" / "opt" / "solus"
+    prefix = tmp_path / "root" / "opt" / "stick"
     # it got past the clone and built the venv, which is what the 128 stopped
     assert (prefix / "venv" / "bin" / "python").exists(), out
     assert (prefix / "backend" / "requirements.txt").exists(), out
@@ -119,7 +119,7 @@ def test_a_checkout_on_a_branch_installs_that_branch_pinned_to_its_commit(tmp_pa
     assert "branch main" in out, out
     # the pin was used and it was said out loud
     assert sha[:12] in out, out
-    prefix = tmp_path / "root" / "opt" / "solus"
+    prefix = tmp_path / "root" / "opt" / "stick"
     # detached, at the commit that was asked for - not on a name that can move
     assert _git(prefix, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD", out
     assert _git(prefix, "rev-parse", "HEAD") == sha, out
@@ -135,5 +135,5 @@ def test_a_tree_that_is_not_a_checkout_still_installs_main(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     assert "branch main" in out, out
-    assert (tmp_path / "root" / "opt" / "solus" / "backend"
+    assert (tmp_path / "root" / "opt" / "stick" / "backend"
             / "requirements.txt").exists(), out

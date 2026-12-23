@@ -1010,7 +1010,7 @@ class StoreOrphaned(RuntimeError):
     Raised instead of returning. A store whose -wal or -shm was removed under
     it accepts every write into the inode it still holds, reports success, and
     leaves the data where nobody else can open it (live 12-18: the box kept
-    writing into a deleted solus.db-wal for under thirty minutes and health
+    writing into a deleted stick.db-wal for under thirty minutes and health
     could only say "restart it"). A write that cannot be made durable is a
     failure the caller must see, so this is an exception and not a return
     value."""
@@ -2342,7 +2342,7 @@ WAL_CHECKPOINT_PERIOD_S = 300
 def crash_signature(data_dir: str) -> dict:
     """The files a crash leaves, read before anything opens the database.
 
-    Measured on the box (12-18): a clean stop leaves solus.db at 512000 with no
+    Measured on the box (12-18): a clean stop leaves stick.db at 512000 with no
     -wal and no -shm at all, and all four SIGBUS core dumps left a 0-byte -wal
     beside a populated -shm (32768). That pair is the one thing the four
     crashes agree on, and it is readable from the directory before SQLite
@@ -2354,7 +2354,7 @@ def crash_signature(data_dir: str) -> dict:
     that was reset, and what was in it before that is not in the file any more.
     {} when the pair is not there.
     """
-    db = os.path.join(data_dir, "solus.db")
+    db = os.path.join(data_dir, "stick.db")
     try:
         sizes = {suf: os.path.getsize(db + suf) for suf in ("", "-wal", "-shm")}
     except OSError:
@@ -2403,7 +2403,7 @@ WAL_ESCALATE_PASSES = 2
 #: ENOSPC the store already handles. The cost is that readers block writers.
 #: Default WAL: this lands as a switch, and turning it on is a decision made
 #: with the numbers in hand rather than at four in the morning.
-JOURNAL_ENV = "SOLUS_JOURNAL_MODE"
+JOURNAL_ENV = "STICK_JOURNAL_MODE"
 JOURNAL_MODES = ("WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY")
 
 
@@ -2417,7 +2417,7 @@ def wanted_journal_mode(data_dir: str | None = None) -> str:
     if data_dir:
         try:
             con = sqlite3.connect(
-                "file:%s?mode=ro" % os.path.join(data_dir, "solus.db"),
+                "file:%s?mode=ro" % os.path.join(data_dir, "stick.db"),
                 uri=True, timeout=1.0)
             try:
                 row = con.execute(
@@ -2470,9 +2470,9 @@ def wal_env(data_dir: str) -> dict:
            "dir_free_mb": None, "dir_total_mb": None, "dir_error": "",
            "devshm_total_mb": None, "devshm_free_mb": None,
            "devshm_error": "", "data_fs": ""}
-    for key, name in (("wal_bytes", "solus.db-wal"),
-                      ("shm_bytes", "solus.db-shm"),
-                      ("db_bytes", "solus.db")):
+    for key, name in (("wal_bytes", "stick.db-wal"),
+                      ("shm_bytes", "stick.db-shm"),
+                      ("db_bytes", "stick.db")):
         try:
             out[key] = os.path.getsize(os.path.join(data_dir, name))
         except OSError:
@@ -2638,10 +2638,31 @@ def _is_ask(text) -> bool:
 
 
 
+def carry_old_db(data_dir: str) -> bool:
+    """Rename solus.db, with its -wal and -shm, to stick.db when only the old one is there.
+
+    The project was called solus until 12-22 and its database file with it. The
+    installer renames it when it moves an old install; this covers a data dir
+    the installer never touched (a checkout run by hand). It runs before the
+    file is opened, never over an existing stick.db, and all three files move
+    together, so the write-ahead log stays with the database it belongs to.
+    Returns whether it moved anything."""
+    old = os.path.join(data_dir, "solus.db")
+    new = os.path.join(data_dir, "stick.db")
+    if os.path.exists(new) or not os.path.exists(old):
+        return False
+    for suf in ("", "-wal", "-shm"):
+        if os.path.exists(old + suf):
+            os.replace(old + suf, new + suf)
+    return True
+
+
 class Store:
     def __init__(self, data_dir: str, read_only: bool = False):
         os.makedirs(data_dir, exist_ok=True)
         os.makedirs(os.path.join(data_dir, "out"), exist_ok=True)
+        if not read_only:
+            carry_old_db(data_dir)
         #: the last assistant line written or attempted, per session (the
         #: floor under add_message's dedupe), and the ids of his messages
         self._said_mem: dict = {}
@@ -2693,7 +2714,11 @@ class Store:
         self.crash_signature = {} if read_only else crash_signature(data_dir)
         if self.crash_signature:
             self._log_line("store_crash_signature", **self.crash_signature)
-        path = os.path.join(data_dir, "solus.db")
+        path = os.path.join(data_dir, "stick.db")
+        if read_only and not os.path.exists(path) \
+                and os.path.exists(os.path.join(data_dir, "solus.db")):
+            # an inspection renames nothing: it reads the old file where it is
+            path = os.path.join(data_dir, "solus.db")
         if self.read_only:
             # AN INSPECTION IS NOT A WRITER (12-18, re-cut 12-19). --status,
             # --budget and index status only read, and each of them used to
@@ -2864,7 +2889,7 @@ class Store:
             self._log_line("document_rebuild_skipped", err=str(e)[:160])
 
     def _restore_backup(self, path: str) -> str:
-        """Survey 15 recovery: after a damaged solus.db is set aside, copy
+        """Survey 15 recovery: after a damaged stick.db is set aside, copy
         the newest good copy of the database into place, with its memory
         files.
 
@@ -2920,7 +2945,7 @@ class Store:
         import shutil
         from . import backupcheck, migrations
         data = self.data_dir
-        path = os.path.join(data, "solus.db")
+        path = os.path.join(data, "stick.db")
         wanted = (name or "").strip()
         point = None
         for r in backupcheck.restore_points(data):
@@ -3110,8 +3135,8 @@ class Store:
         live process holds, which is the whole reason this mode exists.
         """
         # MODE=RO ALONE IS NOT ENOUGH (measured 12-19): a plain read-only
-        # connection to a QUIET WAL database creates solus.db-shm and
-        # solus.db-wal in the data dir - the same class of file whose removal
+        # connection to a QUIET WAL database creates stick.db-shm and
+        # stick.db-wal in the data dir - the same class of file whose removal
         # costs the live agent its WAL. So the connection is chosen from what
         # is on disk:
         #   - a writer is there (-shm exists) or a WAL is sitting there: mode=ro
@@ -3248,7 +3273,7 @@ class Store:
         then does nothing and says why.
         """
         try:
-            with open(os.path.join(self.data_dir, "solus.db"), "rb") as f:
+            with open(os.path.join(self.data_dir, "stick.db"), "rb") as f:
                 head = f.read(20)
         except OSError:
             return False
@@ -3257,12 +3282,12 @@ class Store:
     def vacuum_enabled(self) -> bool:
         """Whether this store may rewrite itself to reclaim free pages.
 
-        Off unless something says otherwise: SOLUS_VACUUM=1, or the kv key
+        Off unless something says otherwise: STICK_VACUUM=1, or the kv key
         vacuum_enabled set to 1. A store that cannot read the kv (a fresh one)
         answers no, which is the safe direction.
         """
         try:
-            if str(os.environ.get("SOLUS_VACUUM") or "") == "1":
+            if str(os.environ.get("STICK_VACUUM") or "") == "1":
                 return True
             row = self.db.execute(
                 "SELECT v FROM kv WHERE k='vacuum_enabled'").fetchone()
@@ -3357,7 +3382,7 @@ class Store:
         con = None
         try:
             con = sqlite3.connect(
-                os.path.join(self.data_dir, "solus.db"),
+                os.path.join(self.data_dir, "stick.db"),
                 timeout=max(0, busy_ms) / 1000.0)
             con.execute(f"PRAGMA busy_timeout={int(max(0, busy_ms))}")
             row = con.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
@@ -3512,7 +3537,7 @@ class Store:
         this one. `self.migration` carries what happened, including the
         backup a data migration took."""
         from . import migrations, releases
-        path = os.path.join(self.data_dir, "solus.db")
+        path = os.path.join(self.data_dir, "stick.db")
         # before anything runs: say which migrations are needed and what
         # they will do to his data, so the log holds the notice even when the
         # migration then fails
@@ -5963,7 +5988,7 @@ class Store:
         """An FTS5 integrity-check is an INSERT, so it opens a write
         transaction. Left open it holds the database's write lock for the
         life of the connection: the next writer on any other connection - a
-        second Store, a worker subprocess, solus-ctl - waits busy_timeout and
+        second Store, a worker subprocess, stick-ctl - waits busy_timeout and
         then fails "database is locked", and a wal_checkpoint cannot run
         (main 12-17; measured at cc06d04a, where a boot on a database with
         memory rows left the connection `in_transaction` and the second app
@@ -10591,7 +10616,7 @@ class Store:
 
     def _identities(self, path: str | None = None) -> dict:
         """The (device, inode) of the database and its two sides, now."""
-        path = path or os.path.join(self.data_dir, "solus.db")
+        path = path or os.path.join(self.data_dir, "stick.db")
         out = {}
         for suf in self._DB_FILES:
             try:
@@ -10634,7 +10659,7 @@ class Store:
         that reports this fault must not name one.
 
         What is certain is the effect. Live 12-17 on his box: /proc/<pid>/fd
-        showed solus.db-wal (deleted), 362 KB and still being committed to
+        showed stick.db-wal (deleted), 362 KB and still being committed to
         every 20 s, while the file on disk was a new, empty one created 3
         minutes earlier. Every write this process made from then on SUCCEEDED
         and was invisible to every other process - health, the doctor, the box
@@ -10650,7 +10675,7 @@ class Store:
         Returns {} when the files are the ones on disk, or {"path", "targets",
         "deleted", "replaced"} when they are not.
         """
-        want = os.path.join(self.data_dir, "solus.db")
+        want = os.path.join(self.data_dir, "stick.db")
         hits, replaced = [], []
         try:
             fds = os.listdir("/proc/self/fd")
@@ -10676,7 +10701,7 @@ class Store:
                 continue
         # A RENAMED FILE KEEPS ITS DESCRIPTOR (12-19): the loop above matches
         # descriptors whose TARGET still has the right name, so a file that was
-        # renamed and replaced - mv solus.db aside, copy another into its place
+        # renamed and replaced - mv stick.db aside, copy another into its place
         # - is invisible to it, and that is one of the two shapes the check
         # exists to catch. So when the name-matched pass finds nothing, the
         # descriptor is matched by identity instead: an open descriptor whose
@@ -10717,7 +10742,7 @@ class Store:
         full scan, or the two paths disagree about the same files (#406).
         """
         orph = self.orphaned() if orph is None else (orph or {})
-        path = os.path.join(self.data_dir, "solus.db")
+        path = os.path.join(self.data_dir, "stick.db")
         out = set()
         for t in (orph or {}).get("targets") or []:
             t = str(t)
@@ -10901,7 +10926,7 @@ class Store:
         # and checkpointed, so the row another process can already see is not
         # in its view yet - the check would answer "not there" about a write
         # that landed, which is the duplication this exists to stop.
-        path = os.path.join(self.data_dir, "solus.db")
+        path = os.path.join(self.data_dir, "stick.db")
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
                                   timeout=2.0)
@@ -10942,7 +10967,7 @@ class Store:
                 f"{type(e).__name__}: {e}")
             self._write_failed(err)
             raise err
-        path = os.path.join(self.data_dir, "solus.db")
+        path = os.path.join(self.data_dir, "stick.db")
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
                                   timeout=2.0)
@@ -10980,7 +11005,7 @@ class Store:
         SQLite has already closed the -wal (a connection that errored out, a
         mode change), there is nothing to read and nothing is kept - the
         frames are unreachable from here and no later step can bring them
-        back. Frames already checkpointed into solus.db are in the database
+        back. Frames already checkpointed into stick.db are in the database
         and were never at risk; only what was in the WAL is.
         """
         # ZERO BYTES IS THREE DIFFERENT FACTS (main 12-18): the WAL held
@@ -11010,7 +11035,7 @@ class Store:
         try:
             os.makedirs(d, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            path = os.path.join(d, f"solus.db-wal.{stamp}-{os.getpid()}")
+            path = os.path.join(d, f"stick.db-wal.{stamp}-{os.getpid()}")
             tmp = path + ".part"
             with open(tmp, "wb") as fh:
                 fh.write(blob)
@@ -11067,7 +11092,7 @@ class Store:
         "" when it holds none, which is its own answer: the frames are then
         out of reach, not absent.
         """
-        want = os.path.join(self.data_dir, "solus.db") + "-wal"
+        want = os.path.join(self.data_dir, "stick.db") + "-wal"
         try:
             fds = os.listdir("/proc/self/fd")
         except OSError:
@@ -11133,7 +11158,7 @@ class Store:
         occurrence is named rather than inferred (main 12-17: a silent
         reconnect would still cost a night).
         """
-        path = os.path.join(self.data_dir, "solus.db")
+        path = os.path.join(self.data_dir, "stick.db")
         out = {"ok": False, "why": str(why)[:120], "kept": {}}
         orph = self.orphaned()
         if orph:

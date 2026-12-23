@@ -86,7 +86,7 @@ def test_the_descriptor_check_still_catches_a_replaced_file(tmp_path,
     try:
         st.remember("fact", "a fact that will be replaced under the connection")
         assert st.sides_moved() is False
-        db = os.path.join(data, "solus.db")
+        db = os.path.join(data, "stick.db")
         keep = os.path.join(str(tmp_path.parent), "keep.db")
         shutil.copy2(db, keep)
         os.rename(db, db + ".moved")      # the descriptor keeps the old file
@@ -94,6 +94,6 @@ def test_the_descriptor_check_still_catches_a_replaced_file(tmp_path,
         assert st.sides_moved() is True
         got = st.orphaned()
         assert got.get("replaced"), got
-        assert any(p.endswith("solus.db") for p in got["replaced"]), got
+        assert any(p.endswith("stick.db") for p in got["replaced"]), got
     finally:
         st.close()

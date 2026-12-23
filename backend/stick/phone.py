@@ -538,7 +538,7 @@ class McpClient:
         """The app token first, then the MCP server's own token when it
         differs (the two are provisioned separately on the device)."""
         out = [self.token_file]
-        for extra in (os.environ.get("SOLUS_ARC_MCP_TOKEN_FILE", ""),
+        for extra in (os.environ.get("STICK_ARC_MCP_TOKEN_FILE", ""),
                       os.path.expanduser("~/.arc_token")):
             if extra and extra not in out and os.path.isfile(extra):
                 out.append(extra)
@@ -569,7 +569,7 @@ class McpClient:
         if tried:
             raise PhoneError(f"ARC rejected the token ({tried} tried); the "
                              "MCP token must be provisioned for the backend "
-                             "(SOLUS_ARC_MCP_TOKEN_FILE)")
+                             "(STICK_ARC_MCP_TOKEN_FILE)")
         raise last or PhoneError("token file unreadable")
 
     @staticmethod
@@ -670,8 +670,8 @@ def app_socket(app=None) -> AppSocket:
     """
     data_dir = getattr(getattr(app, "cfg", None), "data_dir", "") or "."
     return AppSocket(
-        port=int(os.environ.get("SOLUS_APP_PORT", SOCK_PORT)),
-        token_file=os.environ.get("SOLUS_ARC_TOKEN_FILE",
+        port=int(os.environ.get("STICK_APP_PORT", SOCK_PORT)),
+        token_file=os.environ.get("STICK_ARC_TOKEN_FILE",
                                   os.path.join(data_dir, "arc_token")))
 
 
@@ -1700,13 +1700,13 @@ PhoneTools.PACE = (2.0, 5.0)
 
 
 def register(app) -> "PhoneTools":
-    """One-line hook for agent.py. Reads SOLUS_ARC_TOKEN_FILE (default
-    <data_dir>/arc_token) and SOLUS_APP_PORT; uses app.approve when set."""
+    """One-line hook for agent.py. Reads STICK_ARC_TOKEN_FILE (default
+    <data_dir>/arc_token) and STICK_APP_PORT; uses app.approve when set."""
     data_dir = getattr(getattr(app, "cfg", None), "data_dir", "") or "."
     app.phone = PhoneTools(
-        token_file=os.environ.get("SOLUS_ARC_TOKEN_FILE",
+        token_file=os.environ.get("STICK_ARC_TOKEN_FILE",
                                   os.path.join(data_dir, "arc_token")),
-        port=int(os.environ.get("SOLUS_APP_PORT", SOCK_PORT)),
+        port=int(os.environ.get("STICK_APP_PORT", SOCK_PORT)),
         approve=getattr(app, "approve", None),
         # the base: the fallback for a turn that has no task of its own. The
         # task's dir arrives per call, because this object outlives the task.

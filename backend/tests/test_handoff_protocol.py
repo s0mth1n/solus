@@ -36,5 +36,5 @@ def test_the_template_asks_for_one_ask_and_done_when_criteria():
 def test_the_doc_names_the_template_and_the_refusals():
     doc = _read("docs/HANDOFF.md")
     assert ".github/ISSUE_TEMPLATE/agent-handoff.md" in doc
-    for word in ("/opt/solus", "delivery sweep", "force-push"):
+    for word in ("/opt/stick", "delivery sweep", "force-push"):
         assert word in doc, word

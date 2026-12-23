@@ -47,11 +47,11 @@ import httpx
 from .redact import redact_literals
 from .visible import strip_placeholders
 
-# The Graph API base. SOLUS_WA_GRAPH points the client at a stand-in (the
+# The Graph API base. STICK_WA_GRAPH points the client at a stand-in (the
 # tests' fake Cloud API); production never sets it.
-GRAPH = os.environ.get("SOLUS_WA_GRAPH",
+GRAPH = os.environ.get("STICK_WA_GRAPH",
                        "https://graph.facebook.com").rstrip("/")
-API_VERSION = os.environ.get("SOLUS_WA_API_VERSION", "v21.0").strip("/")
+API_VERSION = os.environ.get("STICK_WA_API_VERSION", "v21.0").strip("/")
 
 HOST = "127.0.0.1"
 PORT = 8790
@@ -87,10 +87,10 @@ BUTTON_TITLE = 20                 # and their titles are short
 
 # the fields Meta gives us; the first three are the ones that must exist
 ENV_KEYS = {
-    "phone_number_id": "SOLUS_WA_PHONE_NUMBER_ID",
-    "access_token": "SOLUS_WA_ACCESS_TOKEN",
-    "app_secret": "SOLUS_WA_APP_SECRET",
-    "verify_token": "SOLUS_WA_VERIFY_TOKEN",
+    "phone_number_id": "STICK_WA_PHONE_NUMBER_ID",
+    "access_token": "STICK_WA_ACCESS_TOKEN",
+    "app_secret": "STICK_WA_APP_SECRET",
+    "verify_token": "STICK_WA_VERIFY_TOKEN",
 }
 REQUIRED = ("phone_number_id", "access_token", "app_secret")
 
@@ -229,7 +229,7 @@ def load_credentials(cfg) -> Credentials:
     which is write-only and 0600. Never config.yaml, never the repo.
 
     The allowlist is merged from config.yaml `whatsapp.allowed_numbers`,
-    SOLUS_WA_ALLOWED_NUMBERS and the Messaging page, exactly as Telegram's
+    STICK_WA_ALLOWED_NUMBERS and the Messaging page, exactly as Telegram's
     ids merge its file and its env var."""
     store = None
     try:
@@ -250,7 +250,7 @@ def load_credentials(cfg) -> Credentials:
             return ""
 
     allowed = list(getattr(cfg, "whatsapp_allowed", None) or [])
-    for part in (os.environ.get("SOLUS_WA_ALLOWED_NUMBERS") or "").split(","):
+    for part in (os.environ.get("STICK_WA_ALLOWED_NUMBERS") or "").split(","):
         if part.strip():
             allowed.append(part.strip())
     if store is not None:

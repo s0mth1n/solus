@@ -86,14 +86,14 @@ def test_a_dry_run_does_not_call_the_folder_it_would_create_missing(tmp_path):
 
 
 def test_the_schema_repair_backs_up_the_database_it_read(tmp_path, monkeypatch):
-    """#160: the store open at a path other than <data_dir>/solus.db is the
-    one repaired and the one copied first; a solus.db sitting at the
+    """#160: the store open at a path other than <data_dir>/stick.db is the
+    one repaired and the one copied first; a stick.db sitting at the
     configured path is not touched and is not what the backup is taken from.
     """
     from stick.store import Store
     app, srv = _app(tmp_path)
     try:
-        decoy = os.path.join(app.cfg.data_dir, "solus.db")
+        decoy = os.path.join(app.cfg.data_dir, "stick.db")
         before = open(decoy, "rb").read()
         other = Store(str(tmp_path / "elsewhere"))
         app.store = other
@@ -108,7 +108,7 @@ def test_the_schema_repair_backs_up_the_database_it_read(tmp_path, monkeypatch):
         monkeypatch.setattr(migrations, "apply", spy)
         got = _repairs(app)
         assert got.get("schema", {}).get("ok"), got
-        real_path = os.path.realpath(str(tmp_path / "elsewhere" / "solus.db"))
+        real_path = os.path.realpath(str(tmp_path / "elsewhere" / "stick.db"))
         assert [os.path.realpath(p) for p in seen] == [real_path], seen
         assert migrations.version(other.db) == migrations.CURRENT
         assert open(decoy, "rb").read() == before

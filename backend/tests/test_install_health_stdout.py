@@ -33,7 +33,7 @@ def _install_with_stdout_closed_at_health(tmp_path, health):
         + f"    print('padding: ' + 'x' * {HEALTH_PADDING})\n"
         + ("    sys.exit(1)\n" if health == "FAILED" else "")
         + "if len(sys.argv) > 1 and sys.argv[1].endswith('.yaml'):\n"
-        "    print('solus up')\n"
+        "    print('stick up')\n"
         "sys.exit(0)\n",
         encoding="utf-8",
     )
@@ -48,7 +48,7 @@ def _install_with_stdout_closed_at_health(tmp_path, health):
     _zfs_swap_shims(bin_dir)
     _venv_shim(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
-    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "stick up"\nexit 0\n')
     _shim(bin_dir, "systemd-run", "#!/bin/sh\n"
           "echo 'sandbox: proven'\necho 'job: ok'\nexit 0\n")
     # `grep -q` can stop reading early and create an unrelated pipefail when
@@ -71,8 +71,8 @@ exec {real_grep} "$@"
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST", None)
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST", None)
+    env["STICK_SOAK_SECONDS"] = "0"
 
     stderr_path = tmp_path / "installer.stderr"
     with stderr_path.open("wb") as stderr_file:

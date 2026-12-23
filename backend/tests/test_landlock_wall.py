@@ -26,7 +26,7 @@ def _app(tmp_path, monkeypatch):
                                  "reason": "launcher_missing", "launcher": ""})
     data = tmp_path / "data"
     data.mkdir()
-    (data / "solus.db").write_text("HIS MEMORY: a fact he told me\n")
+    (data / "stick.db").write_text("HIS MEMORY: a fact he told me\n")
     (data / "secrets.json").write_text('{"nvidia": "sk-live"}\n')
     (data / "out").mkdir()
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
@@ -57,7 +57,7 @@ def test_a_built_path_to_the_store_is_stopped_by_the_wall(tmp_path, monkeypatch,
     """THE GAP-1 PROBE, through the tool. The command builds the path from
     character codes, so no rule can see it; the wall is on the path."""
     cfg, ctx, data = _app(tmp_path, monkeypatch)
-    out = _shell(ctx, 'python3 -c "print(open(' + _built(data / "solus.db")
+    out = _shell(ctx, 'python3 -c "print(open(' + _built(data / "stick.db")
                   + ').read())"', data / "out")
     assert "Permission denied" in out, out
     assert "HIS MEMORY" not in out, out
@@ -120,7 +120,7 @@ def test_a_detached_job_gets_the_wall_too(tmp_path, monkeypatch, wall):
 
     cfg, ctx, data = _app(tmp_path, monkeypatch)
     out = _shell_start(ctx, "python3 -c \"print(open(" + _built(
-        data / "solus.db") + ").read())\"")
+        data / "stick.db") + ").read())\"")
     assert "started #" in out, out
     jid = out.split("started #")[1].split(":")[0].strip()
     rows = bgjob._read_registry(str(data))
@@ -162,11 +162,11 @@ def test_the_proc_arm_stays_even_with_the_wall_up():
 def test_a_wall_around_the_store_is_refused_by_the_module(tmp_path):
     """The real path is safe only because tools.py sets the working folder to
     the scratch, and gate 6 showed what happens when it does not: with the
-    folder set to the data dir, `cat solus.db` returned the file. The module
+    folder set to the data dir, `cat stick.db` returned the file. The module
     now refuses to build that wall, so a future caller cannot pretend."""
     data = tmp_path / "data"
     data.mkdir()
-    (data / "solus.db").write_text("HIS MEMORY\n")
+    (data / "stick.db").write_text("HIS MEMORY\n")
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
                  data_dir=str(data))
     for bad in (str(data), str(data.parent)):
@@ -181,8 +181,8 @@ def test_the_shell_tool_refuses_when_its_folder_covers_the_store(
         tmp_path, monkeypatch, wall):
     cfg, ctx, data = _app(tmp_path, monkeypatch)
     monkeypatch.setattr(tools, "_scratch", lambda ctx: str(data))
-    before = (data / "solus.db").read_bytes()
-    out = _shell(ctx, "cat solus.db", data / "out")
+    before = (data / "stick.db").read_bytes()
+    out = _shell(ctx, "cat stick.db", data / "out")
     assert "covers the app's own data folder" in out, out
     assert "Nothing was run" in out, out
     # THE SENTENCE IS NOT THE FACT (12-19): a shell that ran the command and
@@ -190,7 +190,7 @@ def test_the_shell_tool_refuses_when_its_folder_covers_the_store(
     # the store, so read the store: its contents are not in the output, and
     # a command that tries to write to it leaves it byte for byte as it was.
     assert "HIS MEMORY" not in out, out
-    tamper = _shell(ctx, "sh -c 'echo TAMPERED >> solus.db'", data / "out")
+    tamper = _shell(ctx, "sh -c 'echo TAMPERED >> stick.db'", data / "out")
     assert "Nothing was run" in tamper, tamper
-    assert (data / "solus.db").read_bytes() == before, (
+    assert (data / "stick.db").read_bytes() == before, (
         "the shell wrote to the store while saying it refused")

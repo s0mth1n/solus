@@ -53,12 +53,12 @@ def test_public_base_url_ships_empty(tmp_path):
                  "  allowed_users: [1]\npaths:\n  data: " + str(tmp_path) +
                  "\nlimits:\n  workers: 1\n"
                  "providers:\n  - name: n\n    base_url: https://x/v1\n"
-                 "    api_key_env: SOLUS_TEST_ORIGIN_KEY\n    model: m\n")
-    os.environ["SOLUS_TEST_ORIGIN_KEY"] = "sk-x"
+                 "    api_key_env: STICK_TEST_ORIGIN_KEY\n    model: m\n")
+    os.environ["STICK_TEST_ORIGIN_KEY"] = "sk-x"
     try:
         assert config_mod.load(str(p)).public_base_url == ""
     finally:
-        os.environ.pop("SOLUS_TEST_ORIGIN_KEY", None)
+        os.environ.pop("STICK_TEST_ORIGIN_KEY", None)
 
     # and the example a new box is set up from leaves it empty too
     with open(os.path.join(BACKEND, "config.example.yaml"),

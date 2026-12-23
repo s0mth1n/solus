@@ -41,7 +41,7 @@ def _old_db(tmp_path, *, done=2, queued=1):
     """A real old-shaped database with rows in it, at no version at all."""
     data = tmp_path / "data"
     (data / "backups").mkdir(parents=True)
-    path = data / "solus.db"
+    path = data / "stick.db"
     con = sqlite3.connect(path)
     con.executescript(OLD_SCHEMA)
     for i in range(5):
@@ -392,7 +392,7 @@ BEFORE_DEPTH = os.path.join(os.path.dirname(__file__), "fixtures",
 
 def _copy_old_store(tmp_path):
     import shutil
-    shutil.copy(BEFORE_DEPTH, tmp_path / "solus.db")
+    shutil.copy(BEFORE_DEPTH, tmp_path / "stick.db")
     return tmp_path
 
 

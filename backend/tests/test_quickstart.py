@@ -79,7 +79,7 @@ def test_every_failure_a_fresh_box_hits_is_recorded_with_its_fix(run):
         assert c["fix"], f"{name} has no fix"
     # each printed line is the real one, not a paraphrase
     assert "no provider has its key" in cases["no model key"]["prints"]
-    assert "SOLUS_TG_TOKEN" in cases["no bot token"]["prints"]
+    assert "STICK_TG_TOKEN" in cases["no bot token"]["prints"]
     assert "already holds" in cases["a second instance on the same data dir"][
         "prints"]
     assert "reachable" in cases["the app api port already in use"]["prints"]
@@ -92,13 +92,13 @@ def test_the_readme_points_at_the_script_that_was_run():
 
 
 def test_the_commands_the_readme_shows_exist_on_a_box():
-    """Every solus-ctl mode the README names is one the install writes."""
+    """Every stick-ctl mode the README names is one the install writes."""
     ctl = open(INSTALL, encoding="utf-8").read()
     text = open(README, encoding="utf-8").read()
     for mode in ("health", "budget", "version", "whats-new", "logs"):
-        assert f"sudo solus-ctl {mode}" in text, f"README does not show {mode}"
+        assert f"sudo stick-ctl {mode}" in text, f"README does not show {mode}"
         assert f"  {mode})" in ctl or f"{mode}) " in ctl, \
-            f"solus-ctl has no {mode} mode"
+            f"stick-ctl has no {mode} mode"
 
 
 def test_stick_ctl_changes_into_the_directory_the_package_is_in():
@@ -108,9 +108,9 @@ def test_stick_ctl_changes_into_the_directory_the_package_is_in():
     so the ctl script must change into the backend before it starts python.
     """
     ctl = open(INSTALL, encoding="utf-8").read()
-    body = ctl.split('cat > "$BIN_DIR/solus-ctl"', 1)[1].split("\nSH\n", 1)[0]
+    body = ctl.split('cat > "$BIN_DIR/stick-ctl"', 1)[1].split("\nSH\n", 1)[0]
     # the comments explain why, so they are not part of what runs
     code = "\n".join(ln for ln in body.splitlines()
                      if not ln.lstrip().startswith("#"))
-    assert "cd /opt/solus/backend" in code, code[:600]
-    assert code.index("cd /opt/solus/backend") < code.index("-m solus"), code[:600]
+    assert "cd /opt/stick/backend" in code, code[:600]
+    assert code.index("cd /opt/stick/backend") < code.index("-m solus"), code[:600]

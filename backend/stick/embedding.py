@@ -8,7 +8,7 @@ The model is never bundled or auto-downloaded (owner rule: no surprise
 network fetches). The owner downloads it once from HuggingFace
 (sentence-transformers/all-MiniLM-L6-v2 -> onnx/model.onnx +
 tokenizer.json) into one of the model dirs, or points
-SOLUS_EMBED_MODEL at it.
+STICK_EMBED_MODEL at it.
 
 Idea: every serious local-memory agent pairs lexical recall with a
 vector lane (surveyed memory rebuild step 5 deliberately shipped FTS
@@ -37,7 +37,7 @@ def _model_dir(data_dir: str | None = None) -> str | None:
     if _model_path:
         return _model_path
     cands = []
-    env = os.environ.get("SOLUS_EMBED_MODEL")
+    env = os.environ.get("STICK_EMBED_MODEL")
     if env:
         cands.append(env)
     if data_dir:

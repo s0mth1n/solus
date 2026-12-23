@@ -78,11 +78,11 @@ WRAPPED = [
     ("prlimit --output=/tmp/limits reboot", "reboot"),
     ("prlimit -o /tmp/limits reboot", "reboot"),
     ("prlimit -p 1 reboot", "reboot"),
-    ("flock /tmp/solus.lock reboot", "reboot"),
-    ("flock -- /tmp/solus.lock reboot", "reboot"),
-    ("flock -n -- /tmp/solus.lock reboot", "reboot"),
-    ("flock -w 5 /tmp/solus.lock reboot", "reboot"),
-    ("flock -E 1 /tmp/solus.lock shutdown -h now", "shutdown -h now"),
+    ("flock /tmp/stick.lock reboot", "reboot"),
+    ("flock -- /tmp/stick.lock reboot", "reboot"),
+    ("flock -n -- /tmp/stick.lock reboot", "reboot"),
+    ("flock -w 5 /tmp/stick.lock reboot", "reboot"),
+    ("flock -E 1 /tmp/stick.lock shutdown -h now", "shutdown -h now"),
     ("unbuffer reboot", "reboot"),
     ("screen reboot", "reboot"),
     ("screen -dm reboot", "reboot"),
@@ -95,7 +95,7 @@ WRAPPED = [
     # a wrapper behind a wrapper is still a wrapper
     ("sudo prlimit --nproc=100 reboot", "reboot"),
     ("env -i screen reboot", "reboot"),
-    ("timeout 5 flock /tmp/solus.lock reboot", "reboot"),
+    ("timeout 5 flock /tmp/stick.lock reboot", "reboot"),
     # a carrier is the same defect one layer out
     ("su -c reboot", "reboot"),
     ("su root -c reboot", "reboot"),
@@ -123,10 +123,10 @@ def test_a_wrapper_cannot_lower_the_verb_it_wraps(wrapped, unwrapped):
 # fix is about where the verb is read, not about carding more work
 WRAPPED_ORDINARY = [
     ("prlimit --nproc=100 ls -la", "ls -la"),
-    ("flock /tmp/solus.lock python3 build.py", "python3 build.py"),
+    ("flock /tmp/stick.lock python3 build.py", "python3 build.py"),
     ("unbuffer python3 build.py", "python3 build.py"),
     ("screen -dm sleep 5", "sleep 5"),
-    ("flock /tmp/solus.lock", "true"),
+    ("flock /tmp/stick.lock", "true"),
     ("prlimit --nproc=100", "true"),
     ("screen -ls", "true"),
 ]

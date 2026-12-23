@@ -3,7 +3,7 @@ cares about - is the process up, which providers are configured, is the
 Telegram link live. Read-only: it starts nothing, changes nothing, and it
 prints whether a key or a token is set, never the value.
 
-    python -m stick --health /etc/solus/config.yaml [--json]
+    python -m stick --health /etc/stick/config.yaml [--json]
 
 Exit 0 when the process holds its data-dir lock, at least one provider has
 its key, and Telegram answers getMe (when Telegram is on). Exit 1 with one
@@ -37,7 +37,7 @@ def lock_state(data_dir: str) -> str:
 
 def _pid(data_dir: str) -> int | None:
     try:
-        with open(os.path.join(data_dir, "solus.pid")) as f:
+        with open(os.path.join(data_dir, "stick.pid")) as f:
             return int(f.read().strip())
     except (OSError, ValueError):
         return None
@@ -59,7 +59,7 @@ def _alive(pid: int | None) -> bool:
 def _last_poll(data_dir: str) -> float | None:
     """When the running process last finished a getUpdates, from its own
     sqlite store, opened read-only so a live writer is untouched."""
-    db = os.path.join(data_dir, "solus.db")
+    db = os.path.join(data_dir, "stick.db")
     if not os.path.exists(db):
         return None
     try:
@@ -86,7 +86,7 @@ def _fd_identity(data_dir: str, pid: int | None) -> dict:
     """Is the running agent writing to the file that is on disk?
 
     THE INCIDENT'S OWN STATE IS WHY THIS COMPARES INODES, NOT FRESHNESS (main
-    12-17): on the box the path solus.db-wal was a NEW, EMPTY file whose mtime
+    12-17): on the box the path stick.db-wal was a NEW, EMPTY file whose mtime
     was frozen at 23:50:28, because the agent was writing into the deleted
     inode it still held open. Both halves of a freshness test were stale, so a
     freshness test said "not orphaned" while every write the agent made went
@@ -101,7 +101,7 @@ def _fd_identity(data_dir: str, pid: int | None) -> dict:
     out = {"orphaned": False, "targets": [], "checked": False}
     if not pid:
         return out
-    want = os.path.join(data_dir, "solus.db")
+    want = os.path.join(data_dir, "stick.db")
     try:
         fds = os.listdir(f"/proc/{pid}/fd")
     except OSError:
@@ -151,7 +151,7 @@ def _holders(data_dir: str, owner_pid: int | None = None) -> dict:
     except OSError:
         return out
     out["checked"] = True
-    want = os.path.join(data_dir, "solus.db")
+    want = os.path.join(data_dir, "stick.db")
     seen = set()
     for p in pids:
         try:
@@ -357,7 +357,7 @@ def _pulse(data_dir: str, pid: int | None = None) -> dict:
         out["pulse_predates_process"] = True
         out["alive_age_s"] = None
     try:
-        p = os.path.join(data_dir, "solus.db-wal")
+        p = os.path.join(data_dir, "stick.db-wal")
         if os.path.exists(p):
             out["wal_age_s"] = round(
                 max(0.0, time.time() - os.stat(p).st_mtime), 1)
@@ -424,7 +424,7 @@ def _telegram(cfg, last_poll, probe: bool = True) -> dict:
 def _store(data_dir: str) -> dict:
     """Can the database be opened and read? A file that exists but will not
     open is the one failure a running process hides until a restart."""
-    path = os.path.join(data_dir, "solus.db")
+    path = os.path.join(data_dir, "stick.db")
     # THE STATE IS NOT THE CAUSE (main 12-17). "no database yet (never
     # started)" was one sentence for four different situations - a data folder
     # that is not there, a folder with no database in it, a database this user
@@ -557,7 +557,7 @@ def _whatsapp(cfg, data_dir: str) -> dict:
 
 
 def _kv_str(data_dir: str, key: str) -> str:
-    db = os.path.join(data_dir, "solus.db")
+    db = os.path.join(data_dir, "stick.db")
     if not os.path.exists(db):
         return ""
     try:
@@ -572,7 +572,7 @@ def _kv_str(data_dir: str, key: str) -> str:
 
 
 def _kv_prefix(data_dir: str, prefix: str) -> dict:
-    db = os.path.join(data_dir, "solus.db")
+    db = os.path.join(data_dir, "stick.db")
     if not os.path.exists(db):
         return {}
     try:
@@ -688,7 +688,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     lock = lock_state(cfg.data_dir)
     # The lock file is one way to see a live process, not the only one. On the
     # proof box health said "down (data-dir lock missing)" while systemd had
-    # the process active and it had just said "solus up": the answer was wrong
+    # the process active and it had just said "stick up": the answer was wrong
     # and it made a healthy box look broken. The pid file and the process
     # behind it are the same fact from the other side.
     pid_now = _pid(cfg.data_dir)

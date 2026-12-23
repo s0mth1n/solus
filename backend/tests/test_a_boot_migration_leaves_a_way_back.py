@@ -105,11 +105,11 @@ def test_a_store_with_data_and_no_recorded_version_still_gets_a_record(tmp_path,
     """
     import sqlite3
     d = _store_at_current(tmp_path)
-    con = sqlite3.connect(os.path.join(d, "solus.db"))
+    con = sqlite3.connect(os.path.join(d, "stick.db"))
     con.execute("PRAGMA user_version=0")
     con.commit()
     con.close()
-    assert sqlite3.connect(os.path.join(d, "solus.db")).execute(
+    assert sqlite3.connect(os.path.join(d, "stick.db")).execute(
         "SELECT count(*) FROM kv").fetchone()[0] >= 1
     _bump_to_5(monkeypatch)
     s = store.Store(d)

@@ -345,7 +345,7 @@ def _run_script(args):
 def _stored_report(tmp_path, report):
     import json
     import sqlite3
-    db = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"))
+    db = sqlite3.connect(os.path.join(str(tmp_path), "stick.db"))
     db.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
     db.execute("INSERT INTO kv VALUES ('last_prune_report', ?)",
                (json.dumps(report),))
@@ -369,7 +369,7 @@ def test_the_prune_report_is_an_operator_cli(tmp_path):
     assert "kept_current_fact_sources = 3" in out.stdout, out.stdout
     # and it wrote nothing back
     import sqlite3
-    db = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"))
+    db = sqlite3.connect(os.path.join(str(tmp_path), "stick.db"))
     assert db.execute("SELECT COUNT(*) FROM kv").fetchone()[0] == 1
     db.close()
 
@@ -382,4 +382,4 @@ def test_no_stored_report_says_so_and_creates_nothing(tmp_path):
     out = _run_script(["--data", str(empty)])
     assert out.returncode == 1, out.stdout
     assert "has not run yet" in out.stdout, out.stdout
-    assert not (empty / "solus.db").exists()
+    assert not (empty / "stick.db").exists()

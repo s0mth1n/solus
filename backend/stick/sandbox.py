@@ -202,7 +202,7 @@ def exec_prefix(uid=None, gid=None) -> list[str]:
 
 # CANARIES A KILL LEFT BEHIND (main 12-16). probe() removes its canary in a
 # finally, and a finally never runs on SIGKILL: eight solus-probe-outside-<pid>
-# files from a deploy were still sitting in /var/lib/solus, named by this very
+# files from a deploy were still sitting in /var/lib/stick, named by this very
 # code. A cleanup step that cannot run in the case that matters is not a
 # cleanup, so the next probe sweeps what an earlier one could not.
 _LEFTOVER_PREFIX = ("solus-probe-outside-", "solus-sandbox-probe-")
@@ -235,8 +235,8 @@ def sweep_leftovers(base: str = "", older_than: int = 3600,
     _SWEPT.append(1)
     import time as _time
     dirs = [base] if base else [tempfile.gettempdir()]
-    for extra in (os.environ.get("SOLUS_WORKSPACE_ROOT", ""),
-                  "/var/lib/solus"):
+    for extra in (os.environ.get("STICK_WORKSPACE_ROOT", ""),
+                  "/var/lib/stick"):
         if extra and os.path.isdir(extra) and extra not in dirs:
             dirs.append(extra)
     gone = []
@@ -283,7 +283,7 @@ def _probe_script(canary: str, secret: str = "",
         # AND THE FILE IS READABLE ACROSS THE UID BOUNDARY (main 12-16): the
         # app runs with umask 077 (privatefs.harden), the sandboxed shell
         # inherits it, and the write lands 0600 owned by the user the shell
-        # drops to - solus-shell, not the service user. The host reads it back
+        # drops to - stick-shell, not the service user. The host reads it back
         # as a different uid, cannot, and reported a working sandbox as
         # no_write; on his box that refused every shell command. 0660 is the
         # same mode the product's own files carry (shellrun._limits sets umask
@@ -478,7 +478,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 pass
             # THE REAL WORKSPACE (main 12-16). Probing a private temp folder
             # proved that bwrap can confine *something*: on the proof box it
-            # passed while a real command in /var/lib/solus-work could read the
+            # passed while a real command in /var/lib/stick-work could read the
             # keys, reach the network and write into /root. The probe now runs
             # the argv a real command gets, in the folder a real command gets,
             # with the canary outside it.
@@ -493,7 +493,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 os.chmod(canary, 0o644)
             except OSError:
                 pass
-            secret = (os.environ.get("SOLUS_ENV_FILE") or "").strip()
+            secret = (os.environ.get("STICK_ENV_FILE") or "").strip()
             if secret and not os.path.exists(secret):
                 secret = ""
             # THE SAME ARGV A REAL COMMAND GETS, DROP AND ALL (main 12-16):

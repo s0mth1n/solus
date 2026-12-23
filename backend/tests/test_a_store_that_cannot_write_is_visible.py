@@ -133,7 +133,7 @@ def test_health_reports_a_store_that_cannot_be_written(tmp_path):
     data.mkdir()
     st = Store(str(data))
     st.close()
-    db = data / "solus.db"
+    db = data / "stick.db"
     try:
         os.chmod(db, 0o444)             # readable, not writable
         got = healthmod._store(str(data))

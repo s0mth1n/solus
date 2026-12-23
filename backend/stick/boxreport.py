@@ -5,7 +5,7 @@ pressure, the backup, the stores' bounds, the keys, the version. This asks
 them all once and prints one line each, so "how is the box" is one command
 and not six.
 
-    python -m stick --status <config>     or: solus-ctl report
+    python -m stick --status <config>     or: stick-ctl report
 
 Each section is independent: one that cannot answer says so in its own line
 and does not take the others down with it. The exit code is 1 when any
@@ -87,7 +87,7 @@ def collect(cfg_path: str) -> dict:
         if not ident["can_drop"]:
             import os as _os
             held = shellrun.service_holds_caps(
-                _os.path.join(cfg.data_dir, "solus.pid"))
+                _os.path.join(cfg.data_dir, "stick.pid"))
             if held:
                 return {"ok": True, "line": line + (
                     f" (this check runs in its own process, which the unit's "

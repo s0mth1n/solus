@@ -22,8 +22,8 @@ same token: two pollers on one token steal each other's updates.
 
 - Stop Hermes fully (its run loop and watchdog) before starting Stick.
 - Copy the bot token from the Hermes config on the phone into
-  `~/.solus.env`: `export SOLUS_TG_TOKEN=...`
-- `chmod 600 ~/.solus.env`. Token never in chat, never in config.yaml.
+  `~/.stick.env`: `export STICK_TG_TOKEN=...`
+- `chmod 600 ~/.stick.env`. Token never in chat, never in config.yaml.
 - To roll back: stop Stick, start Hermes. Same bot, no token churn.
 
 Find the owner's Telegram user ID from the Hermes config on the phone
@@ -32,7 +32,7 @@ Find the owner's Telegram user ID from the Hermes config on the phone
 
 ## 3. Model keys
 
-All stay on-device, sourced from `~/.solus.env`:
+All stay on-device, sourced from `~/.stick.env`:
 
 - `NVIDIA_API_KEY`: copy from the Hermes config already on the phone
   (same key, no chat transit) or vault write-file "Hermes phone NIM key".

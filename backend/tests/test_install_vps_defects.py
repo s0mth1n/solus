@@ -70,11 +70,11 @@ def test_a_host_that_cannot_take_swap_still_installs(tmp_path):
     assert "install: test run finished" in out, out
     assert not (tmp_path / "root/swapfile").exists()
     # and a finished install says so in the manifest it leaves behind
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     text = manifest.read_text()
     # what this test is about is the keyless path finishing, so it asserts the
     # manifest records the box and leaves the marker to the tests that own it
-    assert "solus.service" in text, text
+    assert "stick.service" in text, text
 
 
 def test_a_broken_download_is_retried_not_fatal():
@@ -101,7 +101,7 @@ def test_an_install_that_stops_says_so_and_that_rerunning_continues(tmp_path):
     _venv_shim_failing_pip(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 5 runs for real
+    env.pop("STICK_TEST_FAST")            # step 5 runs for real
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -116,7 +116,7 @@ def test_an_install_that_stops_says_so_and_that_rerunning_continues(tmp_path):
     assert "the requirement or the pin, not the link" in flat, flat
     assert "network, not a missing package" not in flat, flat
     # the manifest does not read like a finished install
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     first = manifest.read_text().splitlines()[0]
     assert first.startswith("# incomplete"), first
 
@@ -132,7 +132,7 @@ def test_an_unreachable_index_is_the_network_and_still_says_it_did_not_finish(
     _venv_shim_unreachable_pip(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
+    env.pop("STICK_TEST_FAST")
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -145,7 +145,7 @@ def test_an_unreachable_index_is_the_network_and_still_says_it_did_not_finish(
     # the loop then has to run out rather than stop early
     assert "attempt 2 of 3" in out, out
     assert "after 3 attempts" in out, out
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     first = manifest.read_text().splitlines()[0]
     assert first.startswith("# incomplete"), first
 
@@ -201,8 +201,8 @@ def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    env["SOLUS_UP_QUIET"] = "2"          # do not sit through two minutes of silence
+    env.pop("STICK_TEST_FAST")            # step 9 runs for real
+    env["STICK_UP_QUIET"] = "2"          # do not sit through two minutes of silence
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -221,7 +221,7 @@ def test_the_wait_gives_up_on_silence_not_on_a_total(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
-    # a journal that keeps producing new lines and never says "solus up":
+    # a journal that keeps producing new lines and never says "stick up":
     # progress without success must not be treated as silence
     counter = tmp_path / "n"
     _shim(bin_dir, "journalctl", textwrap.dedent(f"""\
@@ -238,9 +238,9 @@ def test_the_wait_gives_up_on_silence_not_on_a_total(tmp_path):
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
-    env["SOLUS_UP_QUIET"] = "3"          # silence that would give up
-    env["SOLUS_UP_MAX"] = "6"            # the ceiling, reached because it talks
+    env.pop("STICK_TEST_FAST")
+    env["STICK_UP_QUIET"] = "3"          # silence that would give up
+    env["STICK_UP_MAX"] = "6"            # the ceiling, reached because it talks
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
@@ -262,13 +262,13 @@ def test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it(tmp_path)
                        capture_output=True, text=True, timeout=180)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
-    env_file = tmp_path / "root/etc/solus/solus.env"
+    env_file = tmp_path / "root/etc/stick/stick.env"
     text = env_file.read_text()
-    assert "SOLUS_REQUIRE_SANDBOX=1" in text, text
+    assert "STICK_REQUIRE_SANDBOX=1" in text, text
 
 
 def test_the_wait_only_counts_what_this_boot_wrote(tmp_path):
-    """The journal holds every earlier "solus up". Grepping it returned at once
+    """The journal holds every earlier "stick up". Grepping it returned at once
     on a box that had been installed before, so health ran against a process
     that had not started and the install reported failure on a working box."""
     text = open(SCRIPT).read()
@@ -290,9 +290,9 @@ def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
     _small_host_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
-    envfile = tmp_path / "root/etc/solus/solus.env"
+    envfile = tmp_path / "root/etc/stick/stick.env"
     envfile.parent.mkdir(parents=True, exist_ok=True)
-    envfile.write_text("SOLUS_TG_TOKEN=999:his\nGROQ_API_KEY=sk-his-real-key\n")
+    envfile.write_text("STICK_TG_TOKEN=999:his\nGROQ_API_KEY=sk-his-real-key\n")
     env = _env(tmp_path, repo, bin_dir)
     # the upgrade runs with no provider key in its environment at all
     for k in ("OPENROUTER_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY_2",
@@ -307,7 +307,7 @@ def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
     # still there, and the value it was given for the token replaced the old
     # one, which is what "only writes what it was given" means
     assert "GROQ_API_KEY=sk-his-real-key" in text, text
-    assert "SOLUS_TG_TOKEN=123:fake" in text, text
+    assert "STICK_TG_TOKEN=123:fake" in text, text
     assert "kept the keys already in the file" in out, out
     assert "GROQ_API_KEY" in out, out
     # and never the value, only the name
@@ -357,10 +357,10 @@ def test_an_install_over_the_current_code_still_installs_the_rest(tmp_path):
     assert "already current" in out, out
     # and it carried on: the run reached its last step rather than exiting
     assert "install: test run finished" in out, out
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     entries = manifest.read_text().splitlines()
-    assert any(e.endswith("solus.service") for e in entries), entries
-    assert any(e.endswith("solus-ctl") for e in entries), entries
+    assert any(e.endswith("stick.service") for e in entries), entries
+    assert any(e.endswith("stick-ctl") for e in entries), entries
 
 
 def test_the_sandbox_check_does_not_ask_for_capabilities_it_was_not_given():
@@ -385,7 +385,7 @@ def test_a_second_install_cannot_run_while_the_first_is_running(tmp_path):
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     env = _env(tmp_path, repo, bin_dir)
-    lock = tmp_path / "root/var/lock/solus-install.lock"
+    lock = tmp_path / "root/var/lock/stick-install.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
     import fcntl
     with open(lock, "w") as held:
@@ -488,7 +488,7 @@ def test_the_documented_keyless_install_reaches_the_last_step(tmp_path):
     # rather than failing over a line the tree under test never had
     if "no provider key was given" in open(SCRIPT, encoding="utf-8").read():
         assert "no provider key was given" in out, out
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     assert manifest.read_text().splitlines()[0].startswith("# complete"), \
         manifest.read_text()
 
@@ -518,20 +518,20 @@ def test_an_install_that_cannot_answer_a_message_is_not_finished(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
-    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "stick up"\nexit 0\n')
     _shim(bin_dir, "runuser", "#!/bin/sh\n"
           'while [ "$1" != "--" ]; do shift; done\n'
           'shift\n'
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
-    env.pop("SOLUS_TEST_FAST")
-    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.pop("STICK_TEST_FAST")
+    env["STICK_SOAK_SECONDS"] = "0"
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
     out = r.stdout + r.stderr
     assert r.returncode != 0, out
     assert "could not answer a real message" in out, out
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     first = manifest.read_text().splitlines()[0]
     assert first.startswith("# incomplete"), first
 
@@ -540,22 +540,22 @@ def test_an_argument_it_does_not_know_is_refused_instead_of_dropped(tmp_path):
     """`install.sh <sha>` matched no option, was dropped, and the install went
     on to deploy the branch and report success - so an operator who named a
     commit got the code that was already there and a green line saying it was
-    done. The ref is SOLUS_BRANCH; anything unknown stops the run instead."""
+    done. The ref is STICK_BRANCH; anything unknown stops the run instead."""
     repo = _repo(tmp_path, with_package=True)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
+    env["STICK_DRY_RUN"] = "1"
     r = subprocess.run(["bash", SCRIPT, "56fad617056bb282939926be7d34a2174bad013e"],
                        env=env, capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
     assert r.returncode == 2, out
     assert "is not an option this script knows" in out, out
-    assert "SOLUS_BRANCH" in out, out
+    assert "STICK_BRANCH" in out, out
     assert "Nothing was changed" in out, out
     # it stopped before a single step, so the box has no manifest to be half of
-    assert not (tmp_path / "root/etc/solus/install-manifest.txt").exists()
+    assert not (tmp_path / "root/etc/stick/install-manifest.txt").exists()
 
 
 def test_the_options_it_does_know_still_run(tmp_path):
@@ -567,7 +567,7 @@ def test_the_options_it_does_know_still_run(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
+    env["STICK_DRY_RUN"] = "1"
     r = subprocess.run(["bash", SCRIPT, "--upgrade"], env=env,
                        capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
@@ -585,12 +585,12 @@ def test_the_options_it_knows_work_in_any_order(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     secrets = tmp_path / "solus-secrets"
-    secrets.write_text("SOLUS_TG_TOKEN=999:from-file\nSOLUS_TG_USER_ID=777\n")
+    secrets.write_text("STICK_TG_TOKEN=999:from-file\nSTICK_TG_USER_ID=777\n")
     os.chmod(secrets, 0o600)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
-    env.pop("SOLUS_TG_TOKEN")
-    env.pop("SOLUS_TG_USER_ID")
+    env["STICK_DRY_RUN"] = "1"
+    env.pop("STICK_TG_TOKEN")
+    env.pop("STICK_TG_USER_ID")
     r = subprocess.run(["bash", SCRIPT, "--upgrade", "--secrets", str(secrets)],
                        env=env, capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
@@ -608,7 +608,7 @@ def test_secrets_with_no_file_is_refused(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     env = _env(tmp_path, repo, bin_dir)
-    env["SOLUS_DRY_RUN"] = "1"
+    env["STICK_DRY_RUN"] = "1"
     r = subprocess.run(["bash", SCRIPT, "--secrets"], env=env,
                        capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
@@ -662,7 +662,7 @@ def _installed_root(tmp_path):
     first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                            text=True, timeout=200)
     assert first.returncode == 0, first.stdout + first.stderr
-    return env, tmp_path / "root/opt/solus"
+    return env, tmp_path / "root/opt/stick"
 
 
 def test_a_tree_that_is_not_the_commit_is_refused_and_named(tmp_path):
@@ -693,7 +693,7 @@ def test_a_tree_left_by_an_interrupted_install_is_restored(tmp_path):
     env, prefix = _installed_root(tmp_path)
     pkg = prefix / "backend/stick/__init__.py"
     pkg.write_text("# left behind by a run that was killed\n")
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
@@ -720,7 +720,7 @@ def test_an_unreadable_version_is_not_printed_as_a_question_mark(tmp_path):
     assert "already current: ?" not in out, out
     assert "already current" in out, out
     assert "could not be read" in out, out
-    assert "opt/solus/VERSION" in out, out
+    assert "opt/stick/VERSION" in out, out
 
 
 def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
@@ -746,7 +746,7 @@ def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
     status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
                              "--untracked-files=no"], capture_output=True, text=True)
     assert status.stdout.strip() == "", status.stdout        # the blind spot itself
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
@@ -789,7 +789,7 @@ def test_a_torn_file_that_is_also_assume_unchanged_is_restored(tmp_path):
     status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
                              "--untracked-files=no"], capture_output=True, text=True)
     assert status.stdout.strip() == "", status.stdout        # status cannot see it
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
@@ -826,7 +826,7 @@ def test_the_heal_clears_the_skip_worktree_bit(tmp_path):
     flagged = subprocess.run(["git", "-C", str(prefix), "ls-files", "-v",
                               "--", tracked], capture_output=True, text=True)
     assert flagged.stdout.startswith("S "), flagged.stdout
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
@@ -854,7 +854,7 @@ def test_a_lock_left_by_a_killed_checkout_does_not_stop_the_heal(tmp_path):
     env, prefix = _installed_root(tmp_path)
     lock = prefix / ".git/index.lock"
     lock.write_text("")
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
@@ -876,7 +876,7 @@ def test_a_lock_that_cannot_be_removed_stops_the_run_and_says_so(tmp_path):
     lock = prefix / ".git/index.lock"
     lock.mkdir()
     (lock / "held").write_text("x")
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
@@ -905,11 +905,11 @@ def test_a_lock_left_by_a_killed_checkout_does_not_stop_an_update(tmp_path):
                             capture_output=True, text=True).stdout.strip()
     lock = prefix / ".git/index.lock"
     lock.write_text("")
-    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     lines = manifest.read_text().splitlines()
     lines[0] = "# incomplete: this install stopped before its last step"
     manifest.write_text("\n".join(lines) + "\n")
-    env["SOLUS_BRANCH"] = second
+    env["STICK_BRANCH"] = second
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=200)
     out = r.stdout + r.stderr
@@ -984,15 +984,15 @@ def _installed_then_pending(tmp_path, schema):
                     "-c", "user.name=a", "commit", "-qm", "migrations"], check=True)
     second = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
                             capture_output=True, text=True).stdout.strip()
-    data = tmp_path / "root/var/lib/solus/data"
+    data = tmp_path / "root/var/lib/stick/data"
     data.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(data / "solus.db"))
+    con = sqlite3.connect(str(data / "stick.db"))
     con.execute(f"pragma user_version={schema}")
     con.commit()
     con.close()
     log.write_text("")
-    env["SOLUS_BRANCH"] = second
-    return env, tmp_path / "root/opt/solus", log
+    env["STICK_BRANCH"] = second
+    return env, tmp_path / "root/opt/stick", log
 
 
 def test_nothing_pending_means_no_migration_and_nothing_stopped(tmp_path):
@@ -1119,7 +1119,7 @@ def _swap_step_out(tmp_path, repo, name, swapfile_mb=None, sparse_mb=None,
     A 512 MB host shim puts step 2 on its small-host path anywhere, and the
     ZFS swapon shims make the create attempt fail the way a ZFS root does, so
     every case here is about what the step SAYS rather than what the host can
-    do. The active swap table is the case's own (SOLUS_SWAPS_FILE), because
+    do. The active swap table is the case's own (STICK_SWAPS_FILE), because
     that is what the installer now reads.
     """
     d = tmp_path / name
@@ -1142,8 +1142,8 @@ def _swap_step_out(tmp_path, repo, name, swapfile_mb=None, sparse_mb=None,
         f = root / "swapfile"
         f.touch()
         os.truncate(f, int(sparse_mb) * 1048576)
-    env = _env(tmp_path, repo, bin_dir, SOLUS_ROOT=str(d / "root"),
-               SOLUS_SWAPS_FILE=str(swaps))
+    env = _env(tmp_path, repo, bin_dir, STICK_ROOT=str(d / "root"),
+               STICK_SWAPS_FILE=str(swaps))
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=180)
     return r.returncode, r.stdout + r.stderr

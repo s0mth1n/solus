@@ -25,12 +25,12 @@ Measured on this box, 2026-12-16:
 failures a fresh box hits, reproduced:
   - no model key
       prints: problem:   no provider has its key in the environment
-      fix:    put a provider key in /etc/solus/solus.env and restart: the free tiers need an account each
+      fix:    put a provider key in /etc/stick/stick.env and restart: the free tiers need an account each
   - no bot token
-      prints: missing env SOLUS_TG_TOKEN (Telegram token)
-      fix:    set SOLUS_TG_TOKEN (BotFather) in /etc/solus/solus.env
+      prints: missing env STICK_TG_TOKEN (Telegram token)
+      fix:    set STICK_TG_TOKEN (BotFather) in /etc/stick/stick.env
   - a second instance on the same data dir
-      prints: another solus process already holds .../solus.lock; refusing to start
+      prints: another solus process already holds .../stick.lock; refusing to start
       fix:    one process per data dir: stop the other one (`sudo systemctl stop solus`)
   - the app api port already in use
       prints: channel:   reachable (app api listening on 35559), data dir ...
@@ -65,9 +65,9 @@ following the README as written:
 - **The version commands were not runnable on a box.** The README showed
   `python -m stick --version`, which only works from `backend/`, because the
   package is imported from the working directory. On a deployed box that is
-  the wrong directory to be in. `solus-ctl` gained `version` and `whats-new`
+  the wrong directory to be in. `stick-ctl` gained `version` and `whats-new`
   modes, and the README now shows those, with the checkout form named
-  separately. `tests/test_quickstart.py` asserts every `solus-ctl` mode the
+  separately. `tests/test_quickstart.py` asserts every `stick-ctl` mode the
   README shows is one the installer writes.
 
 The port case is worth keeping in mind as a limit rather than a bug: health
@@ -82,4 +82,4 @@ holds it to its word: the install step ran the real script and recorded the
 systemctl calls, health answers with the version, one answer comes back and
 its model is marked mocked, the total to first answer is a real number, all
 five failures are present with their printed line and their fix, and every
-`solus-ctl` mode the README shows exists.
+`stick-ctl` mode the README shows exists.

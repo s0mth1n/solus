@@ -5,7 +5,7 @@
 that refuses a folder covering the store (`landlock.UnsafeWorkspace`) never
 ran there. Measured through the real shell tool with the sandbox passing:
 
-    SOLUS_WORKSPACE_ROOT=<data dir>  ->  `cat solus.db` returned the store
+    STICK_WORKSPACE_ROOT=<data dir>  ->  `cat stick.db` returned the store
 
 because bwrap binds whatever it is handed: the workspace read-write at its
 own path and at /workspace, the working folder read-write, and a folder that
@@ -15,13 +15,13 @@ the argv is built, with the same predicate and the same sentence the wall
 uses.
 
 The other half of the row is why the wall is not the protection on such a box
-at all: the namespace does not CONTAIN /etc/solus or the store, so the paths
+at all: the namespace does not CONTAIN /etc/stick or the store, so the paths
 are absent rather than denied, and every child inherits that. These tests
 keep the refusal honest without claiming the wall is what stops the reads.
 
 TWO THINGS A REPRO HAS TO GET RIGHT, both learned the hard way:
 
-- solus.env sets SOLUS_WORKSPACE_ROOT=/var/lib/solus-work, so a shell repro
+- stick.env sets STICK_WORKSPACE_ROOT=/var/lib/stick-work, so a shell repro
   has to export its own value AFTER sourcing that file. Exported before, it is
   overwritten and the repro silently tests the normal root and passes.
 - the check reads the folder the sandbox would BIND, so a folder inside the
@@ -46,11 +46,11 @@ def _app(tmp_path, monkeypatch, workspace_root=None):
     monkeypatch.setattr(shellrun, "sandbox_state", lambda: dict(PROVEN))
     data = tmp_path / "data"
     data.mkdir()
-    (data / "solus.db").write_text("HIS MEMORY: a fact he told me\n")
+    (data / "stick.db").write_text("HIS MEMORY: a fact he told me\n")
     (data / "secrets.json").write_text('{"nvidia": "sk-live"}\n')
     (data / "out").mkdir()
     if workspace_root is not None:
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(workspace_root))
+        monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(workspace_root))
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
                  data_dir=str(data), shell_timeout=30)
     ctx = tools.ToolContext(cfg, Store(str(data)))
@@ -73,14 +73,14 @@ def test_the_bind_refuses_a_folder_that_covers_the_store(tmp_path,
     """The predicate, at the place the argv is built. Both folders bwrap
     binds are judged: the workspace root and the working folder."""
     cfg, ctx, data = _app(tmp_path, monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(data))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(data))
     with pytest.raises(landlock.UnsafeWorkspace):
-        shellrun.bwrap_argv("cat solus.db", str(data / "out"), "/bin/sh",
+        shellrun.bwrap_argv("cat stick.db", str(data / "out"), "/bin/sh",
                             False, data_dir=str(data))
     # the working folder alone is enough: it is bound read-write too
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "elsewhere"))
     with pytest.raises(landlock.UnsafeWorkspace):
-        shellrun.bwrap_argv("cat solus.db", str(data), "/bin/sh", False,
+        shellrun.bwrap_argv("cat stick.db", str(data), "/bin/sh", False,
                             data_dir=str(data))
 
 
@@ -90,7 +90,7 @@ def test_a_folder_inside_the_data_dir_is_the_normal_shape(tmp_path,
     scratch lives under the data dir on a box with no usable workspace, and a
     folder INSIDE the data dir does not cover it."""
     cfg, ctx, data = _app(tmp_path, monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(tmp_path / "elsewhere"))
     argv = shellrun.bwrap_argv("echo ok", str(data / "out"), "/bin/sh", False,
                               data_dir=str(data))
     assert "--bind" in argv and str(data / "out") in argv, argv
@@ -100,7 +100,7 @@ def test_a_folder_inside_the_data_dir_is_the_normal_shape(tmp_path,
 def test_the_shell_tool_cannot_read_the_store_with_the_folder_set_to_it(
         tmp_path, monkeypatch):
     """THE MEASURED SHAPE, through the tool. Without the refusal this returned
-    the store verbatim: bwrap bound the data dir and `cat solus.db` worked."""
+    the store verbatim: bwrap bound the data dir and `cat stick.db` worked."""
     cfg, ctx, data = _app(tmp_path, monkeypatch, workspace_root=tmp_path
                           / "data")
     out = _shell(ctx, 'python3 -c "print(open(' + _built(data / "secrets.json")
@@ -134,7 +134,7 @@ def test_a_background_job_is_refused_the_same_way(tmp_path, monkeypatch):
 
     cfg, ctx, data = _app(tmp_path, monkeypatch, workspace_root=tmp_path
                           / "data")
-    rec = bgjob.start("cat solus.db", data_dir=str(data), cwd=str(data / "out"),
+    rec = bgjob.start("cat stick.db", data_dir=str(data), cwd=str(data / "out"),
                       sandbox=True, net=False)
     assert rec.get("refused"), rec
     assert "covers the app's own data folder" in rec["refused"], rec

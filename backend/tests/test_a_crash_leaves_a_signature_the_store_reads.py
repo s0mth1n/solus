@@ -1,8 +1,8 @@
 """The files a crash leaves, read at open, and said once (#406).
 
 Four SIGBUS core dumps on the VPS agree on one thing and nothing else: a
-0-byte `solus.db-wal` beside a populated `-shm` (32768). Three clean runs at
-the same commit on the same box left `solus.db` at 512000 with no `-wal` and
+0-byte `stick.db-wal` beside a populated `-shm` (32768). Three clean runs at
+the same commit on the same box left `stick.db` at 512000 with no `-wal` and
 no `-shm` at all. So the pair is a crash's own footprint, and it is readable
 from the directory before SQLite opens anything.
 
@@ -22,7 +22,7 @@ def _closed_store(tmp_path):
     st.kv_set("before", "1")
     st.close()
     for suf in ("-wal", "-shm"):
-        p = os.path.join(str(tmp_path), "solus.db" + suf)
+        p = os.path.join(str(tmp_path), "stick.db" + suf)
         if os.path.exists(p):
             os.unlink(p)
 
@@ -43,7 +43,7 @@ def test_the_pair_the_crashes_left_is_named_at_open(tmp_path):
     """
     from stick.store import crash_signature
     _closed_store(tmp_path)
-    db = os.path.join(str(tmp_path), "solus.db")
+    db = os.path.join(str(tmp_path), "stick.db")
     with open(db + "-wal", "wb"):
         pass                                   # 0 bytes, as the crash left it
     with open(db + "-shm", "wb") as fh:
@@ -75,7 +75,7 @@ def test_a_wal_with_frames_in_it_is_not_the_crash_footprint(tmp_path):
     """A populated -wal is the opposite case: writes nobody has checkpointed."""
     from stick.store import crash_signature
     _closed_store(tmp_path)
-    db = os.path.join(str(tmp_path), "solus.db")
+    db = os.path.join(str(tmp_path), "stick.db")
     with open(db + "-wal", "wb") as fh:
         fh.write(b"frames" * 100)
     with open(db + "-shm", "wb") as fh:
@@ -87,7 +87,7 @@ def test_a_wal_with_frames_in_it_is_not_the_crash_footprint(tmp_path):
 def test_an_inspection_does_not_claim_the_crash(tmp_path):
     """--status and friends open read-only; the signature is the writer's."""
     _closed_store(tmp_path)
-    db = os.path.join(str(tmp_path), "solus.db")
+    db = os.path.join(str(tmp_path), "stick.db")
     with open(db + "-wal", "wb"):
         pass
     with open(db + "-shm", "wb") as fh:

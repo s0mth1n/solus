@@ -12,7 +12,7 @@ plain, spaced and base64 forms, all in a regex. A tool that names what it is
 looking for cannot be committed to the repository it is scanning.
 
 They come from outside the repo instead: the file named by
-SOLUS_PRIVACY_PATTERNS, or ~/.config/solus/privacy-patterns. One pattern per
+STICK_PRIVACY_PATTERNS, or ~/.config/stick/privacy-patterns. One pattern per
 line, `name = regex`, where the regex is a Python bytes pattern:
 
     phone    = re:9\\d{9}
@@ -32,14 +32,14 @@ import sys
 #: not a secret, so these stay in the file.
 FORBIDDEN_ANCESTORS = ("e52015ce", "82a165b8", "01e155e0", "524bfe61")
 
-DEFAULT_PATTERNS = os.path.join("~", ".config", "solus", "privacy-patterns")
+DEFAULT_PATTERNS = os.path.join("~", ".config", "stick", "privacy-patterns")
 
 
 def patterns_path(explicit: str | None = None) -> str:
     """Where the patterns are: the flag, the environment, or the default."""
     if explicit:
         return os.path.expanduser(explicit)
-    env = os.environ.get("SOLUS_PRIVACY_PATTERNS")
+    env = os.environ.get("STICK_PRIVACY_PATTERNS")
     if env:
         return os.path.expanduser(env)
     return os.path.expanduser(DEFAULT_PATTERNS)

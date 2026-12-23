@@ -56,7 +56,7 @@ def _places_with(needle, path):
 def test_the_number_is_nowhere_in_the_database(tmp_path):
     app, srv = _app(tmp_path)
     _send(app, CARD, 1)
-    path = os.path.join(str(tmp_path), "solus.db")
+    path = os.path.join(str(tmp_path), "stick.db")
     srv.stop()
     found = _places_with("4111", path)
     assert found == {}, found
@@ -85,7 +85,7 @@ def test_an_ordinary_message_is_logged_as_he_sent_it(tmp_path):
 def test_the_scrub_script_cleans_a_store_that_already_has_one(tmp_path):
     # a store written before the boundary redaction: one message row and its
     # index entry carry the number
-    db = os.path.join(str(tmp_path), "solus.db")
+    db = os.path.join(str(tmp_path), "stick.db")
     con = sqlite3.connect(db)
     con.executescript(
         "CREATE TABLE messages(id INTEGER PRIMARY KEY, session TEXT,"

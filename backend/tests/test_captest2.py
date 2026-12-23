@@ -36,7 +36,7 @@ def test_file_url_serves_delivered_file_outside_out(tmp_path):
     api = AppAPI(st, str(tmp_path), on_message=None)
     assert api._delivered_file("jaipur_packing_list.txt") == str(real)
     # unknown names and non-delivered files still 404
-    assert api._delivered_file("solus.db") is None
+    assert api._delivered_file("stick.db") is None
     assert api._delivered_file("nope.txt") is None
 
 

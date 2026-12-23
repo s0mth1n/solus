@@ -3,7 +3,7 @@
 Health answers "is this box well" when someone asks. Nothing watched it.
 This does, on its own timer, and it speaks only when the answer *changes*:
 
-    stick: the store will not open (DatabaseError: file is not a database) - run `solus-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
+    stick: the store will not open (DatabaseError: file is not a database) - run `stick-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
 
     stick: the store opens again. Nothing to do.
 
@@ -66,13 +66,13 @@ POLLER_BACK = "Messages are reaching me again."
 # the one thing to do, per signal
 FIX = {
     "process": "restart it: `sudo systemctl restart solus`",
-    "store": "run `solus-ctl doctor --fix`; if it stays broken, restore "
+    "store": "run `stick-ctl doctor --fix`; if it stays broken, restore "
              "last week's backup from data/backups",
     "channel": "check the app api port and the bot token, then "
                "`sudo systemctl restart solus`",
-    "disk": "free space under /var/lib/solus: `journalctl --vacuum-size=50M`"
+    "disk": "free space under /var/lib/stick: `journalctl --vacuum-size=50M`"
             " and clear old files in data/out",
-    "providers": "add or rotate a key in /etc/solus/solus.env, then "
+    "providers": "add or rotate a key in /etc/stick/stick.env, then "
                  "`sudo systemctl restart solus`",
     "audit_chain": "keep the log as evidence and report it; the store is not "
                    "rewritten from here",
@@ -265,7 +265,7 @@ class Watcher:
                     "detail": diskguard.line(m, pct).removeprefix("disk: ")}
 
         def _chain_sig():
-            state, detail = chain_state(os.path.join(data, "solus.db"))
+            state, detail = chain_state(os.path.join(data, "stick.db"))
             return {"ok": state not in ("fail", "unknown"), "detail": detail}
 
         self._safe(out, "process", "serve", _process)

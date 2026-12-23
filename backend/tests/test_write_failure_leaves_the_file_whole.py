@@ -155,7 +155,7 @@ def test_a_fabricated_contact_is_not_withheld_it_is_delivered_with_a_warning(
 def test_two_writes_to_one_file_do_not_share_a_temp(tmp_path, monkeypatch):
     """Two concurrent writes must not see each other's temp file.
 
-    The temp name used to be `target + ".solus-tmp"`, so two writes of the
+    The temp name used to be `target + ".stick-tmp"`, so two writes of the
     same delivered file collided on it: one write's cleanup deleted the
     other's temp. The name is unique per write now.
     """

@@ -14,7 +14,7 @@ the uninstall removes all of it.
 
 ## It removes what it made, not a list it hopes is complete
 
-The install writes `/etc/solus/install-manifest.txt` as it goes: one entry per
+The install writes `/etc/stick/install-manifest.txt` as it goes: one entry per
 thing it created, added at the moment it is created. The uninstall reads that
 file and removes exactly those entries, then prints each one. A path that is
 not in the manifest is not touched, because it is not the install's to remove.
@@ -29,19 +29,19 @@ Entries are a path, or one of these:
 
 | entry | what it removes |
 | --- | --- |
-| `/opt/solus`, a path | that file or folder |
-| `logrotate:/etc/logrotate.d/solus` | the rotation rule |
-| `user:solus-shell` | the shell user, if it is still there |
-| `group:solus-shell` | its group |
+| `/opt/stick`, a path | that file or folder |
+| `logrotate:/etc/logrotate.d/stick` | the rotation rule |
+| `user:stick-shell` | the shell user, if it is still there |
+| `group:stick-shell` | its group |
 | `fstab:/swapfile` | the fstab line the install added for the swapfile |
 
 Real run, into a test root:
 
 ```
 == Stick uninstall
-  removed: /root/opt/solus /root/etc/logrotate.d/solus
-           /root/etc/systemd/system/solus.service /root/usr/local/bin/solus-ctl
-  kept: /root/var/lib/solus /root/etc/solus (his data and config; --purge removes them too)
+  removed: /root/opt/stick /root/etc/logrotate.d/stick
+           /root/etc/systemd/system/stick.service /root/usr/local/bin/stick-ctl
+  kept: /root/var/lib/stick /root/etc/stick (his data and config; --purge removes them too)
   nothing else was touched: everything above is a path this install made
 ```
 
@@ -60,7 +60,7 @@ Real run, into a test root:
 ## Before the manifest
 
 An install from an older build has no manifest. The uninstall then says so and
-removes the paths the doc has always named (the unit, `solus-ctl`, the
+removes the paths the doc has always named (the unit, `stick-ctl`, the
 rotation rule, the code) rather than pretending to a completeness it cannot
 know. The shell user, its folder and the swapfile line from that generation are
 left: they were not recorded, and guessing at them is how a script removes

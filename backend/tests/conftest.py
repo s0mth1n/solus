@@ -65,32 +65,32 @@ def _no_host_side_effects():
 def _suite_workspace_root(tmp_path_factory):
     """The suite never uses the host's real workspace folder.
 
-    shellrun.workspace_root() defaults to /var/lib/solus-work, and on the
+    shellrun.workspace_root() defaults to /var/lib/stick-work, and on the
     deployed box that is the LIVE shell workspace: a test run there creates it,
     starts jobs whose output lands in it and leaves the box's real folder
     changed (12-19). The root is pinned here to a path that cannot exist - its
     parent is a regular file, so makedirs fails on any box, root or not - which
     is the state the test box already had by accident (it cannot create
-    /var/lib/solus-work either).
+    /var/lib/stick-work either).
 
     Not a temp folder that DOES exist: a writable root changes where a job's
-    output goes (the workspace's .solus-out rather than the data folder's out/),
+    output goes (the workspace's .stick-out rather than the data folder's out/),
     and seven worker-process tests assert the data-folder shape. The point of
     this fixture is that a run touches no real folder, not that it supplies one.
     A test that needs a real workspace sets its own, as tests/test_workspace_root
     does when it clears the variable.
     """
-    if os.environ.get("SOLUS_WORKSPACE_ROOT"):
-        yield os.environ["SOLUS_WORKSPACE_ROOT"]
+    if os.environ.get("STICK_WORKSPACE_ROOT"):
+        yield os.environ["STICK_WORKSPACE_ROOT"]
         return
     blocker = tmp_path_factory.mktemp("no-live-workspace") / "blocker"
     blocker.write_text("a file, so nothing can create a folder under it\n")
-    root = str(blocker / "solus-work")
-    os.environ["SOLUS_WORKSPACE_ROOT"] = root
+    root = str(blocker / "stick-work")
+    os.environ["STICK_WORKSPACE_ROOT"] = root
     try:
         yield root
     finally:
-        os.environ.pop("SOLUS_WORKSPACE_ROOT", None)
+        os.environ.pop("STICK_WORKSPACE_ROOT", None)
 
 
 @_pytest.fixture(autouse=True)
@@ -172,7 +172,7 @@ def _no_inherited_environment():
     in os.environ so every reader sees it. A test that calls that function
     leaves it behind, because monkeypatch cannot undo a write made after it
     took its snapshot - measured: after tests/test_shell_isolation.py ran,
-    SOLUS_CONFIG still pointed at a temp config whose contents were
+    STICK_CONFIG still pointed at a temp config whose contents were
     `limits: shell_sandbox_required: true`.
 
     What that cost: every later test in the process had
@@ -434,7 +434,7 @@ def pytest_configure(config):
     # tool-reach counter with it (it did, for one branch on 12-17)
     config.addinivalue_line(
         "markers", "slow: pays a real soak or install; excluded from the "
-                   "default run, runnable by name or with SOLUS_RUN_SLOW=1")
+                   "default run, runnable by name or with STICK_RUN_SLOW=1")
     from stick import tools as _t
     if getattr(_t, "_reach_counted", False):
         return
@@ -572,7 +572,7 @@ def pytest_terminal_summary(terminalreporter):
 # The only `slow` test pays the deploy's real 120-second soak, which is the
 # point of it: it exists so the property the rehearsals stopped paying is still
 # held by something. Nobody should meet it in a normal run, and nobody should
-# have to edit a file to ask for it - naming it, or SOLUS_RUN_SLOW=1, is enough.
+# have to edit a file to ask for it - naming it, or STICK_RUN_SLOW=1, is enough.
 
 def _named_this_run(config, item) -> bool:
     """True only when the run named THIS item's file, or this item by id.
@@ -599,9 +599,9 @@ def _named_this_run(config, item) -> bool:
 
 
 def pytest_collection_modifyitems(config, items):
-    if os.environ.get("SOLUS_RUN_SLOW") == "1":
+    if os.environ.get("STICK_RUN_SLOW") == "1":
         return
-    skip = _pytest.mark.skip(reason="slow: name it, or set SOLUS_RUN_SLOW=1")
+    skip = _pytest.mark.skip(reason="slow: name it, or set STICK_RUN_SLOW=1")
     for item in items:
         if "slow" in item.keywords and not _named_this_run(config, item):
             item.add_marker(skip)

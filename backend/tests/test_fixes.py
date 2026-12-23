@@ -5833,18 +5833,18 @@ def _json_cfg(tmp_path, users=(1,)):
     import json as _j
     p = tmp_path / "solus.json"
     p.write_text(_j.dumps({
-        "telegram": {"enabled": True, "token_env": "SOLUS_T_EMB", "allowed_users": list(users)},
+        "telegram": {"enabled": True, "token_env": "STICK_T_EMB", "allowed_users": list(users)},
         "providers": [{"name": "p", "base_url": "http://127.0.0.1:1/v1",
-                       "api_key_env": "SOLUS_K_EMB", "model": "m"}],
+                       "api_key_env": "STICK_K_EMB", "model": "m"}],
         "paths": {"data": str(tmp_path / "d")},
-        "env": {"SOLUS_K_EMB": "key-from-app", "SOLUS_T_EMB": "tok"}}))
+        "env": {"STICK_K_EMB": "key-from-app", "STICK_T_EMB": "tok"}}))
     return str(p)
 
 
 def test_json_config_with_env_and_no_yaml(tmp_path, monkeypatch):
     import sys
     from stick import config as C
-    monkeypatch.delenv("SOLUS_K_EMB", raising=False)
+    monkeypatch.delenv("STICK_K_EMB", raising=False)
     monkeypatch.setitem(sys.modules, "yaml", None)   # yaml unavailable
     cfg = C.load(_json_cfg(tmp_path))
     assert cfg.allowed_users == [1] and cfg.any_usable()
@@ -6497,13 +6497,13 @@ def test_worker_calls_fold_old_tool_results(tmp_path):
 def _app_only_cfg(tmp_path, url, port, telegram=False):
     import json as _j
     raw = {"providers": [{"name": "p", "base_url": url,
-                          "api_key_env": "SOLUS_K_AO", "model": "m"}],
+                          "api_key_env": "STICK_K_AO", "model": "m"}],
            # stitching off like make_cfg: these tests assert transport,
            # not the burst window, and the real defaults hold 14s+
            "burst_debounce": 0, "chain_hold": 0,
            "paths": {"data": str(tmp_path / "d")},
            "services": {"app_api": True, "app_port": port},
-           "env": {"SOLUS_K_AO": "k"}}
+           "env": {"STICK_K_AO": "k"}}
     p = tmp_path / "ao.json"
     p.write_text(_j.dumps(raw))
     return str(p)
@@ -6578,7 +6578,7 @@ def test_embed_app_only_round_trip_over_http(tmp_path):
         for _ in range(100):
             time.sleep(0.1)
             import sqlite3
-            db = sqlite3.connect(str(tmp_path / "d" / "solus.db"))
+            db = sqlite3.connect(str(tmp_path / "d" / "stick.db"))
             try:
                 rows = db.execute(
                     "SELECT payload FROM app_outbox").fetchall()
@@ -20954,7 +20954,7 @@ def test_the_one_real_folder_is_reachable_and_a_delete_there_is_checked_at_the_r
 
     root = tmp_path / "Stick"
     root.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
 
     inside = root / "notes.txt"
     inside.write_text("his")
@@ -21005,7 +21005,7 @@ def test_a_workspace_delete_is_judged_at_the_real_path_however_it_was_written(tm
     (root / "sub").mkdir(parents=True)
     (root / "a.txt").write_text("x")
     (root / "b.txt").write_text("y")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
 
     assert shellrun.real_effect(f"rm -rf {root}/a.txt", str(tmp_path))[
         "removed_but_there"] == [str(root / "a.txt")]
@@ -21042,14 +21042,14 @@ def test_a_missing_folder_is_created_or_explained_and_never_reads_as_a_deletion(
 
     # (1) created on first use
     root = tmp_path / "Stick"
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     assert shellrun.ensure_workspace() == str(root) and root.is_dir()
 
     # (2) a parent that cannot be created under it: the honest line, no run
     blocked = tmp_path / "blocked" / "Stick"
     blocker = tmp_path / "blocked"
     blocker.write_text("not a directory")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(blocked))
     assert shellrun.ensure_workspace() == ""
     assert shellrun.workspace_unreachable([str(blocked / "x.txt")]) is True
 
@@ -21120,7 +21120,7 @@ def test_a_delete_in_his_folder_really_happens_through_the_sandbox(tmp_path, mon
                                            dir=_os.path.expanduser("~")))
     f = root / "notes.txt"
     f.write_text("his")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=20,
                           shell_sandbox=True, shell_mem_mb=0)
     ctx = tools.ToolContext(cfg, None)
@@ -21155,7 +21155,7 @@ def test_a_create_the_same_command_removes_is_not_reported_missing(tmp_path, mon
     root = tmp_path / "Stick"
     root.mkdir()
     (root / "keep2.txt").write_text("x")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     cmd = (f"mkdir -p {root}/newdir && rm -rf {root}/newdir && "
            f"rm -f {root}/keep2.txt")
     eff = shellrun.real_effect(cmd, str(tmp_path))
@@ -21174,14 +21174,14 @@ def test_a_create_the_same_command_removes_is_not_reported_missing(tmp_path, mon
 
 
 def test_a_workspace_root_of_slash_is_refused_and_never_mounts_everything(tmp_path, monkeypatch):
-    """F2, live 12-12: with SOLUS_WORKSPACE_ROOT="/" every path is "in the
+    """F2, live 12-12: with STICK_WORKSPACE_ROOT="/" every path is "in the
     workspace", /workspace allows everything and the bind becomes the whole
     filesystem. bwrap happened to refuse; that is luck, not a rule."""
     from types import SimpleNamespace
 
     from stick import shellrun, tools
 
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", "/")
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", "/")
     assert shellrun.workspace_root_ok() is False
     assert shellrun.workspace_ready() is False
     assert shellrun.paths_out_of_reach("rm -rf /workspace/anything",
@@ -21339,7 +21339,7 @@ def test_a_request_that_names_his_stick_folder_is_answered_from_the_folder(tmp_p
     root = tmp_path / "Stick"
     root.mkdir()
     (root / "test-note.txt").write_text("his")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
 
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     calls = []
@@ -21383,7 +21383,7 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     blocked = tmp_path / "blocked" / "Stick"
     (tmp_path / "blocked").mkdir()
     (tmp_path / "blocked").chmod(0o500)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(blocked))
 
     from stick import shellrun
     assert shellrun.workspace_ready() is False
@@ -21426,7 +21426,7 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     """
     ws = tmp_path / "ws" / "Stick"
     ws.mkdir(parents=True)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(ws))
     from stick import shellrun
     assert shellrun.workspace_ready() is True
     app, srv = make_app(tmp_path, [{"content": "ok"}])
@@ -21478,7 +21478,7 @@ def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
     blocked = tmp_path / "blocked" / "Stick"
     (tmp_path / "blocked").mkdir()
     (tmp_path / "blocked").chmod(0o500)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(blocked))
     from stick import shellrun
     assert shellrun.workspace_ready() is False
     # by shape, with no tuple entry for either
@@ -21593,7 +21593,7 @@ def test_a_refused_then_succeeded_turn_reads_its_success_not_the_refusal(tmp_pat
 def test_the_folder_setting_reaches_the_worker_not_only_the_app(tmp_path, monkeypatch):
     """FAIL 1, live 12-12: the setting reached the app and not the worker.
     `_worker_subprocess` builds its env from `shellrun.scrub_env()`, and
-    SOLUS_WORKSPACE_ROOT was not in ENV_ALLOW, so in the worker
+    STICK_WORKSPACE_ROOT was not in ENV_ALLOW, so in the worker
     workspace_root() fell back to /storage/emulated/0/Stick, workspace_ready()
     was False, and a real delete in a real configured folder was refused as
     "needs storage access".
@@ -21607,10 +21607,10 @@ def test_the_folder_setting_reaches_the_worker_not_only_the_app(tmp_path, monkey
     root = tmp_path / "his-own-folder"
     root.mkdir()
     (root / "note.txt").write_text("his")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
 
     env = shellrun.scrub_env()
-    assert env.get("SOLUS_WORKSPACE_ROOT") == str(root), env.keys()
+    assert env.get("STICK_WORKSPACE_ROOT") == str(root), env.keys()
 
     pkg_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(
         shellrun.__file__)))
@@ -21695,7 +21695,7 @@ def test_a_look_inside_his_folder_does_not_card_and_a_change_still_does(tmp_path
     root = tmp_path / "Stick"
     root.mkdir()
     (root / "note.txt").write_text("his")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     cwd = str(tmp_path)
 
     # (a) looks
@@ -21777,7 +21777,7 @@ def test_the_fixed_mount_path_is_his_folder_only_when_the_bind_is_real(tmp_path,
     root = tmp_path / "Stick"
     root.mkdir()
     (root / "note.txt").write_text("his")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
 
     # no mount: the alias is an ordinary host path and is refused
     shellrun.set_mount_real(False)
@@ -21799,7 +21799,7 @@ def test_the_fixed_mount_path_is_his_folder_only_when_the_bind_is_real(tmp_path,
 def test_an_unsandboxed_instance_is_visible_and_can_be_refused(tmp_path, monkeypatch):
     """main 12-12, item B: nothing in the running system said the sandbox was
     absent - the only mention was a preflight note that exits 0, so a deploy
-    passed. It is now in /v1/status, and SOLUS_REQUIRE_SANDBOX makes the app
+    passed. It is now in /v1/status, and STICK_REQUIRE_SANDBOX makes the app
     refuse to start rather than run unsandboxed.
     """
     from stick import doctor, shellrun
@@ -21814,12 +21814,12 @@ def test_an_unsandboxed_instance_is_visible_and_can_be_refused(tmp_path, monkeyp
     # the preflight refuses when the sandbox is required and absent
     from stick import __main__ as mainmod
     monkeypatch.setattr(shellrun, "bwrap_available", lambda: False)
-    monkeypatch.setenv("SOLUS_REQUIRE_SANDBOX", "1")
+    monkeypatch.setenv("STICK_REQUIRE_SANDBOX", "1")
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text("data_dir: " + str(tmp_path / "data") + "\n")
     rc = mainmod.check(str(cfg_path))
     assert rc == 1, "a required sandbox that is missing did not fail the preflight"
-    monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
+    monkeypatch.delenv("STICK_REQUIRE_SANDBOX", raising=False)
 
 
 def test_the_refusal_quotes_a_path_not_a_fragment_of_the_workers_scratch(tmp_path, monkeypatch):
@@ -21854,7 +21854,7 @@ def _no_sandbox_ctx(tmp_path, monkeypatch, root):
     from types import SimpleNamespace
 
     from stick import tools
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     cfg = SimpleNamespace(data_dir=str(tmp_path / "data"), shell_timeout=20,
                           shell_sandbox=False, shell_mem_mb=0)
     ctx = tools.ToolContext(cfg, None)
@@ -21874,7 +21874,7 @@ def _confined_ctx(tmp_path, monkeypatch, root):
 
     from stick import shellrun, tools
     monkeypatch.setattr(shellrun, "bwrap_available", lambda: True)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     cfg = SimpleNamespace(data_dir=str(tmp_path / "data"), shell_timeout=20,
                           shell_sandbox=True, shell_mem_mb=0)
     ctx = tools.ToolContext(cfg, None)
@@ -21969,7 +21969,7 @@ def test_a_real_directory_at_the_mount_path_is_refused_while_the_mount_is_not_re
     mount = tmp_path / "workspace"
     mount.mkdir()
     (mount / "x.txt").write_text("NOT-HIS")
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     monkeypatch.setattr(shellrun, "WORKSPACE_MOUNT", str(mount))
     shellrun.set_mount_real(False)
     try:
@@ -22065,7 +22065,7 @@ def test_a_variable_path_inside_a_sandbox_is_judged_by_containment(
     # and the unexpanded spelling is contained the same way: the shell
     # expands it to /a.txt inside the sandbox, where it is not there
     out = run(tools._shell(
-        {"command": "cat $SOLUS_NOT_A_REAL_VAR_XYZ/a.txt"}, ctx, app))
+        {"command": "cat $STICK_NOT_A_REAL_VAR_XYZ/a.txt"}, ctx, app))
     assert "can't check a path built from a variable" not in out, out
     assert "exit 0" not in out, out
 
@@ -22079,7 +22079,7 @@ def test_a_write_command_reading_a_system_root_is_refused_though_cat_is_allowed(
 
     root = tmp_path / "Stick-live"
     root.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     cwd = str(tmp_path)
 
     assert shellrun.confine_cmd("cat /etc/hostname", cwd, confined=True) == []
@@ -22105,9 +22105,9 @@ def test_a_redirect_into_his_folder_still_works_and_out_of_it_does_not(
     assert "can't touch" not in ok, ok
 
     bad = run(tools._shell(
-        {"command": "echo hello > /etc/solus-should-not-exist"}, ctx, app))
+        {"command": "echo hello > /etc/stick-should-not-exist"}, ctx, app))
     assert "can't touch that" in bad, bad
-    assert not os.path.exists("/etc/solus-should-not-exist")
+    assert not os.path.exists("/etc/stick-should-not-exist")
 
 
 def test_a_read_with_2_dev_null_or_a_fd_duplication_is_still_a_read(
@@ -22160,7 +22160,7 @@ def test_write_is_judged_per_token_so_a_read_into_the_scratch_still_works(
 
     root = tmp_path / "Stick-live"
     root.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     cwd = str(tmp_path)
 
     for cmd in ("cat /etc/os-release > o.txt", "cat /proc/cpuinfo > cpu.txt",
@@ -22205,10 +22205,10 @@ def test_with_no_sandbox_the_host_is_the_device_so_reachable_paths_run(
                            ctx, app))
     assert "can't touch that" not in out, out
     assert "exit 0" in out, out
-    out = run(tools._shell({"command": "cat $SOLUS_UNSET_XYZ/a"}, ctx, app))
+    out = run(tools._shell({"command": "cat $STICK_UNSET_XYZ/a"}, ctx, app))
     assert "can't check a path built from a variable" in out, out
 
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", "/")
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", "/")
     out = run(tools._shell({"command": "ls /tmp"}, ctx, app))
     assert "points at the whole filesystem" in out, out
 
@@ -22227,7 +22227,7 @@ def test_a_high_tier_command_on_an_unbound_path_is_refused_not_carded(
 
     root = tmp_path / "Stick-live"
     root.mkdir()
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", str(root))
     outside = tmp_path / "cap" / "scratch-out"
     outside.mkdir(parents=True)
     cmd = f"rm -rf {outside}"
@@ -22271,12 +22271,12 @@ def test_the_write_tools_judge_the_path_and_refuse_a_system_root(
     root.mkdir()
     ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
 
-    bad = tools._write_file({"path": "/etc/solus-should-not-exist",
+    bad = tools._write_file({"path": "/etc/stick-should-not-exist",
                              "content": "x"}, ctx, app)
     assert "can't touch that" in bad, bad
-    assert not os.path.exists("/etc/solus-should-not-exist")
+    assert not os.path.exists("/etc/stick-should-not-exist")
 
-    bad2 = tools._file_done({"path": "/etc/solus-should-not-exist"},
+    bad2 = tools._file_done({"path": "/etc/stick-should-not-exist"},
                             ctx, app)
     assert "can't touch that" in bad2, bad2
 
@@ -23323,7 +23323,7 @@ def test_migrate_does_not_open_a_live_store_at_all(tmp_path):
     live = Store(str(data))          # the agent, holding its WAL open
     live.kv_set("alive_ts", "1")
     live.db.execute("BEGIN IMMEDIATE")     # and holding the write lock
-    wal = str(data / "solus.db-wal")
+    wal = str(data / "stick.db-wal")
     assert _os.path.exists(wal)
     before = _os.stat(wal).st_ino
     cfg = tmp_path / "c.json"
@@ -23412,7 +23412,7 @@ def test_migration_backup_opens_the_live_store_read_only(tmp_path, monkeypatch):
     from stick import migrations
     live = tmp_path / "data"
     live.mkdir()
-    db = live / "solus.db"
+    db = live / "stick.db"
     con = _sq.connect(str(db))
     con.execute("CREATE TABLE t(x)")
     con.execute("INSERT INTO t VALUES (1)")
@@ -23451,7 +23451,7 @@ def test_rehearsal_poll_stamp_never_writes_the_live_store(tmp_path, monkeypatch)
     data = tmp_path / "d"
     live = Store(str(data))          # the app, holding its WAL open
     live.kv_set("tg_last_poll", "1797000000")
-    live_path = str(data / "solus.db")
+    live_path = str(data / "stick.db")
 
     seen = []
     real = rehearsal.sqlite3.connect
@@ -23490,7 +23490,7 @@ def test_migrations_pending_answers_without_opening_the_store(tmp_path):
     d.mkdir()
     assert _migrations_pending(str(d)) is False       # no store: not pending
     assert list(d.iterdir()) == []                    # and nothing created
-    db = d / "solus.db"
+    db = d / "stick.db"
     con = _sq.connect(str(db))
     con.execute("CREATE TABLE t(x)")
     con.execute(f"PRAGMA user_version={migrations.CURRENT}")
@@ -23505,7 +23505,7 @@ def test_migrations_pending_answers_without_opening_the_store(tmp_path):
     con.commit()
     con.close()
     assert _migrations_pending(str(d)) is True        # lower: pending
-    assert sorted(p.name for p in d.iterdir()) == ["solus.db"], (
+    assert sorted(p.name for p in d.iterdir()) == ["stick.db"], (
         "the probe created a -wal or -shm beside the store")
 
 
@@ -23563,8 +23563,8 @@ def test_migrate_with_nothing_pending_opens_no_store(tmp_path):
     st.kv_set("alive_ts", "1")
     st.close()
     import hashlib
-    db = d / "solus.db"
-    assert not (d / "solus.db-wal").exists()      # closed cleanly
+    db = d / "stick.db"
+    assert not (d / "stick.db-wal").exists()      # closed cleanly
 
     def _fingerprint():
         stt = _os.stat(db)
@@ -23584,7 +23584,7 @@ def test_migrate_with_nothing_pending_opens_no_store(tmp_path):
     # of a WAL database; what must not happen is a checkpoint or a write, so
     # the -wal carries no frames. An opened store would leave it non-empty or
     # rewrite the file above.
-    wal = d / "solus.db-wal"
+    wal = d / "stick.db-wal"
     assert not wal.exists() or wal.stat().st_size == 0, (
         "migrate wrote through the live store's -wal")
 def test_rehearsal_does_not_remove_a_root_under_a_live_instance(tmp_path):
@@ -23605,13 +23605,13 @@ def test_rehearsal_does_not_remove_a_root_under_a_live_instance(tmp_path):
     import sys as _sys
     from stick import rehearsal
     root = tmp_path / "root"
-    datadir = root / "var/lib/solus/data"
+    datadir = root / "var/lib/stick/data"
     datadir.mkdir(parents=True)
-    (datadir / "solus.db").write_bytes(b"")
+    (datadir / "stick.db").write_bytes(b"")
     proc = _sp.Popen([_sys.executable, "-c",
                       "import time; time.sleep(60)  # solus"],
                      start_new_session=True)
-    (datadir / "solus.pid").write_text(str(proc.pid))
+    (datadir / "stick.pid").write_text(str(proc.pid))
     rehearsal._note_started(str(datadir))
     try:
         removed = rehearsal._remove_root(str(root), (str(datadir),),
@@ -23641,12 +23641,12 @@ def test_rehearsal_keeps_the_root_when_the_stop_does_not_take(tmp_path,
     import sys as _sys
     from stick import rehearsal
     root = tmp_path / "root"
-    datadir = root / "var/lib/solus/data"
+    datadir = root / "var/lib/stick/data"
     datadir.mkdir(parents=True)
     proc = _sp.Popen([_sys.executable, "-c",
                       "import time; time.sleep(60)  # solus"],
                      start_new_session=True)
-    (datadir / "solus.pid").write_text(str(proc.pid))
+    (datadir / "stick.pid").write_text(str(proc.pid))
     for _ in range(100):               # the fake has to be really running
         if rehearsal._is_stick(proc.pid):
             break
@@ -23685,14 +23685,14 @@ def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch, keep)
 
     def fake_run(cmd, env=None, **kw):
         if cmd and cmd[0] == "bash" and str(cmd[1]).endswith("install.sh"):
-            root = (env or {}).get("SOLUS_ROOT")
+            root = (env or {}).get("STICK_ROOT")
             if root:
-                dd = _os.path.join(root, "var/lib/solus/data")
+                dd = _os.path.join(root, "var/lib/stick/data")
                 _os.makedirs(dd, exist_ok=True)
                 p = _sp.Popen([_sys.executable, "-c",
                                "import time; time.sleep(120)  # solus"],
                               start_new_session=True)
-                with open(_os.path.join(dd, "solus.pid"), "w") as f:
+                with open(_os.path.join(dd, "stick.pid"), "w") as f:
                     f.write(str(p.pid))
                 rehearsal._note_started(dd)     # what _run does in production
                 spawned["pid"] = p.pid
@@ -23741,12 +23741,12 @@ def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
     import sys as _sys
     from stick import rehearsal
     root = tmp_path / "root"
-    datadir = root / "var/lib/solus/data"
+    datadir = root / "var/lib/stick/data"
     datadir.mkdir(parents=True)
     proc = _sp.Popen([_sys.executable, "-c",
                       "import time; time.sleep(60)  # solus"],
                      start_new_session=True)
-    (datadir / "solus.pid").write_text(str(proc.pid))     # no record taken
+    (datadir / "stick.pid").write_text(str(proc.pid))     # no record taken
     try:
         removed = rehearsal._remove_root(str(root), (str(datadir),), wait_s=0.5)
         assert removed is False, "the root went while a stranger held it"

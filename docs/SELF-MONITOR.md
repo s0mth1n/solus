@@ -10,7 +10,7 @@ beside the heartbeat and off the turn path.
 | signal | bad when | level |
 | --- | --- | --- |
 | process | the data-dir lock is not held | serve |
-| store | `solus.db` will not open read-only, or `kv` will not read | serve |
+| store | `stick.db` will not open read-only, or `kv` will not read | serve |
 | channel | the app api port is not listening (app_api on), or the bot has not polled in 5 minutes (telegram only) | serve |
 | disk | under 50 MB free in the data folder | degraded |
 | providers | every enabled provider unusable for 30 minutes or more | degraded |
@@ -34,7 +34,7 @@ because it lives in that database and would be the same failure said twice.
 One line, with the one thing to do:
 
 ```
-solus: the store will not open (DatabaseError: file is not a database) - run `solus-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
+solus: the store will not open (DatabaseError: file is not a database) - run `stick-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
 solus: the store opens. Nothing to do.
 ```
 

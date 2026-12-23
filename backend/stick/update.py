@@ -13,7 +13,7 @@ Nothing here pulls anything itself. The installer already knows how to fetch,
 preflight the migration on a copy, record what it replaces and restart; a second
 implementation of that would be a second way to lose his data.
 
-A box that was not installed by the installer has no `/opt/solus` and no
+A box that was not installed by the installer has no `/opt/stick` and no
 installer to run, so it says that plainly instead of pretending to update.
 """
 from __future__ import annotations
@@ -25,12 +25,12 @@ import subprocess
 import sys
 import time
 
-TOKEN_ENV = "SOLUS_GIT_TOKEN"
+TOKEN_ENV = "STICK_GIT_TOKEN"
 
 
 def prefix_of() -> str:
     """Where this install lives: the setting, or the checkout around this file."""
-    p = (os.environ.get("SOLUS_PREFIX") or "").strip()
+    p = (os.environ.get("STICK_PREFIX") or "").strip()
     if p:
         return p
     here = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -39,7 +39,7 @@ def prefix_of() -> str:
 
 
 def token_path() -> str:
-    return (os.environ.get("SOLUS_GIT_TOKEN_FILE") or "").strip()
+    return (os.environ.get("STICK_GIT_TOKEN_FILE") or "").strip()
 
 
 def _git(prefix: str, *args: str) -> tuple:
@@ -76,7 +76,7 @@ def _privilege(installer: str) -> dict:
         return {"how": "", "argv": [],
                 "why": ("the installer needs root, and this account has no "
                         "sudo rule for it: run the installer once to add "
-                        "/etc/sudoers.d/solus-update, or update from a shell "
+                        "/etc/sudoers.d/stick-update, or update from a shell "
                         "on the box")}
     return {"how": "sudo", "argv": [sudo, "-n"], "why": ""}
 
@@ -166,7 +166,7 @@ def run(prefix: str = "", branch: str = "", timeout: float = 1800.0) -> dict:
                 "seconds": 0.0}
     env = dict(os.environ)
     if branch:
-        env["SOLUS_BRANCH"] = branch
+        env["STICK_BRANCH"] = branch
     priv = _privilege(st["installer"])
     if not priv["how"]:
         # refused before anything starts: a half-run upgrade is worse than a
@@ -232,7 +232,7 @@ def summary(result: dict, prefix: str = "") -> str:
 
 
 def main(args: list, as_json: bool = False) -> int:
-    # solus-ctl hands the config path along like every other mode: it is not
+    # stick-ctl hands the config path along like every other mode: it is not
     # a subcommand, so it is dropped rather than read as one
     args = [a for a in args if not str(a).endswith((".yaml", ".yml"))]
     what = (args[0] if args else "").lower()

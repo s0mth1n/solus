@@ -62,7 +62,7 @@ comments on the PR or the issue when it holds one back.
 
 These get a comment saying why, and no work:
 
-- Anything outside the repo: servers, deploys, /opt/solus, /var/lib/solus on
+- Anything outside the repo: servers, deploys, /opt/stick, /var/lib/stick on
   a live box, secrets or real credentials.
 - Changes to the delivery sweep, receipts or task ledger in
   backend/stick/agent.py while other work holds that area.

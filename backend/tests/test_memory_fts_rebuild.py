@@ -60,7 +60,7 @@ def test_the_check_leaves_no_write_transaction_open(tmp_path):
     """The check is an INSERT, so it opens a write transaction. Left open,
     that holds the database's write lock for the life of the connection:
     the next writer on any other connection - a second Store, a worker
-    subprocess, solus-ctl - waits busy_timeout and then fails "database is
+    subprocess, stick-ctl - waits busy_timeout and then fails "database is
     locked", and a wal_checkpoint cannot run either.
 
     Found by the two reds at cc06d04a (test_fixes.py:

@@ -47,7 +47,7 @@ present except two:
   detector that flags the product's own instructions is the one that gets
   turned off.
 - `hermes_env` — **adapted**: the same shape against our path
-  (`$HOME/.solus/.env`, id `solus_env`).
+  (`$HOME/.stick/.env`, id `solus_env`).
 
 The eleven ids lost by `9f4cc67e` and restored by `c488fcc9` were an
 **accidental** drop and are the model for this document.

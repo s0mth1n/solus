@@ -44,7 +44,7 @@ def _live(tmp_path, messages=5, facts=3):
 
 def _backup(data, *, age_days=1, name="solus-20261216-000000.db", truncate=0):
     """A snapshot taken the way the weekly job takes it."""
-    live = os.path.join(data, "solus.db")
+    live = os.path.join(data, "stick.db")
     dst = os.path.join(data, "backups", name)
     src = sqlite3.connect(live)
     try:
@@ -90,9 +90,9 @@ def test_a_real_snapshot_restores_and_says_what_is_in_it(tmp_path):
 def test_the_live_data_is_not_touched_by_a_check(tmp_path):
     data = _live(tmp_path)
     _backup(data)
-    before = os.path.getsize(os.path.join(data, "solus.db"))
+    before = os.path.getsize(os.path.join(data, "stick.db"))
     B.verify(data)
-    assert os.path.getsize(os.path.join(data, "solus.db")) == before
+    assert os.path.getsize(os.path.join(data, "stick.db")) == before
     # and nothing new is left behind in the data dir
     assert not any(f.startswith("restored") or f.startswith("solus-backup")
                    for f in os.listdir(data))
@@ -290,7 +290,7 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
     """
     from stick import migrations
     data = _live(tmp_path)
-    db = os.path.join(str(data), "solus.db")
+    db = os.path.join(str(data), "stick.db")
     seen = []
     real = os.chown
     monkeypatch.setattr(migrations.os, "chown",
@@ -335,7 +335,7 @@ def test_an_unreadable_store_is_not_renamed_as_corrupt(tmp_path):
         pytest.skip("root can read a 0600 file; the branch cannot be reached")
     data = tmp_path / "data"
     os.makedirs(data)
-    db = data / "solus.db"
+    db = data / "stick.db"
     con = sqlite3.connect(str(db))
     con.execute("CREATE TABLE t (x)")
     con.commit()
@@ -344,7 +344,7 @@ def test_an_unreadable_store_is_not_renamed_as_corrupt(tmp_path):
     try:
         with pytest.raises(Exception):
             Store(str(data))
-        assert not list(data.glob("solus.db.corrupt-*")), \
+        assert not list(data.glob("stick.db.corrupt-*")), \
             "a store that could not be read was renamed as corrupt"
     finally:
         os.chmod(db, 0o600)

@@ -685,7 +685,7 @@ class AppAPI:
                 raise
             return await self._send(
                 writer, 401, "text/plain; charset=utf-8", b"bad token\n",
-                'WWW-Authenticate: Basic realm="solus", charset="UTF-8"\r\n')
+                'WWW-Authenticate: Basic realm="stick", charset="UTF-8"\r\n')
         # Nothing on this page writes: any method but GET is refused here,
         # before anything is read, and the page has no form and no script.
         if method != "GET":

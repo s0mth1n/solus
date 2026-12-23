@@ -1,7 +1,7 @@
 """The app's workspace must not be a phone path on a server.
 
 WORKSPACE_DEFAULT was the hardcoded Android path /storage/emulated/0/Stick,
-and nothing on a Linux box sets SOLUS_WORKSPACE_ROOT - not the env file, not
+and nothing on a Linux box sets STICK_WORKSPACE_ROOT - not the env file, not
 the unit, not config.yaml - so on the VPS the app's workspace WAS that path.
 The install created it as root:root 755 and the app runs as solus, so neither
 the app nor the shell user can write it, and the probe measured that folder
@@ -20,7 +20,7 @@ from stick import shellrun
 
 def _no_android_markers(monkeypatch):
     """A Linux host: no ANDROID_ROOT, no /system files."""
-    monkeypatch.delenv("SOLUS_WORKSPACE_ROOT", raising=False)
+    monkeypatch.delenv("STICK_WORKSPACE_ROOT", raising=False)
     monkeypatch.delenv("ANDROID_ROOT", raising=False)
     real = os.path.exists
     monkeypatch.setattr(os.path, "exists",
@@ -32,7 +32,7 @@ def test_a_linux_host_never_defaults_to_a_phone_path(monkeypatch):
     assert shellrun._is_android() is False
     root = shellrun.workspace_root()
     assert not root.startswith("/storage/"), root
-    assert root == "/var/lib/solus-work", root
+    assert root == "/var/lib/stick-work", root
 
 
 def test_android_root_alone_is_not_android(monkeypatch):
@@ -41,7 +41,7 @@ def test_android_root_alone_is_not_android(monkeypatch):
     _no_android_markers(monkeypatch)
     monkeypatch.setenv("ANDROID_ROOT", "/system")
     assert shellrun._is_android() is False
-    assert shellrun.workspace_root() == "/var/lib/solus-work"
+    assert shellrun.workspace_root() == "/var/lib/stick-work"
 
 
 def test_a_real_android_device_keeps_its_own_path(monkeypatch):
@@ -56,5 +56,5 @@ def test_a_real_android_device_keeps_its_own_path(monkeypatch):
 
 
 def test_the_setting_still_wins(monkeypatch):
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", "/tmp/somewhere-else")
+    monkeypatch.setenv("STICK_WORKSPACE_ROOT", "/tmp/somewhere-else")
     assert shellrun.workspace_root() == "/tmp/somewhere-else"

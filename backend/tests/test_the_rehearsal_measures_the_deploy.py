@@ -47,7 +47,7 @@ def test_the_window_outlasts_one_hung_read_and_its_backoff():
 
 # ------------------------------------------------------- the stamp verdict
 def _store_with_stamp(tmp_path, stamp):
-    path = tmp_path / "solus.db"
+    path = tmp_path / "stick.db"
     conn = sqlite3.connect(str(path))
     conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
     conn.execute("INSERT INTO kv(k, v) VALUES ('tg_last_poll', ?)",
@@ -74,11 +74,11 @@ def _turn(mid=41):
 
 def test_a_stamp_that_moves_passes_the_check(tmp_path):
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up")
+    log = _log(tmp_path, "stick up")
 
     def _move():
         time.sleep(1.0)
-        conn = sqlite3.connect(str(tmp_path / "solus.db"), timeout=10)
+        conn = sqlite3.connect(str(tmp_path / "stick.db"), timeout=10)
         conn.execute("UPDATE kv SET v='140' WHERE k='tg_last_poll'")
         conn.commit()
         conn.close()
@@ -93,7 +93,7 @@ def test_a_stamp_that_moves_passes_the_check(tmp_path):
 def test_a_wedged_poller_fails_the_check(tmp_path):
     """RED the way it should be red: nothing moves and nothing explains it."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", _turn(), {"event": "turn_end", "mid": 41})
+    log = _log(tmp_path, "stick up", _turn(), {"event": "turn_end", "mid": 41})
     ok, busy, why = rehearsal._poll_round_trip(d, log, 100.0,
                                                  seconds=1.5)
     assert not ok and busy is False, why
@@ -103,7 +103,7 @@ def test_a_wedged_poller_fails_the_check(tmp_path):
 def test_a_live_turn_excuses_a_quiet_poller(tmp_path):
     """GREEN with a turn open: the poll loop and the turn are one loop."""
     d = _store_with_stamp(tmp_path, 100.0)
-    log = _log(tmp_path, "solus up", _turn())
+    log = _log(tmp_path, "stick up", _turn())
     ok, busy, why = rehearsal._poll_round_trip(d, log, 100.0,
                                                  seconds=1.5)
     assert ok and busy is True, why
@@ -112,7 +112,7 @@ def test_a_live_turn_excuses_a_quiet_poller(tmp_path):
 
 # ----------------------------------------------------- the reboot verdict
 def _store_with_rows(tmp_path, rows):
-    path = tmp_path / "solus.db"
+    path = tmp_path / "stick.db"
     conn = sqlite3.connect(str(path))
     conn.execute(
         "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -128,7 +128,7 @@ def _store_with_rows(tmp_path, rows):
 
 
 def _add_row(tmp_path, role, content):
-    conn = sqlite3.connect(str(tmp_path / "solus.db"))
+    conn = sqlite3.connect(str(tmp_path / "stick.db"))
     conn.execute(
         "INSERT INTO messages(session, role, content, ts) "
         "VALUES ('chat',?,?,?)", (role, content, time.time()))
@@ -179,7 +179,7 @@ def test_a_boot_line_added_after_the_reboot_is_not_a_loss(tmp_path):
 def test_rows_that_are_gone_are_named_as_lost(tmp_path):
     d = _store_with_rows(tmp_path, CONVERSATION)
     before = rehearsal._messages(d)
-    conn = sqlite3.connect(str(tmp_path / "solus.db"))
+    conn = sqlite3.connect(str(tmp_path / "stick.db"))
     conn.execute("DELETE FROM messages WHERE id IN (3, 4)")
     conn.commit()
     conn.close()
@@ -203,7 +203,7 @@ def test_lost_rows_and_a_missing_reply_say_both(tmp_path):
     d = _store_with_rows(tmp_path, [("user", "ping"),
                                     ("assistant", "something else")])
     before = rehearsal._messages(d)
-    conn = sqlite3.connect(str(tmp_path / "solus.db"))
+    conn = sqlite3.connect(str(tmp_path / "stick.db"))
     conn.execute("DELETE FROM messages WHERE id = 1")
     conn.commit()
     conn.close()

@@ -9,7 +9,7 @@ real one: a run artifact told a reader to run
 lives at stick/rehearsal.py. Nobody caught it until it was already published.
 
 WHAT THIS EXECUTES AND WHAT IT DOES NOT. Executing every documented command is
-neither safe nor possible here: `--rehearse` installs into a chroot, `solus-ctl`
+neither safe nor possible here: `--rehearse` installs into a chroot, `stick-ctl`
 is a binary the installer writes, and the install path needs root. So the test
 splits the commands into three, and every command lands in exactly one:
 
@@ -63,7 +63,7 @@ SKIP_REASONS = {
     "network": re.compile(r"\b(curl|wget|git clone|pip3? install|apt-get|"
                           r"apt |npm |https?://)"),
     "root or an installed box": re.compile(r"^\s*(sudo|bash deploy/install\.sh|"
-                                           r"solus-ctl|/usr/local/bin/solus-ctl|"
+                                           r"stick-ctl|/usr/local/bin/stick-ctl|"
                                            r"sudo -u solus)"),
     "long or destructive": re.compile(r"--rehearse|--rollback|--uninstall|"
                                       r"--upgrade|--fix\b"),
@@ -75,8 +75,8 @@ _CMD = re.compile(
     r"|python3? -c [^`\n]+"
     r"|bash deploy/install\.sh[^`\n]*"
     r"|sudo -u solus [^`\n]*"
-    r"|sudo solus-ctl[^`\n]*"
-    r"|solus-ctl[^`\n]*"
+    r"|sudo stick-ctl[^`\n]*"
+    r"|stick-ctl[^`\n]*"
     r")")
 
 
@@ -121,7 +121,7 @@ def test_every_documented_command_is_checked_or_skipped_with_a_reason():
             continue                      # resolved by the flag test below
         if "install.sh" in cmd:
             continue                      # resolved by the script test below
-        if "solus-ctl" in cmd:
+        if "stick-ctl" in cmd:
             unexplained.append(f"{rel}:{line}: {cmd}")
     assert not unexplained, (
         "these commands are neither checked nor skipped with a reason: "
@@ -186,19 +186,19 @@ def test_every_documented_installer_flag_is_one_the_installer_reads():
 
 
 def test_every_documented_operator_subcommand_is_one_the_installer_writes():
-    """`solus-ctl <sub>` must be a subcommand the installer's command handles."""
+    """`stick-ctl <sub>` must be a subcommand the installer's command handles."""
     src = (ROOT / "deploy" / "install.sh").read_text(encoding="utf-8",
                                                      errors="replace")
     bad = []
     for rel, line, cmd in _commands():
-        if "solus-ctl" not in cmd:
+        if "stick-ctl" not in cmd:
             continue
-        m = re.search(r"solus-ctl\s+([a-z][a-z-]*)", cmd)
+        m = re.search(r"stick-ctl\s+([a-z][a-z-]*)", cmd)
         if not m:
             continue
         sub = m.group(1)
         if sub not in src:
-            bad.append(f"{rel}:{line}: solus-ctl {sub}")
+            bad.append(f"{rel}:{line}: stick-ctl {sub}")
     assert not bad, ("operator subcommands the installer does not write: "
                      + "; ".join(bad))
 

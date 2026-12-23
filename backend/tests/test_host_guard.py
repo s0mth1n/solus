@@ -31,10 +31,10 @@ def test_the_guard_covers_the_products_own_workspace_default():
     """The live folder is whatever the product defaults to, not a copy that
     can drift from it."""
     assert host_guard.live(shellrun.WORKSPACE_DEFAULT_HOST)
-    assert host_guard.live(shellrun.WORKSPACE_DEFAULT_HOST + "/.solus-out/x")
-    assert host_guard.live("/var/lib/solus/data/solus.db")
-    assert not host_guard.live("/var/lib/solus-workshop")
-    assert not host_guard.live("/tmp/var/lib/solus-work")
+    assert host_guard.live(shellrun.WORKSPACE_DEFAULT_HOST + "/.stick-out/x")
+    assert host_guard.live("/var/lib/stick/data/stick.db")
+    assert not host_guard.live("/var/lib/stick-workshop")
+    assert not host_guard.live("/tmp/var/lib/stick-work")
 
 
 def test_a_write_under_a_live_path_is_refused_and_recorded(tmp_path,

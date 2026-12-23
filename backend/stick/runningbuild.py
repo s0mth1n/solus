@@ -7,7 +7,7 @@ config turns it off, so on a default box the only answer left was "restart" -
 and a re-run over a working box restarted the agent every time while printing
 "already current" above it.
 
-So the process writes its own answer at boot, beside solus.pid: the build it
+So the process writes its own answer at boot, beside stick.pid: the build it
 loaded, its pid, and the kernel's start time for that pid, on one line. The
 installer reads it and takes it only when /proc still shows that pid as that
 same process, so a record left by a process that has since died - or by a pid

@@ -43,7 +43,7 @@ def _incident(data_dir, ts):
     """What the store itself recorded, in the kv table the readers use."""
     import json as _json
     import sqlite3
-    con = sqlite3.connect(os.path.join(data_dir, "solus.db"))
+    con = sqlite3.connect(os.path.join(data_dir, "stick.db"))
     con.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
     con.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
                 ("store_orphan_last", _json.dumps({"ts": ts})))
@@ -70,14 +70,14 @@ def _run(fake):
 
 def test_a_kept_wal_with_no_record_is_said_once(tmp_path):
     d = str(tmp_path)
-    _orphan(d, "solus.db-wal.20261218-201407-503060")
+    _orphan(d, "stick.db-wal.20261218-201407-503060")
     fake = _FakeAgent(d)
     fresh = _run(fake)
     assert len(fresh) == 1, fresh
     kinds = [k for k, _ in fake.traced]
     assert "store_orphan_unannounced" in kinds, kinds
     line = fake.said[0]
-    assert "solus.db-wal.20261218-201407-503060" in line
+    assert "stick.db-wal.20261218-201407-503060" in line
     assert "1355512 bytes" in line
     assert "not in the database" in line
     # the second pulse is silent: a drumbeat every 20 s is not an announcement
@@ -88,21 +88,21 @@ def test_a_kept_wal_with_no_record_is_said_once(tmp_path):
 
 def test_a_new_orphan_is_said_even_after_an_old_one_was(tmp_path):
     d = str(tmp_path)
-    _orphan(d, "solus.db-wal.20261218-201407-503060")
+    _orphan(d, "stick.db-wal.20261218-201407-503060")
     fake = _FakeAgent(d)
     _run(fake)
     fake.said.clear()
-    _orphan(d, "solus.db-wal.20261218-202246-503060")
+    _orphan(d, "stick.db-wal.20261218-202246-503060")
     fresh = _run(fake)
     assert [r["file"] for r in fresh] == [
-        "solus.db-wal.20261218-202246-503060"], fresh
+        "stick.db-wal.20261218-202246-503060"], fresh
     assert fake.said, "a new orphan was kept and nothing was said"
 
 
 def test_a_recorded_orphan_is_not_said(tmp_path):
     d = str(tmp_path)
     _incident(d, 2_000_000_000)          # the store recorded it, after the file
-    _orphan(d, "solus.db-wal.20261218-203000-503060", sidecar=True)
+    _orphan(d, "stick.db-wal.20261218-203000-503060", sidecar=True)
     fake = _FakeAgent(d)
     assert _run(fake) == []
     assert fake.said == [], "a recorded orphan is not an unannounced one"
@@ -126,7 +126,7 @@ def test_the_pulse_actually_asks():
 def test_the_two_readers_agree(tmp_path):
     d = str(tmp_path)
     _incident(d, 2_000_000_000)
-    _orphan(d, "solus.db-wal.20261218-201407-503060")
-    _orphan(d, "solus.db-wal.20261218-203000-503060", sidecar=True)
+    _orphan(d, "stick.db-wal.20261218-201407-503060")
+    _orphan(d, "stick.db-wal.20261218-203000-503060", sidecar=True)
     assert [r["file"] for r in health.orphans_unannounced(d)] == [
-        "solus.db-wal.20261218-201407-503060"]
+        "stick.db-wal.20261218-201407-503060"]

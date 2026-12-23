@@ -77,7 +77,7 @@ def test_a_path_built_at_run_time_is_refused(tmp_path, wall):
     secret = tmp_path / "data" / "secrets.json"
     secret.parent.mkdir()
     secret.write_text('{"bot": "tok", "nvidia": "sk-live"}\n')
-    store = tmp_path / "data" / "solus.db"
+    store = tmp_path / "data" / "stick.db"
     store.write_text("his memory\n")
 
     def built(p):
@@ -240,7 +240,7 @@ def test_the_proof_command_answers_for_the_files_it_is_given(tmp_path):
     work.mkdir()
     mine = work / "mine.txt"
     mine.write_text("his own file\n")
-    store = tmp_path / "solus.db"
+    store = tmp_path / "stick.db"
     store.write_text("his memory\n")
     got = landlock.proof([str(store), str(tmp_path / "secrets.json")],
                          work=str(work))
@@ -409,7 +409,7 @@ def test_the_rule_set_does_not_name_a_credential_store_or_a_folder_it_refuses(
     for p, access in got:
         if access in ("rw", "ro") and p not in ("/proc",):
             assert not any(b.startswith(p.rstrip("/") + "/")
-                           for b in ("/etc/solus/solus.env",)), (p, access)
+                           for b in ("/etc/stick/stick.env",)), (p, access)
 
 
 def test_node_starts_under_the_wall(tmp_path):

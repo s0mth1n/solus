@@ -26,7 +26,7 @@ def said(app):
 def take_copy(app, tag="tasks.ack_sent", age_days=0):
     """A real copy of the live database, named the way a migration names it."""
     data = str(app.cfg.data_dir)
-    path = migrations.backup(os.path.join(data, "solus.db"), data, tag)
+    path = migrations.backup(os.path.join(data, "stick.db"), data, tag)
     if age_days:
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(
             time.time() - age_days * 86400))
@@ -120,7 +120,7 @@ def _copies(app, n, tag="tasks.ack_sent"):
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(
             time.time() - i * 3600))
         data = str(app.cfg.data_dir)
-        path = migrations.backup(os.path.join(data, "solus.db"), data,
+        path = migrations.backup(os.path.join(data, "stick.db"), data,
                                  f"{tag}{i}")
         new = os.path.join(os.path.dirname(path),
                            f"pre-migration-{tag}{i}-{stamp}.db")

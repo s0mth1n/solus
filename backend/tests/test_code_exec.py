@@ -96,14 +96,14 @@ def test_output_is_capped_not_a_megabyte(tmp_path):
 # ---- the app's own environment never reaches the child ----
 
 def test_no_app_key_reaches_the_child(tmp_path, monkeypatch):
-    monkeypatch.setenv("SOLUS_TG_TOKEN", "leaky-token")
+    monkeypatch.setenv("STICK_TG_TOKEN", "leaky-token")
     monkeypatch.setenv("OPENROUTER_API_KEY", "leaky-key")
     res = _run("python", "import os, json; print(json.dumps(dict(os.environ)))\n",
                _ws(tmp_path))
     assert res["exit_code"] == 0, res["stderr"]
     assert "leaky" not in res["stdout"]
     seen = json.loads(res["stdout"])
-    assert "SOLUS_TG_TOKEN" not in seen and "OPENROUTER_API_KEY" not in seen
+    assert "STICK_TG_TOKEN" not in seen and "OPENROUTER_API_KEY" not in seen
 
 
 def test_never_root(tmp_path, monkeypatch):

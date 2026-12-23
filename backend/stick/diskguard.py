@@ -60,9 +60,9 @@ def measure(data_dir: str) -> dict:
     out["used_percent"] = round(100.0 * du.used / du.total, 1) if du.total \
         else None
     parts = out["parts"]
-    parts["database"] = _mb(_size(os.path.join(data_dir, "solus.db"))
-                            + _size(os.path.join(data_dir, "solus.db-wal"))
-                            + _size(os.path.join(data_dir, "solus.db-shm")))
+    parts["database"] = _mb(_size(os.path.join(data_dir, "stick.db"))
+                            + _size(os.path.join(data_dir, "stick.db-wal"))
+                            + _size(os.path.join(data_dir, "stick.db-shm")))
     parts["backups"] = _mb(_tree(os.path.join(data_dir, "backups")))
     parts["out"] = _mb(_tree(os.path.join(data_dir, "out")))
     parts["logs"] = _mb(_size(os.path.join(data_dir, "log.jsonl"))

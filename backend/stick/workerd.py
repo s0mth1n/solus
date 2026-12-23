@@ -196,7 +196,7 @@ def main() -> None:
     # the heavy imports, so a worker that is already too big is caught while
     # it can still say so. 0 = no ceiling configured.
     try:
-        _cap = int(os.environ.get("SOLUS_WORKER_MEM_MB") or 0)
+        _cap = int(os.environ.get("STICK_WORKER_MEM_MB") or 0)
     except ValueError:
         _cap = 0
     start_memory_watch(_cap)
@@ -207,7 +207,7 @@ def main() -> None:
     from . import privatefs
     privatefs.harden()
     task_id = int(sys.argv[1])
-    cfg_path = os.environ["SOLUS_WORKER_CONFIG"]
+    cfg_path = os.environ["STICK_WORKER_CONFIG"]
     from . import config as cfgmod
     from .agent import Stick
     from .llm import LLM
@@ -226,7 +226,7 @@ def main() -> None:
         return
     app = Stick(cfg, store, LLM(cfg), LineTG(), worker_child=True)
     kw = {}
-    ms = os.environ.get("SOLUS_WORKER_MAX_STEPS")
+    ms = os.environ.get("STICK_WORKER_MAX_STEPS")
     if ms:
         kw["max_steps"] = int(ms)
     try:

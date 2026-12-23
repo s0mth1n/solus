@@ -61,7 +61,7 @@ def _shell_unusable(kind: str, why: str) -> str:
                "and the confinement did not hold",
     }.get(kind, "the agent's shell cannot be sandboxed")
     return (f"{head}: {why}. Nothing else is wrong with this box. "
-            "SOLUS_REQUIRE_SANDBOX is set, so a shell command is refused "
+            "STICK_REQUIRE_SANDBOX is set, so a shell command is refused "
             "rather than run unconfined, which makes the shell unusable "
             "until this is fixed.")
 
@@ -115,7 +115,7 @@ def check(cfg_path: str) -> int:
         problems.append(f"missing env {cfg.telegram_token_env} (Telegram token)")
     if not cfg.telegram_on and not cfg.whatsapp_on:
         problems.append("telegram is off: set telegram.enabled or "
-                        "SOLUS_TG_ENABLED=1 (or turn on whatsapp.enabled)")
+                        "STICK_TG_ENABLED=1 (or turn on whatsapp.enabled)")
     if cfg.telegram_on and not cfg.allowed_users \
             and cfg.telegram_unknown_senders == "silent":
         # a deploy answers one person: with no id and strangers ignored,
@@ -123,7 +123,7 @@ def check(cfg_path: str) -> int:
         # discover later
         problems.append("telegram.allowed_users is empty and unknown senders "
                         "are ignored: set your numeric Telegram user id "
-                        "(SOLUS_TG_ALLOWED_USERS=123456789)")
+                        "(STICK_TG_ALLOWED_USERS=123456789)")
     if cfg.telegram_on and cfg.allowed_users:
         # THE ALLOWLIST IS THE ONE LINE THAT MUST NOT BE GUESSED (owner
         # 12-16: two Telegram ids, one per account). Print what was parsed,
@@ -256,16 +256,16 @@ def _pin_config_env(cfg_path: str) -> str:
     """The config the app was given, in the environment, for every reader.
 
     THE CONFIG A READER LOOKS FOR IS THE ONE THE APP WAS GIVEN (main 12-16).
-    deploy/solus.service runs `python -m stick /etc/solus/config.yaml` with
-    WorkingDirectory=/opt/solus/backend, so the path arrives as argv[0] and
-    nothing in the tree sets SOLUS_CONFIG. A reader that fell back to
-    ./config.yaml therefore looked for /opt/solus/backend/config.yaml, which is
+    deploy/stick.service runs `python -m stick /etc/stick/config.yaml` with
+    WorkingDirectory=/opt/stick/backend, so the path arrives as argv[0] and
+    nothing in the tree sets STICK_CONFIG. A reader that fell back to
+    ./config.yaml therefore looked for /opt/stick/backend/config.yaml, which is
     not there, and read that as "no config" - which is how a config saying
     shell_sandbox_required: true never reached the shell gate at all. Pinning
     it here fixes every future reader of the config, not only that one.
     """
     path = os.path.abspath(cfg_path)
-    os.environ["SOLUS_CONFIG"] = path
+    os.environ["STICK_CONFIG"] = path
     return path
 
 
@@ -297,7 +297,7 @@ async def amain() -> None:
         # a fresh box: boot into setup with what can be inferred, and let
         # the chat ask the rest (stick/firstrun.py). No hand-edited config.
         cfg = config_mod.Config(
-            telegram_token_env="SOLUS_TG_TOKEN", allowed_users=[],
+            telegram_token_env="STICK_TG_TOKEN", allowed_users=[],
             providers=[], data_dir=os.path.abspath("data"), app_api=True,
             deployment="a VPS (set up from chat)")
         cfg.timezone = "Asia/Calcutta"
@@ -337,7 +337,7 @@ async def amain() -> None:
     if not cfg.telegram_on and (cfg.allowed_users or cfg.telegram_token):
         print("[telegram] a token or allowed_users is set but telegram.enabled "
               "is not true, so Telegram stays OFF. Set telegram.enabled: true "
-              "or SOLUS_TG_ENABLED=1 to use it.", flush=True)
+              "or STICK_TG_ENABLED=1 to use it.", flush=True)
     missing = cfg.unkeyed()
     if missing:
         print("=" * 60, flush=True)
@@ -361,11 +361,11 @@ async def amain() -> None:
         _bwrap = bool(_srs.bwrap_available())
     except Exception:  # noqa: BLE001
         _bwrap = False
-    # ONE SWITCH (main 12-16): SOLUS_REQUIRE_SANDBOX is the only one. systemd
+    # ONE SWITCH (main 12-16): STICK_REQUIRE_SANDBOX is the only one. systemd
     # loads it and the installer writes it, so it wins over the config file,
     # and the boot line says which of the two it read. Two switches that can
     # disagree is how a box ends up unconfined while looking configured.
-    _env_req = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip()
+    _env_req = str(os.environ.get("STICK_REQUIRE_SANDBOX", "")).strip()
     _req_src = "env" if _env_req else "config"
     _require = bool(getattr(cfg, "shell_sandbox_required", False))
     # THE WORD IS EARNED (main 12-16): "sandboxed" is printed only for what the
@@ -394,7 +394,7 @@ async def amain() -> None:
     # state and double-answers messages (seen during a deploy restart)
     lock_fd = acquire_lock(cfg.data_dir)  # noqa: F841 (held for life)
     try:                       # health reads it; the lock is the real proof
-        with open(os.path.join(cfg.data_dir, "solus.pid"), "w") as f:
+        with open(os.path.join(cfg.data_dir, "stick.pid"), "w") as f:
             f.write(str(os.getpid()))
     except OSError:
         pass
@@ -448,9 +448,9 @@ async def amain() -> None:
     # The long poll is what answers him; the channel's identity and its
     # command menu are nice to have and must never hold the poll back. Say we
     # are up, then give setup a bound: a network that black-holes a request
-    # used to delay "solus up" by the client's full timeout, twice.
+    # used to delay "stick up" by the client's full timeout, twice.
     print("[boot] starting the long poll", flush=True)
-    print("solus up", flush=True)
+    print("stick up", flush=True)
     try:
         await asyncio.wait_for(tg.setup(), timeout=20)
     except asyncio.TimeoutError:
@@ -513,7 +513,7 @@ def _migrations_pending(data_dir: str) -> bool:
     """
     import sqlite3
     from . import migrations as mig
-    path = os.path.join(data_dir, "solus.db")
+    path = os.path.join(data_dir, "stick.db")
     if not os.path.exists(path):
         return False
     try:
@@ -635,7 +635,7 @@ if __name__ == "__main__":
         from . import dirlock
         pid = None
         try:
-            with open(os.path.join(cfg.data_dir, "solus.pid")) as fh:
+            with open(os.path.join(cfg.data_dir, "stick.pid")) as fh:
                 pid = int((fh.read() or "0").strip() or 0)
         except (OSError, ValueError):
             pid = None

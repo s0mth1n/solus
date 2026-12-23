@@ -35,13 +35,13 @@ everything configurable in config.yaml.
 
 ## Install
 
-Put the three values in a root-owned file, for example `/root/solus-secrets`,
+Put the three values in a root-owned file, for example `/root/stick-secrets`,
 instead of on the command line: systemd records the command line of every
 session scope in the journal, so a token passed there outlives the install.
 
 ```sh
 install -m 600 /dev/null "<secrets-file>"
-printf 'SOLUS_GIT_TOKEN=%s\nSOLUS_TG_TOKEN=%s\nSOLUS_TG_USER_ID=%s\n' "<pat>" "<bot token>" "<your id>" >> "<secrets-file>"
+printf 'STICK_GIT_TOKEN=%s\nSTICK_TG_TOKEN=%s\nSTICK_TG_USER_ID=%s\n' "<pat>" "<bot token>" "<your id>" >> "<secrets-file>"
 sudo bash deploy/install.sh --secrets "<secrets-file>"
 ```
 
@@ -49,8 +49,8 @@ A model provider key, if you have one, goes in the same file on its own line
 as `OPENROUTER_API_KEY=...` or `NVIDIA_API_KEY=...`.
 
 Run it from a checkout of this repo. That one command installs the host
-packages, makes the `solus` system user, puts the code in `/opt/solus`,
-builds the venv, writes `/etc/solus/config.yaml` and `/etc/solus/solus.env`
+packages, makes the `solus` system user, puts the code in `/opt/stick`,
+builds the venv, writes `/etc/stick/config.yaml` and `/etc/stick/stick.env`
 with the right modes, installs the systemd unit and the log rotation rule,
 enables it, starts it, and then runs the preflight and the health check.
 Re-running it is the upgrade; `--rollback` and `--uninstall` are the other
@@ -69,12 +69,12 @@ python3 scripts/quickstart.py
 Check it came up:
 
 ```sh
-sudo solus-ctl health
+sudo stick-ctl health
 ```
 
 ```text
 version:   1.0.0 (d6aa553)
-process:   up (pid 4242), data dir /var/lib/solus/data
+process:   up (pid 4242), data dir /var/lib/stick/data
 store:     opens
 channel:   reachable (app api listening on 8787)
 providers: 1/7 with a key (openrouter-free)
@@ -93,16 +93,16 @@ accounts, or tell it to do something and it will report back when it is done.
 Commands, if you would rather ask the box than the bot:
 
 ```sh
-sudo solus-ctl version          # what this build is
-sudo solus-ctl whats-new        # what changed since you last asked
-sudo solus-ctl budget           # rows, disk, memory, CPU against their bounds
-sudo solus-ctl logs             # follow the log
+sudo stick-ctl version          # what this build is
+sudo stick-ctl whats-new        # what changed since you last asked
+sudo stick-ctl budget           # rows, disk, memory, CPU against their bounds
+sudo stick-ctl logs             # follow the log
 ```
 
 From a checkout instead, `cd backend` first and use `python -m stick
 --version` or `--whats-new`: the package is imported from the working
 directory, so it has to be the one that holds `solus/`. On a box the
-`solus-ctl` forms above work from anywhere.
+`stick-ctl` forms above work from anywhere.
 
 Useful things to say:
 
@@ -152,7 +152,7 @@ markers, and everything else it can do, is [docs/CAPABILITIES.md](docs/CAPABILIT
   No provider key, no model: the free tiers need an account each.
 - **Not hardened for hostile input.** The shell runs under `bubblewrap` when
   it is installed, and the instance refuses to start unsandboxed when
-  `SOLUS_REQUIRE_SANDBOX=1`; without it, the shell is limited by a guardrail
+  `STICK_REQUIRE_SANDBOX=1`; without it, the shell is limited by a guardrail
   rather than a boundary. See the sandbox section of
   [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
 - **No browser on a 512 MB box.** An idle headless Chromium does not fit

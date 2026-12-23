@@ -36,7 +36,7 @@ passes.
   not against a number remembered from an older run.
 - **What it writes:** a fresh temp root (`solus-rehearsal-*`, and
   `solus-upgrade-*` / `solus-rollback-*` for the other two, in the system temp
-  folder) that the installer is pointed at with `SOLUS_ROOT`, plus the two
+  folder) that the installer is pointed at with `STICK_ROOT`, plus the two
   stubs on loopback and the installer's own short-lived `mktemp` files.
   Nothing outside that root is installed or changed. The
   root is removed at the end unless `--keep` was given or a process was still
@@ -64,7 +64,7 @@ coming up and cannot be sped up):
    removes the half-made file, and carries on without swap.
 2. **Step 9's preflight ran `python -m stick` from the installer's own working
    directory**, so it died "No module named solus" on a box where the unit
-   starts fine, because the unit sets `WorkingDirectory=/opt/solus/backend`.
+   starts fine, because the unit sets `WorkingDirectory=/opt/stick/backend`.
    The preflight and the health line now run from `$PREFIX/backend`.
 3. **A broken pip download was fatal.** Every `pip install` now carries
    `--retries 10 --timeout 120`.
@@ -78,17 +78,17 @@ imported from its backend directory.
 
 1. **Install from nothing.** `git clone` of this checkout into an empty root,
    then `deploy/install.sh` for real: code, venv, config, env file, unit,
-   `solus-ctl`, logrotate. The root is a temp dir that did not exist before the
+   `stick-ctl`, logrotate. The root is a temp dir that did not exist before the
    run, so nothing of Stick is on it.
 2. **What it put where.** The code in the prefix, the venv importing the
    package, the config at 0640 with his id in `allowed_users` and
    `paths.data` under the root, the keys in a 0600 env file and not in the
    config, the unit with `Restart=always` / `WantedBy=multi-user.target` /
-   `User=solus` / the preflight as `ExecStartPre`, `solus-ctl` with its modes,
+   `User=solus` / the preflight as `ExecStartPre`, `stick-ctl` with its modes,
    and the logrotate rule.
 3. **Preflight, start, health.** The three things systemd does, done the way
    systemd does them: `--check`, then `python -m stick <config>` from the
-   backend dir with the env file, then wait for `solus up`, then `--health`.
+   backend dir with the env file, then wait for `stick up`, then `--health`.
    Health must say the process is up, holding the data-dir lock with a live
    pid, with the store opening.
 4. **A message in, an answer out.** The owner's message gets the model's
@@ -103,10 +103,10 @@ imported from its backend directory.
 
 A Telegram Bot API stub and an OpenAI-compatible model stub, both on loopback,
 both inside the rehearsal process. Telegram is pointed at its stub by
-`SOLUS_TG_API`, which is the same switch the smoke test uses.
+`STICK_TG_API`, which is the same switch the smoke test uses.
 
 The model has no such switch, and a rehearsal box has no provider key, so the
-first answer runs against `etc/solus/config.rehearsal.yaml`: a copy of the
+first answer runs against `etc/stick/config.rehearsal.yaml`: a copy of the
 config the installer wrote, with the first provider's `base_url` and
 `api_key_env` pointed at the stub and the other providers dropped. Paths,
 telegram, limits and the rest are carried across unchanged. The installer's own
@@ -116,9 +116,9 @@ only ever decides where one model call goes.
 ## What it does not prove
 
 - **A real provider.** No key, no network to one. The deploy can be perfect and
-  the provider still refuse; that is what `solus-ctl smoke` and the first real
+  the provider still refuse; that is what `stick-ctl smoke` and the first real
   message are for.
-- **systemd.** A rehearsal box has none, so `SOLUS_NO_SYSTEMD=1` makes the
+- **systemd.** A rehearsal box has none, so `STICK_NO_SYSTEMD=1` makes the
   installer skip `daemon-reload` and `enable`, and step 9 starts the process
   itself. That the installer *does* call `enable` and `restart` is covered by
   `tests/test_install.py` with a recording `systemctl`; that the unit comes
@@ -172,7 +172,7 @@ newer one has already migrated.
 
 It needed one installer change to be runnable at all: the rollback called
 `systemctl` unconditionally, so it could only ever run on the VPS. With
-`SOLUS_NO_SYSTEMD=1` it stops the running instance and starts the old code
+`STICK_NO_SYSTEMD=1` it stops the running instance and starts the old code
 itself, the same way step 9 does.
 
 ## In the suite

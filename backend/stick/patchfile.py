@@ -30,7 +30,7 @@ MAX_BYTES = 2_000_000
 
 _ABS = re.compile(r"(^|[\s\"'(=])(/home/|/Users/|/tmp/|/var/folders/|"
                   r"[A-Za-z]:\\\\)")
-_TEMPISH = re.compile(r"/\.solus-editset/|\.solus-edit\b|/tmp/tmp|"
+_TEMPISH = re.compile(r"/\.stick-editset/|\.stick-edit\b|/tmp/tmp|"
                       r"pytest-of-")
 
 
@@ -107,7 +107,7 @@ def verify(patch: str, parts: list, root: str) -> str:
             os.makedirs(os.path.dirname(dest) or tmp, exist_ok=True)
             with open(dest, "w", encoding="utf-8", newline="") as fh:
                 fh.write(p["before"])
-        pf = os.path.join(tmp, ".solus-check.patch")
+        pf = os.path.join(tmp, ".stick-check.patch")
         with open(pf, "w", encoding="utf-8", newline="") as fh:
             fh.write(patch)
         try:

@@ -72,7 +72,7 @@ JOBS = (
      "No memory history yet.", "rent-receipt.pdf"),
     ("rules", "", "what standing approvals do i have",
      "what have you stopped asking me about",
-     "solus-ctl backups", "pay the electricity bill"),
+     "stick-ctl backups", "pay the electricity bill"),
     ("todo", "", "show me my todo list",
      "what do i have to do",
      "pay the electricity bill", "kitchen"),
@@ -103,7 +103,7 @@ def _seed(app):
         "'rent paid to Mr Rao',1.0)")
     st.db.commit()
     st.remember("fact", "his landlord is Mr Rao")
-    st.rule_grant("solus-ctl backups")
+    st.rule_grant("stick-ctl backups")
     st.todo_add("pay the electricity bill")
     st.project_add("kitchen")
     app.goals.add("learn to swim")

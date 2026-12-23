@@ -24,7 +24,7 @@ dry-run paths exit before this decision and the real path already requires
 systemd - so no case keeps the old files-only rule.
 
 The box's own install runs step 9 for real (systemd, the journal, the soak) at
-over 95 s a run, which is why these take the SOLUS_TEST_FAST path; both paths
+over 95 s a run, which is why these take the STICK_TEST_FAST path; both paths
 carry the same rule, must_restart_for_build.
 """
 import subprocess
@@ -132,7 +132,7 @@ def test_noop_install_skips_the_boot_wait_and_returns_promptly(tmp_path):
         _point_the_box_at(tmp_path, api)
         api.build = _head_short(repo)
         log.write_text("")
-        venv_bin = Path(env["SOLUS_ROOT"]) / "opt/solus/venv/bin"
+        venv_bin = Path(env["STICK_ROOT"]) / "opt/stick/venv/bin"
         pip = venv_bin / "pip"
         pip.write_text("#!/bin/sh\nexit 0\n")
         pip.chmod(0o755)
@@ -144,9 +144,9 @@ def test_noop_install_skips_the_boot_wait_and_returns_promptly(tmp_path):
         # sandbox proof that cannot run under this host's systemd-less PID 1.
         _shim(bin_dir, "systemd-run",
               "#!/bin/sh\nprintf 'sandbox: proven\\njob: ok\\n'\n")
-        env.pop("SOLUS_TEST_FAST")
-        env["SOLUS_SOAK_SECONDS"] = "0"
-        env["SOLUS_UP_QUIET"] = "3"
+        env.pop("STICK_TEST_FAST")
+        env["STICK_SOAK_SECONDS"] = "0"
+        env["STICK_UP_QUIET"] = "3"
 
         started = time.monotonic()
         code, out = _install(env)
@@ -181,7 +181,7 @@ def test_a_real_upgrade_still_waits_and_fails_without_a_boot_line(tmp_path):
         subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
                         "-c", "user.name=a", "commit", "-qm", "upgrade"],
                        check=True)
-        venv_bin = Path(env["SOLUS_ROOT"]) / "opt/solus/venv/bin"
+        venv_bin = Path(env["STICK_ROOT"]) / "opt/stick/venv/bin"
         pip = venv_bin / "pip"
         pip.write_text("#!/bin/sh\nexit 0\n")
         pip.chmod(0o755)
@@ -189,10 +189,10 @@ def test_a_real_upgrade_still_waits_and_fails_without_a_boot_line(tmp_path):
         bin_dir = Path(env["PATH"].split(":", 1)[0])
         _shim(bin_dir, "journalctl",
               f"#!/bin/sh\necho called >> {journal_calls}\nexit 0\n")
-        env.pop("SOLUS_TEST_FAST")
-        env["SOLUS_SOAK_SECONDS"] = "0"
-        env["SOLUS_UP_QUIET"] = "3"
-        env["SOLUS_UP_MAX"] = "10"
+        env.pop("STICK_TEST_FAST")
+        env["STICK_SOAK_SECONDS"] = "0"
+        env["STICK_UP_QUIET"] = "3"
+        env["STICK_UP_MAX"] = "10"
         log.write_text("")
 
         started = time.monotonic()
