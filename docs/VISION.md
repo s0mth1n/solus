@@ -96,7 +96,7 @@ done, this file is the only place they live.
 - **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.
 - **Nothing streams to the chat:** one whole answer is sent, never a partial one. The app sees the text as it lands - that is what makes a long turn feel alive - and it is the one place deltas are allowed. <!--claim: rule_63_the_chat_gets_one_whole_answer | test=tests/test_one_ask_one_reply.py --><!--claim: rule_63_the_app_sees_deltas | code=stick/agent.py::_stream_app: bool = False | test=tests/test_stream_text_display.py -->
 - **A provider in a cooldown is skipped until the cooldown ends.**
-- **The same tool call twice in one job returns "already ran"** rather than running again.
+- **The same tool call twice in one job returns "already ran"** rather than running again. <!--claim: rule_65_already_ran | code=stick/agent.py::You already ran this exact call | test=tests/test_the_same_call_twice_already_ran.py::test_a_repeated_successful_call_runs_once -->
 - **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
 - **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.
 - **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.
@@ -108,7 +108,7 @@ done, this file is the only place they live.
 - **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.
 - **A missing access is reported precisely:** what is missing, what is already done and waiting, and what would unblock it. The job never guesses, fakes, or silently skips the locked part.
 - **A blocked job resumes as soon as the access it asked for is granted,** says so in one line, and its result covers the whole original ask rather than the part after the grant.
-- **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.
+- **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going. <!--claim: rule_74_one_locked_out | test=tests/test_one_locked_job_does_not_stop_the_others.py::test_a_blocked_job_frees_the_way_for_the_next -->
 - **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
 - **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link. <!--claim: secret_form_is_built | code=stick/agent.py::async def request_secret_link(self, name: str, hosts: list, | file=stick/consent.py | test=tests/test_secret_link_needs_a_public_origin.py::test_request_secret_with_no_public_origin_refuses_and_sends_nothing --><!--claim: secret_form_is_reachable_from_a_tool | code=stick/tools.py::await app.request_secret_link(name, list(hosts), why) -->
 - **The owner's word wins over any record,** and the record is still checked against the world before it is used.

@@ -1153,5 +1153,19 @@
     "find": "            _r = {\"task_id\": task_id, \"ok\": status == \"done\",\n                  \"text\": text, \"files\": ctx.files,",
     "replace": "            _r = {\"task_id\": task_id, \"ok\": status == \"done\",\n                  \"text\": \"\", \"files\": ctx.files,",
     "test": "tests/test_a_job_question_is_delivered_as_written.py::test_a_worker_that_ends_on_a_question_reaches_the_funnel_with_it"
+  },
+  {
+    "name": "a successful repeat runs again (the already-ran guard)",
+    "file": "backend/stick/agent.py",
+    "find": "                        retried_ok = prev_out is not None \\\n                            and not prev_out.startswith(\"error\")\n",
+    "replace": "                        retried_ok = False\n",
+    "test": "tests/test_the_same_call_twice_already_ran.py::test_a_repeated_successful_call_runs_once"
+  },
+  {
+    "name": "a job keeps its slot after it stops (the job slot)",
+    "file": "backend/stick/agent.py",
+    "find": "            async with self.semaphore:          # extras queue, never fail\n",
+    "replace": "            await self.semaphore.acquire()\n            if True:          # extras queue, never fail\n",
+    "test": "tests/test_one_locked_job_does_not_stop_the_others.py::test_a_blocked_job_frees_the_way_for_the_next"
   }
 ]
