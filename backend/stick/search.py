@@ -155,10 +155,10 @@ class KeenableProvider:
     async def search(self, query: str, cfg: Config) -> list[str]:
         async with httpx.AsyncClient(
                 timeout=cfg.web_search_budget_s,
-                headers={"User-Agent": "Solus/1.0"}) as client:
+                headers={"User-Agent": "Stick/1.0"}) as client:
             r = await client.post(
                 cfg.web_search_keenable_url,
-                headers={"X-Keenable-Title": "Solus"},
+                headers={"X-Keenable-Title": "Stick"},
                 json={"query": query,
                       "max_results": cfg.web_search_results_max})
             if r.status_code in (400, 402, 403):
@@ -186,7 +186,7 @@ class SearxProvider:
                + "/search?format=json&q=" + urllib.parse.quote(query))
         async with httpx.AsyncClient(
                 timeout=cfg.web_search_budget_s,
-                headers={"User-Agent": "Solus/1.0"}) as client:
+                headers={"User-Agent": "Stick/1.0"}) as client:
             r = await client.get(url)
             r.raise_for_status()
             rows = [{"title": x.get("title", ""), "url": x.get("url", ""),

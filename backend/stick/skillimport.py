@@ -134,7 +134,7 @@ async def _send(ip: str, host: str, path: str):
             async with c.stream(
                     "GET", f"https://{lit}{path}",
                     headers={"Host": host, "Accept": "text/plain, text/markdown, */*;q=0.1",
-                             "User-Agent": "SolusSkillImport/1"},
+                             "User-Agent": "StickSkillImport/1"},
                     extensions={"sni_hostname": host}) as r:
                 body = b""
                 async for chunk in r.aiter_bytes():

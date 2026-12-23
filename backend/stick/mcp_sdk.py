@@ -1,10 +1,10 @@
-"""An MCP client that is the official SDK, kept inside Solus's rules.
+"""An MCP client that is the official SDK, kept inside Stick's rules.
 
 The hand-rolled clients in `mcp.py` speak JSON-RPC themselves. They cannot do
 OAuth (that is discovery, registration, PKCE and refresh) or server-initiated
 elicitation (a request coming the other way, mid-call) without becoming a
 second implementation of the protocol. So for a server that asks for either,
-this class hands the wire to the SDK and keeps everything that makes Solus's
+this class hands the wire to the SDK and keeps everything that makes Stick's
 MCP posture what it is: the allow/deny lists, the schema allowlist, the size
 cap, the untrusted wrap and the approval card all live in `McpManager` and run
 in front of `list_tools` and `call_tool` exactly as before.

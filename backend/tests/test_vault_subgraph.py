@@ -15,7 +15,7 @@ def _chain(tmp_path):
     d = str(tmp_path)
     vault.write(d, "people", "Asha", "asha", "Asha",
                 ["sister, lives in Pune", "works on [[solus]]"])
-    vault.write(d, "projects", "Solus", "solus", "Solus",
+    vault.write(d, "projects", "Stick", "solus", "Stick",
                 ["the phone agent", "depends on [[store]]"])
     vault.write(d, "projects", "Store", "store", "Store",
                 ["sqlite, one file"])

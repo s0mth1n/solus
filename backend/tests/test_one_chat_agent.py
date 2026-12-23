@@ -16,7 +16,7 @@ What is proven here:
 - a message that files something under a project leaves nothing behind that
   changes how the next, unrelated message is read.
 
-Every job is driven two ways, through `app.handle`, and `Solus._command` is
+Every job is driven two ways, through `app.handle`, and `Stick._command` is
 made to raise for the whole file: a test here cannot pass by reaching the
 command surface this work is removing. No live credential, no network.
 """

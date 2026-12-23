@@ -40,15 +40,15 @@ DRIVE_API = "https://www.googleapis.com/drive/v3"
 DOCS_API = "https://docs.googleapis.com/v1"
 
 # the scopes the tools need; named in the setup message so he grants them once.
-# Drive and Docs are read-only: nothing in Solus writes, moves or shares a
+# Drive and Docs are read-only: nothing in Stick writes, moves or shares a
 # file, so it asks for the narrowest grant that reads one.
 SCOPES = ("https://www.googleapis.com/auth/gmail.modify "
           "https://www.googleapis.com/auth/calendar "
           "https://www.googleapis.com/auth/drive.readonly "
           "https://www.googleapis.com/auth/documents.readonly")
 
-# What a write needs on top of the read grant. documents lets Solus create
-# and edit a Doc; drive.file is the narrow Drive scope - only files Solus
+# What a write needs on top of the read grant. documents lets Stick create
+# and edit a Doc; drive.file is the narrow Drive scope - only files Stick
 # creates, or files he opens with it. Nothing wider, ever: a tool that writes
 # must not be able to read his whole Drive.
 # a tuple, not one long string: " ".join over a string would space out every

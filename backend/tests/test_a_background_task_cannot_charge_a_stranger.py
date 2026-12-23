@@ -8,7 +8,7 @@ has ended, so the loop's handler hands the failure to whichever test is running
 then. Measured on main: `test_the_answer_path_claims_before_it_speaks` and
 `test_the_door_matches_the_offer` charged on four branches in four separate
 runs, and both pass alone. #425 is the same shape with a `_progress_watch` left
-running on a partially-built `Solus`.
+running on a partially-built `Stick`.
 
 Two halves, and both are asked here:
 

@@ -1,7 +1,7 @@
 """Agent-to-agent requests (row 79): the minimum honest version, OFF by default.
 
 A2A and ACP are published shapes for one agent asking another to do work on
-someone's behalf. Solus has one owner and one agent, so this was set aside;
+someone's behalf. Stick has one owner and one agent, so this was set aside;
 the owner said build the minimum anyway. What is here is that minimum and
 nothing past it:
 
@@ -27,7 +27,7 @@ nothing past it:
 
 What is NOT here, on purpose: discovery, a published capability card,
 streaming, push notifications, a persisted task store (tasks live in memory
-and a restart forgets them), and any outbound call to a peer. Solus only
+and a restart forgets them), and any outbound call to a peer. Stick only
 answers; it never asks another agent for anything.
 
 With the flag off (the default) `build` returns None, nothing is constructed,

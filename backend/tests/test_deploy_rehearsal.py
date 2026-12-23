@@ -1,9 +1,9 @@
-"""The deploy rehearses on a box that has never had Solus (12-16).
+"""The deploy rehearses on a box that has never had Stick (12-16).
 
 Until now the last mile of `deploy/install.sh` (preflight, start, "solus up",
 health) could only run on his VPS: the test root skipped it and the smoke test
 built its own config by hand. These two tests run it here, into an empty root,
-with nothing of Solus in it.
+with nothing of Stick in it.
 
 The first is the rehearsal itself: install, first answer, a restart, an answer
 after it. The second is the planted failure: a config that cannot pass the

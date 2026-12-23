@@ -22,7 +22,7 @@ Command, from `backend/`: `python3 -m pytest -n 4 -q -rfEs`. The `-rfEs` is the 
 
 ### Why so many: most of the 190 are this box, not the code
 
-The run was as root, and a lot of Solus refuses to run code as root by design ("I don't run code as root: this box has Solus running as root, so nothing was run"). To separate that from real failures I re-ran only the 190 failing node ids as an unprivileged user, with the same venv, the same proxy and a full-history copy of the same commit:
+The run was as root, and a lot of Stick refuses to run code as root by design ("I don't run code as root: this box has Stick running as root, so nothing was run"). To separate that from real failures I re-ran only the 190 failing node ids as an unprivileged user, with the same venv, the same proxy and a full-history copy of the same commit:
 
 - **96 pass** when not run as root.
 - **94 still fail**: 20 need bubblewrap, 7 need outbound network, and **67 have no environment cause I could see**. Those 67 are the ones worth looking at first. They are listed with their assertions at the bottom of this file.
@@ -97,37 +97,37 @@ tests/test_approval_fields.py::test_session_allow_never_covers_a_force_push  [st
 tests/test_approval_resumes_the_task.py::test_the_task_finishes_after_the_owners_tap  [still fails non-root: other]
     tests/test_approval_resumes_the_task.py:41: AssertionError: no approval ask: [('text', 'Pushed\n(The worker did not report whether it finished.)')]
 tests/test_code_exec.py::test_stdout_stderr_exit_code_and_wall_time  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_the_snippet_runs_in_the_jobs_own_workspace  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_bash_and_unknown_language  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_a_timeout_kills_the_process_group  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_output_is_capped_not_a_megabyte  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_no_app_key_reaches_the_child  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_a_path_outside_is_refused_before_it_runs  [passes non-root]
-    tests/test_code_exec.py:123: assert '/srv/not-his/secret.txt' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+    tests/test_code_exec.py:123: assert '/srv/not-his/secret.txt' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 tests/test_code_exec.py::test_a_read_outside_is_contained_by_the_sandbox  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_a_write_outside_is_contained_by_the_sandbox  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_a_write_to_the_sandbox_root_is_read_only  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_a_named_network_library_is_refused_without_a_grant  [passes non-root]
-    tests/test_code_exec.py:210: assert ('socket' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.")
+    tests/test_code_exec.py:210: assert ('socket' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.")
 tests/test_code_exec.py::test_a_hidden_socket_is_contained_by_the_unshared_network  [still fails non-root: other]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_a_bash_snippet_naming_curl_is_refused  [passes non-root]
-    tests/test_code_exec.py:230: assert 'curl' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+    tests/test_code_exec.py:230: assert 'curl' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 tests/test_code_exec.py::test_forking_past_the_limit_stops_with_the_reason  [passes non-root]
-    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_code_exec.py:36: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_code_exec.py::test_the_tool_returns_the_result  [passes non-root]
     tests/test_code_exec.py:291: assert False
 tests/test_code_exec.py::test_the_tool_refuses_network_code_without_a_grant  [passes non-root]
-    tests/test_code_exec.py:298: assert 'no network access' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+    tests/test_code_exec.py:298: assert 'no network access' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 tests/test_day_fact_guard.py::test_a_reminder_with_a_weekday_still_works  [still fails non-root: other]
     tests/test_day_fact_guard.py:117: AssertionError: ('2026-12-25 03:30', '2026-12-25')
 tests/test_approval_resumes_the_task.py::test_the_tap_leaves_nothing_else_waiting  [still fails non-root: other]
@@ -141,7 +141,7 @@ tests/test_code_verified.py::test_a_script_that_never_works_is_delivered_with_th
 tests/test_code_verified.py::test_the_check_runs_on_a_copy_and_never_his_files  [passes non-root]
     tests/test_code_verified.py:126: AssertionError: {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', ...}
 tests/test_code_verified.py::test_a_failure_is_named_not_guessed  [passes non-root]
-    tests/test_code_verified.py:137: assert 'the sample row is missing' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+    tests/test_code_verified.py:137: assert 'the sample row is missing' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 tests/test_code_verified.py::test_dependencies_are_named_and_stdlib_is_not  [passes non-root]
     tests/test_code_verified.py:151: assert False is True
 tests/test_compact.py::test_worker_loop_summarises_on_a_small_window  [passes non-root]
@@ -193,9 +193,9 @@ tests/test_drop_latch.py::test_a_passing_probe_still_reports_that_the_drop_is_of
 tests/test_a_store_that_cannot_write_is_visible.py::test_health_reports_a_store_that_cannot_be_written  [passes non-root]
     tests/test_a_store_that_cannot_write_is_visible.py:141: AssertionError: {'ok': True, 'writable': True, 'path': '/tmp/pytest-of-root/pytest-0/popen-gw0/test_health_reports_a_store_th0/data/solus.db', 'error': ''}
 tests/test_deny_keys.py::test_a_snippet_that_opens_a_key_file_is_refused  [passes non-root]
-    tests/test_deny_keys.py:159: assert "holds the app's own credentials" in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+    tests/test_deny_keys.py:159: assert "holds the app's own credentials" in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 tests/test_deny_keys.py::test_a_normal_snippet_still_runs  [passes non-root]
-    ?: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    ?: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_deny_paths.py::test_a_command_that_needs_the_network_is_refused_without_an_approval  [still fails non-root: other]
     tests/test_deny_paths.py:173: AssertionError: I didn't run that: it needs the network, and this box cannot prove its sandbox, so a network command is refused rather than run against the host's own network. Nothing was run and nothing was changed. Use
 tests/test_core.py::test_an_overclaim_on_a_worker_evidence_is_shown_not_withdrawn  [passes non-root]
@@ -247,7 +247,7 @@ tests/test_fixes.py::test_a_look_inside_his_folder_does_not_card_and_a_change_st
 tests/test_fixes.py::test_search_first_engine_and_cache  [still fails non-root: network]
     tests/test_fixes.py:649: AssertionError: assert 'Goa B' in 'error: search is unreachable from this network right now (bing:refused (address), searx:searx.be:refused (address), s...ng. Use web_fetch on a URL you already know, or write the report
 tests/test_fixes.py::test_a_redirect_into_his_folder_still_works_and_out_of_it_does_not  [still fails non-root: other]
-    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_redirect_into_his_folde0/Solus-live/note.txt'
+    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_redirect_into_his_folde0/Stick-live/note.txt'
 tests/test_fixes.py::test_search_fast_fallback_chain_and_breaker  [still fails non-root: network]
     tests/test_fixes.py:660: AssertionError: assert 'Goa S: https://z.test/s' in 'error: search is unreachable from this network right now (bing:refused (address), searx:searx.be:refused (address), s...ng. Use web_fetch on a URL you already know, or
 tests/test_fixes.py::test_searx_html_instead_of_json_marks_instance_down  [still fails non-root: network]
@@ -331,7 +331,7 @@ tests/test_recall_why.py::test_the_runner_up_is_named_with_what_it_lost_on  [sti
 tests/test_risk.py::test_smart_mode_asks_for_high_and_runs_medium  [still fails non-root: other]
     tests/test_risk.py:125: assert False
 tests/test_sandbox_file_modes.py::test_the_snippet_handed_to_the_sandbox_is_readable_by_its_group  [passes non-root]
-    ?: stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    ?: stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_risk.py::test_a_package_install_is_one_card_that_says_both_things  [still fails non-root: other]
     tests/test_risk.py:720: AssertionError: []
 tests/test_risk.py::test_the_front_turn_asks_once_for_a_high_network_command  [still fails non-root: other]
@@ -405,7 +405,7 @@ tests/test_upgrade.py::test_an_upgrade_keeps_his_data_config_and_keys  [passes n
 tests/test_upgrade.py::test_a_rollback_puts_the_previous_version_back_with_the_same_data  [passes non-root]
     tests/test_upgrade.py:332: AssertionError: assert 1 == 0
 tests/test_upgrade.py::test_a_migration_that_cannot_run_changes_nothing  [passes non-root]
-    tests/test_upgrade.py:356: AssertionError: assert 'this migration cannot run' in '\n== Solus install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_migration_that_cannot_r0/origin.git (main) -> /tmp/...fc31bf4dcd)\n  That is step 4b/9 (upgrade pre
+    tests/test_upgrade.py:356: AssertionError: assert 'this migration cannot run' in '\n== Stick install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_migration_that_cannot_r0/origin.git (main) -> /tmp/...fc31bf4dcd)\n  That is step 4b/9 (upgrade pre
 tests/test_upgrade.py::test_a_second_upgrade_is_a_no_op  [passes non-root]
     tests/test_upgrade.py:376: AssertionError: assert 1 == 0
 tests/test_upgrade.py::test_a_record_from_a_process_that_is_gone_is_not_this_code  [passes non-root]
@@ -417,7 +417,7 @@ tests/test_upgrade.py::test_a_no_op_restarts_when_the_code_moved_under_the_proce
 tests/test_phone_regress.py::test_forced_final_on_errors_states_no_unverified_count  [still fails non-root: other]
     tests/test_phone_regress.py:1017: AttributeError: 'types.SimpleNamespace' object has no attribute '_note_stop'
 tests/test_wall_follows_the_profile.py::test_the_snippet_and_the_detached_job_follow_the_same_rule  [passes non-root]
-    tests/test_wall_follows_the_profile.py:113: AssertionError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_wall_follows_the_profile.py:113: AssertionError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_wasm_imports.py::test_a_module_that_imports_the_log_runs_and_the_log_comes_back  [still fails non-root: sandbox]
     tests/test_wasm_imports.py:119: AssertionError: {'error': 'the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines th...h instead: /opt/node22/bin/node is /tmp/solus-wasm-fgrn75ca/rootfs/opt/node22/bin/n
 tests/test_wasm_tool.py::test_a_module_runs_and_returns_its_value  [still fails non-root: sandbox]
@@ -465,7 +465,7 @@ tests/test_worker_process.py::test_a_write_outside_the_workers_scratch_is_refuse
 tests/test_worker_process.py::test_write_file_result_never_carries_a_host_path  [passes non-root]
     tests/test_worker_process.py:467: AssertionError: wrote ../../../../../var/lib/solus-work/.solus-out/w1/notes.txt
 tests/test_write_ledger.py::test_a_code_snippet_is_recorded_too  [passes non-root]
-    tests/test_write_ledger.py:129: AssertionError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+    tests/test_write_ledger.py:129: AssertionError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_write_ledger.py::test_a_deletion_is_recorded_as_absent  [passes non-root]
     tests/test_write_ledger.py:189: AssertionError: None
 tests/test_zz_impls_reached.py::test_every_registered_impl_is_reached_by_a_test  [passes non-root]
@@ -506,7 +506,7 @@ tests/test_card_steering.py::test_correction_to_pending_card_amends_it
 tests/test_core_regress.py::test_never_always_commands_do_not_get_standing_rule
     tests/test_core_regress.py:200: assert False
 tests/test_fixes.py::test_a_redirect_into_his_folder_still_works_and_out_of_it_does_not
-    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_redirect_into_his_folde0/Solus-live/note.txt'
+    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_redirect_into_his_folde0/Stick-live/note.txt'
 tests/test_fixes.py::test_search_all_down_is_one_fast_clear_error
     tests/test_fixes.py:694: AssertionError: assert 0 == 9
 tests/test_card_steering.py::test_unrelated_message_leaves_the_card_alone

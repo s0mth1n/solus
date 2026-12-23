@@ -89,7 +89,7 @@ def test_a_changed_verdict_moves_the_number(tmp_path):
     assert scored, "the board has no row that can move"
     rid, got = scored[0]
     new_verdict = ("Tie" if got["verdict"].lower().endswith("ahead")
-                   else "Solus ahead")
+                   else "Stick ahead")
     changed = "\n".join(
         (ln.replace(got["verdict"], new_verdict, 1)
          if scoreboard._cells(ln)[:1] == [rid] else ln)

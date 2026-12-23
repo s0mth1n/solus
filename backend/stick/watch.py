@@ -3,9 +3,9 @@
 Health answers "is this box well" when someone asks. Nothing watched it.
 This does, on its own timer, and it speaks only when the answer *changes*:
 
-    solus: the store will not open (DatabaseError: file is not a database) - run `solus-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
+    stick: the store will not open (DatabaseError: file is not a database) - run `solus-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
 
-    solus: the store opens again. Nothing to do.
+    stick: the store opens again. Nothing to do.
 
 Rules, cheapest first, so a healthy box costs nothing:
   1. every check is local: the store, the data-dir lock, a socket to the app
@@ -84,7 +84,7 @@ SERVE = ("process", "store", "channel")
 # line he can read at breakfast does not arrive at 3am. This one is the
 # opposite: it says the box cannot hear him, and the hours the window covers
 # are the ones he is most likely to be awake and talking to it. Held, the line
-# sat in selfmon_pending until 07:00 - the night he cannot reach Solus is the
+# sat in selfmon_pending until 07:00 - the night he cannot reach Stick is the
 # night it says nothing - and the two cases in
 # tests/test_a_deaf_poller_is_said_to_him.py passed or failed by the hour the
 # suite happened to run at, which is how they went red on CI at 06:00 UTC and
@@ -372,17 +372,17 @@ class Watcher:
             # what he is told, and nothing else: the detail is for /status
             return POLLER_BACK if recovered else POLLER_WORDS
         if recovered:
-            return f"solus: {sig['detail']}. Nothing to do."
+            return f"stick: {sig['detail']}. Nothing to do."
         fix = FIX.get(name, "")
         detail = sig["detail"]
-        line = f"solus: {detail}"
+        line = f"stick: {detail}"
         return f"{line} - {fix}." if fix else line + "."
 
     async def _say(self, lines: list[str]) -> None:
         """One message. The first line leads; anything else that changed in
         the same pass follows as a short clause, so a cascade is one line."""
         head = lines[0]
-        rest = [ln.split(" - ")[0].removeprefix("solus: ").rstrip(".")
+        rest = [ln.split(" - ")[0].removeprefix("stick: ").rstrip(".")
                 for ln in lines[1:]]
         if rest:
             head = head.rstrip(".") + "; also " + "; ".join(rest) + "."

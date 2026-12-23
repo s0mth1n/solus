@@ -1,4 +1,4 @@
-# Solus on-device bug log (Galaxy A34 test phone)
+# Stick on-device bug log (Galaxy A34 test phone)
 
 Maintained by the phone test agent. Status: open / fixed in SHA / retested-pass SHA. No secrets in this file.
 Builds: f82df30, 20ceb01 (CI 47681770544), f702b28 (47683645493), 14bd31d (47687251513), 93317c7 (47689230554), 8d2a182 (47690505814).

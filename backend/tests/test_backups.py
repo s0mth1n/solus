@@ -339,7 +339,7 @@ def test_the_verdict_tells_a_bad_snapshot_from_one_it_could_not_open(tmp_path):
 
 
 def _real_trace_agent(store, tmp_path, tg=None):
-    """The same agent with the REAL Solus.trace, so the trace line is checked.
+    """The same agent with the REAL Stick.trace, so the trace line is checked.
 
     _agent stubs trace to nothing, which is why weekly_backup_bad has been
     unverified since before tonight: every trace in this file was swallowed

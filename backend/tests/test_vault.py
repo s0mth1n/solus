@@ -31,7 +31,7 @@ def test_write_read_and_list(tmp_path):
     assert p["title"] == "Asha" and p["revision"] == w["revision"]
     assert vault.read(d, "people", "nobody") is None
     assert vault.list_pages(d) == [("people", "asha-rao")]
-    vault.write(d, "projects", "solus", "solus", "Solus", ["phone agent"])
+    vault.write(d, "projects", "solus", "solus", "Stick", ["phone agent"])
     assert vault.list_pages(d) == [("people", "asha-rao"),
                                    ("projects", "solus")]
     assert vault.list_pages(d, "projects") == [("projects", "solus")]

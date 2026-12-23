@@ -1,4 +1,4 @@
-"""His 8 December direction: Solus handles a burst of short messages and
+"""His 8 December direction: Stick handles a burst of short messages and
 redirects a running agent to the latest message, the way a person texting
 does, instead of queueing five replies to five stale messages.
 

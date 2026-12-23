@@ -31,7 +31,7 @@ def _record(app):
 
 
 def _with_browser(app):
-    """Register the browser the way Solus.__init__ does when
+    """Register the browser the way Stick.__init__ does when
     services.browser is on, so this turn's schema carries browser_open.
 
     THE DOOR JUDGES A FAMILY NAME BY THE SCHEMA (12-17, f04d3e97): a browser_

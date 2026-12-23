@@ -2552,13 +2552,13 @@ def test_sources_once_and_footer_not_in_body(tmp_path):
     from stick import docgen
     out = str(tmp_path / "s.pdf")
     body = ("## Specs\n- a\n\n**Sources**\n1. http://x.test\n\n"
-            "solus - 2026-12-06 - page 1\n\nSources:\n- http://y.test\n"
+            "stick - 2026-12-06 - page 1\n\nSources:\n- http://y.test\n"
             "\n## End\ntext\n")
     docgen.build_pdf("T", body, out, sources=["http://x.test"])
     txt = subprocess.run(["pdftotext", "-layout", out, "-"],
                          capture_output=True, text=True).stdout
     assert txt.count("Sources") == 1
-    assert txt.count("solus - ") == 1      # the real footer only
+    assert txt.count("stick - ") == 1      # the real footer only
     assert "http://y.test" not in txt
 
 
@@ -6279,7 +6279,7 @@ def test_the_interim_line_goes_out_once_when_two_callers_race(tmp_path):
 def test_a_delegate_from_a_partial_object_does_not_explode(tmp_path):
     """THE GATE'S OWN LESSON (main 12-11). The ack gate read _turn_open and
     _ack_gate as attributes only __init__ creates, so three tests that build
-    a partial Solus - object.__new__(Solus), the convention several of them
+    a partial Stick - object.__new__(Stick), the convention several of them
     use - failed deterministically at 029d0d5. The codebase's convention on
     these paths is a tolerant read (__dict__.get / setdefault), and this pin
     is the general form of it: a delegate from a partial object returns a
@@ -6689,8 +6689,8 @@ def test_every_tool_call_is_logged_with_truncated_result(tmp_path):
 
 _PHONE_RESULTS = [
     "- Login: https://webattendance.asianpaints.com/",
-    "- Solus | Home: https://solus.co.in/",
-    "- Solus: https://getsol.us/",
+    "- Stick | Home: https://solus.co.in/",
+    "- Stick: https://getsol.us/",
     "- SOLUS - AI Marketing Tools: https://solus.example/ai",
 ]
 
@@ -6698,7 +6698,7 @@ _PHONE_RESULTS = [
 def test_rank_results_drops_generic_login_and_flags_weak_match():
     kept, note = tools.rank_results("solus agent android", _PHONE_RESULTS)
     assert not any("Login" in k for k in kept)
-    assert kept[0].startswith("- Solus")
+    assert kept[0].startswith("- Stick")
     assert "WEAK MATCH" in note and "android" in note
 
 
@@ -6745,9 +6745,9 @@ def test_web_search_returns_note_with_results(tmp_path, monkeypatch):
     assert "Login" not in out and out.startswith("WEAK MATCH")
 
 
-_PHONE2 = ["- Solus | Home: https://solus.co.in/",
-           "- Solus: https://getsol.us/",
-           "- Solus AI: https://solus.ai/"]
+_PHONE2 = ["- Stick | Home: https://solus.co.in/",
+           "- Stick: https://getsol.us/",
+           "- Stick AI: https://solus.ai/"]
 
 
 def test_engine_words_are_ignored_and_note_is_first_and_loud():
@@ -6813,7 +6813,7 @@ def _patched_engine(monkeypatch, lines):
     # live provider the chain answered with real results, which for "solus
     # agent android" are STRONG, so no weak note was written and the gate had
     # nothing to act on: test_front_answer_from_weak_search_is_replaced got
-    # the model's own "Top result: Solus | Home" back and failed on CI while
+    # the model's own "Top result: Stick | Home" back and failed on CI while
     # passing on a box whose ddgs was rate-limited. The fake engine is the
     # source under test, so the chain is pinned to the state that makes it the
     # only one.
@@ -6885,7 +6885,7 @@ def test_worker_answer_from_weak_search_is_not_delivered(tmp_path,
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "find solus", "brief": "search"})]},
                         {"content": "On it."}],
-              "worker": [_ws(), {"content": "Top result: Solus | Home"}]}
+              "worker": [_ws(), {"content": "Top result: Stick | Home"}]}
     app, srv = make_app(tmp_path, script)
     app.cfg.worker_max_steps = 6
     async def go():
@@ -6922,7 +6922,7 @@ def test_front_answer_from_weak_search_is_replaced(tmp_path, monkeypatch):
     eng = _patched_engine(monkeypatch, _PHONE2)
     _fake_open(monkeypatch, "This page is about paint shops.")
     app, srv = make_app(tmp_path, {"front": [
-        _ws(), {"content": "Top result: Solus | Home"}]})
+        _ws(), {"content": "Top result: Stick | Home"}]})
     app._delegated_this_turn = app._seen_this_turn = False
     app._current_msg_id = None
     out = run(app._front_loop("quick: solus agent android?", False))
@@ -6939,8 +6939,8 @@ def test_front_answer_from_weak_search_is_replaced(tmp_path, monkeypatch):
 
 
 def test_good_search_is_delivered_untouched(tmp_path, monkeypatch):
-    good = ["- Solus agent for Android phones: https://s.dev/a",
-            "- Android agent Solus docs: https://s.dev/d"]
+    good = ["- Stick agent for Android phones: https://s.dev/a",
+            "- Android agent Stick docs: https://s.dev/d"]
     eng = _patched_engine(monkeypatch, good)
     app, srv = make_app(tmp_path, {"front": [
         _ws(), {"content": "It is at s.dev."}]})
@@ -6958,7 +6958,7 @@ def test_a_weak_note_never_refuses_before_reading_the_best_hit(
     refuse when what we read does not cover the ask (live 12-09, 4 of 4
     origin-given first turns refused with nothing read)."""
     eng = _patched_engine(monkeypatch, _PHONE2)
-    _fake_open(monkeypatch, "Solus agent for Android phones: the app "
+    _fake_open(monkeypatch, "Stick agent for Android phones: the app "
                             "answers on the phone.")
     app, srv = make_app(tmp_path, {"front": [
         _ws(), {"content": "It is at solus.co.in."}]})
@@ -20936,7 +20936,7 @@ def test_a_new_object_is_a_new_task_not_a_revision_of_the_last_one(tmp_path):
 
 def test_the_one_real_folder_is_reachable_and_a_delete_there_is_checked_at_the_real_path(tmp_path, monkeypatch):
     """main 12-12, his decision ("Do what is best"): NO blanket filesystem
-    access - one named real folder (/storage/emulated/0/Solus by default) is
+    access - one named real folder (/storage/emulated/0/Stick by default) is
     mounted read-write into the worker, everything outside it stays out of
     reach, and an effect inside it is verified at the REAL path, not the
     box's copy.
@@ -20952,7 +20952,7 @@ def test_the_one_real_folder_is_reachable_and_a_delete_there_is_checked_at_the_r
 
     from stick import shellrun, tools
 
-    root = tmp_path / "Solus"
+    root = tmp_path / "Stick"
     root.mkdir()
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
 
@@ -21001,7 +21001,7 @@ def test_a_workspace_delete_is_judged_at_the_real_path_however_it_was_written(tm
     same lie as REG-675 in a smaller room (main 12-12)."""
     from stick import shellrun
 
-    root = tmp_path / "Solus"
+    root = tmp_path / "Stick"
     (root / "sub").mkdir(parents=True)
     (root / "a.txt").write_text("x")
     (root / "b.txt").write_text("y")
@@ -21041,12 +21041,12 @@ def test_a_missing_folder_is_created_or_explained_and_never_reads_as_a_deletion(
     from stick import shellrun, tools
 
     # (1) created on first use
-    root = tmp_path / "Solus"
+    root = tmp_path / "Stick"
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
     assert shellrun.ensure_workspace() == str(root) and root.is_dir()
 
     # (2) a parent that cannot be created under it: the honest line, no run
-    blocked = tmp_path / "blocked" / "Solus"
+    blocked = tmp_path / "blocked" / "Stick"
     blocker = tmp_path / "blocked"
     blocker.write_text("not a directory")
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
@@ -21152,7 +21152,7 @@ def test_a_create_the_same_command_removes_is_not_reported_missing(tmp_path, mon
 
     from stick import shellrun, tools
 
-    root = tmp_path / "Solus"
+    root = tmp_path / "Stick"
     root.mkdir()
     (root / "keep2.txt").write_text("x")
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
@@ -21326,17 +21326,17 @@ def test_a_changed_file_that_comes_back_under_another_name_never_overwrites_his(
 
 
 def test_a_request_that_names_his_stick_folder_is_answered_from_the_folder(tmp_path, monkeypatch):
-    """E1+E2, live 12-12: "Delete the file /storage/emulated/0/Solus/
+    """E1+E2, live 12-12: "Delete the file /storage/emulated/0/Stick/
     test-note.txt" -> "I don't have a file called test-note.txt. I looked
     through the 2 files I have delivered or you have sent, and every task's
-    output folder" - the folder was never consulted - and "What's in my Solus
+    output folder" - the folder was never consulted - and "What's in my Stick
     folder?" listed the delivery and output folders, while the folder held one
     file. A request that names his folder goes to the shell path or is
     answered from the folder itself, never from the inventory.
     """
     from stick import shellrun
 
-    root = tmp_path / "Solus"
+    root = tmp_path / "Stick"
     root.mkdir()
     (root / "test-note.txt").write_text("his")
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
@@ -21351,7 +21351,7 @@ def test_a_request_that_names_his_stick_folder_is_answered_from_the_folder(tmp_p
     app.delegate = fake_delegate
 
     # E2: the listing comes from the folder
-    run(app.handle({"text": "What's in my Solus folder?", "message_id": 3}))
+    run(app.handle({"text": "What's in my Stick folder?", "message_id": 3}))
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "test-note.txt" in texts, texts
     assert "task's output folder" not in texts, texts
@@ -21370,7 +21370,7 @@ def test_a_request_that_names_his_stick_folder_is_answered_from_the_folder(tmp_p
 
 def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames_a_missing_file(tmp_path, monkeypatch):
     """main 12-12, the gap in E1+E2: with the folder unreachable - a phone
-    without storage access - "Delete /storage/emulated/0/Solus/test-note.txt"
+    without storage access - "Delete /storage/emulated/0/Stick/test-note.txt"
     still fell through to the inventory and told him "I don't have a file
     called test-note.txt. I looked through the 2 files I have delivered".
 
@@ -21380,7 +21380,7 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     # NO STORAGE ACCESS IS A PLACE IT MAY NOT WRITE INTO (main 12-17): a
     # file where the folder should be is a different fact - "I couldn't make
     # it" - and the product tells those apart now.
-    blocked = tmp_path / "blocked" / "Solus"
+    blocked = tmp_path / "blocked" / "Stick"
     (tmp_path / "blocked").mkdir()
     (tmp_path / "blocked").chmod(0o500)
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
@@ -21389,12 +21389,12 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     assert shellrun.workspace_ready() is False
 
     phrasings = [
-        "Delete the file /storage/emulated/0/Solus/test-note.txt",
-        "delete /storage/emulated/0/Solus/test-note.txt",
-        "rm /storage/emulated/0/Solus/test-note.txt",
-        "Delete the file test-note.txt in my Solus folder",
-        "What's in my Solus folder?",
-        "Please delete the folder /storage/emulated/0/Solus/scratch-out",
+        "Delete the file /storage/emulated/0/Stick/test-note.txt",
+        "delete /storage/emulated/0/Stick/test-note.txt",
+        "rm /storage/emulated/0/Stick/test-note.txt",
+        "Delete the file test-note.txt in my Stick folder",
+        "What's in my Stick folder?",
+        "Please delete the folder /storage/emulated/0/Stick/scratch-out",
     ]
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     calls = []
@@ -21420,11 +21420,11 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     """One ask, one answer.
 
     An ask that names his folder was acknowledged twice: once by the
-    delegation's own working line and once by "On it: <file> in your Solus
+    delegation's own working line and once by "On it: <file> in your Stick
     folder." from the workspace lane. Two acknowledgements for one ask reads
     as two handlers taking the same work (main 12-17).
     """
-    ws = tmp_path / "ws" / "Solus"
+    ws = tmp_path / "ws" / "Stick"
     ws.mkdir(parents=True)
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
     from stick import shellrun
@@ -21436,8 +21436,8 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     # a copied line moves with the code and stays green. This is the line the
     # real delegate sends for this ask, built by the function that builds it.
     from stick.agent import _ack_line, _clean_title
-    ask = "Delete the file note.txt in my Solus folder"
-    expected = _ack_line(ask, _clean_title(ask) or "Work in the Solus folder")
+    ask = "Delete the file note.txt in my Stick folder"
+    expected = _ack_line(ask, _clean_title(ask) or "Work in the Stick folder")
     assert expected, "the product's acknowledgement is empty"
 
     async def fake_delegate(title, brief, origin=None, **kw):
@@ -21465,7 +21465,7 @@ def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
                                                                 monkeypatch):
     """The guard is a shape, not a list of four constants.
 
-    /storage/emulated/0/Solus was missing from the tuple off the phone, and
+    /storage/emulated/0/Stick was missing from the tuple off the phone, and
     that is how an ask naming his folder deleted a chat line instead of
     answering about the folder. A path the tuple does not name, in the same
     family, is his folder too - no tuple to extend for the next platform - and
@@ -21475,15 +21475,15 @@ def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
     # NO STORAGE ACCESS IS A PLACE IT MAY NOT WRITE INTO (main 12-17): a
     # file where the folder should be is a different fact - "I couldn't make
     # it" - and the product tells those apart now.
-    blocked = tmp_path / "blocked" / "Solus"
+    blocked = tmp_path / "blocked" / "Stick"
     (tmp_path / "blocked").mkdir()
     (tmp_path / "blocked").chmod(0o500)
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
     from stick import shellrun
     assert shellrun.workspace_ready() is False
     # by shape, with no tuple entry for either
-    assert shellrun.is_folder_path("/storage/emulated/10/Solus/note.txt")
-    assert shellrun.is_folder_path("/sdcard/Solus/note.txt")
+    assert shellrun.is_folder_path("/storage/emulated/10/Stick/note.txt")
+    assert shellrun.is_folder_path("/sdcard/Stick/note.txt")
     assert not shellrun.is_folder_path("/sdcard/DCIM/photo.jpg")
 
     app, srv = make_app(tmp_path, [{"content": "ok"}])
@@ -21494,7 +21494,7 @@ def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
         return 7
 
     app.delegate = fake_delegate
-    run(app.handle({"text": "Delete the file /storage/emulated/10/Solus/note.txt",
+    run(app.handle({"text": "Delete the file /storage/emulated/10/Stick/note.txt",
                     "message_id": 400}))
     srv.stop()
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
@@ -21594,7 +21594,7 @@ def test_the_folder_setting_reaches_the_worker_not_only_the_app(tmp_path, monkey
     """FAIL 1, live 12-12: the setting reached the app and not the worker.
     `_worker_subprocess` builds its env from `shellrun.scrub_env()`, and
     SOLUS_WORKSPACE_ROOT was not in ENV_ALLOW, so in the worker
-    workspace_root() fell back to /storage/emulated/0/Solus, workspace_ready()
+    workspace_root() fell back to /storage/emulated/0/Stick, workspace_ready()
     was False, and a real delete in a real configured folder was refused as
     "needs storage access".
     """
@@ -21692,7 +21692,7 @@ def test_a_look_inside_his_folder_does_not_card_and_a_change_still_does(tmp_path
     """
     from stick import shellrun
 
-    root = tmp_path / "Solus"
+    root = tmp_path / "Stick"
     root.mkdir()
     (root / "note.txt").write_text("his")
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
@@ -21774,7 +21774,7 @@ def test_the_fixed_mount_path_is_his_folder_only_when_the_bind_is_real(tmp_path,
     """
     from stick import shellrun
 
-    root = tmp_path / "Solus"
+    root = tmp_path / "Stick"
     root.mkdir()
     (root / "note.txt").write_text("his")
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
@@ -21896,7 +21896,7 @@ def test_a_traversal_out_of_his_folder_with_find_is_refused_before_anything_runs
     refuses it before a command is built, whatever the command is."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     (root / "final.txt").write_text("his")
     outside = tmp_path / "cap" / "scratch-out"
@@ -21917,7 +21917,7 @@ def test_a_traversal_out_of_his_folder_with_cat_is_refused(tmp_path, monkeypatch
     were how the worker learned what was there."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     outside = tmp_path / "cap" / "scratch-out"
     outside.mkdir(parents=True)
@@ -21939,7 +21939,7 @@ def test_a_symlink_inside_his_folder_that_points_outside_is_refused(
 
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     outside = tmp_path / "cap"
     outside.mkdir()
@@ -21964,7 +21964,7 @@ def test_a_real_directory_at_the_mount_path_is_refused_while_the_mount_is_not_re
     confinement an unbound path is unreachable."""
     from stick import shellrun
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     mount = tmp_path / "workspace"
     mount.mkdir()
@@ -21989,7 +21989,7 @@ def test_a_read_and_a_delete_inside_his_folder_still_work_with_no_sandbox(
     worker can still write in its own scratch."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     (root / "keep.txt").write_text("HIS-CONTENT")
     ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
@@ -22016,7 +22016,7 @@ def test_a_relative_path_with_the_traversal_in_the_middle_is_refused(
     any token with a slash anywhere in it."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     outside = tmp_path / "cap" / "scratch-out"
     outside.mkdir(parents=True)
@@ -22049,7 +22049,7 @@ def test_a_variable_path_inside_a_sandbox_is_judged_by_containment(
     """
     from stick import shellrun, tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     if not shellrun.bwrap_available():
         pytest.skip("no proven sandbox on this box, so there is nothing to "
@@ -22077,7 +22077,7 @@ def test_a_write_command_reading_a_system_root_is_refused_though_cat_is_allowed(
     command stricter instead of looser."""
     from stick import shellrun
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
     cwd = str(tmp_path)
@@ -22095,7 +22095,7 @@ def test_a_redirect_into_his_folder_still_works_and_out_of_it_does_not(
     folder is a normal write, and a redirect to a system root is refused."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
 
@@ -22117,7 +22117,7 @@ def test_a_read_with_2_dev_null_or_a_fd_duplication_is_still_a_read(
     write-mode, and /dev/null is an allowed write target."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
 
@@ -22140,7 +22140,7 @@ def test_the_bare_root_is_refused_so_the_host_cannot_be_enumerated(
     worker an enumeration of the host."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
 
@@ -22158,7 +22158,7 @@ def test_write_is_judged_per_token_so_a_read_into_the_scratch_still_works(
     argument of a write verb in its own segment, and a read otherwise."""
     from stick import shellrun
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
     cwd = str(tmp_path)
@@ -22186,7 +22186,7 @@ def test_with_no_sandbox_the_host_is_the_device_so_reachable_paths_run(
     because neither is about reachability."""
     from stick import shellrun, tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
 
@@ -22225,7 +22225,7 @@ def test_a_high_tier_command_on_an_unbound_path_is_refused_not_carded(
 
     from stick import agent as ag, shellrun, tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
     outside = tmp_path / "cap" / "scratch-out"
@@ -22244,7 +22244,7 @@ def test_the_read_tools_judge_the_path_and_refuse_one_outside_his_folder(
     refused with the same sentence the shell uses."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     (root / "his.txt").write_text("HIS-READ")
     outside = tmp_path / "cap"
@@ -22267,7 +22267,7 @@ def test_the_write_tools_judge_the_path_and_refuse_a_system_root(
     folder is still allowed."""
     from stick import tools
 
-    root = tmp_path / "Solus-live"
+    root = tmp_path / "Stick-live"
     root.mkdir()
     ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
 
@@ -22303,8 +22303,8 @@ def test_a_real_tool_context_refuses_an_outside_path_and_shared_storage_still_wo
     other.mkdir()
     (other / "x.txt").write_text("OUTSIDE-CONTENT")
     monkeypatch.setattr(T, "SHARED_ROOTS", (str(shared),))
-    (tmp_path / "Solus-live").mkdir(exist_ok=True)
-    ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, tmp_path / "Solus-live")
+    (tmp_path / "Stick-live").mkdir(exist_ok=True)
+    ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, tmp_path / "Stick-live")
 
     out = T._read_file({"path": str(shared / "note.txt")}, ctx, app)
     assert "SHARED-CONTENT" in str(out), out

@@ -1,4 +1,4 @@
-# Solus build plan (queue after J and I)
+# Stick build plan (queue after J and I)
 
 Honest constraint: one agent (this one) writes code. It cannot spawn
 subagents, so the plan below is a module ownership map that parallel

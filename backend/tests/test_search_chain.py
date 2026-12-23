@@ -178,7 +178,7 @@ def test_keenable_provider_parses_and_requires_title(monkeypatch):
     c = cfg()
     assert p.available(c)                    # default URL present
     lines = asyncio.run(p.search("q", c))
-    assert seen["headers"]["X-Keenable-Title"] == "Solus"
+    assert seen["headers"]["X-Keenable-Title"] == "Stick"
     assert seen["json"] == {"query": "q", "max_results": 6}
     assert lines == ["- A: http://a - sa", "- B: http://b"]
 

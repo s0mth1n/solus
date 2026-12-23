@@ -85,7 +85,7 @@ def test_a_row_that_names_nothing_is_unverified_not_missing():
 
 def test_a_row_whose_cell_contradicts_its_verdict_is_listed_as_a_doubt():
     rows = [["89", "Credential pool", "One key per provider entry", "peers",
-             "Unknown", "Solus ahead", "3 core.", "", "D"],
+             "Unknown", "Stick ahead", "3 core.", "", "D"],
             ["10", "Something", "a full implementation here", "peers",
              "Unknown", "Tie", "2 useful.", "", "D"]]
     got = A.doubts(rows)
@@ -103,7 +103,7 @@ def test_the_matrix_parses_and_one_stray_pipe_does_not_hide_a_row():
 
 def test_a_claim_marker_is_the_rows_own_evidence():
     line = ('| 3 | Fragment stitching | burst merge | peers | Unknown | '
-            'Solus ahead | 2 useful. | note | D <!--claim: row_3 | '
+            'Stick ahead | 2 useful. | note | D <!--claim: row_3 | '
             'code=stick/config.py::burst_debounce --> |')
     marks = A.markers_of(line)
     assert marks and marks[0]["code"] == ["stick/config.py::burst_debounce"]
@@ -118,7 +118,7 @@ def test_every_artefact_a_marker_names_is_kept_and_checked():
     """A row may name three files and two tests. Keeping only the last one
     checked one of them and quietly dropped the rest, which is how a row
     whose code was gone read as backed."""
-    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+    line = ('| 3 | x | y | peers | Unknown | Stick ahead | 2 useful. | n | D '
             '<!--claim: row_3 | code=stick/llm.py::def chat | '
             'code=stick/nothing_xyz.py::nope | test=tests/test_risk.py | '
             'test=tests/test_nothing_xyz.py --> |')
@@ -140,7 +140,7 @@ def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
     """The proof is a mutation: break the literal the row names and the
     named test has to go red. A test that stays green with its own subject
     broken is not evidence, and the audit has to say so."""
-    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+    line = ('| 3 | x | y | peers | Unknown | Stick ahead | 2 useful. | n | D '
             '<!--claim: row_3 | code=stick/llm.py::def _turn_digest(turn: '
             'list) -> str: | test=tests/test_risk.py --> |')
     got = A.prove_row(A.markers_of(line), {})
@@ -349,7 +349,7 @@ def test_a_killed_audit_leaves_every_source_file_byte_identical():
 
 
 def test_a_marker_naming_code_that_is_not_there_is_missing():
-    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+    line = ('| 3 | x | y | peers | Unknown | Stick ahead | 2 useful. | n | D '
             '<!--claim: row_3 | code=stick/nothing_xyz.py::nope --> |')
     a = A.audit_row("y", {}, False, line)
     assert a["state"] == "missing"
@@ -357,7 +357,7 @@ def test_a_marker_naming_code_that_is_not_there_is_missing():
 
 
 def test_a_marker_literal_must_be_in_the_file():
-    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+    line = ('| 3 | x | y | peers | Unknown | Stick ahead | 2 useful. | n | D '
             '<!--claim: row_3 | code=stick/llm.py::no_such_literal_xyz --> |')
     a = A.audit_row("y", {}, False, line)
     assert a["state"] == "missing"
@@ -370,7 +370,7 @@ def test_every_row_claimed_ahead_carries_its_own_marker():
         c = A.cells(line)
         if len(c) == 9 and c[0].isdigit():
             lines[c[0]] = line
-    ahead = [c[0] for c in A.rows_of(text) if c[5] == "Solus ahead"]
+    ahead = [c[0] for c in A.rows_of(text) if c[5] == "Stick ahead"]
     assert ahead, "no row claims a lead"
     for rid in ahead:
         assert A.markers_of(lines[rid]), f"row {rid} claims ahead with no marker"
@@ -382,8 +382,8 @@ def test_an_unrecognised_verdict_stops_the_run():
     """A verdict this script cannot read used to be a silent skip, and a
     skipped row leaves the average: row 125's cell read "Level: ..." after a
     merge and a weight-3 row vanished from the count. It is an error now."""
-    line = ('| # | Feature | Solus | Best other (evidence) | Instinct | '
-            'Verdict | Fit for Solus | Gap and fix | Ev |\n'
+    line = ('| # | Feature | Stick | Best other (evidence) | Instinct | '
+            'Verdict | Fit for Stick | Gap and fix | Ev |\n'
             '| 125 | x | y | peers | Unknown | Level: both have it | '
             '3 core. | n | D |')
     rows = A.rows_of(line)
@@ -571,12 +571,12 @@ _MATRIX = (
     # the header rows_of now requires: a matrix table opens with "#" and a
     # Verdict column, and a fixture without one reads as no rows at all
     # (20 Dec, #290: every _out() test scored 0 of 0)
-    "| # | Feature | Solus | other | now | Verdict | Weight | note | Claim |\n"
+    "| # | Feature | Stick | other | now | Verdict | Weight | note | Claim |\n"
     "| 1 | Feature one | built it | other | yes | Tie | 2 useful. | note "
     "| C <!--claim: row_1 \\| code=stick/store.py::superseded_by --> |\n"
     "| 2 | Feature two | absent | other | yes | Hermes ahead | 3 core. "
     "| note | C <!--claim: row_2 \\| missing=stick/kanban.py:: --> |\n"
-    "| 3 | Feature three | ahead here | other | yes | Solus ahead | 1 minor. "
+    "| 3 | Feature three | ahead here | other | yes | Stick ahead | 1 minor. "
     "| note | C |\n")
 
 
@@ -1201,10 +1201,10 @@ def test_a_pytest_that_rejects_its_own_invocation_is_not_a_red(monkeypatch):
 def test_a_peers_path_is_not_a_claim_about_this_tree():
     """A file token inside a peer's sentence is theirs, not a claim of ours.
 
-    Rows 63 and 96 were read as "not in integ" because a Solus cell quoted a
+    Rows 63 and 96 were read as "not in integ" because a Stick cell quoted a
     peer's file: hermes_cli/mcp_security.py in row 63 and
     gateway/platforms/base.py in row 96 are real Hermes files and neither is in
-    this tree. The same defect as a peer's filename written into a Solus cell,
+    this tree. The same defect as a peer's filename written into a Stick cell,
     from the other side, so the reading rule is pinned here.
     """
     n = A.named_in("Wraps Hermes gateway/platforms/base.py in one place")
@@ -1325,7 +1325,7 @@ def test_the_companion_count_finds_literals_anchored_to_text():
     assert not A.text_anchored("superseded_by")
     assert A.text_anchored("async def compact(self, msgs: list) -> list:")
     assert A.text_anchored("CAP = 3")
-    line = ("| 7 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D "
+    line = ("| 7 | x | y | peers | Unknown | Stick ahead | 2 useful. | n | D "
             "<!--claim: row_7 \\| code=stick/m.py::def a( "
             "\\| stub=stick/m.py::def b(self, x: int) -> int: "
             "\\| test=tests/t.py::test_a --> |")
@@ -1359,8 +1359,8 @@ def test_the_completion_sentence_counts_the_rows_that_say_not_built():
 # become a visible cell - and both took their weight out of the denominator
 # with no line saying so. Same class as a verdict points_of cannot read.
 
-_HEAD = ("| # | Feature | Solus | Best other (evidence) | Instinct | "
-         "Verdict | Fit for Solus | Gap and fix | Ev |")
+_HEAD = ("| # | Feature | Stick | Best other (evidence) | Instinct | "
+         "Verdict | Fit for Stick | Gap and fix | Ev |")
 
 
 def test_a_row_with_the_wrong_number_of_cells_stops_the_run():

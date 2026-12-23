@@ -600,7 +600,7 @@ class Config:
         """Telegram runs only when telegram.enabled is true (or
         SOLUS_TG_ENABLED) and a bot token is set. Allowed ids are
         optional: with none, the owner links their account by pairing
-        code. Otherwise Solus is app-only (needs services.app_api)."""
+        code. Otherwise Stick is app-only (needs services.app_api)."""
         return bool(self.telegram_on and self.telegram_token)
 
     @property
@@ -640,7 +640,7 @@ class Config:
             except OSError:
                 continue
         # both user-session libraries name their file *.session; the suffix
-        # also keeps it off every file Solus itself keeps in the data dir
+        # also keeps it off every file Stick itself keeps in the data dir
         if not p.endswith(".session"):
             return "userbot.session must be a *.session file"
         return ""

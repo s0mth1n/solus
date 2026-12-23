@@ -34,8 +34,8 @@ def _fixture(points="1.0", weight="2", scored="1", rows="2", evidence="1",
           "Not comparable | 0 not relevant. | a note | D |")
     if break_row:
         r1 = r1[:-2] + "| an extra cell |"
-    head = ("| # | Feature | Solus | Best other (evidence) | Instinct | "
-            "Verdict | Fit for Solus | Gap and fix | Ev |")
+    head = ("| # | Feature | Stick | Best other (evidence) | Instinct | "
+            "Verdict | Fit for Stick | Gap and fix | Ev |")
     sep = "|---|---|---|---|---|---|---|---|---|"
     doc = [
         "# The board", "",

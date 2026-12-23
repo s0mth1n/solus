@@ -2,7 +2,7 @@
 
 Live 12-16, two real receipts in one message: only the first was read. The
 app path took atts[0] and threw the rest away, so the second photo never
-reached the model - and nothing said so. Solus answered the one receipt it
+reached the model - and nothing said so. Stick answered the one receipt it
 saw and then asked him where the other receipt was, which is the worst
 version of the failure: it looks like his mistake.
 

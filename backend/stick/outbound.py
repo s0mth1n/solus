@@ -1,13 +1,13 @@
 """Sending something to another person: his words, his tap, the ledger.
 
-Solus could only talk to him. This is the other direction, and it is built so
+Stick could only talk to him. This is the other direction, and it is built so
 that nothing leaves without him seeing it first:
 
   the card     the exact words, the recipient named, and the channel named.
                No card is shown at all when there is no channel that can
                reach that person - a card offering a channel it cannot use
                is a lie with a button on it.
-  the words    his, not ours. Whatever Solus had to add is said on the card,
+  the words    his, not ours. Whatever Stick had to add is said on the card,
                in the head sentence, so he approves the words he is sending.
   the ledger   every attempt is a row: sent, denied or failed, with the
                reason. "Did I tell Suresh" is answered from these rows, and
@@ -266,7 +266,7 @@ def channel_for(person: dict) -> tuple[str, str, str]:
 
 
 def card_head(name: str, channel_name: str, added: str = "") -> str:
-    """The one line above the exact words: who, where, and what Solus added."""
+    """The one line above the exact words: who, where, and what Stick added."""
     head = f"Send this to {name} on {channel_name}?"
     added = " ".join(str(added or "").split())
     if added:

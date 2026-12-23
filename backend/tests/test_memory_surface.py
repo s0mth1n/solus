@@ -1,6 +1,6 @@
 """Row 22: review, pin, edit and delete memory from chat.
 
-Solus is chat-only, so every one of those four verbs has to be something the
+Stick is chat-only, so every one of those four verbs has to be something the
 model can call. Three of them are: memory_file and memory_update edit, and
 forget deletes. Pin and review are not. The store already has them
 (store.memory_pin 6403, store.memory_list 6293), the prompt already carries

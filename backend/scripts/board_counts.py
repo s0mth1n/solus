@@ -141,7 +141,7 @@ def figures(doc):
                            r"evidence", "the evidence sentence")
     markers = stated(doc, r"there are (\d+) claim markers across (\d+) rows",
                      "the marker sentence")
-    comp = stated(doc, r"(?m)^- \*\*(\d+) of the (\d+) rows Solus is "
+    comp = stated(doc, r"(?m)^- \*\*(\d+) of the (\d+) rows Stick is "
                        r"supposed to do are built with a test named on the "
                        r"row\*\* \(completion count at `([0-9a-f]{7,40})`",
                   "the completion sentence")
@@ -163,7 +163,7 @@ def figures(doc):
     }
 
     doc_line = next((l.strip() for l in doc.splitlines()
-                     if l.startswith("- **%s of the %s rows Solus is "
+                     if l.startswith("- **%s of the %s rows Stick is "
                                      "supposed to do"
                                      % (comp.group(1), comp.group(2)))),
                     None)

@@ -1,4 +1,4 @@
-**This is a design contract, not a description of what Solus does today:** nothing in it is wired. The invariants that already hold are in [VISION.md](VISION.md) under Grounding; the rest is a plan for the builder, and it stays here so it is not mistaken for behaviour.
+**This is a design contract, not a description of what Stick does today:** nothing in it is wired. The invariants that already hold are in [VISION.md](VISION.md) under Grounding; the rest is a plan for the builder, and it stays here so it is not mistaken for behaviour.
 
 # Lookup route contract (L class, first step)
 

@@ -217,7 +217,7 @@ def _consent_path(path: str) -> bool:
     # thing served under /f/ is the factor enrolment page, which is the one
     # route that shows an otpauth seed, so it belongs behind the same
     # token-only rule as the other two rather than the app's token.
-    # /r/ is the show-once page for a password Solus generated (issue 100):
+    # /r/ is the show-once page for a password Stick generated (issue 100):
     # the link's token is its only credential, like the other three.
     return path.startswith(("/c/", "/s/", "/f/", "/r/")) and len(path) > 3
 
@@ -1006,9 +1006,9 @@ class AppAPI:
             # back only from the POST this button sends.
             mins = max(0, int((float(gate.get("expires_at") or 0)
                                - time.time()) // 60))
-            body = ("<p>Solus made a new password for <b>"
+            body = ("<p>Stick made a new password for <b>"
                     f"{e(str(gate.get('secret_name') or ''))}</b>. It is "
-                    "already saved in Solus.</p>"
+                    "already saved in Stick.</p>"
                     "<p class=\"muted\">Press the button to see it. It is "
                     "shown once: after that, or after "
                     f"{mins} min, this link shows nothing.</p>"
@@ -1021,7 +1021,7 @@ class AppAPI:
             body = ("<p>Save the secret <b>"
                     f"{e(str(gate.get('secret_name') or ''))}</b> for "
                     f"{e(hosts) or 'the hosts you list'}.</p>"
-                    "<p class=\"muted\">It goes straight into Solus's "
+                    "<p class=\"muted\">It goes straight into Stick's "
                     "secret store and is only filled on those hosts. It "
                     "never appears in the chat, the model's context or a "
                     "log.</p>"
@@ -1045,10 +1045,10 @@ class AppAPI:
             name = e(str(gate.get("secret_name") or ""))
             where = e(_cv.vault_origin(gate))
             body = (f"<pre>{e(str(gate.get('summary') or ''))}</pre>"
-                    f"<p>Let Solus fill <b>{name}</b> on <b>{where}</b>?</p>"
+                    f"<p>Let Stick fill <b>{name}</b> on <b>{where}</b>?</p>"
                     "<p class=\"muted\">Allow once lets this one fill "
                     "through and remembers nothing. Always allow adds "
-                    f"{where} to {name} until you ask Solus to revoke it. "
+                    f"{where} to {name} until you ask Stick to revoke it. "
                     f"Expires in {mins} min · one use</p>"
                     "<form method=\"post\"><input type=\"hidden\" "
                     "name=\"decision\" value=\"approve\"><input "
@@ -1136,8 +1136,8 @@ class AppAPI:
                     f"<p>The new password for <b>{name}</b>:</p>"
                     f"<pre>{val}</pre>"
                     "<p class=\"muted\">This is the only time it is "
-                    f"shown. It is saved in Solus under <b>{name}</b>, so "
-                    "Solus can fill it for you on its site; you do not need "
+                    f"shown. It is saved in Stick under <b>{name}</b>, so "
+                    "Stick can fill it for you on its site; you do not need "
                     "to keep a copy unless you want one.</p>"))
             if out == "unknown":
                 return await self._html(writer, 404, _consent_page(
@@ -1149,11 +1149,11 @@ class AppAPI:
                     "This password changed again",
                     f"<p>The password for <b>{name}</b> was changed after "
                     "this link was made, so this link shows nothing. Ask "
-                    "Solus for a new link.</p>"))
+                    "Stick for a new link.</p>"))
             return await self._html(writer, 200, _consent_page(
                 "Nothing to show",
                 "<p>This link was already used, or it ran out of time. "
-                "Ask Solus for a new link.</p>"))
+                "Ask Stick for a new link.</p>"))
         if kind == "factor_enrol":
             r = consent.resolve(token, True, consent.Principal.link())
             return await self._html(writer, 200, _consent_page(
@@ -1215,15 +1215,15 @@ class AppAPI:
                     return await self._html(writer, 200, _consent_page(
                         "Always allowed",
                         f"<p>Always allowed: {vname} on {vwhere}. You can "
-                        "ask Solus to revoke it any time.</p>"))
+                        "ask Stick to revoke it any time.</p>"))
                 return await self._html(writer, 200, _consent_page(
                     "Allowed once",
-                    f"<p>Allowed once: {vname} on {vwhere}. Ask Solus to "
+                    f"<p>Allowed once: {vname} on {vwhere}. Ask Stick to "
                     "fill it again; after that one fill it asks again.</p>"))
             if out == "approved":
                 return await self._html(writer, 200, _consent_page(
                     "Approved",
-                    "<p>Done. Solus will run that one action now.</p>"))
+                    "<p>Done. Stick will run that one action now.</p>"))
             if out == "denied":
                 return await self._html(writer, 200, _consent_page(
                     "Denied",
@@ -1261,14 +1261,14 @@ class AppAPI:
                     pass
             return await self._html(writer, 200, _consent_page(
                 "Saved",
-                f"<p>Solus has <b>{name}</b> and will use it where you "
+                f"<p>Stick has <b>{name}</b> and will use it where you "
                 "allowed. The value never went through the chat.</p>"))
         if out == "refused":
             import html as _h
             why = str(r.get("why") or "the value was refused")
             return await self._html(writer, 400, _consent_page(
                 "Not saved",
-                f"<p>{_h.escape(why)}. Ask Solus for a new link.</p>"))
+                f"<p>{_h.escape(why)}. Ask Stick for a new link.</p>"))
         if out == "unknown":
             return await self._html(writer, 404, _consent_page(
                 "This link is not valid",

@@ -413,7 +413,7 @@ def save(name: str, value: str, hosts: list, origins=None) -> None:
 
 
 # ---- generated passwords (issue 100, piece 2) ---------------------------
-# A password Solus makes for him goes straight into this store and is shown
+# A password Stick makes for him goes straight into this store and is shown
 # to him once, on a one-time page (consent kind "reveal"). The model is told
 # the NAME and nothing else, exactly as for a secret he typed himself.
 

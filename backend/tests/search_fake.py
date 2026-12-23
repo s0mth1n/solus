@@ -2,7 +2,7 @@
 
 Two boxes, two answers: the verifier's sandbox has outbound internet and
 mine did not, so every test that reached a live search measured something
-different on each.  The behaviour these tests are about - what Solus does
+different on each.  The behaviour these tests are about - what Stick does
 when a search comes back, strong or weak - is worth measuring, so it needs a
 deterministic provider rather than a marker that excuses it from the run.
 

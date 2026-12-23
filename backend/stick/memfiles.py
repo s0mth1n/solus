@@ -4,7 +4,7 @@ lessons). They live in the data folder, load into the prompt, and the agent
 edits USER.md and MEMORY.md through one tool. SOUL.md is the owner's: the
 agent may only edit it when the owner turned that on.
 
-Written for Solus (ideas from Hermes and OpenClaw memory files, no code
+Written for Stick (ideas from Hermes and OpenClaw memory files, no code
 copied)."""
 from __future__ import annotations
 

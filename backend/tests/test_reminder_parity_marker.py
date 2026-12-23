@@ -1,7 +1,7 @@
 """Board row 38, behaviourally: a reminder he asks for is set, on time, in his
 zone, and a sentence about reminders that asks for nothing sets none.
 
-WHY THIS FILE EXISTS (main 12-17). Row 38's Solus cell named symbols -
+WHY THIS FILE EXISTS (main 12-17). Row 38's Stick cell named symbols -
 set_reminder, dates.when, dates.resolve - which proves the functions are there
 and not that anything works, so it scored nothing. A marker has to drive the
 path that actually sets a reminder and red when that path breaks. These three

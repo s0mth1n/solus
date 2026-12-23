@@ -78,7 +78,7 @@ CHAT = ["👌"]         # quick questions, pings and chat: every owner
                       # message gets a reaction; 👌 is the plain ack
                       # (👍 stays reserved for steering / a settled yes)
 
-# every emoji Solus may ever react with: the owner's table and nothing
+# every emoji Stick may ever react with: the owner's table and nothing
 # else, enforced at the one choke point (_react_pick)
 # What the code decided when it picked a reaction: recorded with every
 # reaction so a reader can answer "why did this turn get this" for every

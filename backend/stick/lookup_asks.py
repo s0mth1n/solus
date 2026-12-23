@@ -80,7 +80,7 @@ def asks_from(texts) -> list:
 
 
 def read_store(path: str, owner: str = "", limit: int = 0) -> list:
-    """His own messages from a Solus store, newest first.
+    """His own messages from a Stick store, newest first.
 
     Two tables hold them: `messages` (his turns in the app chat) and
     `import_msgs` (the WhatsApp history import, where `sender` names who
@@ -114,7 +114,7 @@ def asks_from_json(path: str) -> list:
     """Asks from a JSON file: a list of strings, or of objects with a
     `text`, `body` or `ask` key.
 
-    For a source that is not a Solus store - an exported chat, a query dump -
+    For a source that is not a Stick store - an exported chat, a query dump -
     so the extraction and the unlabelled output are the same code whatever
     the box happens to hold."""
     with open(path, encoding="utf-8") as f:
@@ -165,10 +165,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="python3 -m stick.lookup_asks",
         description="Pull his past asks into an unlabelled lookup dev set.")
-    ap.add_argument("--store", default="", help="path to a Solus store db")
+    ap.add_argument("--store", default="", help="path to a Stick store db")
     ap.add_argument("--from-json", default="",
                     help="a JSON file of messages, for a source that is not a "
-                         "Solus store")
+                         "Stick store")
     ap.add_argument("--owner", default="",
                     help="his sender name in the WhatsApp import")
     ap.add_argument("--out", required=True, help="where to write the dev set")

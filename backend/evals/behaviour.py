@@ -234,7 +234,7 @@ def main(argv=None) -> int:
     if not res:
         print("no behaviour matched")
         return 2
-    print(f"Solus behaviour suite: {len(res)} conversations through the "
+    print(f"Stick behaviour suite: {len(res)} conversations through the "
           "front door")
     print(report(res))
     bad = any(r["status"] == "FAIL" for r in res)

@@ -201,7 +201,7 @@ tests/test_approval_fields.py:161: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <stick.agent.Solus object at 0x7f100a278fc0>, tid = 9
+a = <stick.agent.Stick object at 0x7f100a278fc0>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -260,7 +260,7 @@ tests/test_approval_fields.py:484: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <stick.agent.Solus object at 0x7f10093758b0>, tid = 9
+a = <stick.agent.Stick object at 0x7f10093758b0>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -415,9 +415,9 @@ data_dir = '/tmp/tmp04svue8l'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _______________ test_the_snippet_runs_in_the_jobs_own_workspace ________________
@@ -466,9 +466,9 @@ data_dir = '/tmp/tmp5o6lzqaj'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ________________________ test_bash_and_unknown_language ________________________
@@ -515,9 +515,9 @@ data_dir = '/tmp/tmps_t3xgs4'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ____________________ test_a_timeout_kills_the_process_group ____________________
@@ -564,9 +564,9 @@ data_dir = '/tmp/tmpobq4sn0l'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _____________________ test_output_is_capped_not_a_megabyte _____________________
@@ -613,9 +613,9 @@ data_dir = '/tmp/tmp1qeylpav'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ______________________ test_no_app_key_reaches_the_child _______________________
@@ -666,9 +666,9 @@ data_dir = '/tmp/tmpm49uw8g9'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ________________ test_a_path_outside_is_refused_before_it_runs _________________
@@ -682,7 +682,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_path_outside
                  _ws(tmp_path))
         text = str(e.value)
 >       assert "/srv/not-his/secret.txt" in text
-E       assert '/srv/not-his/secret.txt' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+E       assert '/srv/not-his/secret.txt' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 
 tests/test_code_exec.py:123: AssertionError
 _______________ test_a_read_outside_is_contained_by_the_sandbox ________________
@@ -736,9 +736,9 @@ data_dir = '/tmp/tmp9stc6huy'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _______________ test_a_write_outside_is_contained_by_the_sandbox _______________
@@ -799,9 +799,9 @@ data_dir = '/tmp/tmpkzddk59h'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ________________ test_a_write_to_the_sandbox_root_is_read_only _________________
@@ -850,9 +850,9 @@ data_dir = '/tmp/tmpsc5ss2kr'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ___________ test_a_named_network_library_is_refused_without_a_grant ____________
@@ -866,7 +866,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_named_networ
                  _ws(tmp_path))
         text = str(e.value)
 >       assert "socket" in text and "no network access" in text
-E       assert ('socket' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.")
+E       assert ('socket' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.")
 
 tests/test_code_exec.py:210: AssertionError
 __________ test_a_hidden_socket_is_contained_by_the_unshared_network ___________
@@ -919,9 +919,9 @@ data_dir = '/tmp/tmpdjvkej_u'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 __________________ test_a_bash_snippet_naming_curl_is_refused __________________
@@ -933,9 +933,9 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_bash_snippet
         with pytest.raises(codeexec.CodeError) as e:
             _run("bash", "curl -s https://example.com\n", _ws(tmp_path))
 >       assert "curl" in str(e.value)
-E       assert 'curl' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
-E        +  where "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user." = str(CodeError("I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."))
-E        +    where CodeError("I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.") = <ExceptionInfo CodeError("I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.") tblen=3>.value
+E       assert 'curl' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
+E        +  where "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user." = str(CodeError("I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."))
+E        +    where CodeError("I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.") = <ExceptionInfo CodeError("I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.") tblen=3>.value
 
 tests/test_code_exec.py:230: AssertionError
 ______________ test_forking_past_the_limit_stops_with_the_reason _______________
@@ -996,9 +996,9 @@ data_dir = '/tmp/tmpxp0nmdu7'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _______________________ test_the_tool_returns_the_result _______________________
@@ -1012,7 +1012,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_the_tool_retur
 >       assert out.startswith("exit 0 in ")
 E       assert False
 E        +  where False = <built-in method startswith of str object at 0x7f9a02599930>('exit 0 in ')
-E        +    where <built-in method startswith of str object at 0x7f9a02599930> = "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.".startswith
+E        +    where <built-in method startswith of str object at 0x7f9a02599930> = "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.".startswith
 
 tests/test_code_exec.py:291: AssertionError
 ______________ test_the_tool_refuses_network_code_without_a_grant ______________
@@ -1024,7 +1024,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_the_tool_refus
         out = _tool({"language": "python", "code": "import socket\n"},
                     _ctx(tmp_path))
 >       assert "no network access" in out
-E       assert 'no network access' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+E       assert 'no network access' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 
 tests/test_code_exec.py:298: AssertionError
 __________________ test_a_reminder_with_a_weekday_still_works __________________
@@ -1247,13 +1247,13 @@ tests/test_code_verified.py:44: AssertionError
 {"ts": 1797660506.2162428, "event": "worker_step_rss", "id": 1, "step": 1, "rss_mb": 296.0, "msgs": 4}
 {"ts": 1797660506.2424738, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": ["verify_code {\"path\": \"greet.py\"}"]}
 {"ts": 1797660506.2437544, "event": "code_verified", "ok": false, "attempt": 1, "path": "greet.py"}
-{"ts": 1797660506.2457058, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 2, "args": "{\"path\": \"greet.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 251}
-{"ts": 1797660506.2462635, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.0}
+{"ts": 1797660506.2457058, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 2, "args": "{\"path\": \"greet.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 251}
+{"ts": 1797660506.2462635, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.0}
 {"ts": 1797660506.2463598, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "verify_code"}
 {"ts": 1797660506.2467391, "event": "worker_step_rss", "id": 1, "step": 2, "rss_mb": 296.0, "msgs": 6}
 {"ts": 1797660506.2620168, "event": "worker_step", "id": 1, "step": 3, "served": "p1", "account": "K1", "content_len": 0, "calls": ["file_done {\"path\": \"greet.py\"}"]}
-{"ts": 1797660506.2645178, "event": "tool_call", "task": 1, "tool": "file_done", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library. Use that line for the scrip ... [cut: 300 of 374 chars]", "result_len": 374}
-{"ts": 1797660506.2651947, "event": "worker_result", "id": 1, "tool": "file_done", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Solus running as root, so not", "result_kb": 0, "rss_mb": 296.0}
+{"ts": 1797660506.2645178, "event": "tool_call", "task": 1, "tool": "file_done", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library. Use that line for the scrip ... [cut: 300 of 374 chars]", "result_len": 374}
+{"ts": 1797660506.2651947, "event": "worker_result", "id": 1, "tool": "file_done", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Stick running as root, so not", "result_kb": 0, "rss_mb": 296.0}
 {"ts": 1797660506.2652879, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "file_done"}
 {"ts": 1797660506.2657697, "event": "worker_forced_final", "id": 1, "reason": "filed", "files_on_disk": 1, "step": 3, "cap": 25, "last_tool": "file_done"}
 {"ts": 1797660506.2810643, "event": "text_shape", "where": "strip_foreign_list", "before": 19, "after": 19, "nl_before": 0, "nl_after": 0}
@@ -1352,8 +1352,8 @@ tests/test_code_verified.py:44: AssertionError
 {"ts": 1797660526.8725538, "event": "worker_step_rss", "id": 1, "step": 1, "rss_mb": 296.1, "msgs": 4}
 {"ts": 1797660526.8920105, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": ["verify_code {\"path\": \"greet.py\"}"]}
 {"ts": 1797660526.8931274, "event": "code_verified", "ok": false, "attempt": 1, "path": "greet.py"}
-{"ts": 1797660526.8949187, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 251}
-{"ts": 1797660526.8954492, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.1}
+{"ts": 1797660526.8949187, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 251}
+{"ts": 1797660526.8954492, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.1}
 {"ts": 1797660526.8955297, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "verify_code"}
 {"ts": 1797660526.895892, "event": "worker_step_rss", "id": 1, "step": 2, "rss_mb": 296.1, "msgs": 6}
 {"ts": 1797660526.9211185, "event": "worker_step", "id": 1, "step": 3, "served": "p1", "account": "K1", "content_len": 0, "calls": ["write_file {\"path\": \"greet_fixed.py\", \"content\": \"print('hello from the script')\\n\"}"]}
@@ -1363,14 +1363,14 @@ tests/test_code_verified.py:44: AssertionError
 {"ts": 1797660526.9255416, "event": "worker_step_rss", "id": 1, "step": 3, "rss_mb": 296.1, "msgs": 8}
 {"ts": 1797660526.9433522, "event": "worker_step", "id": 1, "step": 4, "served": "p1", "account": "K1", "content_len": 0, "calls": ["verify_code {\"path\": \"greet_fixed.py\"}"]}
 {"ts": 1797660526.9444957, "event": "code_verified", "ok": false, "attempt": 1, "path": "greet_fixed.py"}
-{"ts": 1797660526.9588373, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 14, "args": "{\"path\": \"greet_fixed.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet_fixed.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 257}
-{"ts": 1797660526.959377, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.1}
+{"ts": 1797660526.9588373, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 14, "args": "{\"path\": \"greet_fixed.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet_fixed.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 257}
+{"ts": 1797660526.959377, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.1}
 {"ts": 1797660526.9594626, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "verify_code"}
 {"ts": 1797660526.9599373, "event": "plan_checkpoint", "id": 1, "step": 4}
 {"ts": 1797660526.9682667, "event": "worker_step_rss", "id": 1, "step": 4, "rss_mb": 296.1, "msgs": 11}
 {"ts": 1797660526.9853177, "event": "worker_step", "id": 1, "step": 5, "served": "p1", "account": "K1", "content_len": 0, "calls": ["file_done {\"path\": \"greet_fixed.py\"}"]}
-{"ts": 1797660526.987859, "event": "tool_call", "task": 1, "tool": "file_done", "ok": true, "ms": 1, "args": "{\"path\": \"greet_fixed.py\"}", "result": "will deliver out/greet_fixed.py. Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet_fixed.py. Needs: nothing beyond the standard library. Use that line f ... [cut: 300 of 386 chars]", "result_len": 386}
-{"ts": 1797660526.9885426, "event": "worker_result", "id": 1, "tool": "file_done", "result": "will deliver out/greet_fixed.py. Not verified: it failed (I don't run code as root: this box has Solus running as root, ", "result_kb": 0, "rss_mb": 296.2}
+{"ts": 1797660526.987859, "event": "tool_call", "task": 1, "tool": "file_done", "ok": true, "ms": 1, "args": "{\"path\": \"greet_fixed.py\"}", "result": "will deliver out/greet_fixed.py. Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet_fixed.py. Needs: nothing beyond the standard library. Use that line f ... [cut: 300 of 386 chars]", "result_len": 386}
+{"ts": 1797660526.9885426, "event": "worker_result", "id": 1, "tool": "file_done", "result": "will deliver out/greet_fixed.py. Not verified: it failed (I don't run code as root: this box has Stick running as root, ", "result_kb": 0, "rss_mb": 296.2}
 {"ts": 1797660526.988628, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "file_done"}
 {"ts": 1797660526.989089, "event": "worker_forced_final", "id": 1, "reason": "filed", "files_on_disk": 2, "step": 5, "cap": 25, "last_tool": "file_done"}
 {"ts": 1797660527.004206, "event": "text_shape", "where": "strip_foreign_list", "before": 32, "after": 32, "nl_before": 0, "nl_after": 0}
@@ -1471,8 +1471,8 @@ tests/test_code_verified.py:44: AssertionError
 {"ts": 1797660547.0907595, "event": "worker_step_rss", "id": 1, "step": 1, "rss_mb": 296.2, "msgs": 4}
 {"ts": 1797660547.1053483, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": ["verify_code {\"path\": \"greet.py\"}"]}
 {"ts": 1797660547.1063564, "event": "code_verified", "ok": false, "attempt": 1, "path": "greet.py"}
-{"ts": 1797660547.108199, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 251}
-{"ts": 1797660547.1086857, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.2}
+{"ts": 1797660547.108199, "event": "tool_call", "task": 1, "tool": "verify_code", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library.\nFix it and call verify_code again", "result_len": 251}
+{"ts": 1797660547.1086857, "event": "worker_result", "id": 1, "tool": "verify_code", "result": "Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as a", "result_kb": 0, "rss_mb": 296.2}
 {"ts": 1797660547.1087668, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "verify_code"}
 {"ts": 1797660547.1090975, "event": "worker_step_rss", "id": 1, "step": 2, "rss_mb": 296.2, "msgs": 6}
 {"ts": 1797660547.130527, "event": "worker_step", "id": 1, "step": 3, "served": "p1", "account": "K1", "content_len": 0, "calls": ["verify_code {\"path\": \"greet.py\"}"]}
@@ -1487,8 +1487,8 @@ tests/test_code_verified.py:44: AssertionError
 {"ts": 1797660547.1772666, "event": "guard_kept_the_report", "id": 1, "reason": "repeat"}
 {"ts": 1797660547.1773632, "event": "worker_step_rss", "id": 1, "step": 5, "rss_mb": 296.2, "msgs": 15}
 {"ts": 1797660547.1952884, "event": "worker_step", "id": 1, "step": 6, "served": "p1", "account": "K1", "content_len": 0, "calls": ["file_done {\"path\": \"greet.py\"}"]}
-{"ts": 1797660547.1975477, "event": "tool_call", "task": 1, "tool": "file_done", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library. Use that line for the scrip ... [cut: 300 of 374 chars]", "result_len": 374}
-{"ts": 1797660547.1982002, "event": "worker_result", "id": 1, "tool": "file_done", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Solus running as root, so not", "result_kb": 0, "rss_mb": 296.2}
+{"ts": 1797660547.1975477, "event": "tool_call", "task": 1, "tool": "file_done", "ok": true, "ms": 1, "args": "{\"path\": \"greet.py\"}", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.). Run it with: python3 greet.py. Needs: nothing beyond the standard library. Use that line for the scrip ... [cut: 300 of 374 chars]", "result_len": 374}
+{"ts": 1797660547.1982002, "event": "worker_result", "id": 1, "tool": "file_done", "result": "will deliver out/greet.py. Not verified: it failed (I don't run code as root: this box has Stick running as root, so not", "result_kb": 0, "rss_mb": 296.2}
 {"ts": 1797660547.1982858, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "file_done"}
 {"ts": 1797660547.1986501, "event": "worker_forced_final", "id": 1, "reason": "filed", "files_on_disk": 1, "step": 6, "cap": 25, "last_tool": "file_done"}
 {"ts": 1797660547.213733, "event": "text_shape", "where": "strip_foreign_list", "before": 36, "after": 36, "nl_before": 0, "nl_after": 0}
@@ -1545,7 +1545,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_failure_is_n
                                     data_dir=str(tmp_path))
         assert res["ok"] is False
 >       assert "the sample row is missing" in res["reason"]
-E       assert 'the sample row is missing' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
+E       assert 'the sample row is missing' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
 
 tests/test_code_verified.py:137: AssertionError
 ________________ test_dependencies_are_named_and_stdlib_is_not _________________
@@ -2040,10 +2040,10 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_channel_that
 >           assert asyncio.run(app._ack_task(tid, origin=1,
                                              ask="check the water filter")) is True
 E                                            AssertionError: assert False is True
-E                                             +  where False = <function run at 0x7f581556fe20>(<coroutine object Solus._ack_task at 0x7f58063ab060>)
+E                                             +  where False = <function run at 0x7f581556fe20>(<coroutine object Stick._ack_task at 0x7f58063ab060>)
 E                                             +    where <function run at 0x7f581556fe20> = asyncio.run
-E                                             +    and   <coroutine object Solus._ack_task at 0x7f58063ab060> = _ack_task(1, origin=1, ask='check the water filter')
-E                                             +      where _ack_task = <stick.agent.Solus object at 0x7f58066b16d0>._ack_task
+E                                             +    and   <coroutine object Stick._ack_task at 0x7f58063ab060> = _ack_task(1, origin=1, ask='check the water filter')
+E                                             +      where _ack_task = <stick.agent.Stick object at 0x7f58066b16d0>._ack_task
 
 tests/test_a_refused_ack_stops_being_retried.py:99: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -2972,9 +2972,9 @@ key_files = (<class 'test_deny_keys.key_files.<locals>.Cfg'>, PosixPath('/tmp/py
             codeexec.run("python", f'print(open("{env_file}").read())', "/tmp",
                          data_dir=_APP_DATA)
 >       assert "holds the app's own credentials" in str(e.value)
-E       assert "holds the app's own credentials" in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."
-E        +  where "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user." = str(CodeError("I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user."))
-E        +    where CodeError("I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.") = <ExceptionInfo CodeError("I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.") tblen=2>.value
+E       assert "holds the app's own credentials" in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."
+E        +  where "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user." = str(CodeError("I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user."))
+E        +    where CodeError("I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.") = <ExceptionInfo CodeError("I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.") tblen=2>.value
 
 tests/test_deny_keys.py:159: AssertionError
 _______________________ test_a_normal_snippet_still_runs _______________________
@@ -3017,9 +3017,9 @@ data_dir = '/nonexistent-solus-data'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 _____ test_a_command_that_needs_the_network_is_refused_without_an_approval _____
@@ -3273,7 +3273,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f1007061390>
                                          api_key_env="K1", model="m")],
                      data_dir=str(tmp_path), reminder_poll=1, auto_memory=False,
                      heartbeat_minutes=0, burst_debounce=0.2, chain_hold=0.1)
-        app = Solus(cfg, Store(cfg.data_dir), LLM(cfg),
+        app = Stick(cfg, Store(cfg.data_dir), LLM(cfg),
                    Telegram("x", [42]))
     
         async def go():
@@ -3686,7 +3686,7 @@ __________ test_the_whole_deploy_runs_on_a_box_that_has_never_had_it ___________
 E       AssertionError: source: /home/claude/solus
 E                 ref main, head bd49a23
 E         root:   /tmp/solus-rehearsal-4t67246v/root
-E                 empty before this run: nothing of Solus is here
+E                 empty before this run: nothing of Stick is here
 E                 venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 E         [1/7] install from nothing
 E                 install.sh exit 1
@@ -3697,7 +3697,7 @@ E                 | Traceback (most recent call last):
 E                 |   File "<frozen runpy>", line 203, in _run_module_as_main
 E                 |   File "<frozen runpy>", line 88, in _run_code
 E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-E                 |     from .agent import Solus
+E                 |     from .agent import Stick
 E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E                 |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E                 |     ...<2 lines>...
@@ -3742,7 +3742,7 @@ E                 The quoting is read the way the shell reads it, in both direct
 E                 File "<frozen runpy>", line 203, in _run_module_as_main
 E                 File "<frozen runpy>", line 88, in _run_code
 E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-E                 from .agent import Solus
+E                 from .agent import Stick
 E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E                 from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E                 ...<2 lines>...
@@ -3764,7 +3764,7 @@ E         [3/7] preflight, start, health (what systemd runs)
 E         FAIL  health says the process is up (as_main
 E           File "<frozen runpy>", line 88, in _run_code
 E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-E             from .agent import Solus
+E             from .agent import Stick
 E           File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
@@ -3813,7 +3813,7 @@ tests/test_deploy_rehearsal.py:53: AssertionError
 source: /home/claude/solus
         ref main, head bd49a23
 root:   /tmp/solus-rehearsal-4t67246v/root
-        empty before this run: nothing of Solus is here
+        empty before this run: nothing of Stick is here
         venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 [1/7] install from nothing
         install.sh exit 1
@@ -3824,7 +3824,7 @@ root:   /tmp/solus-rehearsal-4t67246v/root
         |   File "<frozen runpy>", line 203, in _run_module_as_main
         |   File "<frozen runpy>", line 88, in _run_code
         |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-        |     from .agent import Solus
+        |     from .agent import Stick
         |   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         |     ...<2 lines>...
@@ -3869,7 +3869,7 @@ root:   /tmp/solus-rehearsal-4t67246v/root
         File "<frozen runpy>", line 203, in _run_module_as_main
         File "<frozen runpy>", line 88, in _run_code
         File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-        from .agent import Solus
+        from .agent import Stick
         File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
         from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         ...<2 lines>...
@@ -3891,7 +3891,7 @@ PASS  log rotation installed
 FAIL  health says the process is up (as_main
   File "<frozen runpy>", line 88, in _run_code
   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-    from .agent import Solus
+    from .agent import Stick
   File "/tmp/solus-rehearsal-4t67246v/root/opt/solus/backend/stick/agent.py", line 49, in <module>
     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
     ...<2 lines>...
@@ -4192,7 +4192,7 @@ E         Traceback (most recent call last):
 E           File "<frozen runpy>", line 203, in _run_module_as_main
 E           File "<frozen runpy>", line 88, in _run_code
 E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/stick/__main__.py", line 28, in <module>
-E             from .agent import Solus
+E             from .agent import Stick
 E           File "/tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/solus/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
@@ -5041,7 +5041,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f580aa441a0>
         """
         from stick import shellrun
     
-        root = tmp_path / "Solus"
+        root = tmp_path / "Stick"
         root.mkdir()
         (root / "note.txt").write_text("his")
         monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
@@ -5080,18 +5080,18 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f580aa441a0>
 >       assert "note.txt" in str(out), out
 E       AssertionError: exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/out, and denies its TCP connects (UDP is not covered: landlock has no rule for it))
 E         <untrusted id="656d169acba1" source="shell output">
-E         ls: cannot open directory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied
+E         ls: cannot open directory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied
 E         
 E         </untrusted>
-E       assert 'note.txt' in "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-root/pyt...tory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied\n\n</untrusted>"
-E        +  where "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-root/pyt...tory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied\n\n</untrusted>" = str("exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-root/pyt...tory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied\n\n</untrusted>")
+E       assert 'note.txt' in "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-root/pyt...tory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied\n\n</untrusted>"
+E        +  where "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-root/pyt...tory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied\n\n</untrusted>" = str("exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-root/pyt...tory '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied\n\n</untrusted>")
 
 tests/test_fixes.py:21567: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 {"ts": 1797660979.506385, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797660979.508041, "event": "data_modes", "line": "made the data folder private: out 755->700, Solus 755->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 644->600, solus.db-wal 644->600 and 1 more"}
+{"ts": 1797660979.508041, "event": "data_modes", "line": "made the data folder private: out 755->700, Stick 755->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 644->600, solus.db-wal 644->600 and 1 more"}
 {"ts": 1797660979.5112984, "event": "risk_tier", "task": 1, "tier": "low", "mode": "smart"}
-{"ts": 1797660979.5116968, "event": "read_only_no_card", "task": 1, "cmd": "ls /tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Solus"}
+{"ts": 1797660979.5116968, "event": "read_only_no_card", "task": 1, "cmd": "ls /tmp/pytest-of-root/pytest-0/popen-gw0/test_a_look_inside_his_folder_0/Stick"}
 ______________________ test_search_first_engine_and_cache ______________________
 [gw1] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -5118,7 +5118,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58067fe7b0>
         folder is a normal write, and a redirect to a system root is refused."""
         from stick import tools
     
-        root = tmp_path / "Solus-live"
+        root = tmp_path / "Stick-live"
         root.mkdir()
         ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
     
@@ -5137,7 +5137,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-self = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_redirect_into_his_folde0/Solus-live/note.txt')
+self = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_redirect_into_his_folde0/Stick-live/note.txt')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -5150,7 +5150,7 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_redirect_into_his_folde0/Solus-live/note.txt'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-root/pytest-0/popen-gw0/test_a_redirect_into_his_folde0/Stick-live/note.txt'
 
 /usr/lib/python3.13/pathlib/_local.py:537: FileNotFoundError
 _________________ test_search_fast_fallback_chain_and_breaker __________________
@@ -5533,7 +5533,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f58029fd470>
     
         async def _not_a_steer(self, text, task):
             return False
-        monkeypatch.setattr(_A.Solus, "_is_steer", _not_a_steer)
+        monkeypatch.setattr(_A.Stick, "_is_steer", _not_a_steer)
         front = [{"tool_calls": [("delegate_task",
                                   {"title": f"task {i}", "brief": f"do job {i}"})]}
                  for i in range(6)]
@@ -6105,7 +6105,7 @@ tests/test_fixes.py:23506: AssertionError
 source: /home/claude/solus
         ref main, head bd49a23
 root:   /tmp/solus-rehearsal-lqve4nn2/root
-        empty before this run: nothing of Solus is here
+        empty before this run: nothing of Stick is here
         venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 [1/7] install from nothing
         install.sh exit 1
@@ -6536,7 +6536,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_wit
         out = r.stdout + r.stderr
 >       assert r.returncode == 0, out
 E       AssertionError: 
-E         == Solus install: /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/opt/solus
+E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/opt/solus
 E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/etc/solus, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/var/lib/solus
 E         [1/9] host packages
 E           test root: no packages to install
@@ -6581,7 +6581,7 @@ E         process:   up
 E         store:     opens
 E         status:    degraded (the agent is up and its store opens; no channel can reach it)
 E         
-E         == Solus is running
+E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
@@ -6593,7 +6593,7 @@ E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Solus in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:84: AssertionError
 _________ test_memory_keeps_a_first_person_fact_and_a_third_person_one _________
@@ -6760,7 +6760,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_
         out = r.stdout + r.stderr
 >       assert r.returncode == 0, out
 E       AssertionError: 
-E         == Solus install: /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/opt/solus
+E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/opt/solus
 E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/etc/solus, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/var/lib/solus
 E         [1/9] host packages
 E           test root: no packages to install
@@ -6805,7 +6805,7 @@ E         process:   up
 E         store:     opens
 E         status:    degraded (the agent is up and its store opens; no channel can reach it)
 E         
-E         == Solus is running
+E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
@@ -6817,7 +6817,7 @@ E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Solus in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:134: AssertionError
 ________________________ test_git_works_inside_the_wall ________________________
@@ -7658,9 +7658,9 @@ data_dir = '/tmp/tmp_f31azni'
             # NEVER ROOT. A sandbox narrows what a process can see; it does not
             # make root safe, so the answer is no rather than a narrower yes.
 >           raise CodeError(
-                "I don't run code as root: this box has Solus running as root, so "
+                "I don't run code as root: this box has Stick running as root, so "
                 "nothing was run. Start it as an unprivileged user.", "root")
-E           stick.codeexec.CodeError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E           stick.codeexec.CodeError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 
 stick/codeexec.py:215: CodeError
 ___________ test_a_package_install_is_one_card_that_says_both_things ___________
@@ -8139,7 +8139,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
             "no card was offered for a command that wants the network"
 E       AssertionError: no card was offered for a command that wants the network
 E       assert {}
-E        +  where {} = <stick.agent.Solus object at 0x7f99e4259590>.pending_approvals
+E        +  where {} = <stick.agent.Stick object at 0x7f99e4259590>.pending_approvals
 
 tests/test_shell_network_gate.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -8223,7 +8223,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
 >               async with c.stream(
                         "GET", f"https://{lit}{path}",
                         headers={"Host": host, "Accept": "text/plain, text/markdown, */*;q=0.1",
-                                 "User-Agent": "SolusSkillImport/1"},
+                                 "User-Agent": "StickSkillImport/1"},
                         extensions={"sni_hostname": host}) as r:
 
 stick/skillimport.py:134: 
@@ -8337,7 +8337,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
                 async with c.stream(
                         "GET", f"https://{lit}{path}",
                         headers={"Host": host, "Accept": "text/plain, text/markdown, */*;q=0.1",
-                                 "User-Agent": "SolusSkillImport/1"},
+                                 "User-Agent": "StickSkillImport/1"},
                         extensions={"sni_hostname": host}) as r:
                     body = b""
                     async for chunk in r.aiter_bytes():
@@ -8405,8 +8405,8 @@ ____________________ test_too_long_command_is_not_a_denial _____________________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_too_long_command_is_not_a0')
 
     def test_too_long_command_is_not_a_denial(tmp_path):
-        from stick.agent import Solus
-        a = object.__new__(Solus)
+        from stick.agent import Stick
+        a = object.__new__(Stick)
         a.trace = lambda *a_, **k: None
         a._denials = {}
         # the card lookup _ask_approval now does first needs the registry the
@@ -8465,7 +8465,7 @@ ________ test_a_green_test_that_ignores_the_rows_code_is_called_vacuous ________
         """The proof is a mutation: break the literal the row names and the
         named test has to go red. A test that stays green with its own subject
         broken is not evidence, and the audit has to say so."""
-        line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+        line = ('| 3 | x | y | peers | Unknown | Stick ahead | 2 useful. | n | D '
                 '<!--claim: row_3 | code=stick/llm.py::def _turn_digest(turn: '
                 'list) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
@@ -8535,7 +8535,7 @@ tests/test_standing_from_card.py:71: in go
     await _wait_card(app, "git push origin main")
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-app = <stick.agent.Solus object at 0x7f99d3cad590>
+app = <stick.agent.Stick object at 0x7f99d3cad590>
 needle = 'git push origin main', tries = 400
 
     async def _wait_card(app, needle, tries=400):
@@ -9391,7 +9391,7 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_
         r = _install(box["tmp"], box["bare"], box["fakebin"])
 >       assert r.returncode == 0, r.stdout + r.stderr
 E       AssertionError: 
-E         == Solus install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/origin.git (main) -> /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/opt/solus
+E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/origin.git (main) -> /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/opt/solus
 E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/etc/solus, data /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/var/lib/solus
 E         [1/9] host packages
 E           test root: no packages to install
@@ -9412,7 +9412,7 @@ E         Traceback (most recent call last):
 E           File "<frozen runpy>", line 203, in _run_module_as_main
 E           File "<frozen runpy>", line 88, in _run_code
 E           File "/tmp/tmp.Xps9AbeDCF/backend/stick/__main__.py", line 28, in <module>
-E             from .agent import Solus
+E             from .agent import Stick
 E           File "/tmp/tmp.Xps9AbeDCF/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
@@ -9425,7 +9425,7 @@ E           That is step 4b/9 (upgrade preflight). Fix it and run this command a
 E           continues from there.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...63f38c18c)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...63f38c18c)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
 
 tests/test_upgrade.py:312: AssertionError
 ______ test_a_rollback_puts_the_previous_version_back_with_the_same_data _______
@@ -9437,8 +9437,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/fakebin'))
 
 tests/test_upgrade.py:332: AssertionError
 _______________ test_a_migration_that_cannot_run_changes_nothing _______________
@@ -9454,7 +9454,7 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_migration
         out = r.stdout + r.stderr
         assert "cannot run" in out
 >       assert "this migration cannot run" in out
-E       AssertionError: assert 'this migration cannot run' in '\n== Solus install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_migration_that_cannot_r0/origin.git (main) -> /tmp/...fc31bf4dcd)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n'
+E       AssertionError: assert 'this migration cannot run' in '\n== Stick install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_migration_that_cannot_r0/origin.git (main) -> /tmp/...fc31bf4dcd)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n'
 
 tests/test_upgrade.py:356: AssertionError
 _______________________ test_a_second_upgrade_is_a_no_op _______________________
@@ -9476,8 +9476,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_up
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/fakebin'))
 
 tests/test_upgrade.py:376: AssertionError
 __________ test_a_record_from_a_process_that_is_gone_is_not_this_code __________
@@ -9496,8 +9496,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_fr
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/fakebin'))
 
 tests/test_upgrade.py:404: AssertionError
 _____ test_a_real_upgrade_restarts_once_and_the_process_is_on_the_new_sha ______
@@ -9519,7 +9519,7 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgr
         r = _install(box["tmp"], box["bare"], box["fakebin"])
 >       assert r.returncode == 0, r.stdout + r.stderr
 E       AssertionError: 
-E         == Solus install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/origin.git (main) -> /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/opt/solus
+E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/origin.git (main) -> /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/opt/solus
 E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/etc/solus, data /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/var/lib/solus
 E         [1/9] host packages
 E           test root: no packages to install
@@ -9540,7 +9540,7 @@ E         Traceback (most recent call last):
 E           File "<frozen runpy>", line 203, in _run_module_as_main
 E           File "<frozen runpy>", line 88, in _run_code
 E           File "/tmp/tmp.VZHFAs3zET/backend/stick/__main__.py", line 28, in <module>
-E             from .agent import Solus
+E             from .agent import Stick
 E           File "/tmp/tmp.VZHFAs3zET/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
@@ -9553,7 +9553,7 @@ E           That is step 4b/9 (upgrade preflight). Fix it and run this command a
 E           continues from there.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...1fce698ef)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...1fce698ef)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
 
 tests/test_upgrade.py:443: AssertionError
 _________ test_a_no_op_restarts_when_the_code_moved_under_the_process __________
@@ -9571,8 +9571,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_res
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Solus install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/fakebin'))
 
 tests/test_upgrade.py:470: AssertionError
 ____________ test_forced_final_on_errors_states_no_unverified_count ____________
@@ -9581,7 +9581,7 @@ ____________ test_forced_final_on_errors_states_no_unverified_count ____________
 tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_forced_final_on_errors_st0')
 
     def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
-        from stick.agent import Solus
+        from stick.agent import Stick
         from types import SimpleNamespace
     
         async def go(ctx, model_text):
@@ -9592,7 +9592,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_forced_final_o
             # fake without it raised AttributeError before any assertion ran.
             fake = SimpleNamespace(trace=lambda *a, **k: None, _chat=chat,
                                    _kv_set=lambda *a, **k: None)
-            return await Solus._forced_final(
+            return await Stick._forced_final(
                 fake, [], ctx, "errors", 74, steps=15, cap=40, last_tool="plan_update")
         # no rows read: the model's invented tally is dropped
         ctx = SimpleNamespace(files=[], brief_text="list the files in /sdcard/Download")
@@ -9611,7 +9611,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
     return future.result()
            ^^^^^^^^^^^^^^^
 tests/test_phone_regress.py:1017: in go
-    return await Solus._forced_final(
+    return await Stick._forced_final(
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
 self = namespace(trace=<function test_forced_final_on_errors_states_no_unverified_count.<locals>.go.<locals>.<lambda> at 0x7f..._set=<function test_forced_final_on_errors_states_no_unverified_count.<locals>.go.<locals>.<lambda> at 0x7f0ff00507c0>)
@@ -9652,8 +9652,8 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0ff2bdbcb0>
         """One predicate, three doors: a wall on one and not the others would be
         the same funnel bypass this row is about."""
         _no_bwrap(monkeypatch)
-        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
-        (tmp_path / "Solus-live").mkdir()
+        monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
+        (tmp_path / "Stick-live").mkdir()
         (tmp_path / "data" / "out").mkdir(parents=True)
         ctx, app = _ctx(tmp_path, sandbox=False)
         out = run(run_tool("execute_code",
@@ -9661,8 +9661,8 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0ff2bdbcb0>
                            app))
         assert not out.startswith("error"), out
 >       assert "exit 0" in out or "0" in out.split("\n")[0], out
-E       AssertionError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
-E       assert ('exit 0' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user." or '0' in "I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.")
+E       AssertionError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
+E       assert ('exit 0' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user." or '0' in "I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.")
 
 tests/test_wall_follows_the_profile.py:113: AssertionError
 ________ test_a_module_that_imports_the_log_runs_and_the_log_comes_back ________
@@ -9860,7 +9860,7 @@ E           assert 0 == 2
 E            +  where 0 = len([])
 E            +    where [] = watch_list()
 E            +      where watch_list = <stick.store.Store object at 0x7f1006862360>.watch_list
-E            +        where <stick.store.Store object at 0x7f1006862360> = <stick.agent.Solus object at 0x7f1004b3de50>.store
+E            +        where <stick.store.Store object at 0x7f1006862360> = <stick.agent.Stick object at 0x7f1004b3de50>.store
 
 tests/test_watch_card_path.py:211: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -10597,7 +10597,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_code_snippet
         got = checkpoints.last_write(app.cfg.data_dir, "out/made.md",
                                      root=app.cfg.data_dir)
 >       assert got is not None, out
-E       AssertionError: I don't run code as root: this box has Solus running as root, so nothing was run. Start it as an unprivileged user.
+E       AssertionError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 E       assert None is not None
 
 tests/test_write_ledger.py:129: AssertionError
@@ -10748,7 +10748,7 @@ tests/test_retry_ack.py::test_a_fast_task_says_one_thing_and_it_is_the_answer
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/test_a_store_that_cannot_write_is_visible.py::test_the_trace_is_written_at_the_edges_not_on_every_failure
-  /home/claude/solus/backend/stick/agent.py:3670: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
+  /home/claude/solus/backend/stick/agent.py:3670: RuntimeWarning: coroutine 'Stick._store_line.<locals>._say_it' was never awaited
     self.trace("store_line_unsaid", err=type(e).__name__)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.

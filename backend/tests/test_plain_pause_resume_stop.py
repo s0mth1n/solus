@@ -1,6 +1,6 @@
 """Stop, pause and resume in plain words, read before any model call (12-19).
 
-Solus has no commands (docs/VISION.md). The controls that must never be missed
+Stick has no commands (docs/VISION.md). The controls that must never be missed
 are read deterministically: no model call is made, and each one works while a
 task is running.
 """
@@ -102,7 +102,7 @@ def test_a_bare_resume_lifts_a_pause(tmp_path):
 
 
 def test_pause_in_other_words_stays_ordinary_text(tmp_path):
-    """'pause the video' names nothing of Solus's: it is a request for the
+    """'pause the video' names nothing of Stick's: it is a request for the
     model, not a pause."""
     app, srv = make_app(tmp_path, [{"content": "Which video do you mean?"}])
     try:

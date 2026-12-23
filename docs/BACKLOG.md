@@ -1,6 +1,6 @@
 # Backlog
 
-Ranked work for Solus, built from [VISION.md](VISION.md), [COMPARISON.md](COMPARISON.md) and the open issues. **Take the top unclaimed item.** HANDOFF.md says how to claim one. Claude re-ranks this file. Anyone may add a line at the bottom of a block, with a "Done when".
+Ranked work for Stick, built from [VISION.md](VISION.md), [COMPARISON.md](COMPARISON.md) and the open issues. **Take the top unclaimed item.** HANDOFF.md says how to claim one. Claude re-ranks this file. Anyone may add a line at the bottom of a block, with a "Done when".
 
 Status: **built** (code and a test exist), **partly** (some of it exists, the gap is named), **open** (nothing yet), **claimed: #N** (someone is on it).
 
@@ -42,7 +42,7 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 - **Self-check before sending.** Partly (check before done). Done when: an answer he would doubt gets one more check first.
 
 ## 5. Trust
-- **Nothing goes to another person without his words or his yes.** Built (approval cards). Gap: anything Solus words itself goes as a draft he sees, and the latest thread with that person is checked before sending. Verify, then close.
+- **Nothing goes to another person without his words or his yes.** Built (approval cards). Gap: anything Stick words itself goes as a draft he sees, and the latest thread with that person is checked before sending. Verify, then close.
 - **Secrets in a vault the model can't read; one-time links.** Built (rows 50, 100).
 - **Reading isn't obeying.** Built (untrusted wrapper, threatscan). Gap: fetched text that tries to instruct stops that job and says so. Verify.
 - **Keeps its own limits and says before bending one.** Partly (budget, caps).

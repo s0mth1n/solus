@@ -115,7 +115,7 @@ def test_the_app_installs_the_door_wrapper_when_whatsapp_is_on(tmp_path,
                                                                monkeypatch):
     """The wiring line, not the wrapper.
 
-    Solus.__init__ installs whatsapp.ChannelTG around its tg only when
+    Stick.__init__ installs whatsapp.ChannelTG around its tg only when
     whatsapp_on is set, and passes default_of=self._channel_now. The three
     tests above build the wrapper themselves, so a revert of that line leaves
     them green - this one builds a real app with WhatsApp on and reads the

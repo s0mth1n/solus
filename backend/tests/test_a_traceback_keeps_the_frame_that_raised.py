@@ -1,7 +1,7 @@
 """A traceback in the log keeps the frame that RAISED, not the one that
 caught it (issue #302).
 
-`Solus.trace` shortened every long string field head-first when a line
+`Stick.trace` shortened every long string field head-first when a line
 passed 1400 characters. A `turn_error`'s `tb` is a traceback, and its tail is
 where the exception was raised: the log kept
 

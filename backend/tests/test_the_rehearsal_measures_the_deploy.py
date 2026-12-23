@@ -7,7 +7,7 @@ broken or the check had. Both were the check:
   * step 5 waited 45s for a fresh poll stamp and called the poller wedged
     without one, while one hung read costs 50s (45s read timeout plus a 5s
     backoff) and a turn blocks the poll loop for as long as it runs. The app's
-    own rule - health.POLL_DEAF_S and agent.Solus.POLL_STALL_S, both 150s - is
+    own rule - health.POLL_DEAF_S and agent.Stick.POLL_STALL_S, both 150s - is
     the only defensible line, and the rehearsal was drawing a tighter one.
 
   * step 7 ANDed "the reply text is in some row" with "the row count did not

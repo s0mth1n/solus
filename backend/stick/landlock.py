@@ -306,7 +306,7 @@ def allow_list(cfg, workspace: str, extra_rw=()) -> list:
             seen.add(real)
             out.append(entry)
 
-    for tree, why in ((getattr(sys, "prefix", ""), "the venv Solus runs under"),
+    for tree, why in ((getattr(sys, "prefix", ""), "the venv Stick runs under"),
                       (getattr(sys, "base_prefix", ""), "that venv's base")):
         if tree:
             add(rule(tree, "exec", f"{why}: its python and its packages"))

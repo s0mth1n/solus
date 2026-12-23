@@ -1,6 +1,6 @@
 """Opt-in Telegram userbot: a second identity that sends as the owner himself.
 
-Why this file (row 126). Solus talks through a bot token
+Why this file (row 126). Stick talks through a bot token
 (`telegram_token_env`, stick/telegram.py). Some products log in as the owner
 with a user session (MTProto) so a message comes from his own name and can
 reach chats a bot cannot. Driving a user account with automation is against
@@ -292,7 +292,7 @@ def register(app, factory: Callable[[str], UserClient] | None = None
     make = factory or _FACTORY
     if make is None:
         print("[userbot] not started: no user-session client is installed "
-              "(no MTProto library ships with Solus)", flush=True)
+              "(no MTProto library ships with Stick)", flush=True)
         return None
     try:
         client = make(session)

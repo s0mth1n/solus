@@ -68,7 +68,7 @@ class _Doc(FPDF):
         self.set_y(-12)
         self.set_font(getattr(self, "family", "helvetica"), "I", 8)
         self.set_text_color(*MUTE)
-        self.cell(0, 8, f"solus - {time.strftime('%Y-%m-%d')} - page {self.page_no()}",
+        self.cell(0, 8, f"stick - {time.strftime('%Y-%m-%d')} - page {self.page_no()}",
                   align="C")
 
 

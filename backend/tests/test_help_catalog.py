@@ -55,7 +55,7 @@ def test_help_names_no_slash_word(tmp_path):
 def test_help_describes_the_families_it_can_do(tmp_path):
     """Naming no command is not the same as saying nothing useful.
 
-    Each entry is a family of thing Solus actually does, with the words the
+    Each entry is a family of thing Stick actually does, with the words the
     sentence uses for it. A family dropped from the sentence fails here even
     though "names no command" still passes - that is the gap this file exists
     to close, and it is why the old catalog pair could not simply be deleted.

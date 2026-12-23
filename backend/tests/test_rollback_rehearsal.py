@@ -49,6 +49,6 @@ def test_the_rollback_is_reachable_without_systemd():
                           "deploy", "install.sh")
     text = open(script).read()
     rollback = text[text.index('if [ "$MODE" = "rollback" ]'):
-                    text.index('say "Solus install:')]
+                    text.index('say "Stick install:')]
     assert "SOLUS_NO_SYSTEMD" in rollback
     assert "setsid" in rollback

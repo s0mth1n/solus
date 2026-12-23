@@ -136,7 +136,7 @@ def test_send_uses_html_and_falls_back_to_plain_on_parse_error():
     assert "<b>world</b>" in html_call["text"]
     assert "parse_mode" not in plain_call
     # stripped, not rich; the first letter is capitalised by outgoing_text
-    # on purpose (Solus's own reply), so the words are compared as written
+    # on purpose (Stick's own reply), so the words are compared as written
     assert plain_call["text"].lower() == "hello world <tag>"
     run(tg.close())
 
@@ -162,7 +162,7 @@ def test_send_strips_nul_bytes():
     (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
     assert "\x00" not in payload["text"]
     # the NUL is gone and the bold survives; the first letter is capitalised
-    # by outgoing_text on purpose (it is Solus's own reply, not his words),
+    # by outgoing_text on purpose (it is Stick's own reply, not his words),
     # so the letters are checked case-insensitively
     assert "ab" in payload["text"].lower() and "<b>cd</b>" in payload["text"]
     run(tg.close())

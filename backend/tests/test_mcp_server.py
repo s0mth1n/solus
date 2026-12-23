@@ -303,7 +303,7 @@ def test_the_listener_speaks_json_rpc_on_loopback(tmp_path):
             st, hdrs, out = await _post(port, {
                 "jsonrpc": "2.0", "id": 1, "method": "initialize",
                 "params": {"clientInfo": {"name": "t"}}})
-            assert st == 200 and out["result"]["serverInfo"]["name"] == "solus"
+            assert st == 200 and out["result"]["serverInfo"]["name"] == "stick"
             sid = hdrs["mcp-session-id"]
             st, _, out = await _post(port, {"jsonrpc": "2.0", "id": 2,
                                             "method": "tools/list"}, sid)

@@ -4,7 +4,7 @@ The bigger half of the resume row. The handoff-compaction design
 (troublemaker, docs/handoff-compaction.md, read at 9422453) makes the
 continuity checkpoint a schema-validated structure rather than prose, and a
 malformed one fails the run explicitly instead of continuing on a half-known
-state. Solus's checkpoint was a bare list of messages: no version, no task, no
+state. Stick's checkpoint was a bare list of messages: no version, no task, no
 record of what was in flight, and a resume that caught ValueError and carried
 on as though nothing had been saved at all. A tree nothing can check cannot be
 told apart from a tree that was rewritten, and the cost of resuming on it is a

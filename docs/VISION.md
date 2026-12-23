@@ -1,8 +1,8 @@
-# What Solus is supposed to be
+# What Stick is supposed to be
 
-Solus is a personal agent for one person, living on their own small VPS. It should work the way a capable assistant like Claude or Instinct does: you tell it things in plain words, it works out what you mean, and it gets on with it.
+Stick is a personal agent for one person, living on their own small VPS. It should work the way a capable assistant like Claude or Instinct does: you tell it things in plain words, it works out what you mean, and it gets on with it.
 
-**Solus has no commands.** Everything goes through plain words, plus buttons on cards where a choice is needed. Nothing in a chat is a command: a message that starts with "/" is read as the words after it, and the dispatcher is not reached from chat at all. The two exceptions are Telegram's own /start, which the Start button sends, and /help, which answers in plain words and lists no command - and both exist only on Telegram, the way Instinct's own bot has them. <!--claim: vision_no_commands | test=tests/test_no_commands.py::test_a_slash_word_is_read_as_plain_text -->
+**Stick has no commands.** Everything goes through plain words, plus buttons on cards where a choice is needed. Nothing in a chat is a command: a message that starts with "/" is read as the words after it, and the dispatcher is not reached from chat at all. The two exceptions are Telegram's own /start, which the Start button sends, and /help, which answers in plain words and lists no command - and both exist only on Telegram, the way Instinct's own bot has them. <!--claim: vision_no_commands | test=tests/test_no_commands.py::test_a_slash_word_is_read_as_plain_text -->
 
 **It is one chat agent that does everything itself.** There are no sessions, side chats, modes, profiles or "new conversation" for the owner to manage.
 
@@ -16,14 +16,14 @@ Solus is a personal agent for one person, living on their own small VPS. It shou
 
 ## The rules, by block
 
-Every rule for how Solus behaves is filed under one of these blocks, one
+Every rule for how Stick behaves is filed under one of these blocks, one
 plain testable line each. A block that says nothing is filed yet is waiting
 for its rules to move in from the docs that still carry them; when the move is
 done, this file is the only place they live.
 
 ### Conversation
 
-- **It understands plain messages.** While a task runs, a message can be a side question (answer it now, keep the task going), a correction (fold it into the task), new work (take it on), or a stop (stop, and say so). Solus works out which one it is.
+- **It understands plain messages.** While a task runs, a message can be a side question (answer it now, keep the task going), a correction (fold it into the task), new work (take it on), or a stop (stop, and say so). Stick works out which one it is.
 - **"What can you do?" gets a plain answer,** in a few lines of what to ask for, not a list of commands.
 - **It always replies.** It never goes silent while busy. A message gets an answer, a short line, or a visible sign that it landed.
 - **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none. The check runs on short replies - a bare done, an emoji, "on it", or up to 30 words of promise with none of the three - and bounces them once; long prose is not bounced, because a pattern cannot tell it from a real explanation. <!--claim: rule_09_short_reply_bounced | code=stick/agent.py::_ack = bool(line) and _is_ack_only(line) | test=tests/test_fixes.py::test_done_with_nothing_bounces_back_once -->
@@ -35,7 +35,7 @@ done, this file is the only place they live.
 
 ### Delegation
 
-- **It splits up work by itself.** Long or parallel work runs in the background as Solus's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.
+- **It splits up work by itself.** Long or parallel work runs in the background as Stick's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.
 - **The conversation never blocks on a job.** A message that starts work is answered, and the work runs behind it.
 - **A handoff is acknowledged in words, at once,** saying what it is taking on.
 - **Several jobs run at once,** and asking for status lists them by name, one line each.
@@ -145,7 +145,7 @@ today, and they are kept here so the work has something to build against.
 
 ## Design rules
 
-1. **No commands, ever.** If a good assistant would understand it from plain words, Solus must too. There are no slash commands, hidden shortcuts, modes to switch or keywords to learn.
+1. **No commands, ever.** If a good assistant would understand it from plain words, Stick must too. There are no slash commands, hidden shortcuts, modes to switch or keywords to learn.
 2. **Judgement lives in the core loop.** Intent is read by the front's own reasoning and the steering judge, not by bolt-on modes and toggles the owner has to switch.
 3. **Safety controls are real controls, not ceremony.** Approval cards, nothing sent to other people without a yes, the kill switch, the sandbox, /update behind a card: these stay, and they stay strict.
 4. **Lean.** Every model call, prompt line and setting has to earn its place on a free tier and a small box.
@@ -153,8 +153,8 @@ today, and they are kept here so the work has something to build against.
 
 ## How to use COMPARISON.md
 
-When reading the board, or porting something from another agent, ask: **"Does Solus handle this situation naturally?"** Don't ask "does it have this command?" A peer's command is evidence of a situation people run into. The answer for Solus is usually to understand that situation from plain words, not to copy the command.
+When reading the board, or porting something from another agent, ask: **"Does Stick handle this situation naturally?"** Don't ask "does it have this command?" A peer's command is evidence of a situation people run into. The answer for Stick is usually to understand that situation from plain words, not to copy the command.
 
-## A rule for everyone who changes Solus
+## A rule for everyone who changes Stick
 
-This includes Claude and Instinct. **Never add a command.** If a feature needs the owner to learn a mechanism (a command, a keyword, a mode, a setting to flip), it isn't done yet. Build the version where Solus understands the plain request, or handles it by itself.
+This includes Claude and Instinct. **Never add a command.** If a feature needs the owner to learn a mechanism (a command, a keyword, a mode, a setting to flip), it isn't done yet. Build the version where Stick understands the plain request, or handles it by itself.

@@ -12,7 +12,7 @@ import json
 
 def _turn(history=30, steps=24):
     """system + history + the ask + a long run of tool exchanges."""
-    msgs = [{"role": "system", "content": "you are Solus. " * 40}]
+    msgs = [{"role": "system", "content": "you are Stick. " * 40}]
     for i in range(history):
         msgs.append({"role": "user" if i % 2 == 0 else "assistant",
                      "content": f"history {i} " + "x" * 200})

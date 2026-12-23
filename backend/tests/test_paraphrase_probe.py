@@ -49,7 +49,7 @@ def test_probe_api(tmp_path):
 
 # ---- the row's claim is the SCHEDULED probe, not only the function ----
 #
-# Row 28 says Solus has a memory self-probe: probe_enabled, the route, and
+# Row 28 says Stick has a memory self-probe: probe_enabled, the route, and
 # probe_min_rate. Until 12-19 nothing tested that the nightly job calls it,
 # so the cell's three names were the whole claim and the wiring could have
 # been deleted with the suite still green. These pin the wiring: when it

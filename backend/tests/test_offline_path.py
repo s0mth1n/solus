@@ -1,4 +1,4 @@
-"""When every provider is down, Solus still answers what it can (12-16).
+"""When every provider is down, Stick still answers what it can (12-16).
 
 He runs on free tiers, so an outage is normal. These tests put every
 provider in cooldown and drive the real front door: the local asks are

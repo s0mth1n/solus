@@ -10,11 +10,11 @@ Computed at `637c98c6cf0365f00fba7d1e3e6fa45d35846a37`. Recompute at that commit
 
 ## What the number is
 
-At `637c98c6cf0365f00fba7d1e3e6fa45d35846a37`: **128.5** points over **110** scored rows carrying weight 231, which is **55.6** out of 100 (100 x 128.5 / 231). Solus ahead 13, tie 94, another agent ahead 3.
+At `637c98c6cf0365f00fba7d1e3e6fa45d35846a37`: **128.5** points over **110** scored rows carrying weight 231, which is **55.6** out of 100 (100 x 128.5 / 231). Stick ahead 13, tie 94, another agent ahead 3.
 
 At `637c98c6cf0365f00fba7d1e3e6fa45d35846a37`: **Audited: 126.0 points, 54.5 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 2 row(s) differ (99, 131), and each is named with its reason in the table below.
 
-The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
+The points are the count that matters: a tie is half its weight, a row Stick leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
 Reproduce the figures above, at the commit they are stamped with, with:
 
@@ -28,7 +28,7 @@ When the audited number and the published number disagree, that is a finding and
 
 ## The arithmetic
 
-- 110 scored rows, total weight 231, points 128.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 110 scored rows, total weight 231, points 128.5 (a tie is half its weight, a row Stick leads is all of it, a row another agent leads is none).
 - 55.6 = 100 x 128.5 / 231.
 - The row count moves only when a row's weight or verdict moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: the count is 104 rather than 108 and the figure 45.5 rather than 44.7, with the points unchanged at 101.5. That is a re-score, not this audit's fix: the fix changes no row and no count. Commit 371ab375's message says the old audit produced the 104-row count, and it did not.
 - 3 behind rows carry a `missing=` marker, weight 5. Closing every one of them to a tie would add +1.1 points, from 55.6 to 56.7.

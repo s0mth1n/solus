@@ -24,7 +24,7 @@ import time
 STATE = "setup.json"
 CONFIG = "config.yaml"
 
-# providers he can pick by name, with the entry Solus would write
+# providers he can pick by name, with the entry Stick would write
 PROVIDERS = {
     "openrouter": ("https://openrouter.ai/api/v1",
                    "nvidia/nemotron-3-nano-30b-a3b:free",
@@ -239,7 +239,7 @@ def question(st: dict) -> str:
     # finish without Telegram (found while adding the personal questions)
     if "allowed_users" not in st:
         return ("First run. One question at a time.\n"
-                "Who may talk to this Solus? Send your numeric Telegram user "
+                "Who may talk to this Stick? Send your numeric Telegram user "
                 "id (from @userinfobot), or say \"app\" if only the phone app "
                 "will use it.")
     if not st.get("provider"):
@@ -274,7 +274,7 @@ def _write_config(path: str, st: dict, data_dir: str) -> None:
     inf = inferred(data_dir)
     prov = PROVIDERS.get(st.get("provider") or "")
     lines = [
-        "# written by Solus first-run setup",
+        "# written by Stick first-run setup",
         "paths:",
         f"  data: {inf['data_dir']}",
         f"deployment: \"{inf['deployment']}\"",
@@ -481,7 +481,7 @@ def repair_status(app) -> str:
 
     THE STATUS IS THE FIRST THING A REPAIR SHOWS (main 12-17). Hermes' wizard
     lists each platform as configured or not before it asks anything, so a
-    person re-running it knows what state they are in. Solus had no such line:
+    person re-running it knows what state they are in. Stick had no such line:
     the setup state was a file and the doctor spoke in fail/warn counts.
     """
     st = load(app.cfg.data_dir)

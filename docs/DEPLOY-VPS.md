@@ -1,6 +1,6 @@
 # Deploy on a headless Linux VPS (Nano: 1 CPU / 512 MB)
 
-Solus is one process: Telegram long polling in, free model providers out.
+Stick is one process: Telegram long polling in, free model providers out.
 No app, no phone, no inbound port. This doc prepares a host and installs,
 upgrades, rolls back or removes it. Nothing here signs up for or hosts
 anything.
@@ -59,7 +59,7 @@ unless you have a phone app pointed at the box, `limits.workers` by host size
 `deployment: "the owner's VPS (systemd)"`. Edit `/etc/solus/config.yaml` afterwards for anything else.
 
 `bubblewrap` gives each shell command a read-only host and no network. If it
-is missing, Solus runs the shell with plain limits and says so in `doctor`.
+is missing, Stick runs the shell with plain limits and says so in `doctor`.
 
 No browser on the Nano: an idle headless Chromium alone measures ~230 MB
 (plus ~180 MB per isolated context, 12-09 PSS bench), which leaves no safe

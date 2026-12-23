@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
 import mechanism_status as ms
 
-HEAD = ("| Rank | Find | Source (bot, file) | Why it matters for Solus | "
+HEAD = ("| Rank | Find | Source (bot, file) | Why it matters for Stick | "
         "Fit | Effort | Licence | Status |")
 
 

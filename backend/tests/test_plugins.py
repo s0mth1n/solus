@@ -1,7 +1,7 @@
 """Owner-installed plugins and lifecycle hooks (row 75).
 
 Every plugin here is a file written into the test's own tmp_path, under
-<data>/plugins, and loaded by a real Solus or by stick.plugins itself. Nothing
+<data>/plugins, and loaded by a real Stick or by stick.plugins itself. Nothing
 outside the temp dir is read or written. What these pin:
 
 - nothing loads with the default config, even with plugin files on disk;

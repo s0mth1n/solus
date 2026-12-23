@@ -2885,7 +2885,7 @@ class Stick:
             pass    # the rollup is a convenience, never a turn blocker
         try:
             # the same redacted fields, as an OTLP span, when he has pointed
-            # Solus at a collector (stick/telemetry.py). Off by default, and
+            # Stick at a collector (stick/telemetry.py). Off by default, and
             # a collector that is down never reaches this turn.
             from . import telemetry as _tel
             _tel.note(self.cfg, event, safe, time.time())
@@ -4790,7 +4790,7 @@ class Stick:
     # ---- model, reasoning level, command catalog, context, usage ----
 
     # ONE NAME, AND IT IS TELEGRAM'S (F of the no-commands plan, 12-21).
-    # This table held 48 commands. VISION.md says Solus has no commands, and
+    # This table held 48 commands. VISION.md says Stick has no commands, and
     # each of them now has a plain-words path - the front tools A to E added,
     # or a matcher in _plain_command_inner for the controls that must never be
     # missed - so the table is not what makes them reachable any more. /start
@@ -6161,7 +6161,7 @@ class Stick:
 
         Refused before anything is generated when this box has no public
         link: a password the owner cannot see is a password nobody can use
-        outside Solus, and a change would have replaced the old one."""
+        outside Stick, and a change would have replaced the old one."""
         from . import consent as _cns
         from . import secrets as _sec
         if not _cns.base_url():
@@ -6182,7 +6182,7 @@ class Stick:
                        err=type(e).__name__)
             await self._say(
                 f"I made a new password for {name} and saved it, but I "
-                "could not make the one-time link to show it to you. Solus "
+                "could not make the one-time link to show it to you. Stick "
                 f"can still fill it on {', '.join(hosts_now)}.")
             return dict(meta, sent=False, link_ok=False)
         link = g.get("link") or ""
@@ -10929,7 +10929,7 @@ class Stick:
 
     async def _autonomous_say(self, text: str, reply_to=None,
                              kind: str = "", repeat_ok: bool = False):
-        """A message Solus starts, sent now or held for the start of his day.
+        """A message Stick starts, sent now or held for the start of his day.
 
         Quiet hours exist because a 3am ping about a changed page is the
         first thing that makes an agent tiring. stick/quiet.py owns the rule:
@@ -11105,7 +11105,7 @@ class Stick:
                 else "No tasks or reminders."
             msgs = [
                 {"role": "system", "content":
-                 "You are Solus doing a quiet self-review. Look at the "
+                 "You are Stick doing a quiet self-review. Look at the "
                  "state. If anything needs the owner's attention (a "
                  "failure, a stale task, something promised but not "
                  "done), reply with one short message to him, first "
@@ -19815,7 +19815,7 @@ class Stick:
 
     async def _quick_lane(self, item: dict) -> bool:
         """The front is always free (dogfood BREAK 1): while a long turn
-        runs, a short question is answered now from what Solus knows,
+        runs, a short question is answered now from what Stick knows,
         by one light call, instead of waiting in line behind it (it was
         swallowed and met with "still on it"). Anything that needs a tool
         or asks for work comes back DEFER and takes its normal turn."""
@@ -20970,7 +20970,7 @@ class Stick:
             # agent keeps answering while the child is killed by its limits.
             extracted, _read_meta = await asyncio.to_thread(
                 docread.read_document, path)
-            if extracted.lstrip().startswith("# Solus memory export"):
+            if extracted.lstrip().startswith("# Stick memory export"):
                 # survey 13: an export file is an import, not a chat turn -
                 # staged as tentative facts with the counts reported back
                 counts = self.store.memory_import(extracted)
@@ -21027,7 +21027,7 @@ class Stick:
         if await self._recipe_turn(text, item):
             return
         # A SLASH WORD IS PLAIN TEXT NOW (F of the no-commands plan, 12-21;
-        # VISION.md "Solus has no commands"). Dispatch is off, so "/tasks" is
+        # VISION.md "Stick has no commands"). Dispatch is off, so "/tasks" is
         # read as the words after the slash and reaches the same readout
         # "what's running?" does through A's work_state. Telegram's /start is
         # the one exception: the Start button sends it, so it keeps its slash
@@ -21804,9 +21804,9 @@ class Stick:
         memory, conversation) against the model window, "read-only and
         computed locally - no LLM call, no prompt-cache impact", with the
         messaging form a usage gauge plus a plain-text category table. Not
-        ported, and why: the CLI glyph grid (Solus has no TUI), the MCP and
+        ported, and why: the CLI glyph grid (Stick has no TUI), the MCP and
         subagent rows (nothing of ours puts those in the front prompt), and
-        the per-file Context files listing (Solus loads no AGENTS.md chain,
+        the per-file Context files listing (Stick loads no AGENTS.md chain,
         so there is no chain to explain).
         """
         win = self._context_window()
@@ -22266,12 +22266,12 @@ class Stick:
         return True
 
     async def _workspace_ask(self, text: str, item: dict) -> bool:
-        """E1+E2 (main 12-12): his Solus folder is a REAL folder on his
+        """E1+E2 (main 12-12): his Stick folder is a REAL folder on his
         device, not an entry in an inventory. He asked "Delete the file
-        /storage/emulated/0/Solus/test-note.txt" and was told "I don't have a
+        /storage/emulated/0/Stick/test-note.txt" and was told "I don't have a
         file called test-note.txt. I looked through the 2 files I have
         delivered ..." - the folder was never consulted - and "What's in my
-        Solus folder?" listed the delivery and output folders instead of the
+        Stick folder?" listed the delivery and output folders instead of the
         one real file inside it.
 
         So: a listing ask is answered from the folder itself, and any other
@@ -22288,7 +22288,7 @@ class Stick:
         # in the one case where the folder is the whole point.
         # ONE PLACE KNOWS WHERE THE FOLDER CAN BE (main 12-17). This guard
         # used to carry its own list and the list held the HOST default, so
-        # an ask naming /storage/emulated/0/Solus matched no root off the
+        # an ask naming /storage/emulated/0/Stick matched no root off the
         # phone and fell through - to the inventory, to a chat-line delete,
         # to a worker. shellrun.folder_roots() is that list in one place and
         # carries the Android default, the host default, the mount and the
@@ -22311,7 +22311,7 @@ class Stick:
         if not shellrun.workspace_ready():
             # the folder he means is there, but we cannot reach it: say that
             # and nothing else - no inventory, no listing, no delegation
-            out = ("I can't reach the Solus folder on your device yet, so I "
+            out = ("I can't reach the Stick folder on your device yet, so I "
                    "haven't touched it: it needs storage access before I can "
                    "work in it. Nothing was run and nothing was changed.")
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -22330,17 +22330,17 @@ class Stick:
                 entries = []
             shown = [e for e in entries if not e.startswith(".")]
             if shown:
-                out = ("In your Solus folder: " + ", ".join(shown[:20])
+                out = ("In your Stick folder: " + ", ".join(shown[:20])
                        + ("." if len(shown) <= 20 else ", and more."))
             else:
-                out = "Your Solus folder is empty."
+                out = "Your Stick folder is empty."
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="workspace_list")
             self.trace("workspace_list", n=len(shown))
             return True
         target = named[0] if named else root
-        title = (_clean_title(text) or "Work in the Solus folder")
+        title = (_clean_title(text) or "Work in the Stick folder")
         brief = ("The owner's own folder is " + root + ", mounted read-write "
                  "at " + shellrun.WORKSPACE_MOUNT + ". Work on the real path "
                  "with the shell. Request, in his words: " + text.strip())
@@ -22348,7 +22348,7 @@ class Stick:
             await self.delegate(title, brief, origin=mid)
         except Exception as e:  # noqa: BLE001
             self.trace("workspace_ask_delegate_failed", error=str(e)[:80])
-            out = ("I couldn't start that in your Solus folder just now, so "
+            out = ("I couldn't start that in your Stick folder just now, so "
                    "nothing has been changed.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
@@ -22358,7 +22358,7 @@ class Stick:
         self.store.add_message(CHAT_SESSION, "user", text)
         # ONE ASK, ONE REPLY (main 12-17): delegate() already answered with
         # its own working line, which names the same file. This used to add a
-        # second line - "On it: <file> in your Solus folder." - so a single
+        # second line - "On it: <file> in your Stick folder." - so a single
         # ask got two acknowledgements, and the second read as though another
         # handler had taken the ask.
         self.trace("workspace_ask", target=target[:120])
@@ -22589,7 +22589,7 @@ class Stick:
                 self.trace("pair_plain", approve=bool(
                     _PAIR_APPROVE.match(text)), n=len(_pend))
                 return True
-        # PAUSE AND RESUME IN PLAIN WORDS, BEFORE THE STOP (12-19). Solus has
+        # PAUSE AND RESUME IN PLAIN WORDS, BEFORE THE STOP (12-19). Stick has
         # no commands (docs/VISION.md): "pause everything" and "carry on with
         # the schedules" are read here, deterministically and before any
         # model call, so they cannot be missed. Pause comes before the stop
@@ -23847,7 +23847,7 @@ class Stick:
             if watches:
                 # captest12 M8: "what are you working on?" answered
                 # "Nothing running" while a watch was live - a watch IS
-                # something Solus is doing
+                # something Stick is doing
                 bits.append("Watching: " + "; ".join(
                     f"{w['url']} every {_dur(w['every_seconds'])}"
                     for w in watches))
@@ -34957,7 +34957,7 @@ class Stick:
 
         THE CLASSIFIER IS THE GATE, SO THE GATE HAS TO BE ON EVERY DOOR
         (row 48, 12-17). The task path refused a block-tier command and carded
-        a high one. The front - the turn that runs when he talks to Solus, and
+        a high one. The front - the turn that runs when he talks to Stick, and
         the one a prompt-injected page reaches first - passed the command
         straight to the runner: `rm -rf ~` classified BLOCK and still reached
         the executor with no card and no refusal, because nothing on this path
@@ -35265,7 +35265,7 @@ class Stick:
                 # prompt rules lost to first-move-delegate). The tool
                 # itself steers the front to write the draft.
                 self.trace("delegate_email_steered")
-                return ("not delegated: Solus has no email account and no "
+                return ("not delegated: Stick has no email account and no "
                         "send tool, so a worker cannot send it either. "
                         "Write the email draft YOURSELF in your reply now "
                         "- subject and body, plainly marked as a draft he "
@@ -35820,7 +35820,7 @@ class Stick:
                         self.trace("task_stage_row_still_running",
                                    id=task_id, error=str(e3)[:200])
                 raise _StageError(str(e)) from e
-        # __dict__ because a partial Solus (object.__new__, the way several
+        # __dict__ because a partial Stick (object.__new__, the way several
         # tests build one) never ran __init__: the codebase's convention on
         # these paths is a tolerant read, not an attribute the constructor
         # alone creates
@@ -36350,7 +36350,7 @@ class Stick:
             # every delegate from a partially-built app into a task death the
             # loop handler pins on whichever test is running when it lands.
             # Measured: tests/test_toolsets.py and tests/test_fixes.py build a
-            # Solus with object.__new__ and run the real delegate, so the
+            # Stick with object.__new__ and run the real delegate, so the
             # watch was created with no progress_after and died with
             # AttributeError (test_vision_surface caught the fall-out).
             # Traced rather than silent: an app that SHOULD have a cadence and
@@ -38592,7 +38592,7 @@ class Stick:
                 # the read comes FIRST: whether the answer is supported can
                 # only be judged against a page this run has actually read,
                 # and a title alone is not evidence (test_fixes: an answer
-                # repeating "Solus | Home" over a page about paint shops)
+                # repeating "Stick | Home" over a page about paint shops)
                 # every search came back weak or off-topic and reading the
                 # best hit did not cover the ask: an answer built on it
                 # would be a guess stated as fact
@@ -40104,7 +40104,7 @@ class Stick:
                     str(fn.get("arguments", ""))):
                 access = _storage_access(self.store)
                 if access is not True:
-                    out = ("NOTE: Solus has "
+                    out = ("NOTE: Stick has "
                            + ("no" if access is False else "unconfirmed")
                            + " all-files access, so this shows only part of "
                            "shared storage. Do not present it as the full "
@@ -40271,7 +40271,7 @@ class Stick:
 
     def _is_consequential(self, name: str, args: dict) -> bool:
         """A send, pay, delete or phone input: anything that acts outside
-        Solus. Reads and notes are not."""
+        Stick. Reads and notes are not."""
         if name in self._CONSEQUENTIAL_PHONE:
             return True
         mcp = getattr(self, "mcp", None)
@@ -40370,7 +40370,7 @@ class Stick:
 
     async def _tentative_gate(self, name: str, args: dict, ctx,
                               task_id: int):
-        """Trust enforcement: an action that rests on a fact Solus only
+        """Trust enforcement: an action that rests on a fact Stick only
         guessed (tentative) is always shown to the owner first, whatever
         standing rules or the approval mode say. Returns a denial text or
         None to go on."""
@@ -40726,7 +40726,7 @@ class Stick:
                             "whole filesystem, so I won't use it. Nothing was "
                             "run and nothing was changed.")
                 elif _sr4.workspace_unreachable(_bad):
-                    _ref = ("I can't reach the Solus folder on your device "
+                    _ref = ("I can't reach the Stick folder on your device "
                             "yet, so I haven't touched it: it needs storage "
                             "access before I can work in it. Nothing was run "
                             "and nothing was changed.")
@@ -50435,7 +50435,7 @@ def _answer_cites_results(answer: str, ctx) -> bool:
                     supported = True
         if fetched:
             # the page was READ, so its words decide - not its title.  An
-            # answer that only repeats "Solus | Home" while the page says
+            # answer that only repeats "Stick | Home" while the page says
             # "this page is about paint shops" cites nothing (test_fixes
             # ::test_worker_answer_from_weak_search_is_not_delivered)
             if supported:
@@ -50445,7 +50445,7 @@ def _answer_cites_results(answer: str, ctx) -> bool:
             dom = re.sub(r"^https?://", "", u).split("/")[0].lower()
             label = dom.split(".")[0] if dom else ""
             # naming the source counts only when the ask did not already
-            # name it: an answer that repeats "Solus" for an ask about
+            # name it: an answer that repeats "Stick" for an ask about
             # solus cites the ask, not the hit (test_fixes 12-11)
             if label and label not in asked and (dom in a or label in a):
                 return True

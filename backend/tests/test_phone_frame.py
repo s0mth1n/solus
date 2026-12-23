@@ -78,7 +78,7 @@ def test_a_frame_comes_back_as_its_size_and_is_not_kept():
 
 def test_the_refusal_line_is_passed_on_as_the_phone_wrote_it():
     line = ("he said no to screen capture on the phone, so the screen stays "
-            "unreadable until he allows it in Solus.")
+            "unreadable until he allows it in Stick.")
     out, _ = frame({"refusal": line})
     assert out == line, out
     # a state, not a fault: the line already says what fixes it

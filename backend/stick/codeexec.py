@@ -213,7 +213,7 @@ def run(language: str, code: str, cwd: str, *,
         # NEVER ROOT. A sandbox narrows what a process can see; it does not
         # make root safe, so the answer is no rather than a narrower yes.
         raise CodeError(
-            "I don't run code as root: this box has Solus running as root, so "
+            "I don't run code as root: this box has Stick running as root, so "
             "nothing was run. Start it as an unprivileged user.", "root")
     size = len(code.encode("utf-8", "replace"))
     if size > MAX_CODE_BYTES:

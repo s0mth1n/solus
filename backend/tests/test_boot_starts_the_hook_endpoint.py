@@ -1,6 +1,6 @@
 """A live boot binds the hook endpoint (#158).
 
-hooks.register() builds the server in Solus.__init__; until run_forever called
+hooks.register() builds the server in Stick.__init__; until run_forever called
 hooks.start() nothing listened, so a configured webhook answered nothing. This
 drives the boot path itself (run_forever, halted just after the early starts)
 and then knocks on the port, so removing the start call turns it red.

@@ -228,7 +228,7 @@ def render_expanded(rows, missing, not_behind, upto: int) -> str:
 #
 # THE BUDGET IS OURS, NOT THEIRS. Hermes spends 24,000 characters on this
 # section with 4,000 per message, against windows they size in hundreds of
-# thousands; Solus's free models are 8k-32k tokens and the whole fold body is
+# thousands; Stick's free models are 8k-32k tokens and the whole fold body is
 # cut at 9,000 characters, so the section has to sit inside that budget or it
 # is the summary that gets squeezed out.
 VERBATIM_BUDGET_CHARS = 6000

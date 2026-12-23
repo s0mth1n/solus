@@ -163,7 +163,7 @@ def test_install_writes_a_hook_and_keeps_the_old_one(tmp_path):
     got = pp.install(root)
     assert got["kept"], "the existing hook was not kept"
     body = open(old, encoding="utf-8").read()
-    assert "Installed by Solus" in body
+    assert "Installed by Stick" in body
     assert "pre-push.before-solus" in body
     assert open(got["kept"], encoding="utf-8").read().strip().endswith(
         "echo mine")
@@ -177,7 +177,7 @@ def test_install_is_idempotent(tmp_path):
     assert got["kept"] == ""
     body = open(os.path.join(root, ".git", "hooks", "pre-push"),
                 encoding="utf-8").read()
-    assert body.count("Installed by Solus") == 1
+    assert body.count("Installed by Stick") == 1
 
 
 def test_the_bypass_is_named_and_recorded(tmp_path, monkeypatch, capsys):

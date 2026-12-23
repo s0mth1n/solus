@@ -153,7 +153,7 @@ def test_a_failure_is_said_once_and_the_recovery_once(tmp_path):
         assert rig.tick() == "sent"       # second: it holds, so it counts
         assert len(rig.sent) == 1
         line = rig.sent[0]
-        assert line.startswith("solus: the store will not open")
+        assert line.startswith("stick: the store will not open")
         assert "doctor --fix" in line      # the one thing to do
         assert "\n" not in line            # one line
         # and it stays quiet while the state does not change
@@ -164,7 +164,7 @@ def test_a_failure_is_said_once_and_the_recovery_once(tmp_path):
         rig.tick()
         assert rig.tick() == "sent"
         assert len(rig.sent) == 2
-        assert rig.sent[1] == "solus: the store opens. Nothing to do."
+        assert rig.sent[1] == "stick: the store opens. Nothing to do."
         assert rig.ticks(3) == ["unchanged"] * 3
         assert len(rig.sent) == 2
     finally:
@@ -199,7 +199,7 @@ def test_quiet_hours_hold_a_degraded_line_but_never_a_serve_one(tmp_path):
         # morning: the held line goes out, once
         rig.clock.ts = _epoch(8)
         assert rig.tick() == "sent"
-        assert rig.sent == ["solus: 12 MB free - free space under "
+        assert rig.sent == ["stick: 12 MB free - free space under "
                            "/var/lib/solus: `journalctl --vacuum-size=50M` "
                            "and clear old files in data/out."]
         assert rig.tick() == "unchanged"
@@ -211,7 +211,7 @@ def test_quiet_hours_hold_a_degraded_line_but_never_a_serve_one(tmp_path):
         rig.clock.ts = _epoch(3)
         rig.tick()
         assert rig.tick() == "sent"
-        assert rig.sent[1].startswith("solus: the store will not open")
+        assert rig.sent[1].startswith("stick: the store will not open")
     finally:
         rig.close()
 

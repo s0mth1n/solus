@@ -544,8 +544,8 @@ def test_a_search_engine_on_a_private_address_is_refused(monkeypatch):
     followed and parsed into the results he reads. Without the guard this
     server is hit and its lines come back as search results.
     """
-    lines = ["- Solus | Home: https://solus.co.in/",
-             "- Solus: https://getsol.us/"]
+    lines = ["- Stick | Home: https://solus.co.in/",
+             "- Stick: https://getsol.us/"]
     hits = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -573,7 +573,7 @@ def test_a_search_engine_on_a_private_address_is_refused(monkeypatch):
     finally:
         srv.shutdown()
     assert hits == [], f"the engine server was fetched: {hits}"
-    assert "Solus | Home" not in out
+    assert "Stick | Home" not in out
 
 
 def test_a_multi_answer_host_tries_the_second_address(monkeypatch):

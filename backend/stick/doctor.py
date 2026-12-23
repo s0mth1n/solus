@@ -1307,7 +1307,7 @@ def doctor(app, cfg_path: str = "") -> dict:
             "after errors.", "Wait, or check the keys and quotas.")
     # heartbeat
     if cfg.heartbeat_minutes <= 0:
-        add("heartbeat", "warn", "Heartbeat is off, so Solus never checks in "
+        add("heartbeat", "warn", "Heartbeat is off, so Stick never checks in "
             "or reviews things by itself.",
             "Set heartbeat_minutes (for example 60) in config.")
     else:
@@ -1351,7 +1351,7 @@ def doctor(app, cfg_path: str = "") -> dict:
             else:
                 add("poller", "warn", poller_line(_ps),
                     "Check the network and the bot token, then restart "
-                    "Solus.")
+                    "Stick.")
     except Exception:  # noqa: BLE001 - the doctor keeps going
         pass
     # activity (survey 16): the last 7 days from the daily rollup
@@ -1437,7 +1437,7 @@ def doctor(app, cfg_path: str = "") -> dict:
         else:
             add("accessibility", "warn", "Phone control is on but the "
                 "accessibility service is not answering.",
-                "Turn on the Solus accessibility service in Android "
+                "Turn on the Stick accessibility service in Android "
                 "settings.")
     # config pins: files the agent trusts at start-up
     mcp = getattr(app, "mcp", None)

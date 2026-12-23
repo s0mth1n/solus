@@ -921,7 +921,7 @@ ___________________ test_the_completion_count_is_the_table_s ___________________
 [gw2] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
     def test_the_completion_count_is_the_table_s():
-        """"85 of the 118 rows Solus is supposed to do are built with a test
+        """"85 of the 118 rows Stick is supposed to do are built with a test
         named" - every figure in that sentence, recomputed from the rows.
     
         THE SCORE IS NOT A COMPLETION COUNT (main 12-19). The weighted figure
@@ -940,7 +940,7 @@ ___________________ test_the_completion_count_is_the_table_s ___________________
             if len(c) == 9 and c[0].isdigit():
                 raw[c[0]] = line
         c = A.completion(rows, raw)
-        m = re.search(r"(\d+) of the (\d+) rows Solus is supposed to do are built "
+        m = re.search(r"(\d+) of the (\d+) rows Stick is supposed to do are built "
                       r"with a test named", doc)
         assert m, "the completion sentence is missing or changed shape"
         assert int(m.group(1)) == c["built_pinned"], (m.group(1), c)
@@ -949,7 +949,7 @@ E       AssertionError: ('122', {'considered': 121, 'built_pinned': 117, 'built_
 E       assert 122 == 121
 E        +  where 122 = int('122')
 E        +    where '122' = <built-in method group of re.Match object at 0x7fc61304f920>(2)
-E        +      where <built-in method group of re.Match object at 0x7fc61304f920> = <re.Match object; span=(13791, 13862), match='117 of the 122 rows Solus is supposed to do are b>.group
+E        +      where <built-in method group of re.Match object at 0x7fc61304f920> = <re.Match object; span=(13791, 13862), match='117 of the 122 rows Stick is supposed to do are b>.group
 
 tests/test_comparison_numbers.py:201: AssertionError
 ___________ test_a_row_that_gains_a_test_moves_the_completion_count ____________
@@ -1182,7 +1182,7 @@ __________ test_the_whole_deploy_runs_on_a_box_that_has_never_had_it ___________
 E       AssertionError: source: /home/runner/work/solus/solus
 E                 ref 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, head 77f7d95
 E         root:   /tmp/solus-rehearsal-7gafxjey/root
-E                 empty before this run: nothing of Solus is here
+E                 empty before this run: nothing of Stick is here
 E                 venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
 E         [1/7] install from nothing
 E                 install.sh exit 0
@@ -1253,10 +1253,10 @@ E                 waiting 30s for the next poll stamp
 E         PASS  a new poll round-trip is stamped while it runs (1797694581.424 -> 1797694601.549)
 E         PASS  the poll age is still inside the limit (10.033543586730957)
 E         [5/7] a poll that never answers, and two minutes of uptime
-E         PASS  a message pushed while a poll was hanging still gets an answer (55s, Solus smoke test: reply out.)
+E         PASS  a message pushed while a poll was hanging still gets an answer (55s, Stick smoke test: reply out.)
 E         PASS  the poll that hung was really served (1 hung poll(s))
 E         PASS  health is up while the channel was hanging (ok=True err=)
-E         PASS  still answering after 15s up (Solus smoke test: reply out.)
+E         PASS  still answering after 15s up (Stick smoke test: reply out.)
 E         PASS  health is still up after the soak
 E         PASS  the app records its own poll age (11.2s)
 E                 waiting 30s for the next poll stamp
@@ -1277,7 +1277,7 @@ tests/test_deploy_rehearsal.py:53: AssertionError
 source: /home/runner/work/solus/solus
         ref 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, head 77f7d95
 root:   /tmp/solus-rehearsal-7gafxjey/root
-        empty before this run: nothing of Solus is here
+        empty before this run: nothing of Stick is here
         venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
 [1/7] install from nothing
         install.sh exit 0
@@ -1348,10 +1348,10 @@ PASS  the app records its own poll age (0.2s)
 PASS  a new poll round-trip is stamped while it runs (1797694581.424 -> 1797694601.549)
 PASS  the poll age is still inside the limit (10.033543586730957)
 [5/7] a poll that never answers, and two minutes of uptime
-PASS  a message pushed while a poll was hanging still gets an answer (55s, Solus smoke test: reply out.)
+PASS  a message pushed while a poll was hanging still gets an answer (55s, Stick smoke test: reply out.)
 PASS  the poll that hung was really served (1 hung poll(s))
 PASS  health is up while the channel was hanging (ok=True err=)
-PASS  still answering after 15s up (Solus smoke test: reply out.)
+PASS  still answering after 15s up (Stick smoke test: reply out.)
 PASS  health is still up after the soak
 PASS  the app records its own poll age (11.2s)
         waiting 30s for the next poll stamp
@@ -5852,7 +5852,7 @@ ________________ test_the_matrix_keeps_its_rows_and_its_weight _________________
             "cells leaves the denominator without anything else noticing")
 E       AssertionError: the matrix parses 143 rows, 144 expected: a row that loses cells leaves the denominator without anything else noticing
 E       assert 143 == 144
-E        +  where 143 = len([['1', 'One endless chat with rolling summary (versions, rebuild, restore)', 'summ.py guards (verbatim codes/numbers r...controls; nanobot runtime_control tool', 'Instinct redirects running work (PARITY D3 pass on Solus)', 'Tie', ...], ...])
+E        +  where 143 = len([['1', 'One endless chat with rolling summary (versions, rebuild, restore)', 'summ.py guards (verbatim codes/numbers r...controls; nanobot runtime_control tool', 'Instinct redirects running work (PARITY D3 pass on Stick)', 'Tie', ...], ...])
 
 tests/test_score_audit.py:884: AssertionError
 _____________________ test_every_matrix_row_has_nine_cells _____________________
@@ -6029,7 +6029,7 @@ tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
     """Resolve a shell command to the binary each simple command actually runs.
 
 tests/test_a_store_that_cannot_write_is_visible.py::test_the_trace_is_written_at_the_edges_not_on_every_failure
-  /home/runner/work/solus/solus/backend/stick/agent.py:3725: RuntimeWarning: coroutine 'Solus._store_line.<locals>._say_it' was never awaited
+  /home/runner/work/solus/solus/backend/stick/agent.py:3725: RuntimeWarning: coroutine 'Stick._store_line.<locals>._say_it' was never awaited
     self.trace("store_line_unsaid", err=type(e).__name__)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6119,7 +6119,7 @@ FAILED tests/test_comparison_numbers.py::test_the_completion_count_is_the_table_
 assert 122 == 121
  +  where 122 = int('122')
  +    where '122' = <built-in method group of re.Match object at 0x7fc61304f920>(2)
- +      where <built-in method group of re.Match object at 0x7fc61304f920> = <re.Match object; span=(13791, 13862), match='117 of the 122 rows Solus is supposed to do are b>.group
+ +      where <built-in method group of re.Match object at 0x7fc61304f920> = <re.Match object; span=(13791, 13862), match='117 of the 122 rows Stick is supposed to do are b>.group
 FAILED tests/test_comparison_numbers.py::test_a_row_that_gains_a_test_moves_the_completion_count - assert 229 == 231
  +  where 229 = sum(<generator object test_a_row_that_gains_a_test_moves_the_completion_count.<locals>.<genexpr> at 0x7fc613014040>)
 FAILED tests/test_comparison_numbers.py::test_the_completion_sentence_names_the_head_it_was_computed_at - AssertionError: no docs/COMPARISON.md at 1682d282
@@ -6148,7 +6148,7 @@ assert not ['tests/test_promises_never_raise.py:15 assigns egress._LOG_BROKEN', 
 FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_has_never_had_it - AssertionError: source: /home/runner/work/solus/solus
           ref 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, head 77f7d95
   root:   /tmp/solus-rehearsal-7gafxjey/root
-          empty before this run: nothing of Solus is here
+          empty before this run: nothing of Stick is here
           venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
   [1/7] install from nothing
           install.sh exit 0
@@ -6219,10 +6219,10 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
   PASS  a new poll round-trip is stamped while it runs (1797694581.424 -> 1797694601.549)
   PASS  the poll age is still inside the limit (10.033543586730957)
   [5/7] a poll that never answers, and two minutes of uptime
-  PASS  a message pushed while a poll was hanging still gets an answer (55s, Solus smoke test: reply out.)
+  PASS  a message pushed while a poll was hanging still gets an answer (55s, Stick smoke test: reply out.)
   PASS  the poll that hung was really served (1 hung poll(s))
   PASS  health is up while the channel was hanging (ok=True err=)
-  PASS  still answering after 15s up (Solus smoke test: reply out.)
+  PASS  still answering after 15s up (Stick smoke test: reply out.)
   PASS  health is still up after the soak
   PASS  the app records its own poll age (11.2s)
           waiting 30s for the next poll stamp
@@ -6317,7 +6317,7 @@ assert ['1 marker co...a matrix row'] == []
   + ]
 FAILED tests/test_score_audit.py::test_the_matrix_keeps_its_rows_and_its_weight - AssertionError: the matrix parses 143 rows, 144 expected: a row that loses cells leaves the denominator without anything else noticing
 assert 143 == 144
- +  where 143 = len([['1', 'One endless chat with rolling summary (versions, rebuild, restore)', 'summ.py guards (verbatim codes/numbers r...controls; nanobot runtime_control tool', 'Instinct redirects running work (PARITY D3 pass on Solus)', 'Tie', ...], ...])
+ +  where 143 = len([['1', 'One endless chat with rolling summary (versions, rebuild, restore)', 'summ.py guards (verbatim codes/numbers r...controls; nanobot runtime_control tool', 'Instinct redirects running work (PARITY D3 pass on Stick)', 'Tie', ...], ...])
 FAILED tests/test_score_audit.py::test_every_matrix_row_has_nine_cells - AssertionError: matrix rows that are not nine cells: [('144', 10)]
 assert not [('144', 10)]
 FAILED tests/test_score_audit.py::test_the_marker_check_still_bites - AssertionError: the real document already fails

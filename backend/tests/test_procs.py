@@ -1,4 +1,4 @@
-"""The processes Solus runs, and a death that is said out loud (row 71).
+"""The processes Stick runs, and a death that is said out loud (row 71).
 
 Before this, a background command that died while the box was up said
 nothing: the registry recorded it and the boot reconcile tidied the row, but

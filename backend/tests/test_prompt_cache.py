@@ -12,7 +12,7 @@ import os
 from stick.config import Config, Provider
 from stick.llm import LLM
 
-SYSTEM = "You are Solus, his agent. " * 20
+SYSTEM = "You are Stick, his agent. " * 20
 TOOLS = [
     {"type": "function", "function": {"name": "one", "description": "a",
                                       "parameters": {"type": "object"}}},

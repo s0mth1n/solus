@@ -1,5 +1,5 @@
 """Superseded-fact recall: the newest statement about a subject is the one
-Solus answers with, an older value stays available for a history question,
+Stick answers with, an older value stays available for a history question,
 and a correction lands whatever words carry it.
 
 The headline gap (verifier, 12-13): "mom's flight is now 9pm" after an

@@ -241,7 +241,7 @@ def test_a_topic_watch_names_results_that_were_not_there(tmp_path, monkeypatch):
     page = PageServer("unused")                 # the app needs a model server
     app, srv = make_app(tmp_path, [])
     prov = install_fake_search(monkeypatch, app.cfg, results=[
-        "Solus 1.0 released - https://news.example/solus-1",
+        "Stick 1.0 released - https://news.example/solus-1",
     ])
     out = run(tools.run_tool(
         "watch", {"mode": "topic", "topic": "solus agent release",
@@ -255,14 +255,14 @@ def test_a_topic_watch_names_results_that_were_not_there(tmp_path, monkeypatch):
     run(app._check_watch(row, now=t))           # first check: the baseline
     assert not [x for x in _texts(app) if "Watch fired" in x]
     prov.results = [
-        "Solus 1.0 released - https://news.example/solus-1",
-        "Solus 1.1 beta - https://news.example/solus-11",
+        "Stick 1.0 released - https://news.example/solus-1",
+        "Stick 1.1 beta - https://news.example/solus-11",
     ]
     row = app.store.watch_list()[0]
     run(app._check_watch(row, now=t + 1800))
     fired = [x for x in _texts(app) if "new results" in x]
     assert len(fired) == 1, _texts(app)
-    assert "Solus 1.1 beta" in fired[0] and "solus-11" in fired[0]
+    assert "Stick 1.1 beta" in fired[0] and "solus-11" in fired[0]
     row = app.store.watch_list()[0]
     run(app._check_watch(row, now=t + 3600))    # same results again: silence
     assert len([x for x in _texts(app) if "new results" in x]) == 1

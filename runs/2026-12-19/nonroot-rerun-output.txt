@@ -120,7 +120,7 @@ tests/test_approval_fields.py:161: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <stick.agent.Solus object at 0x7f13e9222660>, tid = 9
+a = <stick.agent.Stick object at 0x7f13e9222660>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -179,7 +179,7 @@ tests/test_approval_fields.py:484: in go
                     ^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-a = <stick.agent.Solus object at 0x7f13ea7f2710>, tid = 9
+a = <stick.agent.Stick object at 0x7f13ea7f2710>, tid = 9
 
     def card_id(a, tid):
         """THE LIVE CARD'S ID, read from the card (main 12-11).
@@ -235,10 +235,10 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_a_channel_t
 >           assert asyncio.run(app._ack_task(tid, origin=1,
                                              ask="check the water filter")) is True
 E                                            AssertionError: assert False is True
-E                                             +  where False = <function run at 0x7fddcb250220>(<coroutine object Solus._ack_task at 0x7fddc0dd4ca0>)
+E                                             +  where False = <function run at 0x7fddcb250220>(<coroutine object Stick._ack_task at 0x7fddc0dd4ca0>)
 E                                             +    where <function run at 0x7fddcb250220> = asyncio.run
-E                                             +    and   <coroutine object Solus._ack_task at 0x7fddc0dd4ca0> = _ack_task(1, origin=1, ask='check the water filter')
-E                                             +      where _ack_task = <stick.agent.Solus object at 0x7fddc0e1c050>._ack_task
+E                                             +    and   <coroutine object Stick._ack_task at 0x7fddc0dd4ca0> = _ack_task(1, origin=1, ask='check the water filter')
+E                                             +      where _ack_task = <stick.agent.Stick object at 0x7fddc0e1c050>._ack_task
 
 tests/test_a_refused_ack_stops_being_retried.py:99: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -926,7 +926,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
         """
         from stick import shellrun
     
-        root = tmp_path / "Solus"
+        root = tmp_path / "Stick"
         root.mkdir()
         (root / "note.txt").write_text("his")
         monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
@@ -965,16 +965,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8d4ac50>
 >       assert "note.txt" in str(out), out
 E       AssertionError: exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/out, and denies its TCP connects (UDP is not covered: landlock has no rule for it))
 E         <untrusted id="9a62dfe189de" source="shell output">
-E         ls: cannot open directory '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied
+E         ls: cannot open directory '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied
 E         
 E         </untrusted>
-E       assert 'note.txt' in "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/p...y '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied\n\n</untrusted>"
-E        +  where "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/p...y '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied\n\n</untrusted>" = str("exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/p...y '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Solus': Permission denied\n\n</untrusted>")
+E       assert 'note.txt' in "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/p...y '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied\n\n</untrusted>"
+E        +  where "exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/p...y '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied\n\n</untrusted>" = str("exit 2 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/p...y '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Stick': Permission denied\n\n</untrusted>")
 
 tests/test_fixes.py:21567: AssertionError
 ----------------------------- Captured stdout call -----------------------------
 {"ts": 1797663064.1331403, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `solus-ctl backups` after it has."}
-{"ts": 1797663064.134464, "event": "data_modes", "line": "made the data folder private: out 775->700, Solus 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600 and 1 more"}
+{"ts": 1797663064.134464, "event": "data_modes", "line": "made the data folder private: out 775->700, Stick 775->700, solus.db-shm 644->600, solus.db 644->600, log.jsonl 664->600, solus.db-wal 644->600 and 1 more"}
 {"ts": 1797663064.1375446, "event": "risk_tier", "task": 1, "tier": "low", "mode": "smart"}
 {"ts": 1797663064.137898, "event": "read_only_no_card", "task": 1, "cmd": "ls /tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_look_inside_his_folder_0/Sol"}
 _____________ test_never_always_commands_do_not_get_standing_rule ______________
@@ -1103,7 +1103,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13e8ae6990>
         folder is a normal write, and a redirect to a system root is refused."""
         from stick import tools
     
-        root = tmp_path / "Solus-live"
+        root = tmp_path / "Stick-live"
         root.mkdir()
         ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
     
@@ -1122,7 +1122,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-self = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_redirect_into_his_folde0/Solus-live/note.txt')
+self = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_redirect_into_his_folde0/Stick-live/note.txt')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -1135,7 +1135,7 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_redirect_into_his_folde0/Solus-live/note.txt'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_redirect_into_his_folde0/Stick-live/note.txt'
 
 /usr/lib/python3.13/pathlib/_local.py:537: FileNotFoundError
 _________________ test_search_fast_fallback_chain_and_breaker __________________
@@ -1414,7 +1414,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f13f1e47230>
     
         async def _not_a_steer(self, text, task):
             return False
-        monkeypatch.setattr(_A.Solus, "_is_steer", _not_a_steer)
+        monkeypatch.setattr(_A.Stick, "_is_steer", _not_a_steer)
         front = [{"tool_calls": [("delegate_task",
                                   {"title": f"task {i}", "brief": f"do job {i}"})]}
                  for i in range(6)]
@@ -2292,7 +2292,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_
         out = r.stdout + r.stderr
 >       assert r.returncode == 0, out
 E       AssertionError: 
-E         == Solus install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/opt/solus
+E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/opt/solus
 E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/solus, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/solus
 E         [1/9] host packages
 E           test root: no packages to install
@@ -2337,7 +2337,7 @@ E         process:   up
 E         store:     opens
 E         status:    degraded (the agent is up and its store opens; no channel can reach it)
 E         
-E         == Solus is running
+E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
@@ -2349,7 +2349,7 @@ E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Solus in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:84: AssertionError
 _________ test_memory_keeps_a_first_person_fact_and_a_third_person_one _________
@@ -2516,7 +2516,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflig
         out = r.stdout + r.stderr
 >       assert r.returncode == 0, out
 E       AssertionError: 
-E         == Solus install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/opt/solus
+E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/opt/solus
 E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/solus, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/solus
 E         [1/9] host packages
 E           test root: no packages to install
@@ -2561,7 +2561,7 @@ E         process:   up
 E         store:     opens
 E         status:    degraded (the agent is up and its store opens; no channel can reach it)
 E         
-E         == Solus is running
+E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
@@ -2573,7 +2573,7 @@ E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Solus in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:134: AssertionError
 _________ test_a_socket_the_floor_cannot_see_is_refused_by_the_kernel __________
@@ -3863,7 +3863,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
             "no card was offered for a command that wants the network"
 E       AssertionError: no card was offered for a command that wants the network
 E       assert {}
-E        +  where {} = <stick.agent.Solus object at 0x7fa9414d4e10>.pending_approvals
+E        +  where {} = <stick.agent.Stick object at 0x7fa9414d4e10>.pending_approvals
 
 tests/test_shell_network_gate.py:159: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -4008,7 +4008,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
 >               async with c.stream(
                         "GET", f"https://{lit}{path}",
                         headers={"Host": host, "Accept": "text/plain, text/markdown, */*;q=0.1",
-                                 "User-Agent": "SolusSkillImport/1"},
+                                 "User-Agent": "StickSkillImport/1"},
                         extensions={"sni_hostname": host}) as r:
 
 stick/skillimport.py:134: 
@@ -4122,7 +4122,7 @@ path = '/anthropics/skills/main/skills/brand-guidelines/SKILL.md'
                 async with c.stream(
                         "GET", f"https://{lit}{path}",
                         headers={"Host": host, "Accept": "text/plain, text/markdown, */*;q=0.1",
-                                 "User-Agent": "SolusSkillImport/1"},
+                                 "User-Agent": "StickSkillImport/1"},
                         extensions={"sni_hostname": host}) as r:
                     body = b""
                     async for chunk in r.aiter_bytes():
@@ -4190,8 +4190,8 @@ ____________________ test_too_long_command_is_not_a_denial _____________________
 tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_too_long_command_is_not_a0')
 
     def test_too_long_command_is_not_a_denial(tmp_path):
-        from stick.agent import Solus
-        a = object.__new__(Solus)
+        from stick.agent import Stick
+        a = object.__new__(Stick)
         a.trace = lambda *a_, **k: None
         a._denials = {}
         # the card lookup _ask_approval now does first needs the registry the
@@ -4239,7 +4239,7 @@ ________ test_a_green_test_that_ignores_the_rows_code_is_called_vacuous ________
         """The proof is a mutation: break the literal the row names and the
         named test has to go red. A test that stays green with its own subject
         broken is not evidence, and the audit has to say so."""
-        line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+        line = ('| 3 | x | y | peers | Unknown | Stick ahead | 2 useful. | n | D '
                 '<!--claim: row_3 | code=stick/llm.py::def _turn_digest(turn: '
                 'list) -> str: | test=tests/test_risk.py --> |')
         got = A.prove_row(A.markers_of(line), {})
@@ -4363,7 +4363,7 @@ E         PASS  every message is still there (0 -> 1)
 E         PASS  the store still opens on the older build (schema 6 -> 3)
 E         [4/5] the older build runs and answers again
 E         PASS  it came up on the older build (/tmp/solus-rollback-6b22zyjw/rolled-back.log)
-E         PASS  it answers after the rollback (Solus smoke test: reply out.)
+E         PASS  it answers after the rollback (Stick smoke test: reply out.)
 E         [5/5] what is left to look at
 E                 (kept: no)
 E       assert False
@@ -4406,7 +4406,7 @@ PASS  every message is still there (0 -> 1)
 PASS  the store still opens on the older build (schema 6 -> 3)
 [4/5] the older build runs and answers again
 PASS  it came up on the older build (/tmp/solus-rollback-6b22zyjw/rolled-back.log)
-PASS  it answers after the rollback (Solus smoke test: reply out.)
+PASS  it answers after the rollback (Stick smoke test: reply out.)
 [5/5] what is left to look at
         (kept: no)
 _________ test_a_gated_delete_that_also_wants_the_network_is_ONE_card __________
@@ -4515,7 +4515,7 @@ tests/test_standing_from_card.py:71: in go
     await _wait_card(app, "git push origin main")
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-app = <stick.agent.Solus object at 0x7f13d7dee2c0>
+app = <stick.agent.Stick object at 0x7f13d7dee2c0>
 needle = 'git push origin main', tries = 400
 
     async def _wait_card(app, needle, tries=400):
@@ -4638,7 +4638,7 @@ ____________ test_forced_final_on_errors_states_no_unverified_count ____________
 tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_forced_final_on_errors_st0')
 
     def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
-        from stick.agent import Solus
+        from stick.agent import Stick
         from types import SimpleNamespace
     
         async def go(ctx, model_text):
@@ -4649,7 +4649,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_forced_fina
             # fake without it raised AttributeError before any assertion ran.
             fake = SimpleNamespace(trace=lambda *a, **k: None, _chat=chat,
                                    _kv_set=lambda *a, **k: None)
-            return await Solus._forced_final(
+            return await Stick._forced_final(
                 fake, [], ctx, "errors", 74, steps=15, cap=40, last_tool="plan_update")
         # no rows read: the model's invented tally is dropped
         ctx = SimpleNamespace(files=[], brief_text="list the files in /sdcard/Download")
@@ -4668,7 +4668,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
     return future.result()
            ^^^^^^^^^^^^^^^
 tests/test_phone_regress.py:1017: in go
-    return await Solus._forced_final(
+    return await Stick._forced_final(
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
 self = namespace(trace=<function test_forced_final_on_errors_states_no_unverified_count.<locals>.go.<locals>.<lambda> at 0x7f..._set=<function test_forced_final_on_errors_states_no_unverified_count.<locals>.go.<locals>.<lambda> at 0x7f13e4e65080>)
@@ -4893,7 +4893,7 @@ E           assert 0 == 2
 E            +  where 0 = len([])
 E            +    where [] = watch_list()
 E            +      where watch_list = <stick.store.Store object at 0x7f13d7def6f0>.watch_list
-E            +        where <stick.store.Store object at 0x7f13d7def6f0> = <stick.agent.Solus object at 0x7f13d7deeea0>.store
+E            +        where <stick.store.Store object at 0x7f13d7def6f0> = <stick.agent.Stick object at 0x7f13d7deeea0>.store
 
 tests/test_watch_card_path.py:211: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -5022,7 +5022,7 @@ E         PASS  the store still opens and the schema did not go backwards (3 -> 
 E         [6/6] it says what changed, and it still answers
 E         PASS  whats-new names the new version (solus 1.1.0 (92d82052e7bb), new since 0.0.0:)
 E         PASS  whats-new says what changed (the 1.1.0 entry)
-E         PASS  it answers after the upgrade (Solus smoke test: reply out.)
+E         PASS  it answers after the upgrade (Stick smoke test: reply out.)
 E         PASS  health ok after the upgrade
 E       assert False
 
@@ -5074,7 +5074,7 @@ PASS  the store still opens and the schema did not go backwards (3 -> 6)
 [6/6] it says what changed, and it still answers
 PASS  whats-new names the new version (solus 1.1.0 (92d82052e7bb), new since 0.0.0:)
 PASS  whats-new says what changed (the 1.1.0 entry)
-PASS  it answers after the upgrade (Solus smoke test: reply out.)
+PASS  it answers after the upgrade (Stick smoke test: reply out.)
 PASS  health ok after the upgrade
 =============================== warnings summary ===============================
 tests/test_update_card.py:17

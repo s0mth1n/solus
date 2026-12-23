@@ -8,14 +8,14 @@ Three origins, three answers, because the trust is not the same on both sides:
 
   - **owner** - his own file in the data dir (SOUL.md). Warn and load. A file
     that documents an attack phrase is not an attack, and his words are his.
-  - **product** - the text Solus ships (`prompts.DEFAULT_SOUL`). A file that
+  - **product** - the text Stick ships (`prompts.DEFAULT_SOUL`). A file that
     ships with the product is someone else's text arriving with the code, so
     it is refused when it carries an injection pattern. Identity is content,
     not path: the shipped default is written to the owner's data dir on first
     run, so the same file sits at his path afterwards and must not inherit
     his standing from the location it was copied to.
   - **project** - a file that arrived with a cloned project (an AGENTS.md, a
-    CONVENTIONS.md). Not loaded into a prompt today (Solus reads no AGENTS.md
+    CONVENTIONS.md). Not loaded into a prompt today (Stick reads no AGENTS.md
     chain), and refused like a product file when one is.
 
 The refusal names the file and the patterns, because "blocked" with no name

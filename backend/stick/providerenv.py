@@ -36,7 +36,7 @@ CATALOG: list[tuple[str, str, str]] = [
     ("PERPLEXITY_API_KEY", "Perplexity", "Other"),
 ]
 # env var -> (provider slug, OpenAI-compatible base URL). The app's model
-# page lists every provider that has a key; Solus calls them as
+# page lists every provider that has a key; Stick calls them as
 # "key-<slug>". Perplexity has no model list endpoint.
 ENDPOINTS: dict[str, tuple[str, str]] = {
     "OPENROUTER_API_KEY": ("openrouter", "https://openrouter.ai/api/v1"),

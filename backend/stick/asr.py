@@ -17,7 +17,7 @@ Kept from the source, because these are the parts that are proven there:
   - "no transcript" is an empty string plus a reason, never an exception the
     caller has to guess at.
 
-Adapted to Solus: one owner and a sync config object instead of a pydantic
+Adapted to Stick: one owner and a sync config object instead of a pydantic
 config tree, plain reasons instead of a WebUI error taxonomy, a duration cap
 that suits a chat channel (nanobot's 120s is a WebUI upload limit; a voice
 note to a friend is longer), and the provider is resolved from the keys he

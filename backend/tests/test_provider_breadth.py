@@ -1,7 +1,7 @@
 """Provider breadth: AMD, Groq and OpenRouter as first-class entries.
 
 His direction (voice notes 2026-12-09 20:39-21:05, restated 12-10): wire every
-provider key he has into Solus, not just NVIDIA NIM - AMD, OpenRouter and
+provider key he has into Stick, not just NVIDIA NIM - AMD, OpenRouter and
 Groq by name. These tests pin the four things that make that safe:
 
   * each entry calls its own base URL with its own auth style and model,

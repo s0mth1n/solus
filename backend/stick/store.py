@@ -517,7 +517,7 @@ CREATE TABLE IF NOT EXISTS outbound (
   channel TEXT NOT NULL DEFAULT '',
   address TEXT,                        -- where it went (chat id, address)
   words TEXT NOT NULL,                 -- the exact words he approved
-  added TEXT,                          -- what Solus had to add, verbatim
+  added TEXT,                          -- what Stick had to add, verbatim
   status TEXT NOT NULL,                -- sent | accepted | queued | denied | failed
   error TEXT,                          -- why a failed send failed
   card_id TEXT,
@@ -6651,7 +6651,7 @@ class Store:
     # A FACT HE PINNED DOES NOT AGE OUT OF RECALL (COMPARISON row 18, the
     # pin half of "mild recency/pin boost"): zeroclaw's decay.rs and
     # NullClaw's temporal_decay both exempt core entries from the half-life,
-    # and a pin is the same statement in Solus - the owner marked this one as
+    # and a pin is the same statement in Stick - the owner marked this one as
     # always worth showing. Recency is 0.3 of the score, so a pin takes an
     # aged row up to where a fresh row of the same trust already sits and
     # stops there: it removes the age penalty and adds nothing above a
@@ -9345,7 +9345,7 @@ class Store:
     def memory_export(self) -> str:
         """Everything stored, as markdown: pinned first inside each kind,
         then daily notes by day."""
-        lines = ["# Solus memory export", ""]
+        lines = ["# Stick memory export", ""]
         rows = self.db.execute(
             f"SELECT {self._MEM_COLS} FROM memory m "
             "ORDER BY m.kind, m.pinned DESC, m.id").fetchall()

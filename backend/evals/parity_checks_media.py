@@ -49,7 +49,7 @@ async def a3_an_album_is_every_frame():
 
     Two images in one message both reach the vision turn. The failure this
     pins is the live one (12-16): the app path took atts[0] and dropped the
-    rest, so Solus read one receipt and then asked him where the other was.
+    rest, so Stick read one receipt and then asked him where the other was.
     """
     script = {"front": [{"content": "Two receipts: 500 and 830."}],
               "worker": []}

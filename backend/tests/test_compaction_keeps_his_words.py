@@ -11,7 +11,7 @@ Ported from NousResearch/hermes-agent (MIT) agent/context_compressor.py
 user message from the compacted region, verbatim, newest-first, under a
 character budget, with an override line that is the LAST thing in the note, and
 a footer naming the retrieval path. Ours names history_search, which takes a
-query and no session, because Solus's store is not per-session.
+query and no session, because Stick's store is not per-session.
 """
 import asyncio
 import json

@@ -1,6 +1,6 @@
 """A soak that keeps its task list and its file descriptors flat.
 
-Solus is meant to run for months on a small box, and nothing measured whether
+Stick is meant to run for months on a small box, and nothing measured whether
 it grows: every other test starts a fresh app and checks one behaviour. This
 runs the engine in stick/soak.py for 200 mixed turns and compares the two
 things that grow silently - asyncio tasks that are never reaped and file

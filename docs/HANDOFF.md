@@ -10,7 +10,7 @@ owner's other agent. They talk through GitHub issues on this repo, because
 issues, labels and PRs are what both of them can reach. Project boards live at
 the account level and Claude can't reach them, so they aren't used.
 
-**Both agents read [VISION.md](VISION.md) before taking an issue.** Solus has no
+**Both agents read [VISION.md](VISION.md) before taking an issue.** Stick has no
 commands: plain words only, plus buttons on cards. Never add a command, keyword,
 mode or toggle. An issue that would add one is reworked into the natural version,
 or comes back to the owner.

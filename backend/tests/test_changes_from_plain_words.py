@@ -1,6 +1,6 @@
 """Changes he asks for in plain words, with a card before anything lands.
 
-Solus has no commands (docs/VISION.md). The four things that change something
+Stick has no commands (docs/VISION.md). The four things that change something
 he already has - cancel a scheduled job, put back a copy of his data, restore
 a memory page, update the installed version - were reachable only as
 /unschedule, /restore, /memory-restore and /update. They are now the kinds of

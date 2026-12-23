@@ -3,7 +3,7 @@
 Rail IDs ``fetch-to-exec``, ``raw-disk-op`` and ``catastrophic-delete`` are
 ported from OpenHands' software-agent-sdk
 (openhands-sdk/openhands/sdk/security/defense_in_depth/policy_rails.py, MIT).
-The Solus rails added here: ``privilege-escalation``, ``system-control``,
+The Stick rails added here: ``privilege-escalation``, ``system-control``,
 ``permission-change``, ``outside-workspace-write``, ``sensitive-read``,
 ``fork-bomb``.
 
@@ -378,7 +378,7 @@ def _critical_reason(path: str, ctx: Context) -> str | None:
     if path in {ctx.home, ctx.home + "/*"}:
         return (
             "This deletes your whole home folder, which holds your files outside "
-            "the Solus workspace. It cannot be undone."
+            "the Stick workspace. It cannot be undone."
         )
     if path in {"/", "/*"}:
         return (

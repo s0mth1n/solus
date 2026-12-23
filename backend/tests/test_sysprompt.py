@@ -159,7 +159,7 @@ def test_a_real_front_turn_is_fitted_to_its_window(tmp_path):
     assert _reduced[0].get("dropped"), traced
     assert len(big) < len(_whole)
     assert "Standing rules from the owner" in big
-    assert "You are Solus" in big
+    assert "You are Stick" in big
 
     # and the same box on a window that holds it whole keeps it
     traced.clear()

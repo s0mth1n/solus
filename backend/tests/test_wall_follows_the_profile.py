@@ -52,8 +52,8 @@ def _have_landlock():
 def test_a_box_that_never_asked_for_a_sandbox_gets_no_wall(tmp_path,
                                                            monkeypatch):
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
-    (tmp_path / "Solus-live").mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
+    (tmp_path / "Stick-live").mkdir()
     (tmp_path / "data" / "out").mkdir(parents=True)
     ctx, app = _ctx(tmp_path, sandbox=False)
     wall, why = tools._wall_for(ctx, ctx.data_path("out"))
@@ -64,7 +64,7 @@ def test_a_box_that_never_asked_for_a_sandbox_gets_no_wall(tmp_path,
     out = run(run_tool("shell", {"command": "ls / > /dev/null; echo ok"}, ctx,
                        app))
     assert "exit 0" in out and "ok" in out, out
-    mine = tmp_path / "Solus-live" / "keep.txt"
+    mine = tmp_path / "Stick-live" / "keep.txt"
     mine.write_text("HIS")
     out = run(run_tool("shell", {"command": "cat %s" % mine}, ctx, app))
     assert "HIS" in out, out
@@ -76,8 +76,8 @@ def test_a_sandbox_that_was_asked_for_and_cannot_be_proven_still_confines(
     if not _have_landlock():
         pytest.skip("no landlock on this kernel, so there is no wall to build")
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
-    (tmp_path / "Solus-live").mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
+    (tmp_path / "Stick-live").mkdir()
     data = tmp_path / "data"
     (data / "out").mkdir(parents=True)
     (data / "solus.db").write_text("HIS MEMORY: a fact he told me\n")
@@ -102,8 +102,8 @@ def test_the_snippet_and_the_detached_job_follow_the_same_rule(tmp_path,
     """One predicate, three doors: a wall on one and not the others would be
     the same funnel bypass this row is about."""
     _no_bwrap(monkeypatch)
-    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
-    (tmp_path / "Solus-live").mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Stick-live"))
+    (tmp_path / "Stick-live").mkdir()
     (tmp_path / "data" / "out").mkdir(parents=True)
     ctx, app = _ctx(tmp_path, sandbox=False)
     out = run(run_tool("execute_code",

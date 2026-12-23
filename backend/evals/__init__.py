@@ -1,4 +1,4 @@
-"""Gate regression suite for Solus: end-to-end scenarios that pin the
+"""Gate regression suite for Stick: end-to-end scenarios that pin the
 safety gates (approvals, risk tiers, import checks, pairing). It is not a
 model eval and gives no quality number.
 

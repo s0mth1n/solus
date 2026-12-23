@@ -28,7 +28,7 @@ KV_LAST = "last_heartbeat"
 KV_AT = "heartbeat_last_run"
 
 DEFAULT_CHECKLIST = """# Heartbeat checklist
-<!-- Solus reads this on every heartbeat tick. Lines below are checks the
+<!-- Stick reads this on every heartbeat tick. Lines below are checks the
 owner wants watched. Delete the bullets to silence the heartbeat. -->
 - A task has been running far longer than usual, or failed with no report.
 - Something was promised to the owner and is not done.
@@ -36,7 +36,7 @@ owner wants watched. Delete the bullets to silence the heartbeat. -->
 """
 
 SYSTEM = (
-    "You are Solus doing a quiet heartbeat review for your owner. Use the "
+    "You are Stick doing a quiet heartbeat review for your owner. Use the "
     "checklist and the current state. If something needs his attention, "
     "reply with ONE short message to him, first person, plain text, no "
     "ids. If nothing does, reply with exactly: SILENT")

@@ -48,16 +48,16 @@ def test_an_answer_repeating_the_title_of_an_irrelevant_hit_is_refused(
                 "PROBABLY OFF-TOPIC. Do not state urls "
                 "https://solus.co.in/ https://getsol.us/"],
                ["solus agent android"])
-    # "Solus" is the ask's own subject, so naming it cites nothing
-    assert _answer_cites_results("Top result: Solus | Home", ctx) is False
+    # "Stick" is the ask's own subject, so naming it cites nothing
+    assert _answer_cites_results("Top result: Stick | Home", ctx) is False
 
 
 def test_a_read_page_decides_over_its_title(monkeypatch):
     _patch_pages(monkeypatch,
                  {"https://solus.co.in/": "This page is about paint shops."})
-    ctx = _ctx(["Solus | Home - https://solus.co.in/"],
+    ctx = _ctx(["Stick | Home - https://solus.co.in/"],
                ["find the solus agent"])
-    assert _answer_cites_results("Top result: Solus | Home", ctx) is False
+    assert _answer_cites_results("Top result: Stick | Home", ctx) is False
     # the same page, and an answer that uses what the page actually says
     assert _answer_cites_results(
         "The page is about paint shops, not the agent.", ctx) is True

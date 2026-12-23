@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a soak: boot Solus on the fakes and drive N turns.
+"""Run a soak: boot Stick on the fakes and drive N turns.
 
     python3 backend/scripts/soak.py --turns 2000 --every 200
 

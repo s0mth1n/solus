@@ -32,10 +32,10 @@ CLAIM = "I've moved your reminder to 8:15 PM."
 # and ours, transcribed, with the guard's own line inside it
 OCR = ("Here is the text in your screenshot.\n\n"
        "you: remind me to call the plumber tomorrow at 8:15 pm\n\n"
-       "solus: Checking that now.\n\n"
-       "solus: " + CLAIM + "\n\n"
+       "stick: Checking that now.\n\n"
+       "stick: " + CLAIM + "\n\n"
        "you: ok\n\n"
-       "solus: Your reminder is set for tomorrow at 8:15 PM.")
+       "stick: Your reminder is set for tomorrow at 8:15 PM.")
 
 
 def _app(tmp_path):
@@ -131,7 +131,7 @@ def test_a_claim_beside_a_transcription_is_still_caught(tmp_path):
     try:
         reply = (CLAIM + "\n\nHere is the text in your screenshot:\n\n"
                  "you: remind me to call the plumber\n\n"
-                 "solus: Checking that now. I'll send you the result when "
+                 "stick: Checking that now. I'll send you the result when "
                  "it's done.")
         out = app._back_reminder_claim(reply)
         assert "did not change your reminders" in out, out

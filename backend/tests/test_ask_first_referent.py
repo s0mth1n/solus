@@ -5,7 +5,7 @@ model tried but one): he said
 
     Delete the old draft.
 
-Solus never asked which draft. It started a worker, the worker hunted the
+Stick never asked which draft. It started a worker, the worker hunted the
 filesystem with list_files, read_file and shell (several calls stopped by the
 approval guard), and the reply that reached him thirty seconds later was
 "Delete the old draft, researching". Had any file matched, it would have

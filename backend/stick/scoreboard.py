@@ -72,7 +72,7 @@ def points_of(verdict: str):
     v = (verdict or "").strip()
     if not v or v.lower().startswith("not comparable"):
         return None
-    if v == "Solus ahead":
+    if v == "Stick ahead":
         return 1.0
     if v == "Tie":
         return 0.5

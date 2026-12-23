@@ -1,6 +1,6 @@
 """A restart the owner did not ask for says why it happened - from the record.
 
-systemd restarts Solus with Restart=always and RestartSec=5. The downtime
+systemd restarts Stick with Restart=always and RestartSec=5. The downtime
 line needs a five-minute gap, so a crash loop churned in total silence: the
 app came back, the pulse was fresh, and nothing said what broke. Nine
 restarts in a day then read as an app that is quietly flaky (main 12-16).
@@ -88,7 +88,7 @@ SIGBUS = {"ok": True, "result": "core-dump", "code": "dumped", "status": 7,
 
 def test_a_crash_is_named_as_ours_on_the_next_boot(tmp_path, monkeypatch):
     # THE WORDING IS THE POINT: it names the exception, and it says the
-    # fault is Solus's rather than anything he asked for. Tidying it into
+    # fault is Stick's rather than anything he asked for. Tidying it into
     # "I restarted" alone puts the flakiness back on his side of the table.
     app, said = _boot(tmp_path, 10, note={
         "ts": time.time() - 8, "type": "AttributeError",
@@ -96,7 +96,7 @@ def test_a_crash_is_named_as_ours_on_the_next_boot(tmp_path, monkeypatch):
     assert len(said) == 1, said
     assert "something inside me broke" in said[0], said[0]
     assert "AttributeError" in said[0], said[0]
-    assert "fault in Solus" in said[0], said[0]
+    assert "fault in Stick" in said[0], said[0]
     assert "not in anything you asked for" in said[0], said[0]
     # the note is the closer evidence: the trace says which one it used
     assert _traced(app, "restart_explained")[-1]["cause"] == "note"

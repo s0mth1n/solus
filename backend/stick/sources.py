@@ -1,6 +1,6 @@
 """The Sources footer: where an answer's evidence came from, written in code.
 
-ROW 66 (docs/COMPARISON.md). Solus read pages and answered from them without
+ROW 66 (docs/COMPARISON.md). Stick read pages and answered from them without
 the answer saying which pages, so a reader had to take the prose on trust. The
 footer is the receipt, and it is built here rather than asked of the model for
 one reason: a model that forgets leaves a page uncited, and a model that

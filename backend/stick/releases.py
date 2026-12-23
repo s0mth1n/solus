@@ -146,9 +146,9 @@ def whats_new(store, *, mark: bool = False) -> dict:
 def whats_new_text(store, *, mark: bool = False) -> str:
     w = whats_new(store, mark=mark)
     if not w["entries"]:
-        return (f"solus {w['version']} ({w['build']}): nothing new since "
+        return (f"stick {w['version']} ({w['build']}): nothing new since "
                 f"{w['since']}.")
-    head = (f"solus {w['version']} ({w['build']}), new since {w['since']}:")
+    head = (f"stick {w['version']} ({w['build']}), new since {w['since']}:")
     return "\n".join([head] + [render_entry(e) for e in w["entries"]])
 
 

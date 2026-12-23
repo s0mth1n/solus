@@ -72,7 +72,7 @@ def test_a_config_default_that_moved_fails(tmp_path):
 
 def test_a_row_built_and_off_without_saying_so_fails(tmp_path):
     body = ("| 1 | Browser automation | browser.py, 14 tools | other | "
-            "Solus ahead | 3 | none | C |\n"
+            "Stick ahead | 3 | none | C |\n"
             "<!--claim: row_1 | row=1 | config=browser_enabled -->\n")
     doc = _doc(tmp_path, body, name="COMPARISON.md")
     res = list(DT.check([doc]))
@@ -82,7 +82,7 @@ def test_a_row_built_and_off_without_saying_so_fails(tmp_path):
 
 def test_a_row_built_and_off_that_says_so_passes(tmp_path):
     body = ("| 1 | Browser automation | browser.py, 14 tools, off by default "
-            "until the owner turns it on | other | Solus ahead | 3 | none | C |\n"
+            "until the owner turns it on | other | Stick ahead | 3 | none | C |\n"
             "<!--claim: row_1 | row=1 | config=browser_enabled -->\n")
     doc = _doc(tmp_path, body, name="COMPARISON.md")
     res = list(DT.check([doc]))

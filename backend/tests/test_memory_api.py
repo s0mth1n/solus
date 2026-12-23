@@ -124,7 +124,7 @@ def test_export_markdown(tmp_path):
     st = Store(str(tmp_path))
     _seed(st)
     md = st.memory_export()
-    assert md.startswith("# Solus memory export")
+    assert md.startswith("# Stick memory export")
     assert "## facts" in md and "## preferences" in md
     assert "Tester takes his coffee black" in md
     assert "source: chat" in md and "tentative" in md

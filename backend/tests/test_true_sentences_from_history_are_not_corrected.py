@@ -42,7 +42,7 @@ CHAT_REFERENCES = [
     'The build agent is still waiting on the code I sent.',
     'I sent the summary at 3:14.',
     'I read that as the Telegram setup screenshots I just sent.',
-    'Beyond what I sent before, Solus gets: recovery of tool calls that weak free models leak into plain text (so they stop showing up as garbage or fake "',
+    'Beyond what I sent before, Stick gets: recovery of tool calls that weak free models leak into plain text (so they stop showing up as garbage or fake "',
     'One thing left on your side: the Tailscale auth key through the vault link I sent (Reusable ON, Ephemeral OFF, 90 days).',
     "I already sent the Tailscale key vault link, please fill it in if you haven't (Reusable ON, Ephemeral OFF, 90 days).",
     "The one other thing I need is the Tailscale key: it's the vault link I sent earlier (Reusable ON, Ephemeral OFF, 90 days).",
@@ -99,7 +99,7 @@ STORE_CLASS_OVERREADS = [
 # not a claim about a write, so it must not be classified as one.
 NOT_A_SAVE = [
     'The ranking I just sent is the skill vs skill result.',
-    'The calls I made so far: phone control off, Solus continues on memory, '
+    'The calls I made so far: phone control off, Stick continues on memory, '
     'long chats and production readiness.',
 ]
 

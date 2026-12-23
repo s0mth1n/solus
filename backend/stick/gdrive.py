@@ -3,7 +3,7 @@
 Three tools, all reads: drive_search (files matching a query), drive_read (one
 file's text, by id) and drive_list (a folder's contents). Nothing here writes,
 moves, shares or deletes anything, so nothing here is shown on an approval
-card: the card in agent.py is for what leaves Solus, and a read does not.
+card: the card in agent.py is for what leaves Stick, and a read does not.
 
 Ported from taylorwilsdon/google_workspace_mcp (MIT, Copyright (c) Taylor
 Wilsdon), gdrive/drive_helpers.py and gdrive/drive_tools.py: the query build

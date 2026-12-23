@@ -6,7 +6,7 @@ duplicate URLs, read the top pages concurrently, keep a minimum readable
 length per page, cut each page down to the passages that answer the
 question, and carry every source's URL beside the text taken from it. What
 is NOT ported is its retrieval stack - LangChain, a paid search API and
-embedding similarity - because Solus holds no accounts and runs on one core
+embedding similarity - because Stick holds no accounts and runs on one core
 (DESIGN roadmap 1, owner's rule: keyless only). Ranking here is term overlap
 weighted by how rare the term is on the page, which needs no model, no key
 and no embeddings.
@@ -176,7 +176,7 @@ async def research(question: str, cfg, *, queries=None, max_pages: int = None,
             continue
         brief.provider = brief.provider or who
         if rank_fn is not None and lines:
-            # Solus's own reranker: order a search's results by how many of
+            # Stick's own reranker: order a search's results by how many of
             # the question's words they actually mention, and say when none
             # do. A result nobody can connect to the question is dropped
             # rather than read and quoted (tools.rank_results).

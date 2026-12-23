@@ -1,7 +1,7 @@
 """Out-of-band consent: one-time approval and secret-entry links.
 
 Ported from the SOP approval plane of zeroclaw (zeroclaw-labs/zeroclaw,
-Apache-2.0), read at module level and rewritten for Solus's SQLite and
+Apache-2.0), read at module level and rewritten for Stick's SQLite and
 asyncio world; no source vendored. The four parts taken from it:
 
   * ONE gate-clearing entry point. A decision reaches a gate through
@@ -16,7 +16,7 @@ asyncio world; no source vendored. The four parts taken from it:
   * A FAIL-CLOSED TIMEOUT. An unanswered gate expires and the action does
     not run; there is no path where silence becomes a yes.
 
-On top of that sits the piece Solus was missing for the owner's 8 Dec
+On top of that sits the piece Stick was missing for the owner's 8 Dec
 direction ("secret storage and vault-style links"): a gate whose answer is
 a VALUE rather than a yes. The model can only ask for a secret by name;
 the owner types it on a one-time page; the value goes straight into
@@ -137,7 +137,7 @@ class Principal:
         self.identity = str(identity or "")[:120]
         self.channel = str(channel or "")[:60]
 
-    # -- the transports Solus actually has -------------------------------
+    # -- the transports Stick actually has -------------------------------
     @classmethod
     def agent(cls, name: str = "") -> "Principal":
         return cls("agent", name, name or "agent")
@@ -809,7 +809,7 @@ def submit_secret(token: str, value, hosts: list | None = None,
 
 
 # ---- show once (issue 100, piece 2) ------------------------------------
-# A password Solus generated is shown to the owner on a one-time page and
+# A password Stick generated is shown to the owner on a one-time page and
 # nowhere else. Same tokens, same TTL, same ledger as the other kinds: the
 # gate holds the item's NAME and the digest of (name, rev), never the value.
 

@@ -14,7 +14,7 @@ at a time: a process-wide lock serialises writes, and each page carries a
 revision - a caller writing against a stale revision gets a conflict
 instead of a silent clobber (CAS).
 
-Written for Solus (idea: nanobot's gitstore page layout and Basic
+Written for Stick (idea: nanobot's gitstore page layout and Basic
 Memory's markdown entities, no code copied).
 """
 from __future__ import annotations
