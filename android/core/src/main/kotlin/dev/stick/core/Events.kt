@@ -29,6 +29,13 @@ data class AgentEvent(
     /** react: whose message it is on ("user" = the owner's), and that message's /v1/history id. */
     val target: String? = null,
     @SerialName("msg_id") val msgId: Long? = null,
+    /** tool_call extras (docs/APP_INTERFACE.md): short redacted summaries. */
+    val args: String? = null,
+    val result: String? = null,
+    @SerialName("call_id") val callId: String? = null,
+    @SerialName("exit_code") val exitCode: Int? = null,
+    val truncated: Boolean? = null,
+    val title: String? = null,
 )
 
 /**
