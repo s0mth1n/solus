@@ -97,6 +97,16 @@ if [ -n "${SEEN_SECRETS:-}" ]; then
   . "$SEEN_SECRETS"
   set +a
 fi
+# A SECRETS FILE OR A SHELL FROM BEFORE THE MOVE TO STICK (12-23) NAMES SOLUS_*
+# SETTINGS. Each one is read under its STICK_* name unless that is set already,
+# and then dropped, so /root/solus-secrets written for the old installer still
+# carries his token and keys into this one.
+for _v in $(env | sed -n 's/^SOLUS_\([A-Za-z0-9_]*\)=.*/\1/p'); do
+  if [ -z "$(eval "printf %s \"\${STICK_${_v}+x}\"")" ]; then
+    eval "export STICK_${_v}=\"\${SOLUS_${_v}}\""
+  fi
+  unset "SOLUS_${_v}"
+done
 
 ROOT="${STICK_ROOT:-}"          # a temp root for the tests; empty on a real host
 PREFIX="${ROOT}${STICK_PREFIX:-/opt/stick}"

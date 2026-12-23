@@ -140,3 +140,19 @@ def test_a_rollback_to_before_the_move_is_refused_in_words():
     text = open(SCRIPT, encoding="utf-8").read()
     assert 'cat-file -e "$rev:deploy/stick.service"' in text
     assert "cannot be rolled back to" in text
+
+
+def test_an_old_secrets_file_still_carries_the_token(tmp_path):
+    repo, bin_dir = _box(tmp_path)
+    secrets = tmp_path / "solus-secrets"
+    secrets.write_text("SOLUS_TG_TOKEN=123:fake\nSOLUS_TG_USER_ID=424242\n")
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("STICK_TG_TOKEN")
+    env.pop("STICK_TG_USER_ID")
+    r = subprocess.run(["bash", SCRIPT, "--secrets", str(secrets)], env=env,
+                       capture_output=True, text=True, timeout=240)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    env_file = (tmp_path / "root/etc/stick/stick.env").read_text()
+    assert "STICK_TG_TOKEN=123:fake" in env_file, env_file
+    assert "SOLUS_" not in env_file
