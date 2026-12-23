@@ -1991,6 +1991,58 @@ def _keep_parent_death(argv: list) -> list:
     return argv
 
 
+def _kernel_counts_processes_per_namespace() -> bool:
+    """Linux 5.14 and later count RLIMIT_NPROC per user namespace (ucounts):
+    a process limit set inside a sandbox's own user namespace counts only the
+    processes in that namespace."""
+    try:
+        parts = os.uname().release.split(".")
+        return (int(parts[0]), int(re.match(r"\d+", parts[1]).group())) >= (5, 14)
+    except (ValueError, IndexError, AttributeError):
+        return False
+
+
+def own_process_budget(argv: list, launcher: str, nproc: int) -> tuple:
+    """Give a bubblewrap command a process limit of its own: (argv, nproc
+    for the preexec).
+
+    THE LIMIT COUNTED EVERY PROCESS OF THE USER (12-23). RLIMIT_NPROC is per
+    user, so "nproc more than the user has now" was a budget shared with the
+    app's own threads and every other command: when the app or another job
+    grew after the limit was set, the command's forks failed - bwrap's own
+    clone first, as "bwrap: Creating new namespace failed: Resource
+    temporarily unavailable". Reproduced 12-23: a command with a budget of 16
+    failed its forks when the app made 100 threads after it started; the same
+    command passed without them. That is the failure main's CI showed in 7 of
+    22 runs.
+
+    In its own user namespace the limit counts only the sandbox's processes
+    (Linux 5.14+), and the user's total is checked against the limit the app
+    had when the namespace was made, not against this budget. So bwrap gets
+    --unshare-user and the budget is set inside, by prlimit, on the command
+    itself; the preexec sets none. A fork bomb in the sandbox still stops at
+    nproc. Where the kernel or prlimit is missing, nothing changes: the old
+    headroom limit is used."""
+    if nproc <= 0 or not launcher or launcher not in argv \
+            or not _kernel_counts_processes_per_namespace():
+        return argv, nproc
+    prlimit = shutil.which("prlimit")
+    if not prlimit or not prlimit.startswith("/usr/"):
+        return argv, nproc      # inside the sandbox only /usr is there
+    at = argv.index(launcher)
+    try:
+        dash = argv.index("--", at + 1)
+    except ValueError:
+        return argv, nproc
+    out = list(argv[:at + 1])
+    if "--unshare-user" not in argv[at + 1:dash]:
+        out.append("--unshare-user")
+    out += argv[at + 1:dash + 1]
+    out += [prlimit, f"--nproc={int(nproc)}"]
+    out += argv[dash + 1:]
+    return out, 0
+
+
 def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
     import resource
 
@@ -2293,6 +2345,8 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             # narrowed (12-17): the folder is the command's whole workspace, so
             # there is no smaller bind that keeps it useful.
             return 126, f" (refused: {e})"
+        argv, nproc = own_process_budget(
+            argv, str(st.get("launcher") or ""), nproc)
         note = "" if allow_net else " (no network)"
         if not _proc:
             note += (" (no /proc inside: this host will not mount one in a "
