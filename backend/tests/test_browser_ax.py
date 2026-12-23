@@ -17,6 +17,7 @@ import pytest
 
 from stick import browser as B
 from stick import browser_ax as AX
+import cdp_port  # noqa: E402
 
 CHROME = (os.environ.get("STICK_CHROME") or shutil.which("google-chrome")
           or shutil.which("chromium") or shutil.which("chromium-browser"))
@@ -96,7 +97,7 @@ def run_site(tmp_path, fn, chrome=CHROME):
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     orig = B.check_url
     B.check_url = lambda u: u
-    b = B.Browser(endpoint="http://127.0.0.1:9455", chromium=chrome,
+    b = B.Browser(endpoint=cdp_port.endpoint(), chromium=chrome,
                   profile_dir=str(tmp_path / "prof"))
 
     async def go():
