@@ -44,6 +44,7 @@ object StickIcons {
     val Down = stroke("down", "M12 5 V19 M6 13 l6 6 l6 -6", width = 2.2f)
     val Check = stroke("check", "M5 12.5 l4.5 4.5 L19 7.5", width = 2.2f)
     val Close = stroke("close", "M6 6 l12 12 M18 6 L6 18", width = 2f)
+    val Stop = stroke("stop", "M7 7 h10 v10 h-10 z", width = 2.2f)
     /** 多选:勾选清单。 */
     val ListChecks = stroke("list-checks", "M3 17 l2 2 l4 -4", "M3 7 l2 2 l4 -4", "M13 6 h8 M13 12 h8 M13 18 h8")
     /** 加入清单:清单右边一个加号。 */

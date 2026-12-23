@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +30,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,20 +76,60 @@ import dev.stick.app.ui.theme.StickShapes
 import dev.stick.app.ui.theme.StickSpace
 import dev.stick.app.ui.theme.StickTheme
 import dev.stick.app.ui.theme.StickType
+import dev.stick.core.ChatState
 import dev.stick.core.DozeExemption
+import dev.stick.core.SettingRow
+import dev.stick.core.Timeline
+import dev.stick.core.ToolSteps
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChatScreen() {
     val c = StickTheme.colors
     var draft by remember { mutableStateOf("") }
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val items = Session.items
-    // Follow the draft as it grows (re-keyed every ~160 chars), not just when it appears (12-19).
+    // Day separators in his own zone (plan 5.5); the grouping is Timeline's, tested in core.
+    val zone = remember { java.time.ZoneId.systemDefault() }
+    val nowMs = System.currentTimeMillis()
+    val rows = remember(items.size, nowMs / 60_000) { Timeline.rows(items.map { it.at }, zone, nowMs) }
+    val turnOn = Session.action == ChatState.Action.STOP || Session.draft.isNotEmpty()
+    val showSteps = turnOn && Session.steps.isNotEmpty()
     val live = Session.working || Session.draft.isNotEmpty()
-    LaunchedEffect(items.size, live, Session.draft.length / 160) { if (items.isNotEmpty()) list.animateScrollToItem(items.lastIndex + if (live) 1 else 0) }
+    // The list's last row: the empty state, the messages with their day rows, the turn's tools, the draft.
+    val lastRow = (if (items.isEmpty()) 1 else 0) + rows.size + (if (showSteps) 1 else 0) + (if (live) 1 else 0) - 1
+    // Follow the bottom only while he is there; scrolling up stops it, and arrivals then count as
+    // unseen until he comes back (Timeline.Unseen, tested in core).
+    val unseen = remember { Timeline.Unseen() }
+    var unseenCount by remember { mutableIntStateOf(0) }
+    var follow by remember { mutableStateOf(true) }
+    val atBottom by remember {
+        derivedStateOf {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount == 0 || last >= info.totalItemsCount - 1
+        }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to atBottom }.collect { (moving, bottom) ->
+            if (bottom) follow = true else if (moving) follow = false
+            unseen.scrolled(bottom)
+            unseenCount = unseen.count
+        }
+    }
+    LaunchedEffect(items.size) {
+        items.lastOrNull()?.let { unseen.arrived(it.who == "You"); unseenCount = unseen.count }
+    }
+    // Follow the draft as it grows (re-keyed every ~160 chars), not just when it appears (12-19).
+    LaunchedEffect(items.size, live, showSteps, Session.draft.length / 160) {
+        val mine = items.lastOrNull()?.who == "You"
+        if (lastRow >= 0 && (follow || mine)) list.animateScrollToItem(lastRow)
+    }
     PageBackground {
         Column(Modifier.fillMaxSize()) {
             TopBar("Stick", subtitle = if (Session.paused) "${Session.status} · automatic work paused" else Session.status)
+            Session.banner?.let { ConnectionBanner(it, Session.connection) }
             for (a in Session.approvals) {
                 GroupCard(Modifier.padding(horizontal = StickSpace.Page)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(StickSpace.S8)) {
@@ -101,21 +145,42 @@ fun ChatScreen() {
                     }
                 }
             }
-            LazyColumn(
-                state = list,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = StickSpace.Page, vertical = StickSpace.S8),
-                verticalArrangement = Arrangement.spacedBy(StickSpace.S8),
-            ) {
-                if (items.isEmpty()) {
-                    item("empty") { ChatEmptyState(onPick = { Session.send(it) }) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = list,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = StickSpace.Page, vertical = StickSpace.S8),
+                    verticalArrangement = Arrangement.spacedBy(StickSpace.S8),
+                ) {
+                    if (items.isEmpty()) {
+                        item("empty") { ChatEmptyState(onPick = { Session.send(it) }) }
+                    }
+                    items(rows, key = { r ->
+                        when (r) {
+                            is Timeline.Row.Day -> "day:" + r.label
+                            is Timeline.Row.Message -> items.getOrNull(r.index)?.id ?: ("gone:" + r.index)
+                        }
+                    }) { r ->
+                        when (r) {
+                            is Timeline.Row.Day -> DayHeader(r.label)
+                            is Timeline.Row.Message -> items.getOrNull(r.index)?.let { ChatBubble(it) }
+                        }
+                    }
+                    // The tools this turn is using, one bubble, collapsed (plan 5.2).
+                    if (showSteps) {
+                        item("steps") { ToolStepsBubble(Session.steps.toList()) }
+                    }
+                    // The reply as it is written replaces the pulse once the first delta lands (12-19).
+                    if (Session.draft.isNotEmpty()) {
+                        item("draft") { DraftBubble(Session.draft) }
+                    } else if (Session.working) {
+                        item("working") { WorkingBubble() }
+                    }
                 }
-                items(items, key = { it.id }) { m -> ChatBubble(m) }
-                // The reply as it is written replaces the pulse once the first delta lands (12-19).
-                if (Session.draft.isNotEmpty()) {
-                    item("draft") { DraftBubble(Session.draft) }
-                } else if (Session.working) {
-                    item("working") { WorkingBubble() }
+                if (!atBottom && lastRow > 0) {
+                    JumpToNewest(unseenCount, Modifier.align(Alignment.BottomEnd).padding(StickSpace.S8)) {
+                        scope.launch { list.animateScrollToItem(lastRow) }
+                    }
                 }
             }
             Row(
@@ -135,7 +200,8 @@ fun ChatScreen() {
                                     draft += "\n"
                                 } else {
                                     val t = draft.trim()
-                                    if (t.isNotEmpty()) { Session.send(t); draft = "" }
+                                    // offline: the text stays in the box, never sent into a dead link (5.4)
+                                    if (t.isNotEmpty() && Session.action != ChatState.Action.DISABLED) { Session.send(t); draft = "" }
                                 }
                                 true
                             } else false
@@ -144,14 +210,97 @@ fun ChatScreen() {
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = {
                         val t = draft.trim()
-                        if (t.isNotEmpty()) { Session.send(t); draft = "" }
+                        if (t.isNotEmpty() && Session.action != ChatState.Action.DISABLED) { Session.send(t); draft = "" }
                     }),
                 )
                 Spacer(Modifier.width(StickSpace.S4))
-                BarIconButton(StickIcons.Up, "Send", onClick = {
-                    val t = draft.trim()
-                    if (t.isNotEmpty()) { Session.send(t); draft = "" }
-                })
+                // Send turns into stop while a turn runs (plan 5.4). Text in the box while a turn runs is a
+                // message for that turn, so the button sends it; stop shows only with an empty box.
+                when {
+                    Session.action == ChatState.Action.DISABLED ->
+                        BarIconButton(StickIcons.Up, "Send", onClick = {}, enabled = false)
+                    Session.action == ChatState.Action.STOP && draft.isBlank() ->
+                        BarIconButton(StickIcons.Stop, "Stop", onClick = { Session.stopTurn() })
+                    else -> BarIconButton(StickIcons.Up, "Send", onClick = {
+                        val t = draft.trim()
+                        if (t.isNotEmpty()) { Session.send(t); draft = "" }
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionBanner(text: String, state: ChatState.Connection) {
+    val c = StickTheme.colors
+    // One slim line under the bar, never a dialog (plan 5.3; Hermes Mobile's ChatConnectionBanner shape).
+    val (bg, fg) = when (state) {
+        ChatState.Connection.OFFLINE -> c.warnSoft to c.warn
+        else -> c.fill to c.ink2
+    }
+    Text(
+        text,
+        Modifier.fillMaxWidth().background(bg).padding(horizontal = StickSpace.Page, vertical = 6.dp),
+        style = StickType.Caption, color = fg,
+    )
+}
+
+@Composable
+private fun DayHeader(label: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Text(label, style = StickType.Caption, color = StickTheme.colors.ink3)
+    }
+}
+
+@Composable
+private fun JumpToNewest(unseen: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = StickTheme.colors
+    Row(
+        modifier.background(c.fill, androidx.compose.foundation.shape.RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(StickSpace.S4),
+    ) {
+        if (unseen > 0) Text(if (unseen == 1) "1 new" else "$unseen new", style = StickType.Caption, color = c.ink2)
+        androidx.compose.material3.Icon(StickIcons.Down, contentDescription = "Jump to the newest", tint = c.ink2)
+    }
+}
+
+private fun stepMark(s: ToolSteps.State): String = when (s) {
+    ToolSteps.State.RUNNING -> " …"
+    ToolSteps.State.OK -> ""
+    ToolSteps.State.FAILED -> " (failed)"
+    ToolSteps.State.UNFINISHED -> " (not finished)"
+}
+
+@Composable
+private fun ToolStepsBubble(steps: List<ToolSteps.Step>) {
+    val c = StickTheme.colors
+    // Collapsed: the newest step with its preview; open: every step (Hermes Mobile's ToolBubble shape).
+    var open by remember { mutableStateOf(false) }
+    val head = steps.last()
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+        Column(
+            Modifier.widthIn(max = 320.dp)
+                .background(c.fill, StickShapes.AnswerBubble)
+                .clickable { open = !open }
+                .padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (open) {
+                steps.forEach { s ->
+                    Text(s.header + stepMark(s.state), style = StickType.Caption, color = c.ink2)
+                    if (s.preview.isNotEmpty()) Text(s.preview, style = StickType.Hint, color = c.ink3, maxLines = 2)
+                }
+            } else {
+                val more = steps.size - 1
+                Text(
+                    head.header + stepMark(head.state) + if (more > 0) " · $more more" else "",
+                    style = StickType.Caption, color = c.ink2,
+                )
+                if (head.preview.isNotEmpty()) Text(head.preview, style = StickType.Hint, color = c.ink3, maxLines = 1)
             }
         }
     }
@@ -443,6 +592,7 @@ fun SettingsScreen() {
                         )
                     }
                 }
+                SettingsGroups()
                 GroupLabel("API keys")
                 GroupCard(note = "Stored encrypted on this phone (Android Keystore). The agent reads them once it runs inside this app.") {
                     keyNames.forEachIndexed { i, (name, label) -> KeyRow(name, label, first = i == 0) }
@@ -463,6 +613,41 @@ fun SettingsScreen() {
             }
         }
     }
+}
+
+/**
+ * What Stick may do and how he likes it, read from the agent (plan 5.7, VISION rule 49): limits
+ * first, then preferences. Read-only here; he changes one by saying so in the chat.
+ */
+@Composable
+private fun SettingsGroups() {
+    LaunchedEffect(Unit) { Session.loadSettings() }
+    val groups = Session.settings
+    if (groups == null) {
+        if (Session.settingsNote.isNotEmpty()) FooterNote(Session.settingsNote)
+        return
+    }
+    if (groups.limits.isNotEmpty()) {
+        GroupLabel("Limits")
+        GroupCard { groups.limits.forEachIndexed { i, r -> SettingLine(r, i == 0) } }
+    }
+    if (groups.preferences.isNotEmpty()) {
+        GroupLabel("Preferences")
+        GroupCard(note = "To change one, tell Stick in the chat.") {
+            groups.preferences.forEachIndexed { i, r -> SettingLine(r, i == 0) }
+        }
+    }
+}
+
+@Composable
+private fun SettingLine(r: SettingRow, first: Boolean) {
+    ListRow(
+        icon = null,
+        title = r.what.ifEmpty { r.key },
+        subtitle = r.takes.ifEmpty { null },
+        first = first,
+        detail = r.value.ifEmpty { null },
+    )
 }
 
 @Composable

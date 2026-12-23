@@ -61,6 +61,13 @@ class AgentApi(private val base: String, private val token: String) {
             it.body?.string().orEmpty()
         }
 
+    /** The settings list with each entry's kind, limit or preference (GET /v1/settings, read-only). */
+    fun settings(): String =
+        http.newCall(req("/v1/settings").get().build()).execute().use {
+            check(it.isSuccessful) { "agent returned HTTP ${it.code}" }
+            it.body?.string().orEmpty()
+        }
+
     /** Asks the agent to stop the current turn (docs/APP_INTERFACE.md). */
     fun stop(): String = postEmpty("/v1/stop")
 

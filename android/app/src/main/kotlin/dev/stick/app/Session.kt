@@ -10,8 +10,11 @@ import dev.stick.core.AgentEvent
 import dev.stick.core.Approval
 import dev.stick.core.ApprovalCards
 import dev.stick.core.Backoff
+import dev.stick.core.ChatState
 import dev.stick.core.Reactions
 import dev.stick.core.ReplyDraft
+import dev.stick.core.SettingsList
+import dev.stick.core.ToolSteps
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,7 +25,7 @@ import kotlinx.coroutines.launch
 import okhttp3.Call
 
 /** [historyId] is the owner bubble's /v1/history id, so a react event can find the message it is on. */
-data class ChatItem(val id: Long, val who: String, val text: String, val react: String? = null, val historyId: Long? = null)
+data class ChatItem(val id: Long, val who: String, val text: String, val react: String? = null, val historyId: Long? = null, val at: Long = System.currentTimeMillis())
 
 /** The app's live link to the agent: follows the event stream, keeps the chat list and pending approvals. */
 object Session {
@@ -51,6 +54,30 @@ object Session {
     private var api: AgentApi? = null
     private val replyDraft = ReplyDraft()
 
+    // The banner and the composer's send/stop come from ChatState, the turn's tools from ToolSteps;
+    // the rules live in core with their tests (plan 5.2 to 5.4). These mirror them for Compose.
+    private val chat = ChatState()
+    private val toolSteps = ToolSteps()
+    val steps = mutableStateListOf<ToolSteps.Step>()
+    var connection by mutableStateOf(chat.connection)
+        private set
+    var action by mutableStateOf(chat.action)
+        private set
+    var banner by mutableStateOf(chat.banner())
+        private set
+
+    /** Settings as limits and preferences (plan 5.7), read from GET /v1/settings. */
+    var settings by mutableStateOf<SettingsList.Groups?>(null)
+        private set
+    var settingsNote by mutableStateOf("")
+        private set
+
+    private fun syncChat() {
+        connection = chat.connection
+        action = chat.action
+        banner = chat.banner()
+    }
+
     private const val TAG = "Session"
 
     @Synchronized fun start(ctx: Context) {
@@ -71,11 +98,13 @@ object Session {
                 api = a
                 try {
                     status = "connecting"
-                    a.events(lastSeq, { call = it }, onOpen = { status = "connected"; backoff.reset() }) { e -> backoff.reset(); handle(e) }
+                    a.events(lastSeq, { call = it }, onOpen = { status = "connected"; backoff.reset(); chat.connected(); syncChat() }) { e -> backoff.reset(); handle(e) }
                     status = "disconnected, retrying"
+                    chat.dropped(); syncChat()
                 } catch (e: Exception) {
                     if (!isActive) break
                     status = "offline: ${e.message ?: e.javaClass.simpleName}"
+                    chat.retryFailed(); syncChat()
                 }
                 // A dead stream now ends in a read timeout (StreamPolicy) and lands here like any drop (12-19).
                 delay(backoff.next())
@@ -133,6 +162,24 @@ object Session {
         // after the reply bubble is added, so no frame shows the answer missing.
         replyDraft.apply(e)?.let { add("Stick", it) }
         draft = replyDraft.text
+        chat.apply(e)
+        syncChat()
+        if (toolSteps.apply(e)) { steps.clear(); steps.addAll(toolSteps.all) }
+    }
+
+    /** Reads the settings list once more; the screen shows [settings] or [settingsNote]. */
+    fun loadSettings() {
+        val a = api
+        if (a == null) { settingsNote = "Not connected yet."; return }
+        scope.launch {
+            try {
+                val g = SettingsList.parse(a.settings())
+                settings = g
+                settingsNote = if (g == null) "The settings list could not be read." else ""
+            } catch (e: Exception) {
+                settingsNote = "The settings list could not be read: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
     }
 
     /** Asks the agent to stop the current turn. */
