@@ -1182,7 +1182,9 @@ async def a_day_with_stick(env):
     def worker(body):
         if any(m.get("role") == "tool" for m in body.get("messages") or []):
             return {"content": "STATUS: DONE\nSmile Care is open."}
-        return {"tool_calls": [("shell", {"command": "sleep 8"})]}
+        # long enough that a slow runner cannot finish it before the stop
+        # (main CI 12-23: with "sleep 8" the job could end before "stop")
+        return {"tool_calls": [("shell", {"command": "sleep 25"})]}
 
     def memory(body):
         if "thinkpad" in _day_last_user(body):
@@ -1225,11 +1227,16 @@ async def a_day_with_stick(env):
     await env.wait_for(lambda: [r for r in app.store.db.execute(
         "SELECT text FROM task_notes") if "saturday" in r[0].lower()],
         "the steer as a note on the job")
+    early = [e for e in env.events() if "Smile Care" in (e.get("text") or "")]
+    assert not early, ("the job finished before the stop, so the stop was "
+                       "never tested", early)
+    stop_at = (env.events() or [{"seq": 0}])[-1].get("seq", 0)
     said = await ask("stop")
     assert any(s.startswith("Stopped") for s in said), said
-    await asyncio.sleep(9)
-    late = [e for e in env.events() if "Smile Care" in (e.get("text") or "")]
-    assert not late, late
+    await asyncio.sleep(26)
+    late = [e for e in env.events(stop_at)
+            if "Smile Care" in (e.get("text") or "")]
+    assert not late, ("a stopped job spoke after the stop", late)
     await app.handle({"text": "suggest a name for my grey cat",
                       "message_id": 500})
     await app.handle({"text": "suggest a name for my black cat",

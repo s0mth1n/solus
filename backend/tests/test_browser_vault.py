@@ -19,6 +19,7 @@ import pytest
 
 from stick import browser as B
 from stick import secrets
+import cdp_port  # noqa: E402
 
 CHROME = (os.environ.get("STICK_CHROME") or shutil.which("google-chrome")
           or shutil.which("chromium") or shutil.which("chromium-browser"))
@@ -61,7 +62,7 @@ def run_sites(tmp_path, fn):
     B.check_url = lambda u: u
     secrets.configure(str(tmp_path / "data"))
     secrets.save("SITE_PW", VALUE, hosts=["127.0.0.1"], origins=[origin_a])
-    br = B.Browser(endpoint="http://127.0.0.1:9457", chromium=CHROME,
+    br = B.Browser(endpoint=cdp_port.endpoint(), chromium=CHROME,
                    profile_dir=str(tmp_path / "prof"))
 
     async def go():
@@ -170,7 +171,7 @@ def test_the_tool_path_works_through_an_autobrowser(tmp_path):
         B.check_url = lambda u: u
         secrets.configure(str(tmp_path / "data"))
         secrets.save("SITE_PW", VALUE, hosts=["127.0.0.1"], origins=[origin])
-        cdp = B.Browser(endpoint="http://127.0.0.1:9458", chromium=CHROME,
+        cdp = B.Browser(endpoint=cdp_port.endpoint(), chromium=CHROME,
                         profile_dir=str(tmp_path / "prof2"))
 
         class App:

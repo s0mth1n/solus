@@ -3056,13 +3056,18 @@ def _reminder_wait(due: float, now: float) -> str:
     secs = max(0.0, float(due) - float(now))
     mins = int(round(secs / 60.0))
     tz = zone()
-    if day_in(tz, due) != day_in(tz, now):
-        if day_in(tz, due) == day_in(tz, now + 86400):
-            return " tomorrow"
-        return " on " + fmt_in(tz, due, "%a %d %b")
+    near = ""
     if mins <= 90:
         mins = max(1, mins)
-        return f" (in {mins} minute{'' if mins == 1 else 's'})"
+        near = f" (in {mins} minute{'' if mins == 1 else 's'})"
+    if day_in(tz, due) != day_in(tz, now):
+        # a short wait over midnight keeps its minutes: "00:18 tomorrow" alone
+        # hid the ninety minutes he asked for (main CI, 12-23, 22:48 his time)
+        if day_in(tz, due) == day_in(tz, now + 86400):
+            return " tomorrow" + near
+        return " on " + fmt_in(tz, due, "%a %d %b") + near
+    if near:
+        return near
     hours = round(secs / 3600.0)
     return f" (in about {hours} hours)"
 

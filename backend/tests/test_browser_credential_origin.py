@@ -30,6 +30,7 @@ import pytest
 
 from stick import browser as B
 from stick import secrets
+import cdp_port  # noqa: E402
 
 CHROME = (os.environ.get("STICK_CHROME") or shutil.which("google-chrome")
           or shutil.which("chromium") or shutil.which("chromium-browser"))
@@ -74,7 +75,7 @@ def run_sites(tmp_path, fn):
     secrets.save("SITE_PW", VALUE, hosts=["127.0.0.1"], origins=[origin_a])
     # a record with only a host: no scheme and no port to check against
     secrets.save("HOST_PW", VALUE + "-h", hosts=["127.0.0.1"])
-    br = B.Browser(endpoint="http://127.0.0.1:9457", chromium=CHROME,
+    br = B.Browser(endpoint=cdp_port.endpoint(), chromium=CHROME,
                    profile_dir=str(tmp_path / "prof"))
 
     async def go():
