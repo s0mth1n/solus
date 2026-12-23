@@ -2244,6 +2244,10 @@ class Stick:
         _vis.set_owner(lambda n: _out._owns_number(store, n))
         self.llm = llm
         try:
+            llm.on_key_out = self._key_out_soon
+        except Exception:
+            pass
+        try:
             cfg.apply_tuning()
         except Exception:
             pass
@@ -33307,6 +33311,66 @@ class Stick:
             self.trace("dup_forget_nothing", origin=str(origin)[:40],
                        keys=len(_seen))
         return len(_gone)
+
+    def _key_out_soon(self) -> None:
+        """The pool spent a key's daily cap mid-call: say it once the call
+        has returned, on the running loop, never inside the pool's lock."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return              # no loop: the next look drains the queue
+        t = loop.create_task(self._say_key_out())
+        self.__dict__.setdefault("_key_out_tasks", set()).add(t)
+        t.add_done_callback(self.__dict__["_key_out_tasks"].discard)
+
+    def _key_out_line(self, ev: dict) -> str:
+        """One line for a spent daily cap: the key by its config name, when it
+        is back, which jobs carry on on what, or that they wait. Never a key
+        value: the label is the entry's name in his config."""
+        label = str(ev.get("label") or "a key")
+        when = self.llm._when(float(ev.get("until") or 0))
+        try:
+            jobs = [str(r[1] or "").strip() for r in self.store.running_tasks()]
+        except Exception:
+            jobs = []
+        jobs = [j for j in jobs if j][:4]
+        fb, light = self.llm.fallback_for(label)
+        head = (f"The {label} key has used its daily allowance, so I've "
+                f"stopped using it until {when}.")
+        one = len(jobs) == 1
+        if fb:
+            who = (_and_list(jobs) + (" now runs" if one else " now run")
+                   if jobs else "I now answer")
+            tail = f" {who} on {fb}"
+            tail += (", a smaller model, so expect shorter answers"
+                     if light else "")
+            return head + tail + ". Nothing is lost."
+        if jobs:
+            return (head + " " + _and_list(jobs)
+                    + (" waits" if one else " wait") + " until then, and I'll "
+                    + ("pick it up" if one else "pick them up")
+                    + " when it's back.")
+        return head + " Nothing else can answer until then."
+
+    async def _say_key_out(self) -> None:
+        """VISION rule 86: each spent daily cap is said once (per key and
+        reset), the moment the pool records it."""
+        try:
+            events = self.llm.take_key_out_events()
+        except Exception:
+            return
+        for ev in events:
+            k = f"key_out_said:{ev.get('label')}:{int(ev.get('until') or 0)}"
+            try:
+                if self.store.kv_get(k):
+                    continue
+                self.store.kv_set(k, "1")
+            except Exception:
+                pass
+            try:
+                await self._say(self._key_out_line(ev), proactive=True)
+            except Exception:
+                pass
 
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
                    proactive=False, owner_only=False, repeat_ok=False, **kw):

@@ -100,6 +100,7 @@ done, this file is the only place they live.
 - **The same tool call twice in one job returns "already ran"** rather than running again. <!--claim: rule_65_already_ran | code=stick/agent.py::You already ran this exact call | test=tests/test_the_same_call_twice_already_ran.py::test_a_repeated_successful_call_runs_once -->
 - **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
 - **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.
+- **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops. <!--claim: rule_86_shared_key_report | code=stick/agent.py::async def _say_key_out( | test=tests/test_an_exhausted_key_is_reported.py::test_an_exhausted_key_says_label_reset_jobs_and_fallback -->
 - **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.
 
 ### Trust
@@ -141,7 +142,6 @@ able to do as well. They are the target, not a description of the product
 today, and they are kept here so the work has something to build against.
 
 - **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
-- **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
 
 ## Design rules
 

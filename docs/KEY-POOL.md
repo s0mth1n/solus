@@ -47,6 +47,12 @@ all providers unavailable, retry in 5s (every key is rate limited right now (2 k
 carries it as its reason. It is one line, with the number of keys and the
 wait in plain words, not "cooldown 1473s".
 
+One exception: a key whose daily allowance is spent is said once, the moment
+it happens (VISION rule 86). `LLM._count_429` records the event, and
+`Stick._say_key_out` sends one line naming the key by its config name, when it
+is back, which running jobs now run on which entry (or that they wait), and
+nothing more until the next spent cap. A passing rate limit stays silent.
+
 ## A key that is rejected, or that spends the ladder
 
 A key that is rejected (a bad or revoked key) or that has spent its whole
