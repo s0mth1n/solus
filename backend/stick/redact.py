@@ -885,10 +885,31 @@ def is_card_number(digits: str) -> bool:
     return CARD_MIN <= len(digits) <= CARD_MAX and _luhn_ok(digits)
 
 
+_STAMP = re.compile(r"(20\d\d)(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)")
+
+
+def _is_stamp(text: str) -> bool:
+    """A file-name time stamp, YYYYMMDD-HHMMSS, with a real date and time.
+
+    A BACKUP'S NAME WAS HIDDEN AS A CARD (12-23). Fourteen digits with a dash
+    is card-shaped, so a stamp like 20261223-093638 was redacted whenever its
+    digits happened to pass Luhn - about one in ten - and the restore list
+    showed "pre-migration-tasks.ack_sent-[redacted].db", a name he cannot
+    pick. Main's CI caught it twice (test_backups_lists_what_he_can_go_back_to).
+    No card is written 8-6 with a dash; a 14-digit card is grouped 4-6-4."""
+    m = _STAMP.fullmatch(text.strip())
+    if not m:
+        return False
+    y, mo, d, h, mi, se = (int(x) for x in m.groups())
+    return 1 <= mo <= 12 and 1 <= d <= 31 and h <= 23 and mi <= 59 and se <= 59
+
+
 def _scrub_cards(text: str) -> str:
     """A card number is a credential whatever path it arrives on. Luhn
     decides, so a long order number or a timestamp stays readable."""
     def sub(m: re.Match) -> str:
+        if _is_stamp(m.group(0)):
+            return m.group(0)
         digits = re.sub(r"\D", "", m.group(0))
         return "[redacted]" if is_card_number(digits) else m.group(0)
     return _CARD_RE.sub(sub, text)
@@ -912,6 +933,8 @@ def _card_group(m: re.Match) -> str:
     same rule as everything else, a shorter run is a fragment of a card that
     was split across fields (his own line held "4111,1111"), and a fragment has
     no checksum to ask, so it is hidden."""
+    if _is_stamp(m.group(0)):
+        return m.group(0)
     digits = re.sub(r"\D", "", m.group(0))
     if len(digits) < CARD_MIN:
         return "[redacted]"
