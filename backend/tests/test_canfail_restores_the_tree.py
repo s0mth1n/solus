@@ -23,6 +23,20 @@ TARGET = os.path.join(HERE, "stick", "agent.py")
 ONE = "the first line loses its hard cap"          # a fast entry, one line
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _private_tree(tmp_path_factory):
+    """Mutate a private copy, never the tree the other workers are reading
+    (tests/private_tree.py says why)."""
+    global HERE, ROOT, SCRIPT, TARGET
+    import private_tree
+    old = (HERE, ROOT, SCRIPT, TARGET)
+    ROOT, HERE = private_tree.make(tmp_path_factory.mktemp("tree"))
+    SCRIPT = os.path.join(HERE, "scripts", "canfail.py")
+    TARGET = os.path.join(HERE, "stick", "agent.py")
+    yield
+    HERE, ROOT, SCRIPT, TARGET = old
+
+
 def _git(*args):
     return subprocess.run(["git", "-C", ROOT] + list(args),
                           capture_output=True, text=True)
