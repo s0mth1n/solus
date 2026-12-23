@@ -80,7 +80,7 @@ def test_an_install_restarts_a_process_that_reports_an_older_build(tmp_path):
     repo, env, log = _box(tmp_path)
     code, out = _install(env)
     assert code == 0, out
-    assert "restart solus" in log.read_text(), out      # a first install starts it
+    assert "restart stick" in log.read_text(), out      # a first install starts it
 
     api = _Api()
     try:
@@ -91,7 +91,7 @@ def test_an_install_restarts_a_process_that_reports_an_older_build(tmp_path):
         assert code == 0, out
         assert api.seen and api.seen[0][0] == "/v1/health", api.seen
         assert api.seen[0][1] == "Bearer tok-123", api.seen
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert "0" * 7 in out, out                  # the build it reported
         assert _head_short(repo) in out, out        # and the one on disk
         assert "nothing changed: not restarting it" not in out, out
@@ -114,7 +114,7 @@ def test_an_install_leaves_a_process_that_reports_this_code_alone(tmp_path):
         code, out = _install(env)
         assert code == 0, out
         assert "nothing changed: not restarting it" in out, out
-        assert "restart solus" not in log.read_text(), out
+        assert "restart stick" not in log.read_text(), out
     finally:
         api.stop()
 
@@ -157,8 +157,8 @@ def test_noop_install_skips_the_boot_wait_and_returns_promptly(tmp_path):
         assert "still booting:" not in out, out
         assert not journal_calls.exists(), out
         assert elapsed < 2, f"no-op took {elapsed:.2f}s: {out}"
-        assert log.read_text().count("is-active --quiet solus") >= 2, out
-        assert "restart solus" not in log.read_text(), out
+        assert log.read_text().count("is-active --quiet stick") >= 2, out
+        assert "restart stick" not in log.read_text(), out
     finally:
         api.stop()
 
@@ -202,7 +202,7 @@ def test_a_real_upgrade_still_waits_and_fails_without_a_boot_line(tmp_path):
         assert "waiting for the long poll" in out, out
         assert "service went quiet" in out, out
         assert journal_calls.exists(), out
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert elapsed >= 1, f"restart path did not wait: {elapsed:.2f}s"
     finally:
         api.stop()
@@ -222,7 +222,7 @@ def test_an_install_restarts_when_the_api_is_on_and_says_nothing(tmp_path):
         log.write_text("")
         code, out = _install(env)
         assert code == 0, out
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert "did not answer" in out, out
         assert "could not be" in out, out
     finally:
@@ -241,7 +241,7 @@ def test_an_install_restarts_a_box_that_cannot_be_asked(tmp_path):
     log.write_text("")
     code, out = _install(env)                   # app_api: false, as written
     assert code == 0, out
-    assert "restart solus" in log.read_text(), out
+    assert "restart stick" in log.read_text(), out
     assert "the app API is off" in out, out
     assert "so it is restarted rather than assumed" in out, out
     assert "nothing changed: not restarting it" not in out, out
@@ -265,7 +265,7 @@ def test_a_process_that_reports_unknown_is_not_this_code(tmp_path):
         log.write_text("")
         code, out = _install(env)
         assert code == 0, out
-        assert "restart solus" in log.read_text(), out
+        assert "restart stick" in log.read_text(), out
         assert "unknown" in out, out
         assert "nothing changed: not restarting it" not in out, out
     finally:

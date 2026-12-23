@@ -127,8 +127,8 @@ def test_one_command_installs_everything_it_needs(tmp_path):
     assert (root / "etc/logrotate.d/stick").exists()
     # and it was enabled (starts on boot) and started
     calls = log.read_text()
-    assert "daemon-reload" in calls and "enable solus" in calls
-    assert "restart solus" in calls
+    assert "daemon-reload" in calls and "enable stick" in calls
+    assert "restart stick" in calls
 
 
 def _directive(unit, key):
@@ -188,7 +188,7 @@ def test_a_restart_after_a_kill_is_what_the_unit_is_for(tmp_path):
     repo = _repo(tmp_path)
     fakebin, log = _fakebin(tmp_path)
     assert _install(tmp_path, repo, fakebin).returncode == 0
-    assert "enable solus" in log.read_text()
+    assert "enable stick" in log.read_text()
 
 
 def test_a_second_run_with_nothing_new_is_a_no_op(tmp_path):
@@ -213,14 +213,14 @@ def test_a_second_run_with_nothing_new_is_a_no_op(tmp_path):
     his.write_text("his memory")
     cfg = root / "etc/stick/config.yaml"
     before = cfg.read_text()
-    calls_before = log.read_text().count("restart solus")
+    calls_before = log.read_text().count("restart stick")
     r = _install(tmp_path, repo, fakebin)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "already current" in r.stdout
     assert his.read_text() == "his memory"
     assert cfg.read_text() == before
     # nothing was restarted for a no-op
-    assert log.read_text().count("restart solus") == calls_before
+    assert log.read_text().count("restart stick") == calls_before
     api.stop()
 
 

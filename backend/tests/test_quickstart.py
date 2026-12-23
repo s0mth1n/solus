@@ -39,8 +39,8 @@ def test_the_install_step_ran_the_real_script(run):
     assert s["state"] == "ok"
     assert s["seconds"] is not None and s["seconds"] >= 0
     # the systemctl calls the install made are evidence, not assumption
-    assert "enable solus" in s["systemctl"]
-    assert "restart solus" in s["systemctl"]
+    assert "enable stick" in s["systemctl"]
+    assert "restart stick" in s["systemctl"]
     # and it says what it could not do here
     assert "no init" in s["note"]
 
@@ -113,4 +113,4 @@ def test_stick_ctl_changes_into_the_directory_the_package_is_in():
     code = "\n".join(ln for ln in body.splitlines()
                      if not ln.lstrip().startswith("#"))
     assert "cd /opt/stick/backend" in code, code[:600]
-    assert code.index("cd /opt/stick/backend") < code.index("-m solus"), code[:600]
+    assert code.index("cd /opt/stick/backend") < code.index("-m stick"), code[:600]

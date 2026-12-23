@@ -684,7 +684,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   "preflight first",
                   all(s in unit_text for s in
                       ("Restart=always", "WantedBy=multi-user.target",
-                       "User=solus", "ExecStartPre=", "--check")), unit)
+                       "User=stick", "ExecStartPre=", "--check")), unit)
         ctl = os.path.join(root, "usr/local/bin/stick-ctl")
         ctl_text = open(ctl).read() if os.path.exists(ctl) else ""
         rep.check("operator command installed with its modes",

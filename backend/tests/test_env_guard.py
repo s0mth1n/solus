@@ -157,6 +157,6 @@ def test_a_test_root_is_not_judged():
     always has."""
     text = open(SCRIPT).read()
     assert "pyvenv.cfg" in text, "the guard judges test roots too"
-    guard_at = text.index("-m solus.envcheck")
+    guard_at = text.index("-m stick.envcheck")
     cfg_at = text.index("pyvenv.cfg")
     assert cfg_at < guard_at, "the venv check comes after the guard runs"

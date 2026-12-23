@@ -267,7 +267,7 @@ def _stop_the_service(tmp_path):
 
 
 def _restarts(box):
-    return box["log"].read_text().count("restart solus")
+    return box["log"].read_text().count("restart stick")
 
 
 def _pid(box):

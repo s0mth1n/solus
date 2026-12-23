@@ -107,7 +107,7 @@ exit 0
     # the fake health says FAILED, so the install must say why and still finish
     assert "no channel can" in out, out
     assert "Put a working one in" in out, out
-    assert "--uid=solus" in unit_log.read_text()   # the shim, not the host's
+    assert "--uid=stick" in unit_log.read_text()   # the shim, not the host's
     manifest = tmp_path / "root/etc/stick/install-manifest.txt"
     assert manifest.read_text().splitlines()[0].startswith("# complete"), \
         manifest.read_text()
@@ -159,8 +159,8 @@ exit 0
     assert "config ok" in out, out
     assert "No module named solus" not in out, out
     assert "Stick is running" in out, out
-    assert "restart solus" in log.read_text()
-    assert "--uid=solus" in unit_log.read_text()   # the shim, not the host's
+    assert "restart stick" in log.read_text()
+    assert "--uid=stick" in unit_log.read_text()   # the shim, not the host's
 
 
 def test_a_failed_health_does_not_finish_as_success(tmp_path):

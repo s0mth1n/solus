@@ -182,7 +182,7 @@ def test_rerunning_on_a_stopped_box_starts_it(tmp_path):
     assert second.returncode == 0, out
     assert "already current" in out, out
     assert "the service is NOT running" in out, out
-    assert "restart solus" in log.read_text(), log.read_text()
+    assert "restart stick" in log.read_text(), log.read_text()
 
 
 def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
@@ -208,7 +208,7 @@ def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode != 0, out
     assert "went quiet" in out, out
-    assert "the journal has no lines for solus" in out, out
+    assert "the journal has no lines for stick" in out, out
     assert "run this command again" in out, out
 
 
@@ -272,11 +272,11 @@ def test_the_wait_only_counts_what_this_boot_wrote(tmp_path):
     on a box that had been installed before, so health ran against a process
     that had not started and the install reported failure on a working box."""
     text = open(SCRIPT).read()
-    assert 'journalctl -u solus --since "@$T0"' in text
+    assert 'journalctl -u stick --since "@$T0"' in text
     assert "T0=$(date +%s)" in text
     # and the restart comes after the timestamp, or the window is wrong
     body = text.split("T0=$(date +%s)", 1)[1]
-    assert body.index("systemctl restart solus") < body.index('--since "@$T0"')
+    assert body.index("systemctl restart stick") < body.index('--since "@$T0"')
 
 
 def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
@@ -1008,8 +1008,8 @@ def test_nothing_pending_means_no_migration_and_nothing_stopped(tmp_path):
     assert "4c/9" not in out, out
     assert "migrate: schema 3 -> 4" not in out, out
     lines = log.read_text()
-    assert "stop solus" not in lines, lines
-    assert "restart solus" in lines, lines        # step 9 still brings it up
+    assert "stop stick" not in lines, lines
+    assert "restart stick" in lines, lines        # step 9 still brings it up
 
 
 def test_a_pending_migration_stops_first_then_migrates(tmp_path):
@@ -1025,8 +1025,8 @@ def test_a_pending_migration_stops_first_then_migrates(tmp_path):
     assert "4c/9" in out, out
     assert "migrate: schema 3 -> 4 (1 migration(s))" in out, out
     lines = log.read_text().splitlines()
-    assert "stop solus" in lines, lines
-    assert lines.index("stop solus") < lines.index("restart solus"), lines
+    assert "stop stick" in lines, lines
+    assert lines.index("stop stick") < lines.index("restart stick"), lines
 
 
 def test_a_migration_that_fails_says_the_service_is_stopped(tmp_path):
@@ -1039,7 +1039,7 @@ def test_a_migration_that_fails_says_the_service_is_stopped(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode != 0, out
     assert "the service is STOPPED" in out, out
-    assert "systemctl start solus" in out, out
+    assert "systemctl start stick" in out, out
     assert "still running" not in out, out
 
 
@@ -1050,9 +1050,9 @@ def test_the_sandbox_proof_starts_a_real_background_job():
     "the sandbox is proven". A proof that only asks about the in-turn path
     cannot see that, so it has to run the job path too."""
     text = open(SCRIPT, encoding="utf-8").read()
-    assert "from solus import bgjob, shellrun" in text
+    assert "from stick import bgjob, shellrun" in text
     assert "bgjob.start(" in text
-    assert "solus-job-proof" in text
+    assert "stick-job-proof" in text
     assert "job: ok" in text
 
 

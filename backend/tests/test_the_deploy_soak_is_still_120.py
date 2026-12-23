@@ -143,7 +143,13 @@ def test_every_install_site_keeps_the_installs_output():
                 names = [n.value for el in arg.elts for n in ast.walk(el)
                          if isinstance(n, ast.Constant)
                          and isinstance(n.value, str)]
-                if any(n.endswith("install.sh") for n in names):
+                # an old build's own installer, run before the move to Stick,
+                # is an install site too
+                old = any(isinstance(n, ast.Call)
+                          and isinstance(n.func, ast.Name)
+                          and n.func.id == "_installer_for"
+                          for el in arg.elts for n in ast.walk(el))
+                if old or any(n.endswith("install.sh") for n in names):
                     installs += 1
     assert installs == 6, installs
     assert tails == installs, f"{tails} tails for {installs} installs"

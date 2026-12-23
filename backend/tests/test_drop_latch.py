@@ -112,7 +112,7 @@ def test_the_result_says_the_app_user_when_the_drop_is_off(monkeypatch):
     which is the point: it is true on every command."""
     ident = {"can_drop": True, "uid": 997, "gid": 997, "user": "stick"}
     monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
-    assert shellrun._identity_note(ident) == " (runs as solus)"
+    assert shellrun._identity_note(ident) == " (runs as stick)"
     monkeypatch.setattr(sandbox, "_DROP_FAILED", True, raising=False)
     said = shellrun._identity_note(ident)
     assert "runs as the app user" in said, said

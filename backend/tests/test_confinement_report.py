@@ -175,7 +175,7 @@ def test_the_user_named_is_the_service_user_not_whoever_ran_the_check(
     monkeypatch.setattr(doctor, "_env_unreadable_inside",
                         lambda *a, **k: ("absent", "none"))
     rep = doctor.confinement_report(_Cfg(str(tmp_path)))
-    assert "runs as solus" in rep["line"], rep["line"]
+    assert "runs as stick" in rep["line"], rep["line"]
     assert "runs as root" not in rep["line"]
 
 
@@ -196,7 +196,7 @@ def test_with_nothing_to_name_it_says_the_user_the_service_runs_as(
 def test_the_unit_wins_over_the_data_folder_owner(monkeypatch, tmp_path):
     monkeypatch.delenv("STICK_SHELL_USER", raising=False)
     unit = tmp_path / "stick.service"
-    unit.write_text("[Service]\nUser=solus\n", encoding="utf-8")
+    unit.write_text("[Service]\nUser=stick\n", encoding="utf-8")
     monkeypatch.setattr(doctor, "_UNITS", (str(unit),))
     user, why = doctor._service_user(_Cfg(str(tmp_path)))
     assert user == "stick" and "User=" in why
