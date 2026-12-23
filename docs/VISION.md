@@ -64,7 +64,7 @@ done, this file is the only place they live.
 
 - **It is honest about what it checked.** It says "I checked" only when it did. It says when something is a guess, and it never invents a result.
 - **One chain checks every reply,** whether it is the front turn's answer or the answer delivered for a delegated job.
-- **The order of those checks is a rule:** shape before content, a withdrawal before an annotation, specific before general, one source of truth per fact, and nothing added may be withdrawn by a check that runs after it.
+- **The order of those checks is a rule:** shape before content, a withdrawal before an annotation, specific before general, one source of truth per fact, and nothing added may be withdrawn by a check that runs after it. <!--claim: rule_35_chain_order | code=stick/agent.py::EVIDENCE_ORDER = ( | test=tests/test_the_chain_order_is_a_rule.py::test_the_chain_runs_in_the_declared_order -->
 - **A sentence crediting a page whose fetch came back unusable** is removed, and the address is named instead.
 - **A refusal or a report about a condition is composed from the value that was tested,** never from an argument name or the exception type that happened to be nearby.
 - **A marker sentence is composed from the record of what this turn actually did:** never a constant, and never written at a call site.
