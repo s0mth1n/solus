@@ -696,6 +696,13 @@ POST /v1/provider "model"). /v1/model-config also returns "fallback_items".
 
 ### Auxiliary models (per background job)
 
+GET /v1/settings -> {"ok", "settings": [{"key", "what", "kind", "value",
+"takes"}]}: every setting he can change, read from where it lives. "kind" is
+"limit" or "preference" (VISION rule 49), "value" is the value in force in
+plain words ("23:00 to 07:00", "no cap"), "takes" what it accepts. Read only:
+POST answers 405, and a change goes through his words or the setting's own
+page, where the card and the undo are.
+
 GET /v1/settings/auxiliary -> {"ok", "tasks": [{"task", "label", "provider",
 "model_id"}]}. Tasks (all really used): title, compression (rolling and side
 summaries), memory (remember, session notes, dreaming), heartbeat, watch

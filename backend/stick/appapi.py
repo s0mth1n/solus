@@ -1949,6 +1949,19 @@ class AppAPI:
                 cur.remove(hit[0])
             await self._mc("set", {"fallback_items": cur})
             return await self._json(writer, 200, await self._fallbacks())
+        if path == "/v1/settings":
+            # READ ONLY (milestone 5.7): the settings screen lists what can be
+            # changed, grouped as limits and preferences; a change still goes
+            # through his words or the page for that setting, where the card
+            # and the undo already live
+            if method != "GET":
+                raise _Bad(405, "method not allowed")
+            from . import settings as _settings
+            _cfg = getattr(self, "settings_cfg", None)
+            if _cfg is None:
+                raise _Bad(503, "the settings cannot be read on this API")
+            return await self._json(writer, 200, {
+                "ok": True, "settings": _settings.listing(_cfg, self.store)})
         if path == "/v1/settings/subagents":
             if method in ("POST", "PUT"):
                 obj = self._parse_json(body)
@@ -2135,7 +2148,7 @@ class AppAPI:
                     "/v1/sessions/snooze",
                     "/v1/sessions/restore",
                     "/v1/clear", "/v1/provider/models", "/v1/model-config", "/v1/fallbacks",
-                    "/v1/settings/subagents", "/v1/settings/auxiliary", "/v1/device", "/v1/side", "/v1/side/message", "/v1/side/messages",
+                    "/v1/settings", "/v1/settings/subagents", "/v1/settings/auxiliary", "/v1/device", "/v1/side", "/v1/side/message", "/v1/side/messages",
                     "/v1/side/rename", "/v1/side/delete", "/v1/side/cleanup",
                     "/v1/memory",
                     "/v1/memory/edit", "/v1/memory/pin",
@@ -3177,6 +3190,7 @@ def register(app) -> AppAPI:
         port=int(getattr(cfg, "app_port", PORT)),
         dashboard=bool(getattr(cfg, "app_dashboard", False)))
     api.tz = getattr(cfg, "timezone", None)
+    api.settings_cfg = cfg      # GET /v1/settings reads each from its home
     api.import_date_order = getattr(cfg, "import_date_order", "dmy")
     api.import_timezone = getattr(cfg, "import_timezone", "")
     api.provider_envs = {p.api_key_env for p in getattr(cfg, "providers", [])
