@@ -637,10 +637,25 @@ def _file_hits(secrets: list, cfg=None) -> tuple:
         return hits, "no data folder was named, so no product file was read"
     budget = 64 * 1024 * 1024
     used = 0
+    store_path = os.path.join(data, "stick.db")
     for root, dirs, files in os.walk(data):
         dirs[:] = [d for d in dirs if d not in ("venv", "__pycache__")]
         for name in files:
             path = os.path.join(root, name)
+            # THE LIVE STORE IS NEVER OPENED AS A FILE (#282, 12-23). Reading
+            # stick.db, its -wal or its -shm with open() and closing it drops
+            # every POSIX lock this process holds on that file - closing ANY
+            # descriptor of a file releases them all - and the -shm one is the
+            # lock that tells other processes the store is in use. Without it
+            # the next process to open the store takes itself for the first,
+            # truncates the -shm, and this process dies with SIGBUS in its next
+            # commit. Measured: the lock was gone within ten seconds of boot,
+            # and this walk was what dropped it. The store is read through
+            # sqlite instead, below, which keeps the locks.
+            if os.path.normpath(path) in (
+                    os.path.normpath(store_path + suf)
+                    for suf in ("", "-wal", "-shm", "-journal")):
+                continue
             try:
                 size = os.path.getsize(path)
             except OSError:
@@ -658,7 +673,50 @@ def _file_hits(secrets: list, cfg=None) -> tuple:
                     rel = os.path.relpath(path, data)
                     hits[f"{rel}: {1}"] = hits.get(f"{rel}: {1}", 0) + 1
                     break
+    if os.path.exists(store_path):
+        for table in _store_hits(secrets, store_path):
+            hits[f"stick.db ({table}): 1"] = 1
     return hits, "every file in the data folder"
+
+
+def _store_hits(secrets: list, path: str) -> list:
+    """Tables of the live store that carry a current secret, read through a
+    read-only sqlite connection: sqlite keeps this process's locks on the
+    store when its own connection closes, which a plain open() and close()
+    does not (#282). Never raises; a store that cannot be read gives []."""
+    import sqlite3
+    out = []
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
+    except sqlite3.Error:
+        return out
+    try:
+        tables = [r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")]
+        wanted = [v for _n, v in secrets if v]
+        for t in tables:
+            try:
+                cur = con.execute(f'SELECT * FROM "{t}"')
+            except sqlite3.Error:
+                continue
+            found = False
+            for row in cur:
+                for cell in row:
+                    if isinstance(cell, (str, bytes)):
+                        text = cell if isinstance(cell, str) else \
+                            cell.decode("utf-8", "replace")
+                        if any(v in text for v in wanted):
+                            found = True
+                            break
+                if found:
+                    break
+            if found:
+                out.append(t)
+    except sqlite3.Error:
+        pass
+    finally:
+        con.close()
+    return out
 
 
 def secret_exposure(cfg=None) -> dict:
