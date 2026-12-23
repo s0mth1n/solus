@@ -99,7 +99,7 @@ done, this file is the only place they live.
 - **A provider in a cooldown is skipped until the cooldown ends.**
 - **The same tool call twice in one job returns "already ran"** rather than running again. <!--claim: rule_65_already_ran | code=stick/agent.py::You already ran this exact call | test=tests/test_the_same_call_twice_already_ran.py::test_a_repeated_successful_call_runs_once -->
 - **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
-- **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.
+- **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat. <!--claim: rule_67_no_key_in_code | code=backend/scripts/key_scan.py::def scan( | test=tests/test_no_key_in_the_tree.py::test_the_tree_carries_no_key_literal -->
 - **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.
 
 ### Trust
