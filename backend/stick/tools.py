@@ -533,16 +533,11 @@ FRONT_TOOLS = [
                                   "the read: a search, a page, 'all'"}},
         ["kind"]),
     _fn("day_view",
-        "Everything he has on one day, from every place that holds it: his "
-        "calendar (when connected), his reminders, his scheduled jobs and "
-        "the things he said he would do by a date, each line labelled with "
-        "where it came from, plus his open todos. Use it for any question "
-        "about what is on a day: his agenda, his plate, what he has on, "
-        "meetings. A place that could not be read is named, never reported "
-        "as empty. Nothing is changed.",
+        "What is on a day, from his calendar, reminders, jobs, "
+        "commitments and todos, each labelled. For any what's-on, agenda or "
+        "meetings question.",
         {"day": {"type": "string",
-                 "description": "today, tomorrow, a weekday name, or a date "
-                                "as YYYY-MM-DD"}},
+                 "description": "today, tomorrow, a weekday or YYYY-MM-DD"}},
         ["day"]),
     _fn("web_search", "Quick fact lookup. For deep research, delegate instead. "
         "Set engine when the owner names one.",

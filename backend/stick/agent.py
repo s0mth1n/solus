@@ -44509,10 +44509,12 @@ _RESCHED_PLAIN = re.compile(
 # printed the reminders under a "Tomorrow:" heading as if they were the whole
 # day, and said "Nothing is set." with a commitment open. A question shaped
 # like an agenda goes to the front turn and its day_view tool; this lane keeps
-# the words that name what Stick set: set, reminders, schedules, tracking.
+# the words that name what Stick set: set, scheduled, reminders, schedules,
+# tracking.
 _SET_ASK = re.compile(
-    r"(?is)^\s*(?:what\s+(?:have\s+i\s+got|do\s+i\s+have)\s+set|"
-    r"what(?:'s|\s+is)\s+set|"
+    r"(?is)^\s*(?:what\s+(?:have\s+i\s+got|do\s+i\s+have)\s+"
+    r"(?:set|scheduled)|"
+    r"what(?:'s|\s+is)\s+(?:set|scheduled)|"
     r"(?:list|show)\s+(?:me\s+)?(?:my\s+|all\s+)?"
     r"(?:reminders?|schedules?|scheduled\s+(?:jobs?|things?))|"
     r"my\s+(?:reminders?|schedules?)\s*[?.!]*$|what\s+am\s+i\s+tracking)"
