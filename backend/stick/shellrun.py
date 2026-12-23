@@ -1913,13 +1913,20 @@ def _with_landlock(inner, rules, deny_network: bool = False):
     same code the sandbox refusal uses.
     """
     def run_it():
-        inner()
+        # THE WALL GOES UP BEFORE THE LIMITS (12-23). The preexec runs before
+        # the child closes the fds it inherited, so a busy parent's child
+        # still holds all of them here; inner() lowers RLIMIT_NOFILE to 1024
+        # and the ruleset's own opens then failed with "Too many open files"
+        # - main's CI showed it in 4 of 22 runs, as "the filesystem wall
+        # could not be applied (landlock ruleset: Too many open files)".
+        # Nothing in inner() needs to run outside the wall.
         from . import landlock
         why = landlock.restrict(rules, deny_network=deny_network)
         if why:
             os.write(2, ("stick: the filesystem wall could not be applied ("
                          + why + "), so nothing was run.\n").encode())
             os._exit(126)
+        inner()
     return run_it
 
 
