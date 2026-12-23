@@ -77,7 +77,14 @@ def test_the_pin_carries_what_the_rehearsal_reads(tmp_path):
     src, branch, head, dirty = rehearsal._source()
     rev = rehearsal.old_rev(src)
     assert rev, f"{rehearsal.OLD_REV_REF} does not resolve in {src}"
-    for path in ("VERSION", "backend/stick/releases.py", "deploy/install.sh"):
+    # A BUILD FROM BEFORE THE RENAME KEEPS ITS OLD PACKAGE (12-23): the pin is
+    # the old side of an upgrade, and an old box has backend/solus/, which is
+    # exactly what the upgrade rehearsal installs with that build's own
+    # installer and then moves (rehearsal.predates_the_move). Asking it for
+    # backend/stick/releases.py asked an old build to have the new name.
+    pkg = "solus" if rehearsal.predates_the_move(src, rev) else "stick"
+    for path in ("VERSION", f"backend/{pkg}/releases.py",
+                 "deploy/install.sh"):
         assert _git(src, "cat-file", "-e", f"{rev}:{path}").returncode == 0, (
             f"the pinned revision {rev} has no {path}: the rehearsal's version"
             " checks would fail on it")
