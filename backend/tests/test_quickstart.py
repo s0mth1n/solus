@@ -113,4 +113,4 @@ def test_stick_ctl_changes_into_the_directory_the_package_is_in():
     code = "\n".join(ln for ln in body.splitlines()
                      if not ln.lstrip().startswith("#"))
     assert "cd /opt/solus/backend" in code, code[:600]
-    assert code.index("cd /opt/solus/backend") < code.index("-m stick"), code[:600]
+    assert code.index("cd /opt/solus/backend") < code.index("-m solus"), code[:600]
