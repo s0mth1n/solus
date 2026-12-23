@@ -657,6 +657,22 @@ _TOOL_NEVER_SAVE_WORDS = frozenset((
     "install", "uninstall", "invite", "share", "reply", "comment", "refund",
     "open", "execute", "exec", "shell", "run", "write", "create", "update",
     "move", "rename", "kill", "launch", "start", "stop",
+    # SENDS AND MONEY UNDER OTHER NAMES (row 144): OpenMausBot's outbound
+    # verbs (packages/phone-protocol/src/outbound.ts, Apache-2.0, the word
+    # list only) - a raw API endpoint tool can do any of them
+    "respond", "forward", "broadcast", "tweet", "retweet", "charge",
+    "payout", "checkout", "withdraw", "deposit", "wire", "trade", "sell",
+    "swap", "invest", "bet", "donate", "subscribe", "renew", "invoke",
+))
+
+# A HOME SERVER'S TOOLS ACT ON THINGS IN HIS HOUSE (row 144). HassTurnOn read
+# as hass, turn, on and was saveable, so one Always ran his lights with no card.
+# The words are Home Assistant's own intent names (helpers/intent.py and the
+# light, vacuum, fan, lawn_mower and humidifier intents, Apache-2.0).
+_TOOL_DEVICE_WORDS = frozenset((
+    "hass", "turn", "toggle", "switch", "light", "lock", "unlock",
+    "thermostat", "climate", "fan", "humidifier", "vacuum", "mower",
+    "garage", "door", "alarm", "arm", "disarm", "volume", "mute", "media",
 ))
 
 
@@ -670,17 +686,28 @@ def _tool_name_words(name: str) -> list:
     return [w.lower() for w in out if w]
 
 
-def tool_standing_key(name: str, key: str = "") -> tuple[str, str]:
+def tool_standing_key(name: str, key: str = "",
+                      annotations: dict | None = None) -> tuple[str, str]:
     """(the key a standing approval would use for this tool, why it can
-    never have one). Keyed by the tool, never by its arguments (#233)."""
+    never have one). Keyed by the tool, never by its arguments (#233).
+
+    `annotations` is what the tool's server says about it (the MCP
+    ToolAnnotations). It is read deny-only: a tool its own server calls
+    destructive gets no rule, and nothing a server says about itself ever
+    turns a refusal into a key - readOnlyHint loosens nothing."""
     name = str(name or "")
     if not name:
         return "", "there is no tool to name"
     if name.startswith("phone_"):
         return "", "it acts on his phone"
     for w in _tool_name_words(name):
+        if w in _TOOL_DEVICE_WORDS:
+            return "", "it acts on a device"
         if w in _TOOL_NEVER_SAVE_WORDS:
             return "", "it can " + w
+    if isinstance(annotations, dict) and \
+            annotations.get("destructiveHint") is True:
+        return "", "its server says it can destroy data"
     k = (str(key or "") or ("tool:" + name)).strip()
     if len(k) > 80:
         return "", "its name is too long to key a rule on"
@@ -20541,11 +20568,19 @@ class Stick:
             if owner_turn and getattr(self, "plugins", None) is not None:
                 await self.plugins.fire("turn_start",
                                         message_id=item.get("message_id"))
+            # AN EDIT IS THE MESSAGE HE MEANT (row 143): it reruns from there
+            # when it is his latest, is read as a change when it is older, and
+            # a cosmetic fix ends here with one reaction.
+            if item.get("edited") and \
+                    await self._replay_edit(item) == "same":
+                return
             await self._handle_inner(item)
         finally:
             # the turn has spoken (or ended without speaking): every result
             # held behind its ack is released, whatever happened above
             self._turn_open = False
+            # an edit's opening line belongs to this turn's reply only
+            self.__dict__.pop("_edit_lead_this_turn", None)
             _gates = self.__dict__.get("_ack_gate") or {}
             for _ev in list(_gates.values()):
                 _ev.set()
@@ -20582,6 +20617,117 @@ class Stick:
                 await self.plugins.fire(
                     "turn_end", message_id=item.get("message_id"),
                     seconds=round(time.time() - t0, 3))
+
+    async def _replay_edit(self, item: dict) -> str:
+        """Answer an edit to a message he already sent (board row 143).
+
+        Telegram redelivers an edited message under its old id, and the
+        history keeps one user row per id, so before this the new wording was
+        answered but never stored: the history held "for 4", the answer to it,
+        and then an answer to a "for 6" that was not in it, while any run the
+        old wording started kept going.
+
+        Returns what happened, and the turn goes on with item["text"] as it
+        leaves here:
+        - "same": only case, spaces or punctuation changed. One reaction, no
+          model call; the caller ends the turn.
+        - "rerun": it was his latest message. Its exchange is set aside (kept
+          in the archive, never deleted), every run it started is stopped, and
+          the turn answers the new wording. The reply opens with what was
+          stopped or had already finished, said only from what happened.
+        - "note": an older message, one inside the summary, or one with no
+          stored row. Nothing is set aside; the turn reads a note that names
+          both wordings, so the change is answered in context.
+        - "skip": not something this handles (a photo or file, a group, an
+          empty text); the turn runs as it always did.
+
+        nanobot SessionState.replace_input (MIT) and Hermes rewind_user_turn
+        (MIT), reimplemented: see docs/PROVENANCE.md."""
+        text = str(item.get("text") or "").strip()
+        mid = item.get("message_id")
+        if not text or mid is None:
+            return "skip"
+        if any(item.get(k) for k in ("photo", "photos", "voice", "audio",
+                                     "document", "video", "file")):
+            return "skip"
+        try:
+            from . import groups as _grp
+            if _grp.current():
+                return "skip"
+        except Exception:               # noqa: BLE001 - private is the default
+            pass
+        try:
+            have = self.store.user_row_of(CHAT_SESSION, mid)
+        except Exception as e:          # noqa: BLE001 - the turn still runs
+            self.trace("edit_replay_failed", err=type(e).__name__)
+            return "skip"
+
+        def _bare(t: str) -> str:
+            t = re.sub(r"[^\w\s]", "", str(t).casefold())
+            return " ".join(t.split())
+
+        if have and _bare(have[1]) == _bare(text):
+            self._react_pick(mid, reacts.CHAT)
+            self.trace("edit_cosmetic", msg=mid)
+            return "same"
+        try:
+            res = self.store.rewind_from_msg(CHAT_SESSION, mid)
+        except Exception as e:          # noqa: BLE001 - the turn still runs
+            self.trace("edit_replay_failed", err=type(e).__name__)
+            return "skip"
+        status = res.get("status")
+        self.trace("edit_replay", msg=mid, status=status,
+                   archived=res.get("archived", 0))
+        item["_edit_replay"] = "rerun" if status == "rewound" else "note"
+        if status == "rewound":
+            key = self._origin_key(mid)
+            stopped = []
+            for tid in list(self.store.open_tasks_of(key)):
+                try:
+                    out = self.subagent_cancel(tid)
+                except Exception as e:  # noqa: BLE001 - name only what stopped
+                    self.trace("edit_stop_failed", task=tid,
+                               err=type(e).__name__)
+                    continue
+                if out.get("ok"):
+                    row = self.store.task_get(tid)
+                    stopped.append(str(row["title"]) if row else f"#{tid}")
+            done = [str(t) for (_i, t, st) in
+                    self.store.finished_tasks_of(key) if st == "done"]
+            parts = []
+            if stopped:
+                parts.append(f"I stopped {_and_list(stopped)} and started "
+                             "again from your edit.")
+            if done:
+                parts.append(f"{_and_list(done)} already finished, and what "
+                             f"{'it' if len(done) == 1 else 'they'} did "
+                             "stays as it is.")
+            if parts:
+                self.__dict__["_edit_lead_this_turn"] = (mid, " ".join(parts))
+            return "rerun"
+        old = res.get("old_text") or (have[1] if have else "")
+        old = old if len(old) <= 200 else old[:199].rstrip() + "…"
+        if old:
+            note = (f'He changed an earlier message from "{old}" to: '
+                    f'"{text}"')
+            # the same edit handed in twice is answered once
+            try:
+                seen = self.store.db.execute(
+                    "SELECT 1 FROM messages WHERE session=? AND role='user' "
+                    "AND content=? LIMIT 1",
+                    (CHAT_SESSION, self.store.redact_text(note))).fetchone()
+            except Exception:           # noqa: BLE001 - answer rather than drop
+                seen = None
+            if seen:
+                self.trace("edit_note_seen", msg=mid)
+                return "same"
+            # the turn's own write dedupes to the old row, so the note is
+            # written here, as a row of its own with no message id
+            self.store.add_message(CHAT_SESSION, "user", note)
+        else:
+            note = f'He changed an earlier message to: "{text}"'
+        item["text"] = note
+        return "note"
 
     @staticmethod
     def _origin_key(origin):
@@ -20836,7 +20982,14 @@ class Stick:
             # restart mid-turn then has a row to finish or to report, instead
             # of a message that vanished while he thought it was handled.
             try:
-                if self.store.turn_seen_answered(
+                # AN EDIT IS NOT A REPLAY (row 143). This skip is for the same
+                # message handed in twice; an edit that changed his words is a
+                # new version of it, and skipping it dropped every edit to a
+                # message that had been answered (traced turn_replay_skipped,
+                # since 12-16). Only an edit _replay_edit read as changed gets
+                # past it, and it opens its own turn row below.
+                if not item.get("_edit_replay") and \
+                        self.store.turn_seen_answered(
                         _ledger_chat(item), item.get("message_id")):
                     # a replayed message that was already answered is never
                     # answered twice
@@ -22673,6 +22826,34 @@ class Stick:
                     reply_to=item.get("message_id"), path="always_plain")
                 self.trace("always_plain_refused", why=_why)
                 return True
+        if isinstance(text, str) and _ASK_AGAIN_PLAIN.search(text):
+            _keys = list(self.store.rules())
+            _hit = _rules_matching(_keys, text)
+            if len(_hit) == 1:
+                self.store.rule_revoke(_hit[0])
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "Done. I'll ask before using "
+                    + _rule_words(_hit[0])[1] + " again.",
+                    reply_to=item.get("message_id"), path="ask_again_plain")
+                self.trace("ask_again_plain", key=_hit[0])
+                return True
+            if not _keys:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "Nothing is saved, so I already ask about every one of "
+                    "those.", reply_to=item.get("message_id"),
+                    path="ask_again_plain")
+                self.trace("ask_again_plain", key="", saved=0)
+                return True
+            _show = _hit or _keys
+            self.store.add_message(CHAT_SESSION, "user", text)
+            await self._send_and_record(
+                "Which one should I ask about again? Saved: "
+                + "; ".join(_rule_words(k)[1] for k in _show[:8]) + ".",
+                reply_to=item.get("message_id"), path="ask_again_plain")
+            self.trace("ask_again_plain_which", n=len(_show))
+            return True
         if isinstance(text, str) and _PAUSE_PLAIN.match(text):
             self.pause(text.strip()[:200])
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -33044,6 +33225,14 @@ class Stick:
         _rd = self.__dict__.pop("_reading_this_turn", None)
         if _rd:
             text = _reading_line(_rd) + "\n\n" + str(text or "")
+        # AN EDIT THAT STOPPED A RUN SAYS SO FIRST (row 143): the answer to
+        # his edited message opens with what was stopped or had already
+        # finished, composed where that happened, and only on the reply to
+        # that message.
+        _el = self.__dict__.get("_edit_lead_this_turn")
+        if _el and reply_to is not None and str(reply_to) == str(_el[0]):
+            self.__dict__.pop("_edit_lead_this_turn", None)
+            text = _el[1] + "\n\n" + str(text or "")
         text = self._with_read_note(text, reply_to)
         if not str(text or "").strip() and not kw.get("buttons"):
             # AN EMPTY NOTICE IS NEVER SENT (main 12-16): a text with no
@@ -40629,7 +40818,8 @@ class Stick:
                 # tool is not. A tool that sends, posts, pays, deletes or acts
                 # on a device is never covered, and the card says why.
                 _key, _why = tool_standing_key(
-                    name, getattr(mcp, "action_key", lambda _n: "")(name))
+                    name, getattr(mcp, "action_key", lambda _n: "")(name),
+                    getattr(mcp, "annotations", lambda _n: {})(name))
                 self._standing_key = _key
                 self._standing_key_why = _why
                 if _key and self.store.rule_allows(_key):
@@ -43492,6 +43682,55 @@ _PAUSE_PLAIN = re.compile(
     r"|stop (?:" + _AUTO_WORK.replace("everything|", "") + r")(?: for now)?"
     r"|go quiet(?: for now)?"
     r")\s*[.!]*\s*$", re.I)
+# "ASK ME AGAIN BEFORE ..." TAKES A SAVED YES BACK (row 144). A rule he can
+# give in words he can take back in words; nothing else ever removed one.
+_ASK_AGAIN_PLAIN = re.compile(
+    r"(?i)\b(?:(?:ask|check with)(?: me)? (?:again|first|every time|each "
+    r"time)\b[^.!?\n]{0,20}?\b(?:before|about|when|for)\b"
+    r"|stop (?:running|using|calling) \S.{0,60}?\bwithout (?:asking|"
+    r"checking)\b)")
+_ASK_AGAIN_FILLER = frozenset((
+    "ask", "me", "again", "first", "every", "time", "each", "before", "about",
+    "when", "for", "using", "use", "the", "a", "an", "that", "this", "tool",
+    "on", "server", "stop", "running", "calling", "without", "asking",
+    "checking", "check", "with", "please", "my", "to", "you", "run", "of",
+    "it", "in", "from", "mcp",
+))
+
+
+def _rule_words(key: str) -> tuple[list, str]:
+    """(the words a saved rule answers to, how to say it to him). An MCP rule
+    is mcp:<server>:<tool>[:<fingerprint>]; a command rule is shell:<cmd>."""
+    k = str(key or "")
+    if k.startswith("mcp:"):
+        parts = k.split(":")
+        server = parts[1] if len(parts) > 1 else ""
+        tool = parts[2] if len(parts) > 2 else ""
+        words = _tool_name_words(server) + _tool_name_words(tool)
+        return words, f"the {tool} tool on the {server} server"
+    if k.startswith("shell:"):
+        cmd = k[len("shell:"):]
+        return _tool_name_words(cmd), cmd
+    if k.startswith("tool:"):
+        t = k[len("tool:"):]
+        return _tool_name_words(t), f"the {t} tool"
+    return _tool_name_words(k), k
+
+
+def _rules_matching(keys: list, text: str) -> list:
+    """The saved rules that every word he named points at ("the mail lookup"
+    is the lookup tool on the mail server; "mail" alone is every mail rule)."""
+    said = [w for w in _tool_name_words(text) if w not in _ASK_AGAIN_FILLER]
+    if not said:
+        return []
+    out = []
+    for k in keys:
+        words = set(_rule_words(k)[0])
+        if all(w in words or w.rstrip("s") in words for w in said):
+            out.append(k)
+    return out
+
+
 _ALWAYS_PLAIN = re.compile(
     r"(?i)\b(?:always|from now on|every time|going forward)\b"
     r"[^.!?\n]{0,60}?\b(?:without asking|without asking me|don'?t ask|"
@@ -43935,6 +44174,14 @@ _APPOINTMENT_WORDS = frozenset({
 # that carried them fell through every branch to "Nothing running for that."
 # while a row said running.
 _STOP_PLURAL = frozenset({"both", "those", "these", "them"})
+
+
+def _and_list(titles: list) -> str:
+    """Task titles as one phrase: '"a"', '"a" and "b"', '"a", "b" and "c"'."""
+    q = [f'"{t}"' for t in titles]
+    if len(q) <= 1:
+        return "".join(q)
+    return ", ".join(q[:-1]) + " and " + q[-1]
 
 
 def _names_a_scheduled_job(store, words) -> bool:
