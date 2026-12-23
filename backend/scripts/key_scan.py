@@ -12,7 +12,7 @@ COMPARISON row 52), reimplemented. tests/ is not scanned: its fixtures hold
 fake keys on purpose. Four documents are not read at all, because they hold
 his own chats and are not to be read by tools (see SKIP_FILES).
 
-    python scripts/key_scan.py          # exit 1 and a list when a key is found
+    python scripts/key_scan.py   # 0 clean, 1 a key-shaped line, 2 nothing read
 """
 import os
 import re
@@ -102,8 +102,17 @@ def unallowed(hits) -> list:
     return [h for h in hits if f"{h[0]}:{h[1]}" not in ok]
 
 
-def main() -> int:
-    bad = unallowed(scan())
+def main(paths=None) -> int:
+    """0 no key-shaped line, 1 one or more, 2 nothing could be read: a scan
+    that read no file has not checked anything and must not say clean."""
+    files = _tracked(DEFAULT_ROOTS) if paths is None else list(paths)
+    readable = [f for f in files if os.path.isfile(
+        f if os.path.isabs(f) else os.path.join(REPO, f))]
+    if not readable:
+        print("could not check: no file to read under "
+              + ", ".join(DEFAULT_ROOTS if paths is None else ["the paths given"]))
+        return 2
+    bad = unallowed(scan(readable))
     for path, n, kind in bad:
         print(f"{path}:{n}: a {kind} key shape (value not shown)")
     if bad:

@@ -50,3 +50,14 @@ def test_the_scan_never_prints_the_value(tmp_path):
 def test_his_chats_are_never_opened():
     files = key_scan._tracked(key_scan.DEFAULT_ROOTS)
     assert not set(files) & key_scan.SKIP_FILES
+
+
+def test_the_exit_code_says_which_of_the_three_things_happened(tmp_path):
+    clean = tmp_path / "clean.py"
+    clean.write_text("x = 1\n")
+    dirty = tmp_path / "dirty.py"
+    dirty.write_text("TOKEN = '" + _fake_key() + "'\n")
+    assert key_scan.main([str(clean)]) == 0
+    assert key_scan.main([str(dirty)]) == 1
+    assert key_scan.main([str(tmp_path / "gone.py")]) == 2
+    assert key_scan.main([]) == 2
