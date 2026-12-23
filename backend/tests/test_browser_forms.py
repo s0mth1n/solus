@@ -84,13 +84,55 @@ def _chrome_procs(root):
         try:
             cmd = open("/proc/" + pid + "/cmdline", "rb").read() \
                 .replace(b"\0", b" ").decode("utf-8", "replace")
-            ppid = int(open("/proc/" + pid + "/stat").read().split()[3])
+            ppid = int(open("/proc/" + pid + "/stat").read()
+                       .rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
             continue
         if "--user-data-dir=" in cmd and root in cmd \
                 and ("chrome" in cmd or "chromium" in cmd):
             out.append((int(pid), ppid, cmd[:120]))
     return out
+
+
+_ADOPTERS = None
+
+
+def orphan_parents():
+    """The pids an orphan is handed to on this box: 1, and the subreaper that
+    adopts this process's orphans when there is one. A CI runner can have its
+    own: there a leftover browser's parent is not 1, so a check for ppid 1
+    alone missed it and the staged orphan below never counted as one (main CI,
+    12-23: "could not stage an orphaned browser" with the browser still
+    running). Found once, by orphaning a sleep and reading who adopted it."""
+    global _ADOPTERS
+    if _ADOPTERS is not None:
+        return _ADOPTERS
+    found = {1}
+    p = subprocess.run(["sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $$ $!"],
+                       capture_output=True, text=True, timeout=20)
+    try:
+        shell, child = (int(x) for x in p.stdout.split())
+    except ValueError:
+        shell, child = 0, 0
+    if child:
+        try:
+            for _ in range(40):
+                try:
+                    ppid = int(open("/proc/%d/stat" % child).read()
+                               .rsplit(")", 1)[1].split()[1])
+                except (OSError, ValueError, IndexError):
+                    break
+                if ppid != shell:
+                    found.add(ppid)
+                    break
+                time.sleep(0.05)
+        finally:
+            try:
+                os.kill(child, 9)
+            except OSError:
+                pass
+    _ADOPTERS = found
+    return found
 
 
 def reap_orphan_chrome(root):
@@ -100,7 +142,7 @@ def reap_orphan_chrome(root):
     worker's browser is untouched, so xdist stays safe."""
     killed = []
     for pid, ppid, _ in _chrome_procs(root):
-        if ppid == 1:
+        if ppid in orphan_parents():
             try:
                 os.kill(pid, 9)
                 killed.append(pid)
@@ -379,12 +421,14 @@ def test_no_chrome_process_outlives_the_test(tmp_path):
                     " --remote-debugging-port=0 --user-data-dir="
                     + str(stale) + " about:blank >/dev/null 2>&1 &"],
                    start_new_session=True, timeout=20)
+    adopters = orphan_parents()
     for _ in range(40):
-        if any(ppid == 1 for _, ppid, _ in _chrome_procs(str(stale))):
+        if any(ppid in adopters for _, ppid, _ in _chrome_procs(str(stale))):
             break
         time.sleep(0.25)
-    orphans = [p for p, ppid, _ in _chrome_procs(str(stale)) if ppid == 1]
-    assert orphans, "could not stage an orphaned browser"
+    orphans = [p for p, ppid, _ in _chrome_procs(str(stale)) if ppid in adopters]
+    assert orphans, ("could not stage an orphaned browser", adopters,
+                     _chrome_procs(str(stale)))
     reap_orphan_chrome(str(tmp_path.parents[1]))
     time.sleep(1)
     assert not _chrome_procs(str(stale)), _chrome_procs(str(stale))

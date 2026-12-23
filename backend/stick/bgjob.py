@@ -849,6 +849,11 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # then exec bwrap - so the job also runs as the shell user rather
             # than keeping the identity that holds the keys.
             argv = shellrun._exec_prefix(_ident) + _bwrap
+            # a budget of its own, not a share of the user's (12-23): see
+            # shellrun.own_process_budget
+            argv, nproc = shellrun.own_process_budget(
+                argv, str(shellrun.sandbox_state().get("launcher") or ""),
+                nproc)
             _confined = True
     _rung = "bwrap" if _confined else ""
     if not argv and sandbox:
