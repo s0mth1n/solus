@@ -1258,7 +1258,13 @@ async def a_day_with_stick(env):
     await asyncio.sleep(26)
     late = [e for e in env.events(stop_at)
             if "Smile Care" in (e.get("text") or "")]
-    assert not late, ("a stopped job spoke after the stop", late)
+    assert not late, ("a stopped job spoke after the stop", late,
+                      "stop said", said,
+                      "tasks", [(t["id"], t["status"]) for t in
+                                app.store.tasks()],
+                      "events", [(e.get("seq"), e.get("type"),
+                                  (e.get("text") or e.get("name") or "")[:60])
+                                 for e in env.events(stop_at)][:30])
     await app.handle({"text": "suggest a name for my grey cat",
                       "message_id": 500})
     await app.handle({"text": "suggest a name for my black cat",
