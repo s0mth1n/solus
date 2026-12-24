@@ -24,6 +24,7 @@
 | evals/parity_checks.py|assert day.date() >= datetime.date.today(), (
 | tests/test_backupcheck.py|time.localtime(time.time() - 10 * 86400))
 | tests/test_backupcheck.py|time.localtime(time.time() - 86400))
+| tests/test_backupcheck.py|time.localtime(time.time() - age_days * 86400))
 | tests/test_day_fact_guard.py|assert row.endswith(_next_weekday_on("friday", date.today())), row
 | tests/test_day_fact_keeps_the_clock.py|else datetime.date.today())
 | tests/test_day_fact_next_weekday.py|else datetime.date.today())
