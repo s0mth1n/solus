@@ -95,11 +95,22 @@ def _front_door(app, text="do the thing", message_id=1):
         delivery = asyncio.create_task(app._delivery_loop())
         try:
             await app.handle({"text": text, "message_id": message_id})
+            # WAIT FOR THE JOB TO END AND THE CHAT TO GO QUIET, NOT FOR THE
+            # FIRST LINE (12-23). The first line can be the start line ("Looking
+            # at that now."), which goes out by design when the job takes
+            # longer than its wait; on a loaded CI runner it did, this returned
+            # with only that line, and the answer under test came after (main
+            # CI, 4 runs, all three tests here).
+            quiet, last = 0.0, -1
             for _ in range(400):
-                if any(k in ("text", "doc") for k, _ in app.tg.sent):
+                n = len(app.tg.sent)
+                if n != last:
+                    last, quiet = n, 0.0
+                else:
+                    quiet += 0.05
+                if n and quiet >= 0.5 and not app.store.running_tasks():
                     break
                 await asyncio.sleep(0.05)
-            await asyncio.sleep(0.15)
             return [b for k, b in app.tg.sent if k in ("text", "doc")]
         finally:
             delivery.cancel()

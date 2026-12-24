@@ -447,6 +447,10 @@ def _js_str(s: str) -> str:
     return json.dumps(s)
 
 
+#: how long a launched Chromium may take to answer on its debugging port
+START_WAIT_S = 45.0
+
+
 class Browser(FormOps):
     def __init__(self, endpoint: str | None = None, chromium: str | None = None,
                  autolaunch: bool = True, profile_dir: str = "",
@@ -504,15 +508,31 @@ class Browser(FormOps):
                 if not self.autolaunch:
                     raise BrowserError("cannot reach Chromium on " + self.endpoint)
                 await self._launch()
-                for _ in range(40):
+                # A COLD START CAN TAKE LONGER THAN TEN SECONDS (12-24). The
+                # wait was 40 x 0.25 s; the first Chromium on a loaded box,
+                # with a fresh profile and nothing in the disk cache, went past
+                # it, and the step failed with "Chromium did not start" while
+                # the browser was still on its way (main CI: always the first
+                # browser test of a run, 6 runs, after the port collisions were
+                # gone). It now waits up to START_WAIT_S while the process is
+                # alive, and stops at once, saying so, when it has exited.
+                loop = asyncio.get_running_loop()
+                end = loop.time() + START_WAIT_S
+                while True:
                     await asyncio.sleep(0.25)
                     try:
                         await self._version()
                         break
                     except Exception:
-                        continue
-                else:
-                    raise BrowserError("Chromium did not start")
+                        pass
+                    rc = self._proc.returncode if self._proc else None
+                    if rc is not None:
+                        raise BrowserError(
+                            f"Chromium exited while starting (exit {rc})")
+                    if loop.time() >= end:
+                        raise BrowserError(
+                            f"Chromium did not start within "
+                            f"{int(START_WAIT_S)} seconds")
             async with httpx.AsyncClient(timeout=5) as c:
                 r = await c.put(self.endpoint + "/json/new?about:blank")
                 if r.status_code >= 400:  # older builds want GET
