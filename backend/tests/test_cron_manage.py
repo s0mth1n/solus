@@ -924,6 +924,11 @@ def test_a_late_catch_up_in_quiet_hours_says_when_it_will_run(tmp_path):
 
 def test_recurring_late_within_grace_fires_marked_late(tmp_path):
     app, srv = make_app(tmp_path, [])
+    # Quiet hours are not under test here. A job we timed that lands inside
+    # them is held to their end by design, so in the last hour before 07:00
+    # in the test zone next_due came out as 07:00 and this failed (main CI,
+    # 12-21 at 06:15 and 06:40 IST, and 12-24 at 06:50). They are off here.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     now = time.time()
     # a 1-hour job 5 minutes late: inside grace, it runs, marked late
     sid = app.store.schedule_add(3600, now - 300, "water the plants")
