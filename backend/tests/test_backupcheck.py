@@ -42,8 +42,17 @@ def _live(tmp_path, messages=5, facts=3):
     return str(data)
 
 
-def _backup(data, *, age_days=1, name="solus-20261216-000000.db", truncate=0):
-    """A snapshot taken the way the weekly job takes it."""
+def _backup(data, *, age_days=1, name=None, truncate=0):
+    """A snapshot taken the way the weekly job takes it.
+
+    THE NAME CARRIES THE AGE (12-24). The check reads a backup's age from the
+    stamp in its name, and the default name was a fixed 20261216-000000: a
+    "fresh" backup turned 8 days old on 12-24 and two tests failed from that
+    day on (main CI). The default name is now stamped age_days ago."""
+    if name is None:
+        stamp = time.strftime("%Y%m%d-%H%M%S",
+                              time.localtime(time.time() - age_days * 86400))
+        name = f"solus-{stamp}.db"
     live = os.path.join(data, "stick.db")
     dst = os.path.join(data, "backups", name)
     src = sqlite3.connect(live)
@@ -122,15 +131,15 @@ def test_no_backup_at_all_says_so(tmp_path):
 
 def test_a_late_backup_is_worth_a_line(tmp_path):
     data = _live(tmp_path)
-    _backup(data, age_days=1)
+    young = _backup(data, age_days=1)
     fresh = B.verify(data)
     assert B.late(fresh) is False
-    old = _backup(data, age_days=10, name="solus-20261206-000000.db")
+    old = _backup(data, age_days=10)
     r = B.verify(data, old)
     assert r["ok"] is True
     assert B.late(r) is True
     # newest wins when nothing is named
-    assert B.newest(data).endswith("20261216-000000.db")
+    assert B.newest(data).endswith(os.path.basename(young))
 
 
 def test_the_boot_line_is_said_once_a_day(tmp_path):
