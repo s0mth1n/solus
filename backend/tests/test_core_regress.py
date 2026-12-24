@@ -51,6 +51,12 @@ def test_same_ok_call_repeated_is_cut_and_task_ends(tmp_path):
             assert await _until(
                 lambda: app.store.tasks()
                 and app.store.tasks()[0]["status"] != "running")
+            # the row ends before the line about it is delivered: keep the
+            # delivery running until it is, or 20 s (12-24: on a loaded CI
+            # runner the delivery was cancelled first and only the start line
+            # had been sent). The assert below still decides.
+            await _until(lambda: any("repeating" in t.lower()
+                                     for t in _texts(app)))
         finally:
             d.cancel()
     run(asyncio.wait_for(go(), 90))

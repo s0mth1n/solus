@@ -187,14 +187,23 @@ def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     try:
         # wait until it is inside the soak, then kill it the way a flaky VPS
         # or an OOM reaper would
-        for _ in range(120):
+        # UP TO THREE MINUTES, AND NEVER A KILL BEFORE THE SOAK (12-24). The
+        # wait was 30 s; on a loaded CI runner the install had not started the
+        # daemon by then, the loop fell through, the kill landed before the
+        # soak, and the test failed on a missing pid file - a different case
+        # from the one it is about (main CI, 4 runs).
+        reached = False
+        for _ in range(720):
             text = log.read_text(errors="replace")
             if "waiting 30s and asking it again" in text:
+                reached = True
                 break
             if proc.poll() is not None:
                 pytest.skip("the install finished before the soak: %s"
                             % text[-400:])
             time.sleep(0.25)
+        assert reached, ("the install never reached its soak in three "
+                         "minutes: %s" % log.read_text(errors="replace")[-600:])
         proc.kill()
         proc.wait(timeout=30)
         try:
