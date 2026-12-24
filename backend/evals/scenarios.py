@@ -1198,13 +1198,35 @@ async def a_day_with_stick(env):
     app.cfg.auto_memory = True          # on in production
     await env.start()
 
+    async def settle(quiet=1.0, cap=20.0):
+        """Wait until no new event has come for `quiet` seconds."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + cap
+        last, since_change = None, loop.time()
+        while loop.time() < end:
+            evs = env.events()
+            n = evs[-1].get("seq", 0) if evs else 0
+            if n != last:
+                last, since_change = n, loop.time()
+            elif loop.time() - since_change >= quiet:
+                return
+            await asyncio.sleep(0.05)
+
     async def ask(text, reply=True):
+        # A LATE LINE FROM THE LAST TURN IS NOT THIS TURN'S REPLY (12-24).
+        # The wait took the first reply after the send, and on a loaded
+        # runner a trailing line of the previous turn could land there: the
+        # wait ended before this message was handled, and the check after it
+        # read an empty todo list (main CI, once). The previous turn is let
+        # finish first, and this one is let finish after its reply.
+        await settle()
         since = (env.events() or [{"seq": 0}])[-1].get("seq", 0)
         await _say(env, text)
         if reply:
             await env.wait_for(lambda: [e for e in env.events(since)
                                         if e["type"] == "reply"],
                                f"a reply to {text!r}")
+            await settle(quiet=0.5)
         return [e.get("text") or "" for e in env.events(since)
                 if e["type"] == "reply"]
 
