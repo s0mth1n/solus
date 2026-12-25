@@ -1034,6 +1034,8 @@ dependencies = [
  "stick-safety",
  "stick-store",
  "stick-telegram",
+ "stick-upkeep",
+ "stick-web",
  "tokio",
 ]
 
@@ -1145,6 +1147,19 @@ dependencies = [
  "serde_json",
  "stick-core",
  "tokio",
+]
+
+[[package]]
+name = "stick-upkeep"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "stick-core",
+ "stick-safety",
+ "stick-store",
+ "stick-web",
 ]
 
 [[package]]
