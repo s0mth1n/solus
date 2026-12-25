@@ -402,8 +402,9 @@ impl Config {
         let search_searxng_url = search_cfg
             .map(|m| get_str(m, "searxng_url", ""))
             .unwrap_or_default();
-        let browser_enabled = browser_cfg
-            .and_then(|m| m.get("enabled"))
+        let browser_enabled = services
+            .and_then(|m| m.get("browser"))
+            .or_else(|| browser_cfg.and_then(|m| m.get("enabled")))
             .map(|v| flag_value(v, false))
             .unwrap_or(false);
         let browser_endpoint = browser_cfg
@@ -446,8 +447,12 @@ impl Config {
             .map(|m| get_u64(m, "speech_max_notes", 3))
             .unwrap_or(3)
             .clamp(1, 10) as usize;
-        let mcp_config_path = mcp_cfg
-            .map(|m| get_str(m, "config", ""))
+        let mcp_config_path = services
+            .and_then(|m| m.get("mcp_config"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string)
+            .or_else(|| mcp_cfg.map(|m| get_str(m, "config", "")))
             .unwrap_or_default();
 
         let cfg = Self {

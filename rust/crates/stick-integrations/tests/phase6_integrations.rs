@@ -313,6 +313,7 @@ async fn mcp_security_pins_schema_allowlist_and_http_client() {
         headers: Default::default(),
         allowed_hosts: vec![],
         pin: String::new(),
+        ..ServerCfg::default()
     };
     let fp1 = cfg1.fingerprint_hex8();
     cfg1.env.insert("TOKEN".into(), "secret-val-2".into());
@@ -359,6 +360,7 @@ async fn mcp_security_pins_schema_allowlist_and_http_client() {
         headers: Default::default(),
         allowed_hosts: vec![host],
         pin: String::new(),
+        ..ServerCfg::default()
     };
     let mut client = HttpMcpClient::new(hcfg, egress);
     let res = client.rpc("tools/list", json!({})).await.unwrap();
