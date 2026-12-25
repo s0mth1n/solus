@@ -61,7 +61,7 @@ pub fn host_of(url: &str) -> String {
         }
     };
     let authority = after
-        .split(['/', '?', '#'])
+        .split(['/', '\\', '?', '#'])
         .next()
         .unwrap_or("");
     let host_port = authority.rsplit('@').next().unwrap_or("");
@@ -87,4 +87,30 @@ pub fn blocked(url: &str) -> String {
         return format!("{host} is not on the allowed list");
     }
     String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_of_and_allow_deny_rules() {
+        assert_eq!(host_of("https://USER:PASS@SUB.EXAMPLE.COM.:8443/p?x=1#y"), "sub.example.com");
+        assert_eq!(host_of("https://evil.com\\@allowed.com/"), "evil.com");
+        assert_eq!(host_of("https://allowed.com@evil.com/"), "evil.com");
+        assert_eq!(host_of("http://[::1]:8080/x"), "::1");
+        assert_eq!(host_of("/relative/path"), "");
+
+        configure(
+            &["*.Example.COM.".to_string(), "bad.example.com".to_string()],
+            &["bad.example.com".to_string()],
+        );
+        assert!(blocked("https://example.com/").is_empty());
+        assert!(blocked("https://www.example.com/").is_empty());
+        assert!(!blocked("https://bad.example.com/").is_empty());
+        assert!(!blocked("https://sub.bad.example.com/").is_empty());
+        assert!(!blocked("https://notexample.com/").is_empty());
+        assert!(!blocked("https://evil.com\\@example.com/").is_empty());
+        configure(&[], &[]);
+    }
 }

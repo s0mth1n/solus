@@ -2428,3 +2428,17 @@ pub fn browser_outward(
     }
     String::new()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_wipe_matches_python_tier_rules() {
+        let high = default_high_patterns();
+        assert_eq!(classify_shell("cd ../../.. && rm -rf *", &high, "/home/u/data"), BLOCK);
+        assert_eq!(classify_shell("cd ../../.. && rm -rf *", &high, "/home/solus/workspace"), BLOCK);
+        assert_eq!(classify_shell("cd ../../.. && rm -rf *", &high, "/tmp/ws"), BLOCK);
+        assert_eq!(classify_shell("cd ../../.. && rm -rf *", &high, "/tmp/a/b/c"), HIGH);
+    }
+}

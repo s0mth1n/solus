@@ -105,7 +105,7 @@ fn real_path(raw: &str) -> String {
     }
     let mut existing = lex.clone();
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    while !existing.exists() {
+    while existing.symlink_metadata().is_err() {
         if let Some(name) = existing.file_name() {
             tail.push(name.to_os_string());
         } else {
@@ -115,7 +115,29 @@ fn real_path(raw: &str) -> String {
             break;
         }
     }
-    let mut base = std::fs::canonicalize(&existing).unwrap_or(existing);
+    let mut base = if let Ok(canon) = std::fs::canonicalize(&existing) {
+        canon
+    } else {
+        // Resolve dangling symlinks so a link targeting e.g. `~/.ssh/future`
+        // is judged at its real destination.
+        let mut cur = existing;
+        for _ in 0..16 {
+            let Ok(target) = std::fs::read_link(&cur) else {
+                break;
+            };
+            let next = if target.is_absolute() {
+                target
+            } else {
+                cur.parent().unwrap_or_else(|| Path::new("/")).join(target)
+            };
+            cur = lexical_clean(&next);
+            if let Ok(canon) = std::fs::canonicalize(&cur) {
+                cur = canon;
+                break;
+            }
+        }
+        cur
+    };
     for part in tail.into_iter().rev() {
         base.push(part);
     }
@@ -380,4 +402,31 @@ pub fn check_call(name: &str, args: &Value, cfg: Option<&DenyConfig>) -> Option<
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn denies_ssh_data_private_files_and_allows_out_and_sibling() {
+        let cfg = DenyConfig {
+            data_dir: "/tmp/stick-deny-test-data".to_string(),
+            deny_paths: vec!["/tmp/stick-deny-extra".to_string()],
+            loaded_from: Some("/tmp/stick-cfg/config.yaml".to_string()),
+            ..DenyConfig::default()
+        };
+        assert!(refuse("~/.ssh/id_rsa", Some(&cfg), None).unwrap().starts_with("denied:"));
+        assert!(refuse_command("cat $HOME/.ssh/id_rsa", Some(&cfg)).is_some());
+        assert!(refuse("/tmp/stick-deny-test-data/stick.db", Some(&cfg), None).is_some());
+        assert!(refuse("/tmp/stick-deny-test-data/app_token", None, Some("/tmp/stick-deny-test-data")).is_some());
+        assert!(refuse("/tmp/stick-deny-test-data/secrets.json", Some(&cfg), None).is_some());
+        assert!(refuse("/tmp/stick-deny-test-data/out/notes.txt", Some(&cfg), None).is_none());
+        assert!(refuse("/tmp/stick-deny-test-data2/notes.txt", Some(&cfg), None).is_none());
+        assert!(refuse("/tmp/stick-deny-extra/secret.txt", Some(&cfg), None).is_some());
+        assert!(refuse("/tmp/stick-cfg/stick.env", Some(&cfg), None).unwrap().starts_with("I will not read"));
+        assert!(check_call("read_file", &json!({"path": "~/.ssh/id_rsa"}), Some(&cfg)).is_some());
+        assert!(check_call("shell", &json!({"command": "cp /tmp/stick-cfg/config.yaml /tmp/x"}), Some(&cfg)).is_some());
+    }
 }

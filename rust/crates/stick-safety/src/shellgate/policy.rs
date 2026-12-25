@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::pathutil;
 
 use super::allowlist::is_known_safe;
-use super::ast_view::{iter_commands, parse, Command, Word};
+use super::ast_view::{iter_commands, iter_pipelines, parse, Command, Program, Word};
 use super::rails::{classify_program, decision, Context, Decision, ALLOW, ASK};
 use super::resolve::{
     inline_code_flags, resolve_ref, Resolved, COMMAND_RUNNERS, SHELL_RUNNERS,
@@ -86,6 +86,10 @@ fn classify_source(source: &str, ctx: &Context, config: &Config, depth: usize) -
         }
     }
 
+    if let Some(piped) = check_piped_heredoc_scripts(&program, ctx, config, depth) {
+        return piped;
+    }
+
     for (command, res) in &resolved {
         let Some(base) = res.basename.as_deref() else {
             return decision(
@@ -99,6 +103,18 @@ fn classify_source(source: &str, ctx: &Context, config: &Config, depth: usize) -
             if let Some(flags) = inline_code_flags(base) {
                 for (index, arg) in res.args.iter().enumerate() {
                     let Some(arg_s) = arg.as_deref() else {
+                        if let Some(word) = res.words.get(index) {
+                            if base.starts_with("python") && word.text.starts_with("-c") && word.dynamic {
+                                return decision(
+                                    ASK,
+                                    "opaque-code",
+                                    format!(
+                                        "This runs {base} code that is built at run time, so I cannot tell what it does."
+                                    ),
+                                    clip120(&command.text),
+                                );
+                            }
+                        }
                         continue;
                     };
                     let head = arg_s.split_once('=').map(|(k, _)| k).unwrap_or(arg_s);
@@ -165,8 +181,89 @@ fn classify_source(source: &str, ctx: &Context, config: &Config, depth: usize) -
 
 fn awk_can_exec(res: &Resolved) -> bool {
     res.args.iter().filter_map(|a| a.as_deref()).any(|arg| {
-        arg.contains("system(") || arg.contains("| \"") || arg.contains("| getline")
+        arg.contains("system(")
+            || arg.contains("| \"")
+            || arg.contains("|\"")
+            || arg.contains("| getline")
+            || arg.contains("|getline")
     })
+}
+
+fn check_piped_heredoc_scripts(
+    program: &Program,
+    ctx: &Context,
+    config: &Config,
+    depth: usize,
+) -> Option<Decision> {
+    for stages in iter_pipelines(program) {
+        let resolved: Vec<Resolved> = stages.iter().map(resolve_ref).collect();
+        for (i, (cmd, res)) in stages.iter().zip(resolved.iter()).enumerate() {
+            let Some(base) = res.basename.as_deref() else {
+                continue;
+            };
+            if !SHELL_RUNNERS.contains(&base) {
+                continue;
+            }
+            if !matches!(script_from_runner(cmd, res), ScriptKind::Stdin) {
+                continue;
+            }
+            for j in (0..i).rev() {
+                if resolved[j].basename.as_deref() != Some("cat") {
+                    continue;
+                }
+                for redirect in &stages[j].redirects {
+                    if !matches!(redirect.op.as_str(), "<<" | "<<<") {
+                        continue;
+                    }
+                    if let Some(body) = redirect.heredoc.as_deref() {
+                        if depth >= config.max_script_depth {
+                            return Some(decision(
+                                ASK,
+                                "parse-error",
+                                "This nests scripts deeper than I follow, so I cannot tell what it does.",
+                                "",
+                            ));
+                        }
+                        if let Some(found) = recurse(body, ctx, config, depth) {
+                            return Some(found);
+                        }
+                    } else if redirect.op == "<<<" {
+                        let resolved_text = if config.resolve_substitutions {
+                            static_script_text(redirect.dest.as_ref(), depth)
+                        } else {
+                            None
+                        };
+                        match resolved_text {
+                            Some(s) => {
+                                if depth >= config.max_script_depth {
+                                    return Some(decision(
+                                        ASK,
+                                        "parse-error",
+                                        "This nests scripts deeper than I follow, so I cannot tell what it does.",
+                                        "",
+                                    ));
+                                }
+                                if let Some(found) = recurse(&s, ctx, config, depth) {
+                                    return Some(found);
+                                }
+                            }
+                            None => {
+                                return Some(decision(
+                                    ASK,
+                                    "opaque-code",
+                                    format!(
+                                        "This runs {base} code built at run time, so I cannot tell what it does."
+                                    ),
+                                    clip120(&cmd.text),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 enum ScriptKind<'a> {
@@ -183,6 +280,8 @@ fn script_from_runner<'a>(command: &'a Command, res: &'a Resolved) -> ScriptKind
             if matches!(redirect.op.as_str(), "<<" | "<<<") {
                 return ScriptKind::Heredoc(body.clone());
             }
+        } else if redirect.op == "<<<" && redirect.dest.is_some() {
+            return ScriptKind::Dynamic(redirect.dest.as_ref());
         }
     }
     let args = &res.args;
@@ -192,7 +291,15 @@ fn script_from_runner<'a>(command: &'a Command, res: &'a Resolved) -> ScriptKind
         let Some(arg) = args[i].as_deref() else {
             return ScriptKind::Dynamic(words.get(i));
         };
-        if arg == "--" || arg.starts_with("--") {
+        if arg == "--" {
+            i += 1;
+            continue;
+        }
+        if matches!(arg, "--rcfile" | "--init-file" | "-o" | "-O" | "+o" | "+O") {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--") {
             i += 1;
             continue;
         }
@@ -251,7 +358,10 @@ fn nested_script(
     let base = res.basename.as_deref()?;
     if base == "eval" {
         let mut parts = Vec::new();
-        for word in &res.words {
+        for (idx, word) in res.words.iter().enumerate() {
+            if idx == 0 && word.literal().as_deref() == Some("--") {
+                continue;
+            }
             if let Some(lit) = word.literal() {
                 parts.push(lit);
                 continue;
@@ -339,7 +449,12 @@ fn nested_script(
             let loader = config.script_loader.as_ref()?;
             let text = loader(&path)?;
             if depth >= config.max_script_depth {
-                return None;
+                return Some(decision(
+                    ASK,
+                    "parse-error",
+                    "This nests scripts deeper than I follow, so I cannot tell what it does.",
+                    "",
+                ));
             }
             return recurse(&text, ctx, config, depth);
         }
@@ -354,4 +469,56 @@ fn nested_script(
         ));
     }
     recurse(&script, ctx, config, depth)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shellgate::rails::REFUSE;
+
+    #[test]
+    fn piped_heredoc_and_herestring_are_shell_script() {
+        let d = classify("cat <<'EOF' | sh\nrm -rf /x\nEOF", "/work", Some("/home/u"), None);
+        assert_eq!(d.verdict, REFUSE);
+        let d2 = classify("cat <<'EOF' | bash\nrm -rf /\nEOF", "/work", Some("/home/u"), None);
+        assert_eq!(d2.verdict, REFUSE);
+        assert_eq!(d2.rule, "catastrophic-delete");
+        let d3 = classify("cat <<< 'rm -rf /x' | sh", "/work", Some("/home/u"), None);
+        assert_eq!(d3.verdict, REFUSE);
+        let d4 = classify("cat <<< \"$X\" | sh", "/work", Some("/home/u"), None);
+        assert_eq!(d4.verdict, ASK);
+        let d5 = classify("sh <<< \"$X\"", "/work", Some("/home/u"), None);
+        assert_eq!(d5.verdict, ASK);
+    }
+
+    #[test]
+    fn shell_options_before_c_still_recurse() {
+        let d = classify("bash -o pipefail -c 'rm -rf /'", "/work", Some("/home/u"), None);
+        assert_eq!(d.verdict, REFUSE);
+        assert_eq!(d.rule, "catastrophic-delete");
+        let d2 = classify("eval -- 'rm -rf /'", "/work", Some("/home/u"), None);
+        assert_eq!(d2.verdict, REFUSE);
+        assert_eq!(d2.rule, "catastrophic-delete");
+    }
+
+    #[test]
+    fn substitutions_assignments_and_headers_are_classified() {
+        let d = classify("x=$(chmod -R 777 /)", "/work", Some("/home/u"), None);
+        assert_eq!(d.verdict, REFUSE);
+        assert_eq!(d.rule, "permission-change");
+        let d2 = classify("const s = `rm -rf ~`", "/work", Some("/home/u"), None);
+        assert_eq!(d2.verdict, REFUSE);
+        assert_eq!(d2.rule, "catastrophic-delete");
+        let d3 = classify("x=$(kill -9 1)", "/work", Some("/home/u"), None);
+        assert_eq!(d3.verdict, REFUSE);
+        assert_eq!(d3.rule, "system-control");
+        let d4 = classify("echo $(reboot)", "/work", Some("/home/u"), None);
+        assert_eq!(d4.verdict, ASK);
+        assert_eq!(d4.rule, "system-power");
+
+        let d5 = classify("cd ../../.. && rm -rf *", "/home/solus/workspace", Some("/home/solus"), None);
+        assert_eq!(d5.verdict, REFUSE);
+        assert_eq!(d5.rule, "catastrophic-delete");
+        assert_eq!(crate::shellgate::tiers::tier_for(&d5), "block");
+    }
 }

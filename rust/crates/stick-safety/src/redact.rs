@@ -924,20 +924,20 @@ fn word_or_dot_before(text: &str, pos: usize) -> bool {
     }
 }
 
-fn starts_scheme_word(value: &str, schemes: &[&str]) -> bool {
-    let lower = value.to_ascii_lowercase();
-    for raw in schemes {
-        let scheme = *raw;
-        if lower.starts_with(scheme) {
-            let next = lower[scheme.len()..].chars().next();
-            match next {
-                None => return true,
-                Some(c) if !(c.is_alphanumeric() || c == '_') => return true,
-                _ => {}
-            }
-        }
+fn floor_boundary(s: &str, mut i: usize) -> usize {
+    i = i.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
     }
-    false
+    i
+}
+
+fn ceil_boundary(s: &str, mut i: usize) -> usize {
+    i = i.min(s.len());
+    while i < s.len() && !s.is_char_boundary(i) {
+        i += 1;
+    }
+    i
 }
 
 fn apply_rule(text: &str, rule: &Rule, marker: &str) -> (String, usize) {
@@ -1014,10 +1014,10 @@ fn apply_rule(text: &str, rule: &Rule, marker: &str) -> (String, usize) {
             }
             RuleKind::AuthHeader => {
                 let value = caps.get(2)?.as_str();
-                if starts_scheme_word(
-                    value,
-                    &["basic", "bearer", "digest", "token", "apikey", "hmac"],
-                ) || starts_ci(value, "[redacted")
+                if ["basic", "bearer", "digest", "token", "apikey", "hmac"]
+                    .iter()
+                    .any(|s| value.eq_ignore_ascii_case(s))
+                    || starts_ci(value, "[redacted")
                 {
                     return None;
                 }
@@ -1111,8 +1111,8 @@ fn redact_pem(text: &str) -> String {
             }
         };
         let header_end = i + m.end();
-        let limit = (header_end + PEM_CAP).min(n);
-        let search_end = (limit + 60).min(n);
+        let limit = ceil_boundary(text, header_end.saturating_add(PEM_CAP));
+        let search_end = floor_boundary(text, limit.saturating_add(60));
         let end = if header_end <= search_end {
             let tail = &text[header_end..search_end];
             match p.pem_end.find(tail) {
@@ -1810,5 +1810,134 @@ mod tests {
         assert!(changed >= 1);
         assert!(out[0]["content"].as_str().unwrap().contains("4417"));
         assert!(!out[1]["content"].as_str().unwrap().contains("gsk_"));
+    }
+
+    #[test]
+    fn auth_header_with_hyphenated_token_is_redacted() {
+        let out = redact("Authorization: Bearer token-abc123def456");
+        assert!(!out.contains("token-abc123def456"), "{out}");
+        assert!(out.contains("[redacted]"), "{out}");
+        let out2 = redact_credentials("Authorization: basic.secret.jwt");
+        assert!(!out2.contains("basic.secret.jwt"), "{out2}");
+    }
+
+    #[test]
+    fn pem_with_multibyte_utf8_near_cap_does_not_panic() {
+        let prefix = format!("-----BEG{} PRIVATE KEY-----\n", "IN");
+        let body = "é".repeat(PEM_CAP / 2 + 50);
+        let text = format!("{prefix}{body}\n-----END PRIVATE KEY-----");
+        let out = redact(&text);
+        assert!(out.contains("[redacted]"), "{out}");
+    }
+
+    #[test]
+    fn secret_leak_table_shapes_and_benign_shapes() {
+        let leaks: Vec<(&str, String, bool)> = vec![
+            ("openai project", format!("sk-proj-{}", "aB1cD2eF".repeat(8)), true),
+            ("anthropic", format!("sk-ant-api03-{}", "aB1cD2eF".repeat(10)), true),
+            ("google api", format!("AIza{}", "aB1cD2eF90".repeat(3) + "AbCdE"), true),
+            ("google oauth", format!("GOCSPX-{}", "aB1cD2eF90".repeat(3)), true),
+            ("google refresh", format!("1//0g{}", "aB1cD2eF90".repeat(6)), true),
+            ("github classic", format!("ghp_{}", "aB1cD2eF9".repeat(4)), true),
+            ("github fine", format!("github_pat_11{}_{}", "aB1cD2eF90".repeat(2), "xY9zW8vU7t".repeat(5) + "AbCdEfGhI"), true),
+            ("slack bot", format!("xo{}b-1234567890123-1234567890123-{}", "x", "aB1cD2eF".repeat(3)), true),
+            ("slack webhook", format!("https://hooks.slack.com/services/T0ABCDEF12/B0ABCDEF12/{}", "aB1cD2eF".repeat(3)), true),
+            ("discord webhook", format!("https://discord.com/api/webhooks/1234567890123456/{}", "aB1cD2eF".repeat(8)), true),
+            ("discord bot", format!("MTA{}.{}.{}", "aB1cD2eF90".repeat(2) + "xyz", "aB1cD2", "aB1cD2eF90".repeat(3) + "abcdefgh"), true),
+            ("telegram bot", format!("123456789:AA{}", "aB1cD2eF90_".repeat(3)), true),
+            ("aws key id", format!("AK{}AIOSFODNN7EXAMPLE", "I"), true),
+            ("stripe live", format!("sk_live_51{}", "aB1cD2eF90".repeat(4)), true),
+            ("stripe webhook", format!("whsec_{}", "aB1cD2eF".repeat(4)), true),
+            ("jwt", format!("eyJ{}.eyJ{}.{}", "aB1cD2eF90".repeat(2), "aB1cD2eF90".repeat(3), "aB1cD2eF90".repeat(4) + "abc"), true),
+            ("vault", format!("hvs.{}", "aB1cD2eF90".repeat(9)), true),
+            ("atlassian", format!("ATATT3x{}={}", "aB1cD2eF90".repeat(15), "ABCDEF12"), true),
+            ("supabase", format!("sbp_{}", "0123456789abcdef".repeat(2) + "01234567"), true),
+            ("shopify", format!("shpss_{}", "0123456789abcdef".repeat(2)), true),
+            ("twilio", format!("SK{}", "0123456789abcdef".repeat(2)), true),
+            ("sendgrid", format!("SG.{}.{}", "aB1cD2eF90".repeat(2) + "xy", "aB1cD2eF90".repeat(4) + "xyz"), true),
+            ("age", format!("AGE-SECRET-KEY-1{}", "ABCDEFGHIJ0123456789".repeat(2) + "ABCDEFGHIJKLMNOPQR"), true),
+            ("postman", format!("PMAK-{}-{}", "0123456789abcdef01234567", "0123456789abcdef0123456789abcdef01"), true),
+            ("new relic", format!("NRAK-{}", "ABCDEFGHI0123456789ABCDEFGH"), true),
+            ("databricks", format!("dapi{}", "0123456789abcdef".repeat(2)), true),
+            ("pem", format!("-----BEG{} OPENSSH PRIVATE KEY-----\nabcdefghij0123456789abcdefghij0123456789\n-----END OPENSSH PRIVATE KEY-----", "IN"), true),
+            ("url userinfo", "https://admin:SecretPass1234@example.com/p".to_string(), false),
+            ("postgres url", "postgresql://app:SecretPass123456@db.example.com/app".to_string(), false),
+            ("dotenv secret", format!("SECRET_KEY_BASE={}", "0123456789abcdef".repeat(2) + "01234567"), false),
+            ("dotenv hash", "DJANGO_SECRET=k#9xq!2mz@7vw$4pQ".to_string(), false),
+            ("sentry dsn", format!("SENTRY_DSN=https://{}@o123456.ingest.sentry.io/1234567", "0123456789abcdef".repeat(2)), false),
+            ("aws secret unlabelled", "k7P2m9Q4r1T6w/8xZ3b5N0c/4vY1h6J9d2F8g3K5".to_string(), false),
+            ("b64 unlabelled", "a9B8c7D6e5F4g3H2i1J0+k9L8m7N6o5P4q3R2s1/t9U8v7W6".to_string(), false),
+            ("urlsafe unlabelled", "a9B8c7D6e5F4g3H2i1J0_k9L8m7N6o5P4q3R2s1-t9U".to_string(), false),
+        ];
+
+        for (name, val, chat) in &leaks {
+            let needle = if val.starts_with("-----BEGIN") {
+                val.lines().nth(1).unwrap()
+            } else if let Some((_, rhs)) = val.split_once('=') {
+                if !val.starts_with("eyJ") && !val.starts_with("ATATT3") { rhs } else { val.as_str() }
+            } else {
+                val.as_str()
+            };
+            let needle = if needle.contains("://") && needle.contains('@') && !needle.contains("/api/") {
+                let auth = needle.split("://").nth(1).unwrap().split('@').next().unwrap();
+                auth.split(':').next_back().unwrap()
+            } else {
+                needle
+            };
+            let tail: String = needle.chars().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
+            let text = format!("here it is: {val} - keep it safe");
+            for (label, out) in [
+                ("redact", redact(&text)),
+                ("redact_credentials", redact_credentials(&text)),
+                ("redact_egress", redact_egress(&text)),
+                ("log_text", log_text(&text)),
+            ] {
+                assert!(!out.contains(&tail), "{name} leaked via {label}: {out}");
+            }
+            if *chat {
+                let out = redact_literals(&format!("Here is the key: {val}"));
+                assert!(!out.contains(&tail), "{name} leaked via redact_literals: {out}");
+            }
+        }
+
+        let end_tok = "a9B8c7D6e5F4g3H2i1J0_k9L8m7N6o5P4q3R2s1-";
+        for s in [
+            format!("the key is {end_tok}."),
+            format!("the key is {end_tok}. Next"),
+        ] {
+            assert!(!redact(&s).contains(end_tok), "{s}");
+            assert!(!redact_credentials(&s).contains(end_tok), "{s}");
+        }
+
+        let benign = [
+            "commit 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39 fixed it",
+            "see 4f2a9c1 for the fix",
+            "request 123e4567-e89b-12d3-a456-426614174000 failed",
+            "sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "md5 d41d8cd98f00b204e9800998ecf8427e",
+            "your order #112-3456789-1234567 shipped, tracking 1Z999AA10123456784",
+            "ULID 01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "https://github.com/s0mth1n/solus/blob/main/backend/stick/redact.py",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "class ThisIsAVeryLongJavaClassNameFactoryBean2 extends Base",
+            "saved IMG_20241219_143022_HDR_Portrait_Mode2.jpg to the folder",
+            "VID_20231105_WA0012_Final_Edit_Version3.mp4",
+            "def skill_catalog_entries_for_import_v2(self):",
+            "skeleton_animation_controller = load()",
+            "from sklearn_preprocessing_pipeline import x",
+            "glc_config_default_values_for_all and r8_register_allocation_table_x",
+            "cache key-d41d8cd98f00b204e9800998ecf8427e was evicted",
+            "pinned to QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG on ipfs",
+            "android/app/src/main/java/com/solus/app/MainActivity2.kt",
+            "\"integrity\": \"sha512-9tGbwB5h1Kp3mXq2Zr7sYv4nLd8cFe0aHj6iUo+PwQ/xRgTkMlNzVyCbE1sD2fA3gH4jK5lM6nO7pQ8rS9tU0vW==\"",
+            "the meeting is at 4pm and the room code is on the door",
+        ];
+        for text in benign {
+            assert_eq!(redact(text), text, "redact altered benign: {text}");
+            assert_eq!(redact_credentials(text), text, "redact_credentials altered benign: {text}");
+            assert_eq!(redact_egress(text), text, "redact_egress altered benign: {text}");
+            assert_eq!(redact_literals(text), text, "redact_literals altered benign: {text}");
+            assert_eq!(log_text(text), text, "log_text altered benign: {text}");
+        }
     }
 }
