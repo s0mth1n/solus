@@ -142,6 +142,8 @@ pub struct Config {
     pub mem_resume_percent: u8,
     pub disk_warn_percent: u8,
     pub jobs_poll_s: u64,
+    /// How long an approval card stays good.
+    pub approval_ttl_minutes: u64,
     pub reminder_poll_s: u64,
     pub daily_fire_cap: u32,
     pub key_setaside_after: u32,
@@ -500,6 +502,7 @@ impl Config {
             mem_resume_percent: get_u64(obj, "mem_resume_percent", 70) as u8,
             disk_warn_percent: get_u64(obj, "disk_warn_percent", 85) as u8,
             jobs_poll_s: get_u64(obj, "jobs_poll_s", 60),
+            approval_ttl_minutes: get_u64(obj, "approval_ttl_minutes", 30).max(1),
             reminder_poll_s: get_u64(obj, "reminder_poll", 20),
             daily_fire_cap: get_u64(obj, "daily_fire_cap", 20) as u32,
             key_setaside_after: get_u64(obj, "key_setaside_after", 3) as u32,

@@ -1512,6 +1512,7 @@ impl Agent {
                             r.beat("alive", now);
                             r.flush_to_store(sh.store.as_ref(), now);
                             r.waiting("alive", "sleeping between pulses", Some(20.0));
+                            expire_cards(&sh).await;
                             tokio::select! {
                                 _ = sd.notified() => return Ok(()),
                                 _ = sh.clock.sleep(Duration::from_secs(20)) => {}
@@ -1835,6 +1836,10 @@ impl Agent {
             role_restricted,
             None,
         )
+    }
+
+    pub async fn expire_old_cards(&self) {
+        expire_cards(&self.shared).await;
     }
 
     /// Deliver any finished tasks whose `delivered` flag is still `0`.
@@ -4459,6 +4464,54 @@ fn parse_callback_data(data: &str) -> Option<(bool, &str, bool)> {
     None
 }
 
+fn card_ttl_s(shared: &AgentShared) -> f64 {
+    let minutes = shared
+        .cfg_snapshot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map_or(30, |c| c.approval_ttl_minutes);
+    minutes as f64 * 60.0
+}
+
+fn expired_line(shared: &AgentShared, asked_at: f64) -> String {
+    let at = stick_core::tz::fmt_in(&shared.timezone, asked_at + card_ttl_s(shared), "%H:%M")
+        .unwrap_or_else(|_| "an earlier time".to_string());
+    format!("This card expired at {at}. Nothing happened - ask me again if you still want it.")
+}
+
+/// Close the cards whose window has passed and say so, once.
+async fn expire_cards(shared: &AgentShared) {
+    let now = shared.clock.now_unix();
+    let ttl = card_ttl_s(shared);
+    let gone: Vec<PendingOwnerApproval> = {
+        let mut map = shared
+            .pending_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let old: Vec<String> = map
+            .iter()
+            .filter(|(_, p)| now - p.asked_at > ttl)
+            .map(|(id, _)| id.clone())
+            .collect();
+        old.iter().filter_map(|id| map.remove(id)).collect()
+    };
+    let Some(first) = gone.first() else {
+        return;
+    };
+    for card in &gone {
+        if let Some(task) = card.task_id {
+            let note = "The approval card expired unanswered; nothing was run.";
+            let _ = shared.store.task_note_add(task, note, "handback", now);
+        }
+    }
+    let mut line = expired_line(shared, first.asked_at);
+    if gone.len() > 1 {
+        line = format!("{line} ({} cards in all.)", gone.len());
+    }
+    send_and_record(shared, first.chat_id, None, first.thread_id, &line, true).await;
+}
+
 async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &str, data: &str) {
     let Some((approved, ap_id, want_always)) = parse_callback_data(data) else {
         let mut fields = Map::new();
@@ -4507,6 +4560,13 @@ async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &
         return;
     };
     let now = shared.clock.now_unix();
+    // A card is for now, not for whenever it is next scrolled past.
+    if now - item.asked_at > card_ttl_s(shared) {
+        let _ = shared.channel.answer_callback(callback_id, "Expired.").await;
+        let line = expired_line(shared, item.asked_at);
+        send_and_record(shared, item.chat_id, None, item.thread_id, &line, true).await;
+        return;
+    }
     let principal = consent::Principal::telegram_button(&ev.from_id.to_string());
     if !approved {
         let _ = shared.channel.answer_callback(callback_id, "Denied.").await;

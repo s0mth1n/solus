@@ -748,3 +748,33 @@ async fn words_for_another_person_wait_for_his_tap() {
     agent.app_approval_decide(&id, true, None, None).await.unwrap();
     assert_eq!(to_her(&chan), vec!["Dinner at eight?".to_string()]);
 }
+
+/// A card tapped long after it was shown runs nothing.
+#[tokio::test]
+async fn an_old_approval_card_runs_nothing() {
+    let tmp = TempDir::new("oldcard");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let meera = stick_knowledge::people::ensure(store.as_ref(), "Meera", None, 1.0).unwrap();
+    stick_knowledge::people::set_telegram(store.as_ref(), meera, 777).unwrap();
+    let chan = Arc::new(MockChannel::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_call_resp("c1", "send_person", json!({"name": "Meera", "words": "Dinner?"})),
+        text_resp("It is on a card."),
+    ]));
+    let clock = Arc::new(FakeClock::new(1_700_000_000.0));
+    let agent = Agent::new(
+        10,
+        store,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&chan) as Arc<dyn Channel>,
+        Arc::clone(&clock) as Arc<dyn stick_core::Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.process_batch(vec![msg_event(1, "ask Meera about dinner")]).await;
+    let id = agent.app_approval_pending()[0]["id"].as_str().unwrap().to_string();
+    clock.set(1_700_000_000.0 + 3.0 * 3600.0);
+    let _ = agent.app_approval_decide(&id, true, None, None).await;
+    assert!(chan.sent.lock().unwrap().iter().all(|m| m.chat_id != 777));
+    assert!(chan.texts().iter().any(|t| t.contains("expired")));
+}
