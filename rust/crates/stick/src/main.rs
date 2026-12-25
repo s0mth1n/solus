@@ -377,6 +377,9 @@ impl AppEventSink for LateAppSink {
     }
 }
 
+/// How often the agent stamps `alive_ts`.
+const PULSE_S: f64 = 20.0;
+
 struct DaemonAppHooks {
     agent: Arc<Agent>,
     sqlite: Arc<SqliteStore>,
@@ -612,6 +615,17 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     } else {
         None
     };
+    // How long it was gone, from the last pulse of the run that died.
+    let restart_line = restart_line.map(|line| {
+        let pulse = sqlite.kv_get("alive_ts").ok().flatten();
+        match stick_agent::backonline::downtime("killed", pulse.as_deref(), None, now, PULSE_S) {
+            Some((least, most)) => format!(
+                "{line} I was down for {}.",
+                stick_agent::backonline::down_words(least, most)
+            ),
+            None => line,
+        }
+    });
     let _ = sqlite.kv_set("prev_exit", "killed");
 
     {
