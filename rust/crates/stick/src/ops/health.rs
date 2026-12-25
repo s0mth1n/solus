@@ -28,40 +28,9 @@ pub fn pid_alive(pid: u32) -> bool {
     cmd.contains("stick") || cmd.contains("solus")
 }
 
-/// Inspect `stick.lock` state via `/proc/locks` inode match (pure safe Rust).
+/// Inspect `stick.lock` state by asking the kernel via `dirlock::state`.
 pub fn lock_state(data_dir: &Path) -> String {
-    let path = data_dir.join("stick.lock");
-    if !path.exists() {
-        return "missing".to_string();
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(meta) = fs::metadata(&path) {
-            let ino = meta.ino();
-            if let Ok(locks) = fs::read_to_string("/proc/locks") {
-                for line in locks.lines() {
-                    if !line.contains("FLOCK") {
-                        continue;
-                    }
-                    // Field format: `<idx>: FLOCK ADVISORY WRITE <pid> <maj>:<min>:<ino> 0 EOF`
-                    if let Some(id_tok) = line.split_whitespace().nth(5) {
-                        if let Some(lock_ino_s) = id_tok.rsplit(':').next() {
-                            if lock_ino_s.parse::<u64>().ok() == Some(ino) {
-                                return "held".to_string();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if let Some(pid) = read_pid(data_dir) {
-        if pid_alive(pid) {
-            return "held".to_string();
-        }
-    }
-    "free".to_string()
+    stick_upkeep::dirlock::state(data_dir)
 }
 
 fn proc_start_wall(pid: u32) -> Option<f64> {

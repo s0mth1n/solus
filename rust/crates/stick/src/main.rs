@@ -26,6 +26,10 @@ use stick_llm::ProviderChain;
 use stick_safety::{consent, secondfactor, secrets};
 use stick_store::{backup, budget, rollup, usage, SqliteStore};
 use stick_telegram::TelegramClient;
+use stick_upkeep::{
+    configguard, crashnote, dirlock, diskfull, diskguard, modes, pricing, providerenv, unitrecord,
+};
+use stick_web::{Egress, Policy};
 
 fn main() {
     // Carry over legacy SOLUS_* variables before starting Tokio worker threads.
@@ -493,7 +497,35 @@ impl AppHooks for DaemonAppHooks {
 
 async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     let env = OsEnv;
-    let cfg = Config::load_with_env(cfg_path, &env).map_err(|e| e.to_string())?;
+    let cfg_p = Path::new(cfg_path);
+    let cfg = match Config::load_with_env(cfg_path, &env) {
+        Ok(c) => {
+            let _ = configguard::snapshot(cfg_p, &c.data_dir);
+            c
+        }
+        Err(first_err) => {
+            let dd = configguard::data_dir_for(cfg_p);
+            if configguard::rollback(cfg_p, &dd, &first_err.to_string(), SystemClock.now_unix())
+                .is_some()
+            {
+                Config::load_with_env(cfg_path, &env).map_err(|e| e.to_string())?
+            } else {
+                return Err(first_err.to_string());
+            }
+        }
+    };
+
+    // Load rotated provider keys and register every visible key for redaction
+    // before checking usability or building providers/channels.
+    let extra_env_names: Vec<String> = cfg
+        .providers
+        .iter()
+        .map(|p| p.api_key_env.clone())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let provider_env = providerenv::ProviderEnv::new(&cfg.data_dir, extra_env_names);
+    provider_env.load_into_env();
+
     let tg_on = cfg.telegram_enabled(&env);
     if !tg_on && !cfg.app_api {
         return Err(format!(
@@ -505,7 +537,12 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         return Err("no provider is usable: set an API key env or enable a keyless provider".to_string());
     }
 
+    let dir_lock = dirlock::claim(&cfg.data_dir, true).map_err(|e| e.to_string())?;
     let sqlite = Arc::new(SqliteStore::open(&cfg.data_dir).map_err(|e| e.to_string())?);
+    let tightened = modes::harden(&cfg.data_dir, false);
+    if !tightened.is_empty() {
+        eprintln!("[stick] {}", modes::summary(&tightened));
+    }
     let data_dir_s = cfg.data_dir.to_string_lossy().into_owned();
     let _ = secrets::configure(&data_dir_s);
     if !cfg.public_base_url.is_empty() {
@@ -548,6 +585,43 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     });
 
     let now = clock.now_unix();
+    let _ = pricing::load(&cfg.data_dir, now);
+    let prev_exit = sqlite.kv_get("prev_exit").ok().flatten().unwrap_or_default();
+    let clean_marker = crashnote::read_clean(&cfg.data_dir);
+    crashnote::clear_clean(&cfg.data_dir);
+    let last_crash = crashnote::read(&cfg.data_dir);
+    crashnote::clear(&cfg.data_dir);
+    let restart_line = if !prev_exit.is_empty() && prev_exit != "clean" && clean_marker.is_none() {
+        if let Some(note) = last_crash {
+            Some(crashnote::line(&note, 0))
+        } else {
+            let rec = tokio::task::spawn_blocking(|| {
+                unitrecord::read(unitrecord::UNIT, std::time::Duration::from_secs(3))
+            })
+            .await
+            .unwrap_or_default();
+            Some(
+                unitrecord::line(Some(&rec), 0)
+                    .unwrap_or_else(|_| unitrecord::killed_line(0)),
+            )
+        }
+    } else {
+        None
+    };
+    let _ = sqlite.kv_set("prev_exit", "killed");
+
+    {
+        let dd_price = cfg.data_dir.clone();
+        let net_allow = cfg.net_allow.clone();
+        let net_deny = cfg.net_deny.clone();
+        let price_now = now;
+        tokio::spawn(async move {
+            let policy = Policy::new(net_allow.iter(), net_deny.iter()).with_env();
+            let egress = Egress::system(policy).with_log(&dd_price);
+            let _ = pricing::refresh(&dd_price, &egress, price_now).await;
+        });
+    }
+
     let mem_guard = Arc::new(mempressure::MemGuard::system(
         Arc::clone(&store),
         cfg.mem_pause_percent,
@@ -625,6 +699,8 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         let clock_outer = Arc::clone(&clock);
         let tz_outer = cfg.timezone.clone();
         let data_dir_outer = cfg.data_dir.clone();
+        let disk_warn_percent = cfg.disk_warn_percent as i64;
+        let restart_slot = Arc::new(std::sync::Mutex::new(restart_line));
         let budget_period_s = (cfg.budget_minutes as f64) * 60.0;
         let poll_s = cfg.jobs_poll_s.clamp(15, 60);
         loop_handles.push(loops::spawn_supervised(
@@ -640,7 +716,28 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                 let clock = Arc::clone(&clock_outer);
                 let tz_name = tz_outer.clone();
                 let data_dir = data_dir_outer.clone();
+                let restart_slot = Arc::clone(&restart_slot);
                 async move {
+                    if let Some(note) = configguard::take_note(&data_dir) {
+                        let msg = configguard::line(&note);
+                        let _ = agent.autonomous_say(&msg, "safety", None, None).await;
+                    }
+                    let restart_msg = restart_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take();
+                    if let Some(msg) = restart_msg {
+                        let _ = agent.autonomous_say(&msg, "safety", None, None).await;
+                    }
+                    let disk_boot =
+                        diskguard::boot_line(sqlite.as_ref(), &data_dir, disk_warn_percent);
+                    if !disk_boot.is_empty() {
+                        let _ = agent.autonomous_say(&disk_boot, "safety", None, None).await;
+                    }
+                    let full_boot = diskfull::say_once(sqlite.as_ref());
+                    if !full_boot.is_empty() {
+                        let _ = agent.autonomous_say(&full_boot, "safety", None, None).await;
+                    }
                     let boot = backup::boot_line(
                         sqlite.as_ref(),
                         &data_dir,
@@ -718,7 +815,9 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     let exit_now = clock.now_unix();
     let _ = store.kv_set("clean_exit_ts", &format!("{exit_now}"));
     let _ = store.kv_set("prev_exit", "clean");
+    crashnote::write_clean(&cfg.data_dir, "shutdown", exit_now);
     let _ = std::fs::remove_file(cfg.data_dir.join("stick.pid"));
     buildinfo::remove_running_build(&cfg.data_dir);
+    dirlock::release(dir_lock);
     res
 }

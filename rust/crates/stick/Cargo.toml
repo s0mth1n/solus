@@ -18,4 +18,6 @@ stick-llm.workspace = true
 stick-safety.workspace = true
 stick-store.workspace = true
 stick-telegram.workspace = true
+stick-upkeep.workspace = true
+stick-web.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
