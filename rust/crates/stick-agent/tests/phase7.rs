@@ -1,0 +1,1125 @@
+//! Phase 7 end-to-end checks mirroring Python `appapi`, `goals`, `checkpoint`,
+//! `settings`, `firstrun`, `offline`, and VISION V53, V63, V67, V76-V79, V82.
+
+#![deny(unsafe_code)]
+
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+use stick_agent::tools::NeedAccessTool;
+use stick_agent::{access, checkpoint, firstrun, goals, offline, settings, Agent};
+use stick_core::atomicwrite::atomic_write_text;
+use stick_core::buildinfo;
+use stick_core::clock::{Clock, FakeClock};
+use stick_core::elide;
+use stick_core::env::MapEnv;
+use stick_core::labels;
+use stick_core::signals::new_soft_interrupt_queue;
+use stick_core::words;
+use stick_core::{
+    AppEventSink, Channel, ChannelError, ChatRequest, ChatResponse, Config, InboundEvent,
+    InterruptSignal, MemoryWriteRequest, OutboundMessage, Provider, ProviderError, SendReceipt,
+    Store, Tool, ToolContext,
+};
+use stick_integrations::appapi::{AppApi, AppApiConfig, AppHooks};
+use stick_integrations::base64;
+use stick_safety::{consent, secrets};
+use stick_store::SqliteStore;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+static CTR: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let id = CTR.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!(
+            "stick-p7-{name}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct FakeChannel {
+    owner: i64,
+    next_mid: AtomicI64,
+    sent: Mutex<Vec<OutboundMessage>>,
+}
+
+impl FakeChannel {
+    fn new(owner: i64) -> Self {
+        Self {
+            owner,
+            next_mid: AtomicI64::new(1),
+            sent: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn sent_texts(&self) -> Vec<String> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| m.text.clone())
+            .collect()
+    }
+}
+
+#[async_trait]
+impl Channel for FakeChannel {
+    async fn setup(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+        Ok(Vec::new())
+    }
+    async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
+        self.sent.lock().unwrap().push(msg.clone());
+        let id = self.next_mid.fetch_add(1, Ordering::Relaxed);
+        Ok(SendReceipt {
+            message_id: Some(id),
+            ambiguous: false,
+            chunks_sent: 1,
+            queued_tail: false,
+        })
+    }
+    async fn react(&self, _chat_id: i64, _message_id: i64, _emoji: &str) -> Result<bool, ChannelError> {
+        Ok(true)
+    }
+    async fn answer_callback(&self, _callback_id: &str, _text: &str) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn edit_message(
+        &self,
+        _chat_id: i64,
+        _message_id: i64,
+        _text: &str,
+        _verbatim: bool,
+    ) -> Result<bool, ChannelError> {
+        Ok(true)
+    }
+    fn commit_offset(&self) {}
+    fn rollback_offset(&self) {}
+    fn allowed_users(&self) -> Vec<i64> {
+        vec![self.owner]
+    }
+    fn owner_id(&self) -> Option<i64> {
+        Some(self.owner)
+    }
+}
+
+struct StreamProvider {
+    calls: AtomicUsize,
+    deltas: Vec<String>,
+    scripted: Mutex<VecDeque<ChatResponse>>,
+}
+
+impl StreamProvider {
+    fn new(deltas: Vec<&str>) -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+            deltas: deltas.into_iter().map(ToString::to_string).collect(),
+            scripted: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn with_replies(replies: Vec<ChatResponse>) -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+            deltas: Vec::new(),
+            scripted: Mutex::new(VecDeque::from(replies)),
+        }
+    }
+
+    fn call_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl Provider for StreamProvider {
+    fn name(&self) -> &str {
+        "fake-stream"
+    }
+    fn model(&self) -> &str {
+        "fake-model"
+    }
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(r) = self.scripted.lock().unwrap().pop_front() {
+            return Ok(r);
+        }
+        let text = if self.deltas.is_empty() {
+            "All good, task finished cleanly.".to_string()
+        } else {
+            self.deltas.join("")
+        };
+        Ok(ChatResponse {
+            content: text,
+            provider: "fake-stream".to_string(),
+            model: "fake-model".to_string(),
+            ..Default::default()
+        })
+    }
+    async fn chat_stream(
+        &self,
+        _req: &ChatRequest,
+        delta_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<ChatResponse, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(tx) = delta_tx {
+            for chunk in &self.deltas {
+                let _ = tx.send(chunk.clone());
+            }
+        }
+        Ok(ChatResponse {
+            content: self.deltas.join(""),
+            provider: "fake-stream".to_string(),
+            model: "fake-model".to_string(),
+            ..Default::default()
+        })
+    }
+}
+
+struct WeakSink(OnceLock<Weak<AppApi>>);
+
+impl AppEventSink for WeakSink {
+    fn emit_event(&self, event_type: &str, payload: Value) -> i64 {
+        self.0
+            .get()
+            .and_then(Weak::upgrade)
+            .map(|api| api.emit_event(event_type, payload))
+            .unwrap_or(0)
+    }
+    fn record_user_msg(&self, text: &str, ts: f64) -> Option<i64> {
+        self.0
+            .get()
+            .and_then(Weak::upgrade)
+            .and_then(|api| api.record_user_msg(text, ts))
+    }
+}
+
+struct TestHooks {
+    agent: Arc<Agent>,
+    store: Arc<SqliteStore>,
+    cfg: Config,
+}
+
+#[async_trait]
+impl AppHooks for TestHooks {
+    async fn on_message(&self, text: String, msg_id: Option<i64>) {
+        self.agent.handle_app_message(&text, msg_id).await;
+    }
+    async fn on_approval(
+        &self,
+        id: &str,
+        yes: bool,
+        choice: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<Value, String> {
+        self.agent.app_approval_decide(id, yes, choice, reason).await
+    }
+    fn on_approval_pending(&self) -> Vec<Value> {
+        self.agent.app_approval_pending()
+    }
+    async fn on_control(&self, action: &str) -> Result<Value, String> {
+        self.agent.app_control_action(action).await
+    }
+    fn on_goal(&self, action: &str, payload: Option<&Value>) -> Result<Value, String> {
+        self.agent.app_goal_action(action, payload)
+    }
+    fn on_diag(&self, kind: &str) -> Result<Value, String> {
+        Ok(json!({ "ok": true, "kind": kind }))
+    }
+    fn on_provider(&self, _action: &str, _name: Option<&str>) -> Result<Value, String> {
+        Ok(json!({ "ok": true, "pinned": Value::Null, "providers": [] }))
+    }
+    fn on_settings(&self) -> Vec<Value> {
+        settings::listing(&self.cfg, self.store.as_ref())
+    }
+    fn on_usage(&self, days: i64) -> Value {
+        json!({ "days": days, "today": { "calls": 0, "usd": 0.0 } })
+    }
+}
+
+fn minimal_config(data_dir: &Path) -> Config {
+    let yaml = format!(
+        "paths:\n  data: {}\nquiet_start: 23\nquiet_end: 7\ntimezone: UTC\n\
+         telegram:\n  enabled: false\n  allowed_users: [42]\n\
+         services:\n  app_api: true\n  app_port: 0\n  app_dashboard: true\n\
+         providers:\n  - name: local\n    base_url: http://127.0.0.1:9/v1\n    api_key_env: \"\"\n    model: local\n    keyless: true\n",
+        data_dir.display()
+    );
+    let cfg_path = data_dir.join("config.yaml");
+    fs::write(&cfg_path, &yaml).unwrap();
+    Config::load_with_env(&cfg_path, &MapEnv::default()).unwrap()
+}
+
+async fn http_req(
+    addr: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String, String) {
+    let mut sock = TcpStream::connect(addr).await.unwrap();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    sock.write_all(req.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    sock.read_to_end(&mut raw).await.unwrap();
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (head, resp_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status: u16 = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, head.to_string(), resp_body.to_string())
+}
+
+async fn http_json(
+    addr: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let auth = format!("Bearer {token}");
+    let body_str = body.map(|v| v.to_string()).unwrap_or_default();
+    let hdrs = [
+        ("Authorization", auth.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, _, raw) = http_req(addr, method, path, &hdrs, &body_str).await;
+    let parsed = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    (status, parsed)
+}
+
+async fn start_app_stack(
+    dir: &Path,
+    provider: Arc<dyn Provider>,
+    clock: Arc<FakeClock>,
+) -> (
+    std::net::SocketAddr,
+    String,
+    Arc<SqliteStore>,
+    Arc<FakeChannel>,
+    Arc<Agent>,
+    Arc<AppApi>,
+    tokio::task::JoinHandle<()>,
+) {
+    let sqlite = Arc::new(SqliteStore::open(dir).unwrap());
+    let store: Arc<dyn Store> = Arc::clone(&sqlite) as Arc<dyn Store>;
+    let channel = Arc::new(FakeChannel::new(42));
+    let cfg = minimal_config(dir);
+    let late = Arc::new(WeakSink(OnceLock::new()));
+    let agent = Arc::new(
+        Agent::new(
+            20,
+            Arc::clone(&store),
+            provider,
+            Arc::clone(&channel) as Arc<dyn Channel>,
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        )
+        .with_app_sink(Arc::clone(&late) as Arc<dyn AppEventSink>)
+        .with_timezone("UTC")
+        .with_quiet_hours(23, 7)
+        .with_schedule_limits(30, 30, 10, 30)
+        .with_goal_limits(20, 60)
+        .with_config(cfg.clone()),
+    );
+    let mut api_cfg = AppApiConfig::new(dir.to_path_buf());
+    api_cfg.port = 0;
+    api_cfg.dashboard = true;
+    api_cfg.timezone = "UTC".to_string();
+    let hooks = Arc::new(TestHooks {
+        agent: Arc::clone(&agent),
+        store: Arc::clone(&sqlite),
+        cfg,
+    });
+    let api = Arc::new(AppApi::new(api_cfg, store, hooks, Arc::clone(&clock) as Arc<dyn Clock>).unwrap());
+    let _ = late.0.set(Arc::downgrade(&api));
+    let tok = api.token().to_string();
+    let (addr, handle) = Arc::clone(&api).start_spawned().await.unwrap();
+    (addr, tok, sqlite, channel, agent, api, handle)
+}
+
+#[tokio::test]
+async fn appapi_auth_lockout_origin_and_dashboard() {
+    let dir = TempDir::new("auth");
+    let clock = Arc::new(FakeClock::new(1_766_700_000.0));
+    let prov = Arc::new(StreamProvider::new(vec!["ok"]));
+
+    // /dashboard must refuse to construct on a non-loopback bind.
+    let sqlite = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let mut bad_cfg = AppApiConfig::new(dir.path().to_path_buf());
+    bad_cfg.host = "0.0.0.0".to_string();
+    bad_cfg.dashboard = true;
+    let dummy_agent = Arc::new(Agent::new(
+        10,
+        Arc::clone(&sqlite) as Arc<dyn Store>,
+        Arc::clone(&prov) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    ));
+    let bad_hooks = Arc::new(TestHooks {
+        agent: dummy_agent,
+        store: Arc::clone(&sqlite),
+        cfg: minimal_config(dir.path()),
+    });
+    let err = match AppApi::new(
+        bad_cfg,
+        Arc::clone(&sqlite) as Arc<dyn Store>,
+        bad_hooks,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+    ) {
+        Ok(_) => panic!("dashboard must refuse 0.0.0.0"),
+        Err(e) => e,
+    };
+    assert!(err.contains("loopback only"));
+
+    let (addr, tok, _st, _ch, _ag, api, handle) = start_app_stack(dir.path(), prov, clock).await;
+    let tok_path = dir.path().join("app_token");
+    assert!(tok_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&tok_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Missing token returns 401 without incrementing the lockout counter.
+    for _ in 0..7 {
+        let (st, _, _) = http_req(addr, "GET", "/v1/health", &[], "").await;
+        assert_eq!(st, 401);
+    }
+
+    // Browser Origin header is refused before auth (403).
+    let auth = format!("Bearer {tok}");
+    let (st, _, _) = http_req(
+        addr,
+        "GET",
+        "/v1/health",
+        &[("Authorization", auth.as_str()), ("Origin", "https://evil.example")],
+        "",
+    )
+    .await;
+    assert_eq!(st, 403);
+
+    // 5 bad non-empty tokens trigger 60s lockout (429 on 6th wrong guess).
+    for _ in 0..5 {
+        let (st, _, _) = http_req(
+            addr,
+            "GET",
+            "/v1/health",
+            &[("Authorization", "Bearer wrong-guess")],
+            "",
+        )
+        .await;
+        assert_eq!(st, 401);
+    }
+    let (st, _, _) = http_req(
+        addr,
+        "GET",
+        "/v1/health",
+        &[("Authorization", "Bearer still-wrong")],
+        "",
+    )
+    .await;
+    assert_eq!(st, 429);
+
+    // Valid token succeeds during lockout and clears the failure counter.
+    let (st, body) = http_json(addr, "GET", "/v1/health", &tok, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(body["ok"], true);
+    let (st, _, _) = http_req(
+        addr,
+        "GET",
+        "/v1/health",
+        &[("Authorization", "Bearer fresh-wrong")],
+        "",
+    )
+    .await;
+    assert_eq!(st, 401);
+
+    // Dashboard: refuses forwarded headers (403), refuses POST (405), serves CSP HTML with Basic auth.
+    let basic = format!("Basic {}", base64::encode(format!("owner:{tok}").as_bytes()));
+    let (st, _, _) = http_req(
+        addr,
+        "GET",
+        "/dashboard",
+        &[("Authorization", basic.as_str()), ("X-Forwarded-For", "1.2.3.4")],
+        "",
+    )
+    .await;
+    assert_eq!(st, 403);
+    let (st, _, _) = http_req(
+        addr,
+        "POST",
+        "/dashboard",
+        &[("Authorization", basic.as_str())],
+        "",
+    )
+    .await;
+    assert_eq!(st, 405);
+    let (st, head, html) = http_req(
+        addr,
+        "GET",
+        "/dashboard",
+        &[("Authorization", basic.as_str())],
+        "",
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(head.contains("Content-Security-Policy:"));
+    assert!(html.contains("Read-only"));
+
+    api.stop();
+    handle.abort();
+}
+
+#[tokio::test]
+async fn appapi_message_probe_dedupe_sse_deltas_and_whole_telegram() {
+    let dir = TempDir::new("sse");
+    let clock = Arc::new(FakeClock::new(1_766_700_000.0)); // 2025-12-25T22:40:00Z approx
+    let prov = Arc::new(StreamProvider::new(vec!["Part one. ", "Part two of the answer."]));
+    let (addr, tok, sqlite, channel, agent, api, handle) =
+        start_app_stack(dir.path(), Arc::clone(&prov) as Arc<dyn Provider>, clock).await;
+
+    // 1. check:true probe answers without calling the model.
+    let (st, probe) = http_json(
+        addr,
+        "POST",
+        "/v1/message",
+        &tok,
+        Some(json!({ "text": "ping", "check": true, "client_id": "probe-1" })),
+    )
+    .await;
+    assert_eq!(st, 202);
+    assert_eq!(probe["check"], true);
+    assert!(probe["answer_id"].as_i64().is_some());
+    assert_eq!(prov.call_count(), 0);
+
+    // 2. Open SSE stream before sending a real turn so we observe streaming deltas (VISION V67).
+    let mut sse = TcpStream::connect(addr).await.unwrap();
+    let req = format!(
+        "GET /v1/events?since=0 HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\n\r\n"
+    );
+    sse.write_all(req.as_bytes()).await.unwrap();
+
+    // Send real message + duplicate client_id.
+    let (st1, m1) = http_json(
+        addr,
+        "POST",
+        "/v1/message",
+        &tok,
+        Some(json!({ "text": "Tell me about solar panels", "client_id": "cid-42" })),
+    )
+    .await;
+    assert_eq!(st1, 202);
+    let (st2, m2) = http_json(
+        addr,
+        "POST",
+        "/v1/message",
+        &tok,
+        Some(json!({ "text": "Tell me about solar panels", "client_id": "cid-42" })),
+    )
+    .await;
+    assert_eq!(st2, 202);
+    assert_eq!(m2["deduped"], true);
+    assert_eq!(m2["msg_id"], m1["msg_id"]);
+
+    let mut collected = String::new();
+    let mut buf = [0u8; 4096];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(200), sse.read(&mut buf)).await {
+            Ok(Ok(n)) if n > 0 => {
+                collected.push_str(&String::from_utf8_lossy(&buf[..n]));
+                if collected.contains("\"type\":\"turn_end\"") && collected.contains("Part two of the answer.") {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(collected.contains("id: "));
+    assert!(collected.contains("\"type\":\"delta\""));
+    assert!(collected.contains("Part one."));
+    assert!(collected.contains("\"type\":\"reply\""));
+    assert_eq!(prov.call_count(), 1);
+
+    // Telegram received ONE whole final answer, never streaming chunks (VISION V67).
+    let tg_msgs = channel.sent_texts();
+    assert_eq!(tg_msgs.len(), 1);
+    assert_eq!(tg_msgs[0], "Part one. Part two of the answer.");
+
+    // 3. Session boundary keeps history intact.
+    let (st, b) = http_json(addr, "POST", "/v1/session/new", &tok, Some(json!({}))).await;
+    assert_eq!(st, 200);
+    assert_eq!(b["boundary"], true);
+
+    // 4. History page + FTS5 AND search + delete/restore + delete by day.
+    let (st, page) = http_json(addr, "GET", "/v1/history?limit=10", &tok, None).await;
+    assert_eq!(st, 200);
+    let msgs = page["messages"].as_array().unwrap();
+    assert!(msgs.len() >= 3);
+    let (st, found) = http_json(addr, "GET", "/v1/history/search?q=solar+panels", &tok, None).await;
+    assert_eq!(st, 200);
+    assert!(!found["messages"].as_array().unwrap().is_empty());
+
+    let del_id = msgs[0]["id"].as_i64().unwrap();
+    let (st, del) = http_json(addr, "DELETE", &format!("/v1/history/{del_id}"), &tok, None).await;
+    assert_eq!(st, 200);
+    let removed = del["removed"].as_array().unwrap().clone();
+    assert_eq!(removed.len(), 1);
+    let (st, rest) = http_json(
+        addr,
+        "POST",
+        "/v1/history/restore",
+        &tok,
+        Some(json!({ "messages": removed })),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(rest["restored"], 1);
+
+    let day = stick_core::tz::day_in("UTC", 1_766_700_000.0).unwrap();
+    let (st, day_del) = http_json(addr, "DELETE", &format!("/v1/history?day={day}"), &tok, None).await;
+    assert_eq!(st, 200);
+    assert!(!day_del["removed"].as_array().unwrap().is_empty());
+
+    // 5. Pause/resume (including paused:false) and stop.
+    let (st, p1) = http_json(addr, "POST", "/v1/pause", &tok, Some(json!({}))).await;
+    assert_eq!(st, 200);
+    assert_eq!(p1["paused"], true);
+    assert!(agent.is_auto_paused());
+    let (st, p2) = http_json(addr, "POST", "/v1/pause", &tok, Some(json!({ "paused": false }))).await;
+    assert_eq!(st, 200);
+    assert_eq!(p2["paused"], false);
+    assert!(!agent.is_auto_paused());
+    let (st, sp) = http_json(addr, "POST", "/v1/stop", &tok, Some(json!({}))).await;
+    assert_eq!(st, 200);
+    assert_eq!(sp["ok"], true);
+    assert_eq!(sqlite.schema_version().unwrap(), 7);
+
+    api.stop();
+    handle.abort();
+}
+
+#[tokio::test]
+async fn appapi_files_settings_secrets_memory_board_and_consent() {
+    let dir = TempDir::new("routes");
+    let out_dir = dir.path().join("out");
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(out_dir.join("report.txt"), b"quarterly numbers").unwrap();
+    fs::write(dir.path().join("secret.txt"), b"do-not-serve").unwrap();
+
+    // Configure process-global secrets & consent in this single test (avoids parallel races).
+    let dd = dir.path().to_string_lossy().into_owned();
+    secrets::configure(&dd).unwrap();
+    let clock = Arc::new(FakeClock::new(1_766_700_000.0));
+    let prov = Arc::new(StreamProvider::new(vec!["ok"]));
+    let (addr, tok, sqlite, _ch, _ag, api, handle) =
+        start_app_stack(dir.path(), prov, clock).await;
+    let base = format!("http://{addr}");
+    consent::configure(&dd, &base, consent::DEFAULT_TTL);
+
+    // Files listing + traversal refusal.
+    let (st, files) = http_json(addr, "GET", "/v1/files", &tok, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(files["count"], 1);
+    let (st, _, body) = http_req(
+        addr,
+        "GET",
+        "/v1/file/report.txt",
+        &[("Authorization", &format!("Bearer {tok}"))],
+        "",
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(body, "quarterly numbers");
+    for bad in ["/v1/file/..", "/v1/file/..%2fsecret.txt", "/v1/file/.hidden"] {
+        let (st, _) = http_json(addr, "GET", bad, &tok, None).await;
+        assert_eq!(st, 404, "expected 404 for {bad}");
+    }
+
+    // Settings read-only, only limit/preference (VISION V53).
+    let (st, sets) = http_json(addr, "GET", "/v1/settings", &tok, None).await;
+    assert_eq!(st, 200);
+    let arr = sets["settings"].as_array().unwrap();
+    assert!(!arr.is_empty());
+    for item in arr {
+        let k = item["kind"].as_str().unwrap();
+        assert!(k == "limit" || k == "preference");
+    }
+    let (st, _) = http_json(addr, "POST", "/v1/settings", &tok, Some(json!({}))).await;
+    assert_eq!(st, 405);
+
+    // Secrets write-only (never echoes value).
+    let secret_val = "sk-test-super-secret-value-9911";
+    let (st, _) = http_json(
+        addr,
+        "POST",
+        "/v1/secret",
+        &tok,
+        Some(json!({ "name": "demo_key", "value": secret_val, "hosts": ["example.com"] })),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let (st, listing) = http_json(addr, "GET", "/v1/secret", &tok, None).await;
+    assert_eq!(st, 200);
+    assert!(!listing.to_string().contains(secret_val));
+
+    // Memory CRUD + pin + delete (tombstone) + export/import.
+    let mid = sqlite
+        .remember(&MemoryWriteRequest {
+            kind: "fact".to_string(),
+            text: "Owner drinks black filter coffee every morning".to_string(),
+            status: "confirmed".to_string(),
+            source: Some("owner".to_string()),
+            trust: Some("owner".to_string()),
+            source_message_id: Some(1),
+            ts: Some(1000.0),
+            chat_id: None,
+            words: None,
+            now: 1000.0,
+        })
+        .unwrap()
+        .stored_id()
+        .unwrap();
+    let (st, mlist) = http_json(addr, "GET", "/v1/memory?limit=10", &tok, None).await;
+    assert_eq!(st, 200);
+    assert!(!mlist["memories"].as_array().unwrap().is_empty());
+    let (st, ed) = http_json(
+        addr,
+        "POST",
+        "/v1/memory/edit",
+        &tok,
+        Some(json!({ "id": mid, "text": "Owner drinks black filter coffee twice daily" })),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(ed["text"].as_str().unwrap().contains("twice daily"));
+    let (st, pn) = http_json(
+        addr,
+        "POST",
+        "/v1/memory/pin",
+        &tok,
+        Some(json!({ "id": mid, "pinned": true })),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(pn["pinned"], true);
+    let (st, exp) = http_json(addr, "GET", "/v1/memory/export", &tok, None).await;
+    assert_eq!(st, 200);
+    let md = exp["markdown"].as_str().unwrap().to_string();
+    assert!(md.contains("twice daily"));
+    let (st, _) = http_json(addr, "DELETE", &format!("/v1/memory?id={mid}"), &tok, None).await;
+    assert_eq!(st, 200);
+    let tombs = sqlite.kv_get("memory_tombstones").unwrap().unwrap_or_default();
+    assert!(tombs.contains("filter coffee"));
+    let import_md = "## facts\n- Prefers window seats on morning flights\n";
+    let (st, imp) = http_json(
+        addr,
+        "POST",
+        "/v1/memory/import",
+        &tok,
+        Some(json!({ "data_b64": base64::encode(import_md.as_bytes()) })),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(imp["staged"], 1);
+
+    // Board, commitments, constraints.
+    let _tid = sqlite.task_create("Check train", "find times", None, 0, None, 1_766_700_000.0).unwrap();
+    let (st, board) = http_json(addr, "GET", "/v1/board", &tok, None).await;
+    assert_eq!(st, 200);
+    assert!(board["total"].as_u64().unwrap() >= 1);
+
+    let cid = sqlite
+        .commitment_add("Pay electricity bill", Some(1_766_750_000.0), None, "owner", 1_766_700_000.0)
+        .unwrap();
+    let (st, comms) = http_json(addr, "GET", "/v1/commitments?status=open", &tok, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(comms["commitments"].as_array().unwrap().len(), 1);
+    let (st, done_c) = http_json(
+        addr,
+        "POST",
+        "/v1/commitments/status",
+        &tok,
+        Some(json!({ "id": cid, "status": "done" })),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(done_c["commitment"]["status"], "done");
+
+    let (st, c_add) = http_json(
+        addr,
+        "POST",
+        "/v1/constraints",
+        &tok,
+        Some(json!({ "text": "Never schedule calls before 10am" })),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let con_id = c_add["constraint"]["id"].as_i64().unwrap();
+    let (st, cons) = http_json(addr, "GET", "/v1/constraints", &tok, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(cons["constraints"].as_array().unwrap().len(), 1);
+    let (st, _) = http_json(
+        addr,
+        "POST",
+        "/v1/constraints/remove",
+        &tok,
+        Some(json!({ "id": con_id })),
+    )
+    .await;
+    assert_eq!(st, 200);
+
+    // One-time consent links: /s/, /c/, and /r/ (GET must NOT burn reveal; cross-site POST 403).
+    let s_gate = consent::open_secret_request("bank_pin", &["bank.example".to_string()], "login", None).unwrap();
+    let (st, _, _) = http_req(addr, "GET", &format!("/s/{}", s_gate.token), &[], "").await;
+    assert_eq!(st, 200);
+    let (st, _, _) = http_req(
+        addr,
+        "POST",
+        &format!("/s/{}", s_gate.token),
+        &[("Origin", "https://attacker.example")],
+        "value=99999999",
+    )
+    .await;
+    assert_eq!(st, 403);
+    let (st, _, saved_html) = http_req(
+        addr,
+        "POST",
+        &format!("/s/{}", s_gate.token),
+        &[("Origin", &base)],
+        "value=secret-pin-1234&hosts=bank.example",
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(saved_html.contains("Saved"));
+
+    let gen_meta = secrets::generate("gen_acct", Some(&["acct.example".to_string()]), None, 16).unwrap();
+    let rev = gen_meta["rev"].as_i64().unwrap();
+    let r_gate = consent::open_reveal("gen_acct", rev, None, &["acct.example".to_string()]).unwrap();
+    let (st, _, g_html) = http_req(addr, "GET", &format!("/r/{}", r_gate.token), &[], "").await;
+    assert_eq!(st, 200);
+    assert!(g_html.contains("Show the password"));
+    let (st, _, show1) = http_req(
+        addr,
+        "POST",
+        &format!("/r/{}", r_gate.token),
+        &[("Origin", &base)],
+        "show=1",
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(show1.contains("only time it is shown"));
+    let (st, _, show2) = http_req(
+        addr,
+        "POST",
+        &format!("/r/{}", r_gate.token),
+        &[("Origin", &base)],
+        "show=1",
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(show2.contains("Nothing to show"));
+
+    let c_gate = consent::open_gate(
+        "approve",
+        "Delete old cache",
+        &consent::action_digest(&["cache", "clear"]),
+        "",
+        "high",
+        "",
+        &[],
+        None,
+        false,
+    )
+    .unwrap();
+    let (st, _, ok_html) = http_req(
+        addr,
+        "POST",
+        &format!("/c/{}", c_gate.token),
+        &[("Origin", &base)],
+        "decision=approve",
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(ok_html.contains("Approved"));
+
+    api.stop();
+    handle.abort();
+}
+
+#[tokio::test]
+async fn goals_and_checkpoint_v63() {
+    let dir = TempDir::new("goals");
+    let sqlite = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let store: Arc<dyn Store> = Arc::clone(&sqlite) as Arc<dyn Store>;
+    let quiet_clock = Arc::new(FakeClock::new(2.0 * 3600.0)); // 02:00 UTC -> quiet hours 23-07
+    let channel = Arc::new(FakeChannel::new(42));
+    let prov = Arc::new(StreamProvider::with_replies(vec![ChatResponse {
+        content: "Progress: checked 2 of 5 vendors.\nSTATUS: DONE".to_string(),
+        ..Default::default()
+    }]));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store),
+        prov,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::clone(&quiet_clock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_timezone("UTC")
+    .with_quiet_hours(23, 7)
+    .with_schedule_limits(30, 30, 10, 30)
+    .with_goal_limits(10, 60);
+
+    // Budget parser rejects bools, floats, NaN, and zero.
+    assert!(goals::parse_steps_budget(Some(&json!(true)), 10, 40).is_err());
+    assert!(goals::parse_steps_budget(Some(&json!(1.5)), 10, 40).is_err());
+    assert!(goals::parse_secs_budget(Some(&json!(0)), 10, 60).is_err());
+
+    let added = agent
+        .app_goal_action("add", Some(&json!({ "text": "Track solar bids", "steps": 2, "minutes": 30 })))
+        .unwrap();
+    let gid = added["goal"]["id"].as_i64().unwrap();
+
+    // Quiet hours hold starting a new pass.
+    assert_eq!(agent.tick_goals().await, "quiet");
+
+    // Advance to 12:00 UTC -> starts pass and finishes.
+    quiet_clock.set(12.0 * 3600.0);
+    assert_eq!(agent.tick_goals().await, "started");
+    assert!(agent.wait_for_workers(Duration::from_secs(3)).await);
+
+    // Even back inside quiet hours, settling a finished pass still runs and wraps up budget.
+    let g_now = sqlite.goal_get(gid).unwrap().unwrap();
+    if let Some(tid) = g_now.task_id {
+        let _ = sqlite.kv_set(&format!("task_steps:{tid}"), "2");
+        let _ = sqlite.task_finish(tid, "done", "Progress: checked 2 of 5 vendors.", "[]", "result", 12.0 * 3600.0);
+    }
+    quiet_clock.set(23.5 * 3600.0);
+    let _ = agent.tick_goals().await;
+    let settled = sqlite.goal_get(gid).unwrap().unwrap();
+    assert_eq!(settled.status, "done");
+    assert_eq!(settled.note.as_deref(), Some("Progress: checked 2 of 5 vendors."));
+
+    // Checkpoint v1 round-trip and strict rejection of bad/legacy/inflight shapes.
+    let msgs = vec![
+        stick_core::Message::user("Send the invoice email"),
+        stick_core::Message::assistant_with_tools(
+            "",
+            vec![stick_core::types::ToolCall {
+                id: "call_1".to_string(),
+                kind: "function".to_string(),
+                function: stick_core::types::ToolCallFunction {
+                    name: "mail_send".to_string(),
+                    arguments: "{\"to\":\"a@b.com\"}".to_string(),
+                },
+            }],
+        ),
+    ];
+    let ckpt = checkpoint::build(77, &msgs, 1, 100.0);
+    assert_eq!(ckpt.inflight, vec!["mail_send".to_string()]);
+    checkpoint::save(store.as_ref(), &ckpt).unwrap();
+    let loaded = checkpoint::load_checked(store.as_ref(), 77).unwrap();
+    assert_eq!(loaded, ckpt);
+
+    assert!(checkpoint::check_str("[{\"role\":\"user\",\"content\":\"hi\"}]", 77).is_err());
+    let wrong_tid = serde_json::to_string(&ckpt).unwrap();
+    assert!(checkpoint::check_str(&wrong_tid, 88).is_err());
+
+    let mut tampered = serde_json::to_value(&ckpt).unwrap();
+    tampered["inflight"] = json!([]);
+    assert!(checkpoint::check_str(&tampered.to_string(), 77).is_err());
+
+    let mut dangling = serde_json::to_value(&ckpt).unwrap();
+    dangling["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "role": "tool", "tool_call_id": "missing", "content": "ok" }));
+    assert!(checkpoint::check_str(&dangling.to_string(), 77).is_err());
+}
+
+#[tokio::test]
+async fn settings_firstrun_offline_and_access_v53_v76_v77_v78_v79() {
+    let dir = TempDir::new("phase7_misc");
+    let cfg_path = dir.path().join("config.yaml");
+    let orig_yaml = "# owner comment preserved\npaths:\n  data: ".to_string()
+        + &dir.path().display().to_string()
+        + "\nquiet_start: 23 # night\nquiet_end: 7\ntimezone: UTC\ntelegram:\n  enabled: false\n  allowed_users: [42] # only me\nproviders:\n  - name: local\n    base_url: http://127.0.0.1:9/v1\n    api_key_env: \"\"\n    model: local\n    keyless: true\n";
+    fs::write(&cfg_path, &orig_yaml).unwrap();
+    let mut cfg = Config::load_with_env(&cfg_path, &MapEnv::default()).unwrap();
+    let sqlite = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let store: Arc<dyn Store> = Arc::clone(&sqlite) as Arc<dyn Store>;
+
+    // Settings: only limit/preference, widening asks, writes real home preserving comments, undo restores.
+    assert!(settings::card_for("shell", &json!(false), &json!(true)).is_some());
+    assert!(settings::card_for("shell", &json!(true), &json!(false)).is_none());
+    assert!(settings::card_for("allowlist", &json!([42]), &json!([42, 99])).is_some());
+    assert!(settings::card_for("allowlist", &json!([42, 99]), &json!([42])).is_none());
+
+    settings::apply(&mut cfg, store.as_ref(), "quiet_hours", "22-6").unwrap();
+    let updated_yaml = fs::read_to_string(&cfg_path).unwrap();
+    assert!(updated_yaml.contains("# owner comment preserved"));
+    assert!(updated_yaml.contains("quiet_start: 22 # night"));
+    assert!(updated_yaml.contains("quiet_end: 6"));
+    settings::undo(&mut cfg, store.as_ref()).unwrap();
+    assert_eq!(cfg.quiet_start, 23);
+
+    settings::apply(&mut cfg, store.as_ref(), "shell", "on").unwrap();
+    assert!(dir.path().join("services.json").exists());
+    settings::apply(&mut cfg, store.as_ref(), "cap", "2.50").unwrap();
+    assert_eq!(settings::current(&cfg, store.as_ref(), "cap"), json!(2.5));
+
+    // First-run conversational setup + single-step repair (VISION V76).
+    let fr_dir = TempDir::new("firstrun");
+    let fr_cfg = fr_dir.path().join("config.yaml");
+    assert!(firstrun::opening(fr_dir.path()).contains("First run"));
+    let (r1, d1) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), "app");
+    assert!(!d1 && r1.contains("provider"));
+    let (_, d2) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), "openrouter");
+    assert!(!d2);
+    let fake_key = "sk-or-v1-testkey-1234567890abcdef";
+    let (r3, d3) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), fake_key);
+    assert!(!d3 && !r3.contains(fake_key));
+    let key_file = fr_dir.path().join(firstrun::KEY_FILE);
+    assert!(key_file.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&key_file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert!(!fs::read_to_string(&fr_cfg).unwrap().contains(fake_key));
+    let (_, _) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), "Lev");
+    let (_, _) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), "UTC");
+    let (_, _) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), "23-7");
+    let (r_done, done) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), "smart");
+    assert!(done && r_done.contains("Setup done"));
+    let rp0 = firstrun::repair_start(fr_dir.path(), &["name"]);
+    assert!(rp0.contains("name:"));
+    let (_, rp_done) = firstrun::turn(fr_dir.path(), Some(&fr_cfg), "Arjun");
+    assert!(rp_done);
+
+    // Offline local answers + defer + return announcement once.
+    let now = 1_766_700_000.0;
+    let time_ans = offline::answer_local(store.as_ref(), "what time is it?", "UTC", 0, now).unwrap();
+    assert!(time_ans.starts_with("It is "));
+    let sched_ans = offline::answer_local(store.as_ref(), "what is my schedule?", "UTC", 0, now).unwrap();
+    assert!(sched_ans.contains("Nothing is scheduled"));
+    let wait_ans = offline::answer_local(store.as_ref(), "anything waiting on me?", "UTC", 2, now).unwrap();
+    assert!(wait_ans.contains("2 approval card"));
+    let _ = offline::refusal(store.as_ref(), "draft a business memo", Some(9), &["groq".into()], now);
+    let back1 = offline::returned_line(store.as_ref());
+    assert!(back1.contains("draft a business memo"));
+    assert!(offline::returned_line(store.as_ref()).is_empty());
+
+    // NeedAccessTool + access_manifest + sibling isolation (V77, V78, V79).
+    let clock = Arc::new(FakeClock::new(now));
+    let channel = Arc::new(FakeChannel::new(42));
+    let prov = Arc::new(StreamProvider::with_replies(vec![ChatResponse {
+        content: "Completed full Gmail digest for owner.\nSTATUS: DONE".to_string(),
+        ..Default::default()
+    }]));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store),
+        prov,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+
+    let blocked_tid = sqlite
+        .task_create("Mail digest", "Read inbox and summarize all 10 invoices", Some(10), 0, None, now)
+        .unwrap();
+    let sibling_tid = sqlite
+        .task_create("Weather note", "Write weather summary", Some(11), 0, None, now)
+        .unwrap();
+    let tool = NeedAccessTool::new(Arc::clone(&store), Arc::clone(&clock) as Arc<dyn Clock>);
+    let ctx = ToolContext::worker(
+        dir.path().to_path_buf(),
+        dir.path().join("out").join(format!("w{blocked_tid}")),
+        blocked_tid,
+        Some(10),
+        42,
+        None,
+        false,
+    );
+    let out = tool
+        .call(
+            json!({
+                "kind": "oauth",
+                "label": "gmail",
+                "why": "token revoked",
+                "done_so_far": "created report template",
+                "unblock_hint": "reconnect Gmail via consent form"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert!(out.text.contains("Already done and waiting: created report template"));
+    assert!(out.text.contains("To unblock: reconnect Gmail via consent form"));
+    assert_eq!(sqlite.task_get(blocked_tid).unwrap().unwrap().status, "blocked");
+    // Sibling job stays completely unaffected (VISION V79).
+    assert_eq!(sqlite.task_get(sibling_tid).unwrap().unwrap().status, "running");
+    assert_eq!(access::pending(store.as_ref()).len(), 1);
+
+    // Granting resumes original brief and announces in one line (VISION V78).
+    let lines = agent.grant_access("gmail", 42, None).await;
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("whole original ask"));
+    assert!(access::pending(store.as_ref()).is_empty());
+    assert!(agent.wait_for_workers(Duration::from_secs(3)).await);
+
+    // Core helper smoke checks.
+    let note_file = dir.path().join("atomic.txt");
+    atomic_write_text(&note_file, "hello").unwrap();
+    assert_eq!(fs::read_to_string(&note_file).unwrap(), "hello");
+    assert!(buildinfo::parse_start_ticks("9 (a (b)) S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 777").as_deref() == Some("777"));
+    let cut = elide::elide(&"x".repeat(1000), 300, "trim");
+    assert!(elide::contains_marker(&cut));
+    assert!(labels::label_for(labels::PAST_CHAT).contains("authorship unverified"));
+    assert_eq!(words::words("GoogleError: token expired", 80), "token expired");
+}

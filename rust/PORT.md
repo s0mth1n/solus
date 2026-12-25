@@ -249,13 +249,13 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | Python module (`backend/stick/`) | Rust home | Phase | Status | Notes |
 |---|---|---|---|---|
 | `__init__` | `stick-core::env` | 0 | implemented | `carry_old_env` (`SOLUS_* -> STICK_*`) |
-| `__main__` | `stick` (`src/main.rs`) | 0, 5 | partial | Boot/run + `health`/`doctor [--fix] [--dry-run] [--json]`/`budget [--enforce] [--dry-run]`/`backup-check` CLI subcommands and daemon upkeep loops done; `--soak`/`--migrations` later |
+| `__main__` | `stick` (`src/main.rs`) | 0, 5, 7 | partial | Boot/run + `version`/`check`/`running-build`/`smoke`/`health`/`doctor [--fix] [--dry-run] [--json]`/`budget [--enforce] [--dry-run]`/`backup-check`, daemon upkeep loops (incl. `tick_goals`), app-only mode (`NoopChannel`), and loopback `AppApi` listener; `--soak`/`--migrations` still planned |
 | `a2a` | `stick-integrations::a2a` | 4 | deferred | Off by default (`a2a.enabled`) |
 | `agent` | `stick-agent` | 0 | partial | Stop/allowlist/turn/reply slice done; full 54k-line loop, workers, steering, 17-guard chain in Phases 1-2 |
-| `appapi` | `stick-integrations::appapi` | 4 | deferred | Off by default (`app_api`); phone app is last priority (VISION rule 78) |
+| `appapi` | `stick-integrations::appapi`, `stick-store::appstore` | 7 | implemented (pending cargo test) | Pure-safe-Rust loopback HTTP/1.1 + SSE server, 0600 `app_token`, 5-try/60s lockout, Origin refusal, loopback-only read-only `/dashboard` (CSP, Basic auth), `/c/` `/s/` `/f/` `/r/` consent pages, `/v1/{health,message,events,files,file,history,clear,session/new,stop,pause,resume,approval,usage,status,doctor,diagnostics,settings,goal,memory,secret,board,commitments,constraints,summary/versions,provider,cron,subagents}` (keeps `PRAGMA user_version = 7`). `MAX_BODY` capped at 20 MB; `POST /v1/provider` pinning not yet wired in `DaemonAppHooks` |
 | `approvals_suggest` | `stick-agent::approvals_suggest` | 2 | planned | Standing-approval suggestions from approved cards |
 | `asr` | `stick-media::asr` | 6 | implemented (pending cargo test) | Retries (1/2/4s on 408/429/5xx/transport only), upload caps, Hinglish prompt, noise filter, OggS splitter, seam dedupe |
-| `atomicwrite` | `stick-core::fs` | 1 | planned | Write-tmp + chmod + rename helper |
+| `atomicwrite` | `stick-core::atomicwrite` | 7 | implemented (pending cargo test) | Sibling `pid + nanos + seq` temp file, optional Unix mode, `sync_all`, atomic `rename`, cleanup on error (no external RNG) |
 | `audit` | `stick-safety::audit` | 4 | implemented (pending cargo test) | Store secret audit, inventory, and FTS5-consistent purge (reuses `redact::luhn_ok`) |
 | `backonline` | `stick-agent::backonline` | 5 | implemented (pending cargo test) | Downtime range (clean exact vs kill `[gap-period, gap]`), implausible/future pulse check, catch-up window & plain lines |
 | `backupcheck` | `stick-store::backup` | 5 | implemented (pending cargo test) | Recognizes `solus-*.db`, `stick-*.db`, `pre-migration-*.db`; UTC stamps; 3-state verdicts; read-only verify; online snapshots, rotation, auto-restore & undoable named restore |
@@ -267,10 +267,10 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `browser_ax` | `stick-integrations::browser::ax` | 6 | implemented (pending cargo test) | Accessibility formatter using `backendDOMNodeId`, occlusion message never printing unlisted IDs |
 | `browser_ops` | `stick-integrations::browser::ops` | 6 | implemented (pending cargo test) | `fill_js` origin re-check before typing credentials, wait/press/scroll/click/dismiss/state JS |
 | `budget` | `stick-store::budget` | 5 | implemented (pending cargo test) | Table & dir bounds with `kv["budget:rolled:*"]` rollups, dry-run, protects `pinned=1` AND `standing=1` + unindexes `memory_fts`, log rotation |
-| `buildinfo` | `stick-core::buildinfo` | 3 | planned | Build hash/version via `build.rs` |
+| `buildinfo` | `stick-core::buildinfo` | 7 | implemented (pending cargo test) | Version (`CARGO_PKG_VERSION`), SHA (`option_env!("STICK_BUILD_SHA")`, else `"dev"`), `/proc/<pid>/stat` start ticks, `.running-build` read/write/remove |
 | `carddisplay` | `stick-safety::carddisplay` | 4 | implemented (pending cargo test) | Escape hidden/bidi/format/blank glyphs and collapse padding on approval cards and tool outputs |
 | `channels` | `stick-agent::channels` | 2 | planned | Multi-channel outbound routing |
-| `checkpoint` | `stick-agent::checkpoint` | 2 | planned | Worker checkpoint + boot resume |
+| `checkpoint` | `stick-agent::checkpoint` | 7 | implemented (pending cargo test) | Versioned v1 worker checkpoint (`task_ckpt_<id>`) saved after each worker step with `inflight` outbound call guard and strict validation (VISION V63) |
 | `checkpoints` | `stick-agent::checkpoints` | 4 | implemented (pending cargo test) | SHA-256 content-addressed file snapshots, write ledger, and per-task undo with root/traversal/symlink checks |
 | `clockskew` | `stick-agent::clockskew` | 5 | implemented (pending cargo test) | Back-jump (>120s), forward-jump (>6h), drift (>300s) schedule gate + once-per-episode line |
 | `cmdhist` | `stick-tools::cmdhist` | 2 | planned | Shell run/refused ledger |
@@ -291,7 +291,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `curator` | `stick-agent::curator` | 2 | planned | Skill draft/approve/edit-safe |
 | `dates` | `stick-core::dates`, `stick-core::tz` | 5 | implemented (pending cargo test) | Gregorian math, `dur`, plain-word schedule/reminder parser, pure safe Rust RFC 8536 TZif v1/v2/v3 + POSIX TZ rule parser |
 | `deadmark` | `stick-telegram::deadmark` | 1 | planned | Dead target tracking across restarts |
-| `decay` | `stick-store::decay` | 1 | planned | Fact staleness vs `standing` flag |
+| `decay` | `stick-store::memory` | 3 | implemented (pending cargo test) | Fact staleness vs `standing=1` flag (`V35`) |
 | `deny` | `stick-safety::deny` | 4 | implemented (pending cargo test) | Segment-boundary protected path denials (`~/.ssh`, store/backups, `env_file`, `deny_paths`, `STICK_DENY_PATHS`) |
 | `diffreview` | `stick-tools::diffreview` | 3 | planned | Diff review |
 | `dirlock` | `stick-store::dirlock` | 1 | planned | Reentrant `flock` dir lock + inherited fd |
@@ -307,19 +307,19 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `dream` | `stick-agent::dream` | 2 | planned | Nightly memory curation with evidence quotes |
 | `editset` | `stick-agent::editset` | 4 | implemented (pending cargo test) | Atomic journalled multi-file edits (up to 12 files) with all-or-none rollback |
 | `effect` | `stick-safety::effect` | 4 | implemented (pending cargo test) | Draft finished and declared; command effect descriptions reused by `explain.rs` and `risk.rs` |
-| `elide` | `stick-core::elide` | 1 | planned | Safe truncation helpers |
+| `elide` | `stick-core::elide` | 7 | implemented (pending cargo test) | Un-imitatable `⟪SOLUS-ELISION: ...⟫` head/middle truncation marker and detector (no regex) |
 | `embed` | `stick-integrations::embed` | 4 | deferred | Android embedded host (VISION rule 78: app last) |
 | `embedding` | `stick-store::embedding` | 4 | deferred | Optional local ONNX MiniLM feature (off by default for 1c/2GB VPS) |
 | `envcheck` | `stick::ops::envcheck` | 3 | planned | Runtime environment verification |
 | `explain` | `stick-safety::explain` | 4 | implemented (pending cargo test) | Step-by-step plain explanation of pasted commands without executing them (`ExplainCommandTool`) |
 | `export` | `stick-store::export` | 2 | planned | Full owner memory export / import |
-| `facthistory` | `stick-store::facthistory` | 1 | planned | Superseded/valid_to history chain |
-| `figures` | `stick-agent::figures` | 1 | planned | Numeric extraction for reply-check chain |
+| `facthistory` | `stick-store::memory` | 3 | implemented (pending cargo test) | Superseded/`valid_to` history chain (`fact_history` tool) |
+| `figures` | `stick-agent::figures` | 3 | implemented (pending cargo test) | Numeric extraction for reply-check chain & research (`V47`) |
 | `filefind` | `stick-tools::filefind` | 2 | planned | Phrase search across workspace files |
 | `filelinks` | `stick-integrations::filelinks` | 3 | planned | Short-lived download links |
-| `firstrun` | `stick-agent::firstrun` | 2 | planned | Conversational first-run setup |
+| `firstrun` | `stick-agent::firstrun` | 7 | implemented (pending cargo test) | Conversational one-question-at-a-time setup & single-step repair saving 0600 `provider_env.json` and `telegram_token` without echoing secrets (VISION V76) |
 | `fixbatch` | `stick-tools::fixbatch` | 3 | planned | Batch code-review fix branches |
-| `ftsquery` | `stick-store::ftsquery` | 1 | planned | Safe FTS5 query builder |
+| `ftsquery` | `stick-store::ftsquery` | 3 | implemented (pending cargo test) | Safe FTS5 query builder reused by memory recall & `app_history_search` |
 | `gateway` | `stick-integrations::gateway` | 4 | deferred | Key gateway server; off by default (`gateway_enabled`) |
 | `gauth` | `stick-integrations::google::auth` | 6 | implemented (pending cargo test) | Shared pooled `reqwest::Client`, `netpolicy`, 1x 401 refresh, 429/5xx `Retry-After`, `write_refusal`, injectable base URLs |
 | `gcal` | `stick-integrations::google::gcal` | 6 | implemented (pending cargo test) | `externalOnly` fix, `cut_rule` keeps `FREQ=`, UTC `until_before`, `kept_end`, recurring `scope` gate, `freebusy` gap calc |
@@ -328,7 +328,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `generations` | `stick::ops::generations` | 3 | planned | Config/release generation records |
 | `gitrun` | `stick-tools::gitrun` | 2 | planned | Safe git subprocess helper |
 | `gmail` | `stick-integrations::google::gmail` | 6 | implemented (pending cargo test) | `build_raw`, HTML `<center>` block tag, `mail_draft` read-back, `mail_send` `SENT` label verification, untrusted wrapping |
-| `goals` | `stick-agent::goals` | 2 | planned | Standing goals worked each heartbeat |
+| `goals` | `stick-agent::goals`, `stick-store::appstore` | 7 | implemented (pending cargo test) | Sustained keep-going goals (`goals` table), quiet-hours hold vs settling finished passes, `Progress:` checkpoint note, budget wrap-up (VISION V63) |
 | `groups` | `stick-telegram::groups` | 2 | planned | Group chat gating & isolated `group:<id>` logs |
 | `gsheets` | `stick-integrations::google::gsheets` | 6 | implemented (pending cargo test) | `clean_rows` validation (no nested values, 2k rows / 20k cells), `sheet_create`/`sheet_read`/`sheet_update` read-back |
 | `health` | `stick::ops::health` | 5 | implemented (pending cargo test) | Pure safe Rust `/proc` + `/proc/locks` + read-only SQLite URI health check (never prints secret values) |
@@ -343,13 +343,13 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `incidents` | `stick-store::ops` | 5 | implemented (pending cargo test) | `schedule_incidents` record/upsert/open/ack/close + `incidents_list`/`incident_ack` tools |
 | `index` | `stick-media::index` | 3 | planned | Optional doc vector index |
 | `installcheck` | `stick::ops::installcheck` | 3 | planned | Post-install chat proof |
-| `kanban` | `stick-store::board` | 2 | planned | Task board (`doing`/`needs_you`/`done`) |
+| `kanban` | `stick-integrations::appapi`, `stick-store::appstore` | 7 | implemented (pending cargo test) | Read-only `/v1/board` grouping tasks (`running`/`queued`/`done`/`stopped`, 24h completed cutoff) + open todos & projects |
 | `keys` | `stick-llm::keys` | 5 | implemented (pending cargo test) | Pool grouping (`-kN`), usable status, `report_line`, `format_key_out_line` (VISION V66/V72) |
-| `labels` | `stick-core::labels` | 1 | planned | Unified `label_for(source)` untrusted/excerpt prefixes |
+| `labels` | `stick-core::labels` | 7 | implemented (pending cargo test) | Unified `label_for(source)` distinguishing `past_chat` (unverified excerpt) from `external` untrusted content |
 | `landlock` | `stick-agent::landlock` | 4 | implemented (pending cargo test) | Linux Landlock ABI 1..=5 + `CONNECT_TCP` fallback with async-signal-safe `PreparedWall::restrict()` and `pre_exec` probe |
 | `leakguard` | `stick-safety::leakguard` | 4 | implemented (pending cargo test) | Detect prose tool calls and leaked markup; wired into front turn with single retry |
 | `llm` | `stick-llm` | 0 | partial | OpenAI-compatible failover/cooldowns/error classes/pool-state done; hedging, streaming, native Anthropic/Gemini, token-bucket pacing, vision probe in Phase 2 |
-| `lookup` | `stick-agent::lookup` | 1 | planned | Lookup routing classifier (L/R/S/O/U/Q) |
+| `lookup` | `stick-agent::lookup` | 3 | implemented (pending cargo test) | Lookup routing classifier, origin checks, and marker composition (`V38`/`V43`/`V44`/`V46`) |
 | `lookup_asks` | - | - | skipped | Dev-only eval dataset (not runtime owner behavior; see Skipped / Dead Weight) |
 | `lookup_devset` | - | - | skipped | Dev-only eval dataset |
 | `lookup_exam` | - | - | skipped | Dev-only eval harness |
@@ -367,10 +367,10 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `migrations` | `stick-store::migrations` | 0 | implemented | Versions `1..=7`, `TooNew`, `MigrationError`, `SchemaError`, backup-before-data-migration, `add_missing_columns`, 1-step `downgrade` |
 | `mirror` | `stick-integrations::mirror` | 4 | deferred | App event-stream mirror (with `appapi`, VISION rule 78) |
 | `modelcaps` | `stick-llm::modelcaps` | 2 | planned | Vision red-square probe & capability cache |
-| `modes` | `stick-safety::privatefs` | 1 | planned | 0600/0700 file mode enforcement |
+| `modes` | `stick-safety::privatefs` | 4 | implemented (pending cargo test) | 0600/0700 file mode enforcement & restrictive umask |
 | `msgshape` | `stick-telegram::msgshape` | 0 | partial | UTF-16 length + paragraph/line/word splitter done; fence carry-over, headings binding, WhatsApp/plain renderers in Phase 1 |
 | `netpolicy` | `stick-safety::netpolicy` | 4 | implemented (pending cargo test) | Domain allow/deny lists (`net.allow`/`net.deny`, `STICK_NET_ALLOW`/`STICK_NET_DENY`) |
-| `offline` | `stick-agent::offline` | 2 | planned | Local-state answers when all providers down |
+| `offline` | `stick-agent::offline` | 7 | implemented (pending cargo test) | Zero-LLM local answers (time, schedules, waiting, files, stored facts) when `AllDown` at step 0; defers model asks and announces once when back |
 | `onboarding` | `stick-agent::onboarding` | 3 | planned | Saved bot token/allowlist overlay |
 | `outbound` | `stick-agent::outbound` | 2 | planned | Send-to-others approval card & ledger |
 | `outgoing` | `stick-telegram::outgoing` | 0 | partial | `outgoing_text` internal-marker strip + narration trim baseline; full style pipeline in Phase 1 |
@@ -393,7 +393,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `projindex` | `stick-tools::projindex` | 2 | planned | One-call workspace tree map |
 | `prompts` | `stick-agent::prompts` | 1 | planned | Stable `FRONT` rules + generated `capabilities()` + `now_block()` |
 | `protect` | `stick-safety::protect` | 4 | implemented (pending cargo test) | Protected file & glob guard blocking standing rules and accidental overwrites |
-| `provenance` | `stick-store::provenance` | 1 | planned | Short fact origin strings |
+| `provenance` | `stick-store::memory` | 3 | implemented (pending cargo test) | Fact origin/trust/source message tracking (`V35`/`V50`) |
 | `providerenv` | `stick-llm::providerenv` | 1 | planned | Saved API key store (`provider_env.json`, 0600) + redaction registration |
 | `quiet` | `stick-agent::quiet` | 5 | implemented (pending cargo test) | Quiet-hours gate, urgent token/phrase break-through with `why_now`, `morning_line`, explicit-clock `local_hour` |
 | `reacts` | `stick-telegram::reacts` | 2 | planned | Emoji reactions matching owner history |
@@ -412,7 +412,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `risk` | `stick-safety::risk` | 4 | implemented (pending cargo test) | Draft finished, bugs fixed (`other_high_matches`, UTF-8 `skeleton`, `OnceLock` regexes), wired into `ShellTool` |
 | `rollup` | `stick-store::rollup` | 5 | implemented (pending cargo test) | Daily activity counters keyed by `(canonical_data_dir, day)`, 60s flush throttle, reads tokens from `usage` |
 | `rows` | `stick-media::rows` | 2 | planned | Span-verified row extraction for tables/PDFs |
-| `runningbuild` | `stick-core::buildinfo` | 3 | planned | Running build identity |
+| `runningbuild` | `stick-core::buildinfo` | 7 | implemented (pending cargo test) | `.running-build` boot record with `/proc/<pid>/stat` liveness verification + `stick running-build` CLI |
 | `runstate` | `stick-agent::runstate` | 2 | planned | Active run bookkeeping |
 | `sandbox` | `stick-agent::sandbox` | 4 | implemented (pending cargo test) | Bubblewrap & firejail argv builder, leftover sweep, self-verifying probe, and `drop_failed` latch |
 | `scoreboard` | - | - | skipped | Dev-only parity board tooling (see Skipped / Dead Weight) |
@@ -421,7 +421,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `secondfactor` | `stick-safety::secondfactor` | 4 | implemented (pending cargo test) | Pure-safe-Rust RFC 6238 TOTP with persistent replay/lockout (`FactorKv`) and catastrophic-rm gate |
 | `secretpaths` | `stick-safety::secretpaths` | 4 | implemented (pending cargo test) | Lookahead-free sensitive credential path detection |
 | `secrets` | `stick-safety::secrets` | 4 | implemented (pending cargo test) | Model-blind `{{secret:NAME}}` vault (0600 plaintext fallback; no crypto crate linked) |
-| `settings` | `stick-agent::settings` | 2 | planned | Limit/preference settings written to real home (rule 49) |
+| `settings` | `stick-agent::settings` | 7 | implemented (pending cargo test) | Limit/preference-only settings (`quiet_hours`, `voice`, `brief`, `model`, `cap`, `shell`, `browser`, `allowlist`), comment-preserving `config.yaml` patch, `services.json`, store kv, widening-only `card_for`, `undo` (VISION V53) |
 | `sheetwrite` | `stick-media::sheetwrite` | 6 | implemented (pending cargo test) | Pure-Rust `.xlsx` writer (inline strings/numbers, 20k rows / 200 cols, round-trips via `docread`) |
 | `shellgate` | `stick-safety::shellgate` | 4 | implemented (pending cargo test) | Pure-Rust shell gate wrapping submodules below; corpus test ported from `corpus.json` |
 | `shellgate/allowlist` | `stick-safety::shellgate::allowlist` | 4 | implemented (pending cargo test) | Known-safe read-only command allowlist (`env`/`printenv`/`ps` excluded) |
@@ -445,16 +445,16 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `skilllint` | `stick-agent::skilllint` | 2 | planned | Skill validation linter |
 | `skillprovenance` | `stick-agent::skillprovenance` | 2 | planned | Skill source tracking |
 | `slidewrite` | `stick-media::slidewrite` | 6 | implemented (pending cargo test) | Pure-Rust `.pptx` writer (max 200 slides, round-trips via `docread` and `docedit`) |
-| `smoke` | `stick::ops::smoke` | 3 | planned | End-to-end smoke test CLI |
+| `smoke` | `stick` (`src/main.rs`) | 7 | implemented (pending cargo test) | `stick smoke` CLI opening temp SQLite store, checking FTS5, `user_version == 7`, and `app_outbox` round-trip |
 | `soak` | `stick::ops::soak` | 3 | planned | Long-run fake-backed leak/RSS soak test |
-| `sources` | `stick-agent::sources` | 1 | planned | Source attribution footer |
+| `sources` | `stick-agent::sources` | 3 | implemented (pending cargo test) | Source attribution footer for grounded replies & research |
 | `store` | `stick-store` | 0 | partial | Exact Python `SCHEMA`, WAL, migrations 1..=7, kv, messages, tasks, turns, delivery, pool state done; full memory/recall/respell/supersede/people/decisions/schedules/watches in Phases 1-2 |
 | `style` | `stick-telegram::style` | 1 | planned | No praise openers, no uninvited emoji, no machinery narration |
 | `summ` | `stick-agent::summ` | 2 | planned | Rolling chat summary |
 | `sysprompt` | `stick-agent::sysprompt` | 1 | planned | Prompt window fitting |
 | `telegram` | `stick-telegram` | 0 | partial | Long poll, `STICK_TG_API`, allowlist, offset commit, `forward_origin`, HTML/plain send, UTF-16 split, obligation rows, `may_have_landed`, `/start`+`/help` menu done; media/voice/albums/group buffer/status indicator/outbox flush loop in Phases 1-2 |
 | `telemetry` | `stick::ops::telemetry` | 4 | deferred | Optional OTLP export; off unless `telemetry.otlp_endpoint` set |
-| `threatscan` | `stick-safety::threatscan` | 1 | planned | Invisible/lookalike/TAG/variation-selector/base64/rot13 scanner + Hermes table |
+| `threatscan` | `stick-core::threatscan` | 3 | implemented (pending cargo test) | Invisible/lookalike/TAG/variation-selector/base64/rot13 scanner & write-time memory guard (`V36`) |
 | `threads` | `stick-store::threads` | 2 | planned | Weekly owed-threads review |
 | `timeline` | `stick-store::timeline` | 2 | planned | Time-window memory queries |
 | `tools` | `stick-tools` | 1 | planned | Tool dispatch, `READ_ONLY_TOOLS`/`WRITE_TOOLS`, deny globs, core file/memory/history/task/schedule tools |
@@ -485,15 +485,19 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `whatsapp` | `stick-integrations::whatsapp` | 4 | deferred | Off by default (`whatsapp.enabled`) |
 | `why` | `stick-agent::why` | 2 | planned | Answer `"why did you say that"` from `said`/`turns` |
 | `windowcheck` | `stick-llm::windowcheck` | 2 | planned | Context-window floor enforcement |
-| `words` | `stick-core::words` | 1 | planned | Exception-to-plain-words formatter |
+| `words` | `stick-core::words` | 7 | implemented (pending cargo test) | Strips exception/error type prefixes so owner-facing failure lines stay in plain words (VISION V42) |
 | `workerd` | `stick-agent::workerd` | 2 | planned | Worker subprocess entry (single `stick --worker <id>` mode) |
 | `worktree` | `stick-tools::worktree` | 3 | planned | Per-worker git worktree isolation |
 | `world` | `stick-web::world`, `stick-web::dates`, `stick-agent::web_tools` | 6 | implemented (pending cargo test) | Wired offline unit conversion, date math, and relative-date resolution into `world_facts` tool |
 
 **Summary:** 242 modules mapped — **0 silently dropped**.
-- Phase 0 (implemented/partial right now): `__init__`, `__main__`, `config`, `llm`, `migrations`, `msgshape`, `outgoing`, `redact`, `store`, `telegram`, `agent` (11).
-- Phases 1–3: full parity port.
-- Phase 4 (explicitly deferred/off-by-default): `a2a`, `appapi`, `browser`, `browser_ax`, `browser_ops`, `embed`, `embedding`, `gateway`, `home`, `hook_mcp_events`, `mcp`, `mcp_auth`, `mcp_sdk`, `mcp_server`, `mcpshape`, `mirror`, `phone`, `plugins`, `telemetry`, `userbot`, `waonboard`, `wasm`, `whatsapp` (23).
+- **Implemented / partial through Phase 7** (note: Phases 3–7 await the external `cargo test` run): core agent loop, tools, safety/sandbox/`shellgate`, memory/recall/decisions/compaction, 17-guard evidence chain, schedules/quiet/heartbeat/brief/mempressure/usage/budget/backup/doctor/health, media/PDF/OOXML/vision/receipts/ASR/TTS, Google Workspace/IMAP/MCP/CDP browser/`stick-web` wiring & watches, Phase 7 loopback `appapi` + SSE + read-only `/dashboard` + consent pages, `goals`, `checkpoint`, `settings`, `firstrun`, `offline`, `access` (V77–V79), `atomicwrite`, `buildinfo`/`runningbuild`, `elide`, `labels`, `words`, `kanban`, `smoke`, plus `deploy/stick-rust.service` and `deploy/install-rust.sh`.
+- **Still missing / `planned` (not yet ported)**:
+  - Operations & self-update: `boxreport`, `configguard`, `crashdump`, `crashnote`, `diskguard`, `envcheck`, `generations`, `installcheck`, `releases`, `soak`, `unitrecord`, `update`, `upgrade`, `watch`, `windowcheck`.
+  - Background & tooling helpers: `approvals_suggest`, `bgjob`, `bgtasks`, `channels`, `cmdhist`, `codecheck`, `conventions`, `conventionsfile`, `diffreview`, `dirlock`, `diskfull`, `downloads`, `filefind`, `filelinks`, `fixbatch`, `gitrun`, `hygiene`, `hygienegate`, `pageparse`, `patchfile`, `prepush`, `procs`, `projindex`, `retrycmd`, `review`, `reviewfix`, `rows`, `runstate`, `shellquotes`, `toolsearch`, `workerd`, `worktree`.
+  - Memory, skills & multi-channel polish: `contextfiles`, `curator`, `deadmark`, `dream`, `export`, `groups`, `memfiles`, `messaging`, `modelcaps`, `onboarding`, `outbound`, `pairing`, `people`, `periods`, `plan`, `prompts`, `providerenv` (standalone HTTP/UI route beyond `firstrun` file write), `reacts`, `receipts`, `recipes`, `refresh`, `silence`, `skillhub`, `skillimport`, `skillledger`, `skilllint`, `skillprovenance`, `style`, `summ`, `sysprompt`, `threads`, `timeline`, `turnreview`, `vault`, `verify`, `waimport`, `walcompare`, `walimport`, `why`, `hook`, `hook_coalesce`, `hooks`, `index`.
+  - Minor Phase 7 gaps: `POST /v1/provider` pinning in `stick/src/main.rs::DaemonAppHooks` returns `pinned: null` instead of pinning a provider; `appapi::MAX_BODY` is capped at 20 MB (below Python's 4 × 50 MB) for 1c/2GB safety; Android/app UI remains last priority per V84.
+- **Explicitly deferred / off-by-default**: `a2a`, `embed`, `embedding`, `gateway`, `home`, `hook_mcp_events`, `mcp_server`, `mirror`, `phone` (excluded per owner 19 Dec 2026), `plugins`, `telemetry`, `userbot`, `waonboard`, `wasm`, `whatsapp` (plus `skipped`: `lookup_asks`, `lookup_devset`, `lookup_exam`, `lookup_metrics`, `mcp_sdk`, `rehearsal`, `scoreboard`, `scoreline`).
 
 ---
 
@@ -553,11 +557,11 @@ or are outside `docs/VISION.md`:
   by real `cargo test` suites and `stick doctor` / `stick backup-check`.
 - **Excluded by `docs/VISION.md`**: `phone` (owner excluded phone/desktop
   control on 19 Dec 2026).
-- **Off-by-default / deferred modules (Phase 4)**: `a2a`, `appapi` (app comes
-  last per V84), `browser`, `browser_ax`, `browser_ops`, `embed`, `embedding`
-  (no ONNX/vector DB on 1c/2GB box by default), `gateway`, `home`,
-  `hook_mcp_events`, `mcp`, `mcp_auth`, `mcp_sdk`, `mcp_server`, `mcpshape`,
-  `mirror`, `plugins`, `telemetry`, `userbot`, `waonboard`, `wasm`, `whatsapp`.
+- **Off-by-default / deferred modules** (updated through Phase 7; `appapi`,
+  `browser*`, `mcp`, `mcp_auth`, and `mcpshape` were ported in Phases 4–7):
+  `a2a`, `embed`, `embedding` (no ONNX/vector DB on 1c/2GB box by default),
+  `gateway`, `home`, `hook_mcp_events`, `mcp_server`, `mirror`, `plugins`,
+  `telemetry`, `userbot`, `waonboard`, `wasm`, `whatsapp`.
 - **Separate crate boundary**: redaction, risk scoring, and shell-gate checks
   are owned by `stick-safety` (not duplicated in Phase 5; `stick doctor` reports
   `safety` as `skip`).
@@ -581,6 +585,15 @@ or are outside `docs/VISION.md`:
   `STORE` and RFC 1951 `DEFLATE`; `StdioClient` uses `Child::kill` under
   `#![deny(unsafe_code)]` instead of `unsafe pre_exec` pgid kill; `stick-web`
   was left completely untouched while another agent reviews it.
+- **Phase 7 skips & constraints**: `deploy/install-rust.sh` and
+  `deploy/stick-rust.service` sit alongside Python's untouched `deploy/install.sh`
+  and `deploy/stick.service` (with `--upgrade`/`--rollback`/`--uninstall`/
+  `STICK_DRY_RUN=1`/`STICK_ROOT=...`). `appapi::MAX_BODY` is capped at 20 MB
+  (vs Python's 4 × 50 MB) to bound memory on a 1c/2GB VPS while keeping the
+  50 MB per-attachment check. `POST /v1/provider` pinning in
+  `stick/src/main.rs::DaemonAppHooks` returns `pinned: null` (provider list
+  works; runtime pinning not yet wired). No new external crates were added in
+  Phase 7; `secrets.rs` remains 0600 plaintext fallback.
 
 ---
 
@@ -706,6 +719,34 @@ existing `config.yaml` and `stick.db`:
     schemas via allowlist, pins configs via SHA-256, and hashes env/header *names*
     (never values) into the 8-hex standing-rule key.
     Test: `stick-integrations/tests/phase6_integrations.rs::mcp_security_pins_schema_allowlist_and_http_client`.
+19. **Phase 7 zero-cycle `AppEventSink` + pure-safe-Rust loopback `appapi`**:
+    Avoids adding `stick-store`/`stick-agent` deps to `stick-integrations` by
+    putting `AppEventSink` and default `Store` methods in `stick-core`, SQLite
+    backing in `stick-store::appstore` (keeping `PRAGMA user_version = 7`),
+    pure-safe-Rust HTTP/1.1 + SSE in `stick-integrations::appapi`, and wiring in
+    `stick/src/main.rs` (`LateAppSink`). Reuses `stick-safety` (`crypto`,
+    `privatefs`, `consent`, `secondfactor`, `secrets`, `visible`, `redact`) and
+    enforces `#![deny(unsafe_code)]`.
+    Tests: `stick-agent/tests/phase7.rs::appapi_auth_lockout_origin_and_dashboard`,
+    `appapi_message_probe_dedupe_sse_deltas_and_whole_telegram`,
+    `appapi_files_settings_secrets_memory_board_and_consent`.
+20. **Phase 7 structured `access_manifest` & grant-resume (VISION V77–V79)**:
+    Python's `need_access` only logged a plain blocker string; Rust's
+    `NeedAccessTool` writes a structured `AccessRecord` (`done_so_far`,
+    `unblock_hint`, `original_brief`) into `kv["access_manifest"]`, keeps
+    unblocked sibling jobs running, and `Agent::grant_access` confirms in one
+    line while resuming the full original brief.
+    Test: `stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79`.
+21. **Phase 7 dependency-free `atomicwrite`, `buildinfo`, `elide`, `words`**:
+    Uses `pid + nanos + seq` sibling temp files (no RNG crate), compile-time
+    `option_env!("STICK_BUILD_SHA")` + `/proc/<pid>/stat` parsing anchored on
+    the last `)` (handles parens in `comm`), and regex-free `elide` / `words`.
+    Tests: `stick-core::{atomicwrite,buildinfo,elide,labels,words}::tests::*`,
+    `stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79`.
+22. **Phase 7 `deploy/install-rust.sh` atomic binary swap + preflight**:
+    Swaps `stick.new -> stick` keeping `stick.prev` for `--rollback`, runs
+    `stick --check` before restarting systemd, handles `SOLUS_* -> STICK_*`,
+    and fixes unset `STICK_TG_TOKEN` emitting empty YAML (`enabled: false`).
 
 ---
 
@@ -754,3 +795,7 @@ syntax avoided to keep MSRV 1.75 / edition 2021):
   `firejail` -> `unconfined` ladder, `shellgate`, `deny`, `egress`, `consent`,
   and `secondfactor` already enforce stricter single-owner VPS isolation than
   desktop swarm workers).
+- **Phase 7 review**: kept the single-process loopback HTTP/1.1 + SSE `appapi`
+  over SQLite `app_outbox` instead of adopting jcode's multi-client Unix daemon
+  IPC, swarm coordinator, or remote Decisions memory layer (better fit for one
+  owner on 1 core / 2 GB and matches `docs/APP_INTERFACE.md` + `VISION V03/V04/V06/V84`).

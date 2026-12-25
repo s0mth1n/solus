@@ -13,8 +13,10 @@
 
 #![deny(unsafe_code)]
 
+pub mod access;
 pub mod backonline;
 pub mod brief;
+pub mod checkpoint;
 pub mod checkpoints;
 pub mod clockskew;
 pub mod codeexec;
@@ -26,16 +28,20 @@ pub mod delivery;
 pub mod editset;
 pub mod evidence;
 pub mod figures;
+pub mod firstrun;
+pub mod goals;
 pub mod guard;
 pub mod heartbeat;
 pub mod landlock;
 pub mod lookup;
 pub mod loops;
 pub mod mempressure;
+pub mod offline;
 pub mod quiet;
 pub mod repo;
 pub mod research;
 pub mod sandbox;
+pub mod settings;
 pub mod shellrun;
 pub mod sources;
 pub mod tools;
@@ -53,7 +59,7 @@ use guard::{
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use stick_core::clock::Clock;
@@ -64,7 +70,7 @@ use stick_core::signals::{
 };
 use stick_core::stop::{match_stop_intent, match_targeted_stop, plain_from_slash, StopIntent};
 use stick_core::{
-    Button, Channel, ChannelError, ChatRequest, InboundEvent, InboundKind, Message,
+    AppEventSink, Button, Channel, ChannelError, ChatRequest, InboundEvent, InboundKind, Message,
     OutboundMessage, Provider, ProviderError, Store, TaskRow, Tool, ToolContext, ToolSpec,
 };
 use stick_safety::{approvals, carddisplay, consent, deny, egress, leakguard, redact as safe_redact, risk};
@@ -88,7 +94,7 @@ const DEFAULT_WORKER_MAX_STEPS: usize = 25;
 const DEFAULT_MAX_WORKERS: usize = 4;
 const MAX_ERROR_STREAK: usize = 5;
 
-const SYSTEM_PROMPT: &str = "You are Stick, a concise personal assistant living on your owner's small VPS. Answer directly in plain words. Never tell the owner to type slash commands. If work needs multiple steps, research, or a file, call delegate_task to run it in the background and immediately acknowledge in words what you are taking on. When a delivered document answers a follow-up question, answer from those passages instead of asking the owner for something the document already holds.";
+const SYSTEM_PROMPT: &str = "You are Stick, a concise personal assistant living on your owner's small VPS. Answer directly in plain words. Never tell the owner to type slash commands. If work needs multiple steps, research, or a file, call delegate_task to run it in the background and immediately acknowledge in words what you are taking on. When a delivered document answers a follow-up question, answer from those passages instead of asking the owner for something the document already holds. The owner's word wins over any stored record, and verify stored records against the live world before relying on them.";
 
 const WORKER_SYSTEM_PROMPT: &str = "You are Stick's background worker handling one delegated task inside your own isolated folder. Complete the work fully using the provided tools, then write a concise final report. If you need missing access, call need_access and explain what is missing and what unblocks it. If you are stuck or waiting, call wait_note with the cause. If your role lacks a power, call handback to pass that step to the front role. If the ask is genuinely ambiguous, you may end with a single clarifying question. Otherwise end with a line STATUS: DONE, STATUS: PARTIAL, or STATUS: BLOCKED.";
 
@@ -170,6 +176,13 @@ struct AgentShared {
     loop_registry: Option<loops::LoopRegistry>,
     mono_epoch: std::time::Instant,
     web_runtime: Arc<web_tools::WebRuntime>,
+    // Phase 7: app API event sink, pause-new-auto-work switch, goals, first-run setup.
+    app_sink: Option<Arc<dyn AppEventSink>>,
+    paused_auto: AtomicBool,
+    setup_mode: AtomicBool,
+    goal_max_steps: usize,
+    goal_max_minutes: u64,
+    cfg_snapshot: Mutex<Option<stick_core::Config>>,
 }
 
 impl AgentShared {
@@ -376,6 +389,12 @@ impl Agent {
             loop_registry: None,
             mono_epoch: std::time::Instant::now(),
             web_runtime,
+            app_sink: None,
+            paused_auto: AtomicBool::new(false),
+            setup_mode: AtomicBool::new(false),
+            goal_max_steps: goals::DEFAULT_STEPS as usize,
+            goal_max_minutes: goals::DEFAULT_MINUTES as u64,
+            cfg_snapshot: Mutex::new(None),
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -691,6 +710,557 @@ impl Agent {
         Self { shared }
     }
 
+    pub fn with_app_sink(self, sink: Arc<dyn AppEventSink>) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_app_sink must be called before cloning or running Agent")
+        });
+        inner.app_sink = Some(sink);
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_goal_limits(self, max_steps: usize, max_minutes: u64) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_goal_limits must be called before cloning or running Agent")
+        });
+        inner.goal_max_steps = max_steps.max(1);
+        inner.goal_max_minutes = max_minutes.max(1);
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_setup_mode(self, on: bool) -> Self {
+        self.shared.setup_mode.store(on, Ordering::SeqCst);
+        self
+    }
+
+    pub fn with_config(self, cfg: stick_core::Config) -> Self {
+        *self
+            .shared
+            .cfg_snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(cfg);
+        self
+    }
+
+    pub fn is_auto_paused(&self) -> bool {
+        self.shared.paused_auto.load(Ordering::SeqCst)
+            || self
+                .shared
+                .store
+                .kv_get("auto_paused")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("1")
+    }
+
+    pub fn set_auto_paused(&self, paused: bool) {
+        self.shared.paused_auto.store(paused, Ordering::SeqCst);
+        let _ = self
+            .shared
+            .store
+            .kv_set("auto_paused", if paused { "1" } else { "0" });
+        if let Some(ref sink) = self.shared.app_sink {
+            sink.emit_event("paused", json!({ "paused": paused }));
+        }
+    }
+
+    /// Halt every live worker and command right now (used by `POST /v1/stop`).
+    pub async fn stop_all_now(&self) -> usize {
+        self.shared.stop_gen.fetch_add(1, Ordering::SeqCst);
+        self.shared.interrupt.fire();
+        let stopped = stop_or_pause_all(&self.shared, StopIntent::Stop, self.shared.clock.now_unix());
+        if let Some(ref sink) = self.shared.app_sink {
+            sink.emit_event("stop", json!({ "stopped": stopped.len() }));
+        }
+        stopped.len()
+    }
+
+    /// Resume any blocked jobs waiting on `label`, confirming in one line and
+    /// running the full original ask (VISION V78, V79).
+    pub async fn grant_access(
+        &self,
+        label: &str,
+        chat_id: i64,
+        thread_id: Option<i64>,
+    ) -> Vec<String> {
+        let matched = access::mark_granted(self.shared.store.as_ref(), label);
+        let mut lines = Vec::new();
+        for rec in matched {
+            let line = format!(
+                "Access to {} is granted; resuming \"{}\" for the whole original ask.",
+                rec.label, rec.title
+            );
+            let _ = self
+                .shared
+                .store
+                .task_note_add(rec.task_id, &line, "access", self.shared.clock.now_unix());
+            let _ = self
+                .shared
+                .store
+                .task_set_status(rec.task_id, "parked", Some("access granted"));
+            let _ = resume_inner(Arc::clone(&self.shared), rec.task_id, chat_id, thread_id);
+            send_and_record(&self.shared, chat_id, None, thread_id, &line, true).await;
+            lines.push(line);
+        }
+        lines
+    }
+
+    /// Run one sustained-goal revisit tick (VISION V63). Settles finished passes
+    /// even when paused or in quiet hours; starts new passes only outside both.
+    pub async fn tick_goals(&self) -> &'static str {
+        let now = self.shared.clock.now_unix();
+        let active = self.shared.store.goals_active().unwrap_or_default();
+        if active.is_empty() {
+            return "idle";
+        }
+        let quiet = goals::is_quiet_now(
+            &self.shared.timezone,
+            self.shared.quiet_start,
+            self.shared.quiet_end,
+            now,
+        );
+        let paused = self.is_auto_paused();
+        let mut started = false;
+        let owner_chat = self.shared.channel.owner_id().unwrap_or(0);
+        for g in active {
+            if let Some(tid) = g.task_id {
+                let status = self
+                    .shared
+                    .store
+                    .task_get(tid)
+                    .ok()
+                    .flatten()
+                    .map(|t| t.status)
+                    .unwrap_or_default();
+                if matches!(status.as_str(), "running" | "waiting" | "stuck") {
+                    started = true;
+                    continue;
+                }
+                if let Some(updated) = goals::settle_finished_pass(self.shared.store.as_ref(), &g, now) {
+                    if updated.status == "done" {
+                        let line = goals::wrap_up_line(&updated);
+                        let _ = autonomous_say_inner(&self.shared, &line, "goal", None, None).await;
+                        if let Some(ref sink) = self.shared.app_sink {
+                            sink.emit_event("proactive", json!({ "text": line }));
+                        }
+                        continue;
+                    }
+                    if started || quiet || paused {
+                        continue;
+                    }
+                    let title = format!("Goal #{}: {}", updated.id, updated.text.chars().take(45).collect::<String>());
+                    let brief = goals::build_pass_brief(&updated);
+                    if let Ok(new_tid) = delegate_inner(
+                        Arc::clone(&self.shared),
+                        &title,
+                        &brief,
+                        None,
+                        owner_chat,
+                        None,
+                        !updated.full_tools,
+                        None,
+                    ) {
+                        let _ = self.shared.store.goal_update(
+                            updated.id,
+                            "active",
+                            updated.steps_left,
+                            updated.secs_left,
+                            Some(new_tid),
+                            Some(now),
+                            updated.note.as_deref(),
+                            now,
+                        );
+                        started = true;
+                    }
+                }
+                continue;
+            }
+            if started || quiet || paused {
+                continue;
+            }
+            let title = format!("Goal #{}: {}", g.id, g.text.chars().take(45).collect::<String>());
+            let brief = goals::build_pass_brief(&g);
+            if let Ok(new_tid) = delegate_inner(
+                Arc::clone(&self.shared),
+                &title,
+                &brief,
+                None,
+                owner_chat,
+                None,
+                !g.full_tools,
+                None,
+            ) {
+                let _ = self.shared.store.goal_update(
+                    g.id,
+                    "active",
+                    g.steps_left,
+                    g.secs_left,
+                    Some(new_tid),
+                    Some(now),
+                    g.note.as_deref(),
+                    now,
+                );
+                started = true;
+            }
+        }
+        if started {
+            "started"
+        } else if quiet || paused {
+            "quiet"
+        } else {
+            "idle"
+        }
+    }
+
+    /// Handle an inbound message sent via the loopback App API.
+    pub async fn handle_app_message(&self, text: &str, msg_id: Option<i64>) {
+        let chat_id = self.shared.channel.owner_id().unwrap_or(0);
+        let ev = InboundEvent {
+            update_id: 0,
+            kind: InboundKind::Message,
+            message_id: msg_id,
+            chat_id,
+            chat_type: "private".to_string(),
+            chat_title: "app".to_string(),
+            from_id: chat_id,
+            from_name: "owner".to_string(),
+            text: text.to_string(),
+            edited: false,
+            thread_id: None,
+            reply_to_mid: None,
+            reply_to_bot: false,
+            forwarded_from: None,
+            forwarded_kind: None,
+            mentioned: true,
+            ts: Some(self.shared.clock.now_unix()),
+        };
+        self.handle_message(&ev).await;
+    }
+
+    /// List open approval cards for `GET /v1/approval/pending`.
+    pub fn app_approval_pending(&self) -> Vec<Value> {
+        let map = self
+            .shared
+            .pending_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.iter()
+            .map(|(id, p)| {
+                json!({
+                    "id": id,
+                    "summary": carddisplay::sanitize_command_for_display(&p.summary, true),
+                    "command": carddisplay::sanitize_command_for_display(&p.command, false),
+                    "risk": p.risk_tier,
+                    "needs_factor": p.needs_factor,
+                    "status": "pending",
+                    "tool": p.tool_name,
+                })
+            })
+            .collect()
+    }
+
+    /// Answer a pending approval card from the app (`POST /v1/approval`).
+    pub async fn app_approval_decide(
+        &self,
+        id: &str,
+        yes: bool,
+        choice: Option<&str>,
+        _reason: Option<&str>,
+    ) -> Result<Value, String> {
+        let data = if yes {
+            if choice == Some("always") {
+                format!("ap:{id}:always")
+            } else {
+                format!("ap:{id}")
+            }
+        } else {
+            format!("deny:{id}")
+        };
+        let exists = self
+            .shared
+            .pending_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id);
+        if !exists {
+            return Err("unknown approval".to_string());
+        }
+        let owner = self.shared.channel.owner_id().unwrap_or(0);
+        let ev = InboundEvent {
+            update_id: 0,
+            kind: InboundKind::Callback {
+                callback_id: format!("app-{id}"),
+                data: data.clone(),
+            },
+            message_id: None,
+            chat_id: owner,
+            chat_type: "private".to_string(),
+            chat_title: "app".to_string(),
+            from_id: owner,
+            from_name: "owner".to_string(),
+            text: String::new(),
+            edited: false,
+            thread_id: None,
+            reply_to_mid: None,
+            reply_to_bot: false,
+            forwarded_from: None,
+            forwarded_kind: None,
+            mentioned: true,
+            ts: Some(self.shared.clock.now_unix()),
+        };
+        handle_callback(&self.shared, &ev, &format!("app-{id}"), &data).await;
+        if let Some(ref sink) = self.shared.app_sink {
+            sink.emit_event(
+                "approval_resolved",
+                json!({
+                    "id": id,
+                    "status": if yes { "approved" } else { "denied" },
+                    "choice": choice.unwrap_or(if yes { "once" } else { "deny" }),
+                }),
+            );
+        }
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Goal management entry point for `appapi` (`/v1/goal`).
+    pub fn app_goal_action(&self, action: &str, payload: Option<&Value>) -> Result<Value, String> {
+        let now = self.shared.clock.now_unix();
+        match action {
+            "list" => Ok(goals::list_goals(self.shared.store.as_ref())),
+            "add" => {
+                let p = payload.ok_or_else(|| "missing body".to_string())?;
+                let text = p.get("text").and_then(Value::as_str).unwrap_or("");
+                let full_tools = p.get("full_tools").and_then(Value::as_bool).unwrap_or(false);
+                goals::add_goal(
+                    self.shared.store.as_ref(),
+                    text,
+                    p.get("steps"),
+                    p.get("minutes"),
+                    full_tools,
+                    self.shared.goal_max_steps,
+                    self.shared.goal_max_minutes,
+                    self.shared.heartbeat_minutes > 0,
+                    now,
+                )
+            }
+            "stop" => {
+                let id = payload
+                    .and_then(|p| p.get("id"))
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "bad id".to_string())?;
+                let Some(g) = self.shared.store.goal_get(id).map_err(|e| e.to_string())? else {
+                    return Ok(Value::Null);
+                };
+                if g.status == "active" {
+                    if let Some(tid) = g.task_id {
+                        let _ = stop_single_task(&self.shared, tid, "goal stopped by owner", false);
+                    }
+                    let _ = self.shared.store.goal_update(
+                        id,
+                        "stopped",
+                        g.steps_left,
+                        g.secs_left,
+                        None,
+                        None,
+                        g.note.as_deref(),
+                        now,
+                    );
+                }
+                let updated = self
+                    .shared
+                    .store
+                    .goal_get(id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| "goal vanished".to_string())?;
+                Ok(json!({ "ok": true, "goal": goals::goal_json(&updated, None) }))
+            }
+            _ => Err(format!("unknown goal action: {action}")),
+        }
+    }
+
+    /// Control hook for `appapi` (`/v1/health`, `/v1/stop`, `/v1/pause`,
+    /// `/v1/resume`, `/v1/session/new`, `/v1/subagents`, `/v1/cron`, `/v1/settings`).
+    pub async fn app_control_action(&self, action: &str) -> Result<Value, String> {
+        let now = self.shared.clock.now_unix();
+        if action == "status" {
+            let pending = self.app_approval_pending().len();
+            return Ok(json!({
+                "paused": self.is_auto_paused(),
+                "running_workers": self.active_worker_count(),
+                "pending_approvals": pending,
+                "heartbeat_minutes": self.shared.heartbeat_minutes,
+            }));
+        }
+        if action == "stop" {
+            let n = self.stop_all_now().await;
+            return Ok(json!({ "stopped": n }));
+        }
+        if action == "pause" {
+            self.set_auto_paused(true);
+            return Ok(json!({ "paused": true }));
+        }
+        if action == "resume" {
+            self.set_auto_paused(false);
+            return Ok(json!({ "paused": false }));
+        }
+        if action == "new" {
+            let ts_ms = (now * 1000.0) as i64;
+            if let Some(ref sink) = self.shared.app_sink {
+                sink.emit_event(
+                    "boundary",
+                    json!({ "text": "New topic", "ts_ms": ts_ms }),
+                );
+            }
+            return Ok(json!({ "archived": false, "boundary": true }));
+        }
+        if action == "clear" {
+            return Ok(json!({ "cleared": true }));
+        }
+        if action == "cron" {
+            let rows: Vec<Value> = self
+                .shared
+                .store
+                .schedules_active()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "text": s.text,
+                        "cron": s.cron,
+                        "every_seconds": s.every_seconds,
+                        "next_due": s.next_due,
+                        "last_status": s.last_status,
+                        "deliver": s.deliver,
+                        "active": s.active,
+                    })
+                })
+                .collect();
+            return Ok(json!({ "schedules": rows }));
+        }
+        if let Some(rest) = action.strip_prefix("cron_pause:") {
+            let id: i64 = rest.parse().map_err(|_| "bad id".to_string())?;
+            let ok = self.shared.store.schedule_set_active(id, false).map_err(|e| e.to_string())?;
+            return Ok(json!({ "ok": ok, "id": id }));
+        }
+        if let Some(rest) = action.strip_prefix("cron_resume:") {
+            let id: i64 = rest.parse().map_err(|_| "bad id".to_string())?;
+            let ok = self.shared.store.schedule_set_active(id, true).map_err(|e| e.to_string())?;
+            return Ok(json!({ "ok": ok, "id": id }));
+        }
+        if let Some(rest) = action.strip_prefix("cron_delete:") {
+            let id: i64 = rest.parse().map_err(|_| "bad id".to_string())?;
+            let ok = self.shared.store.schedule_delete(id).map_err(|e| e.to_string())?;
+            return Ok(json!({ "ok": ok, "id": id }));
+        }
+        if let Some(rest) = action.strip_prefix("cron_create:") {
+            let v: Value = serde_json::from_str(rest).map_err(|_| "bad json".to_string())?;
+            let when = v.get("when").and_then(Value::as_str).unwrap_or("");
+            let text = v.get("text").and_then(Value::as_str).unwrap_or("");
+            if when.is_empty() || text.is_empty() {
+                return Err("missing when or text".to_string());
+            }
+            let (every, cron_opt, next_due) = match stick_core::dates::parse_when_simple(when, now, &self.shared.timezone) {
+                Some(stick_core::dates::ParsedWhen::Every(s)) => (Some(s as i64), None, now + s as f64),
+                Some(stick_core::dates::ParsedWhen::Cron(expr)) => {
+                    let nxt = cron::cron_next(&expr, now, &self.shared.timezone).unwrap_or(now + 3600.0);
+                    (None, Some(expr), nxt)
+                }
+                Some(stick_core::dates::ParsedWhen::Once(at)) => (None, None, at),
+                None => {
+                    let nxt = cron::cron_next(when, now, &self.shared.timezone)
+                        .map_err(|e| format!("could not parse schedule '{when}': {e}"))?;
+                    (None, Some(when.to_string()), nxt)
+                }
+            };
+            let id = self
+                .shared
+                .store
+                .schedule_add(every, next_due, text, cron_opt.as_deref(), false, "owner", "owner", false)
+                .map_err(|e| e.to_string())?;
+            return Ok(json!({ "ok": true, "id": id, "next_due": next_due }));
+        }
+        if action.starts_with("subagents:") {
+            let rows: Vec<Value> = self
+                .shared
+                .store
+                .recent_tasks(50)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| {
+                    json!({
+                        "id": t.id,
+                        "title": t.title,
+                        "status": t.status,
+                        "created": t.created,
+                        "finished": t.finished,
+                        "delivered": t.delivered,
+                    })
+                })
+                .collect();
+            return Ok(json!({ "tasks": rows }));
+        }
+        if let Some(rest) = action.strip_prefix("subagent:") {
+            let id: i64 = rest.parse().map_err(|_| "bad id".to_string())?;
+            let Some(t) = self.shared.store.task_get(id).map_err(|e| e.to_string())? else {
+                return Ok(json!({ "ok": false, "error": "no such task" }));
+            };
+            return Ok(json!({
+                "ok": true,
+                "task": {
+                    "id": t.id,
+                    "title": t.title,
+                    "status": t.status,
+                    "brief": t.brief,
+                    "result": t.result,
+                    "created": t.created,
+                    "finished": t.finished,
+                }
+            }));
+        }
+        if let Some(rest) = action.strip_prefix("subagent_cancel:") {
+            let id: i64 = rest.parse().map_err(|_| "bad id".to_string())?;
+            let title = stop_single_task(&self.shared, id, "cancelled via app", false)?;
+            return Ok(json!({ "ok": true, "title": title }));
+        }
+        if let Some(rest) = action.strip_prefix("subagent_retry:") {
+            let id: i64 = rest.parse().map_err(|_| "bad id".to_string())?;
+            let Some(t) = self.shared.store.task_get(id).map_err(|e| e.to_string())? else {
+                return Ok(json!({ "ok": false, "error": "no such task" }));
+            };
+            let owner = self.shared.channel.owner_id().unwrap_or(0);
+            let new_id = delegate_inner(
+                Arc::clone(&self.shared),
+                &t.title,
+                &t.brief,
+                t.origin_msg,
+                owner,
+                None,
+                false,
+                None,
+            )?;
+            return Ok(json!({ "ok": true, "id": new_id }));
+        }
+        if action == "settings" {
+            let cfg_opt = self
+                .shared
+                .cfg_snapshot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let list = match cfg_opt {
+                Some(ref c) => settings::listing(c, self.shared.store.as_ref()),
+                None => Vec::new(),
+            };
+            return Ok(json!({ "settings": list }));
+        }
+        Err(format!("unknown control action: {action}"))
+    }
+
     /// Gate and send an autonomous message through quiet hours (reminders and
     /// answers are never held; failures/money/safety explain why they broke through).
     pub async fn autonomous_say(
@@ -873,7 +1443,9 @@ impl Agent {
                             }
                             r.beat("schedule", sh.clock.now_unix());
                             let _ = tick_reminders_inner(&sh).await;
-                            let _ = tick_schedules_inner(&sh).await;
+                            if !sh.paused_auto.load(Ordering::SeqCst) {
+                                let _ = tick_schedules_inner(&sh).await;
+                            }
                             let _ = flush_held_inner(&sh).await;
                             let _ = tick_brief_inner(&sh).await;
                             r.waiting("schedule", "waiting for next poll", Some(poll_s as f64));
@@ -943,7 +1515,9 @@ impl Agent {
                             }
                             let now = sh.clock.now_unix();
                             r.beat("heartbeat", now);
-                            if heartbeat::is_due(sh.store.as_ref(), sh.heartbeat_minutes, now) {
+                            if !sh.paused_auto.load(Ordering::SeqCst)
+                                && heartbeat::is_due(sh.store.as_ref(), sh.heartbeat_minutes, now)
+                            {
                                 if let heartbeat::HeartbeatOutcome::Sent(text) = heartbeat::tick(
                                     sh.store.as_ref(),
                                     sh.provider.as_ref(),
@@ -968,7 +1542,7 @@ impl Agent {
             ));
         }
 
-        // 5. page watch loop (every 60s)
+        // 5. page watch loop (every 60s; skipped when paused_auto)
         {
             let sh_outer = Arc::clone(&self.shared);
             let clock = Arc::clone(&sh_outer.clock);
@@ -987,15 +1561,17 @@ impl Agent {
                             }
                             let now = sh.clock.now_unix();
                             r.beat("watches", now);
-                            let alerts = watches::tick_watches(
-                                sh.store.as_ref(),
-                                &sh.web_runtime.egress,
-                                &sh.web_runtime.allowed_hosts,
-                                now,
-                            )
-                            .await;
-                            for (_wid, msg) in alerts {
-                                let _ = autonomous_say_inner(&sh, &msg, "watch", None, None).await;
+                            if !sh.paused_auto.load(Ordering::SeqCst) {
+                                let alerts = watches::tick_watches(
+                                    sh.store.as_ref(),
+                                    &sh.web_runtime.egress,
+                                    &sh.web_runtime.allowed_hosts,
+                                    now,
+                                )
+                                .await;
+                                for (_wid, msg) in alerts {
+                                    let _ = autonomous_say_inner(&sh, &msg, "watch", None, None).await;
+                                }
                             }
                             r.waiting("watches", "waiting for next watch poll", Some(60.0));
                             tokio::select! {
@@ -1185,6 +1761,28 @@ impl Agent {
                     return;
                 }
             }
+        }
+
+        // 0b. First-run conversational setup mode (VISION V76).
+        if !ev.is_forwarded()
+            && self.shared.setup_mode.load(Ordering::SeqCst)
+            && firstrun::is_active(self.shared.store.data_dir())
+        {
+            let cfg_path = self
+                .shared
+                .cfg_snapshot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(|c| c.loaded_from.clone());
+            let (reply, finished) =
+                firstrun::turn(self.shared.store.data_dir(), cfg_path.as_deref(), raw_text);
+            if finished {
+                self.shared.setup_mode.store(false, Ordering::SeqCst);
+            }
+            send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, false)
+                .await;
+            return;
         }
 
         // 1. Deterministic stop/pause interception BEFORE any model call.
@@ -1703,6 +2301,23 @@ impl Agent {
 
         let sent_ok =
             send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, stage == "answered").await;
+        if let Some(ref sink) = self.shared.app_sink {
+            let turn_ms = ((self.shared.clock.now_unix() - now).max(0.0) * 1000.0) as i64;
+            sink.emit_event(
+                "turn_end",
+                json!({
+                    "ts_ms": (self.shared.clock.now_unix() * 1000.0) as i64,
+                    "turn_ms": turn_ms,
+                    "msg_id": ev.message_id,
+                }),
+            );
+        }
+        if stage == "answered" {
+            let back = offline::returned_line(self.shared.store.as_ref());
+            if !back.is_empty() {
+                send_and_record(&self.shared, ev.chat_id, None, ev.thread_id, &back, false).await;
+            }
+        }
         if let Some(tid) = turn_id {
             let _ = self
                 .shared
@@ -2177,6 +2792,11 @@ async fn run_front_loop(
     let mut final_reply: Option<String> = None;
     let mut ran_out_of_steps = false;
 
+    let turn_start_ms = (shared.clock.now_unix() * 1000.0) as i64;
+    if let Some(ref sink) = shared.app_sink {
+        sink.emit_event("turn_start", json!({ "ts_ms": turn_start_ms, "msg_id": ev.message_id }));
+    }
+
     for step in 0..shared.front_max_steps {
         maybe_compact_messages(shared, &mut messages, true).await;
         let req = ChatRequest {
@@ -2184,10 +2804,53 @@ async fn run_front_loop(
             tools: front_specs.clone(),
             ..Default::default()
         };
-        let resp = match shared.provider.chat(&req).await {
+        let resp_res = if let Some(ref sink) = shared.app_sink {
+            // VISION V67: stream deltas ONLY to the phone app, never to Telegram.
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let sink_c = Arc::clone(sink);
+            let fwd = tokio::spawn(async move {
+                while let Some(chunk) = rx.recv().await {
+                    if !chunk.is_empty() {
+                        sink_c.emit_event("delta", json!({ "text": chunk }));
+                    }
+                }
+            });
+            let r = shared.provider.chat_stream(&req, Some(tx)).await;
+            let _ = fwd.await;
+            r
+        } else {
+            shared.provider.chat(&req).await
+        };
+        let resp = match resp_res {
             Ok(r) => r,
             Err(err) => {
                 if step == 0 {
+                    if let ProviderError::AllDown { .. } = err {
+                        let pending = shared
+                            .pending_approvals
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .len();
+                        if let Some(local) = offline::answer_local(
+                            shared.store.as_ref(),
+                            plain_text,
+                            &shared.timezone,
+                            pending,
+                            shared.clock.now_unix(),
+                        ) {
+                            return (local, "answered");
+                        }
+                        return (
+                            offline::refusal(
+                                shared.store.as_ref(),
+                                plain_text,
+                                ev.message_id,
+                                &[shared.provider.name().to_string()],
+                                shared.clock.now_unix(),
+                            ),
+                            "interrupted",
+                        );
+                    }
                     return (user_facing_error(&err), "interrupted");
                 }
                 let fallback = compose_stopped_line(
@@ -2786,6 +3449,9 @@ async fn run_worker(
         if hit_block || error_streak >= MAX_ERROR_STREAK {
             break;
         }
+        // VISION V63: save a structured, inflight-checked checkpoint after each step.
+        let ckpt = checkpoint::build(task_id, &messages, step + 1, shared.clock.now_unix());
+        let _ = checkpoint::save(shared.store.as_ref(), &ckpt);
         if step + 1 == shared.worker_max_steps {
             ran_out_of_steps = true;
         }
@@ -3031,12 +3697,26 @@ async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> R
                 summary: req.summary,
                 command: req.command,
                 action_key: req.action_key,
-                risk_tier: req.risk_tier,
+                risk_tier: req.risk_tier.clone(),
                 needs_factor: req.needs_factor,
                 gate_id,
                 is_handback: false,
             },
         );
+    if let Some(ref sink) = shared.app_sink {
+        sink.emit_event(
+            "approval",
+            json!({
+                "approval": {
+                    "id": ap_id,
+                    "summary": clean_sum,
+                    "risk": req.risk_tier,
+                    "status": "pending",
+                    "needs_factor": req.needs_factor,
+                }
+            }),
+        );
+    }
     shared
         .channel
         .send(&card)
@@ -3676,6 +4356,9 @@ async fn send_and_record(
             None,
             shared.clock.now_unix(),
         );
+    }
+    if let Some(ref sink) = shared.app_sink {
+        sink.emit_event("reply", json!({ "text": safe_text }));
     }
     sent_ok
 }

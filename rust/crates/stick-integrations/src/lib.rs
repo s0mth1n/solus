@@ -4,6 +4,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod appapi;
 pub mod base64;
 pub mod browser;
 pub mod google;

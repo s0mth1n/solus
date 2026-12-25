@@ -1,20 +1,30 @@
 //! Single-binary Stick daemon entrypoint with Phase 5 supervised background
-//! loops and operator CLI subcommands (`health`, `doctor`, `budget`,
-//! `backup-check`). Chat itself remains strictly command-free (VISION V02).
+//! loops, Phase 7 loopback App API (`services.app_api`), sustained goals, and
+//! operator CLI subcommands (`check`, `version`, `running-build`, `smoke`,
+//! `health`, `doctor`, `budget`, `backup-check`). Chat itself remains strictly
+//! command-free (VISION V02).
 
 #![deny(unsafe_code)]
 
 mod ops;
 
-use std::path::Path;
-use std::sync::Arc;
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use stick_agent::{loops, mempressure, Agent};
+use stick_core::buildinfo;
 use stick_core::clock::{Clock, SystemClock};
 use stick_core::env::{carry_old_env, OsEnv};
 use stick_core::signals::new_soft_interrupt_queue;
-use stick_core::{Channel, Config, InterruptSignal, Provider, Store};
+use stick_core::{
+    AppEventSink, Channel, ChannelError, Config, InboundEvent, InterruptSignal, OutboundMessage,
+    Provider, SendReceipt, Store,
+};
+use stick_integrations::appapi::{AppApi, AppApiConfig, AppHooks};
 use stick_llm::ProviderChain;
-use stick_store::{backup, budget, rollup, SqliteStore};
+use stick_safety::{consent, secondfactor, secrets};
+use stick_store::{backup, budget, rollup, usage, SqliteStore};
 use stick_telegram::TelegramClient;
 
 fn main() {
@@ -27,6 +37,22 @@ fn main() {
     let now = SystemClock.now_unix();
 
     match cmd {
+        "version" | "--version" | "-V" => {
+            println!("stick {} ({})", buildinfo::version(), buildinfo::sha());
+            return;
+        }
+        "check" | "--check" => {
+            let cfg_path = first_positional(&args[1..]);
+            std::process::exit(run_check(&cfg_path, &env));
+        }
+        "running-build" | "--running-build" => {
+            let cfg_path = first_positional(&args[1..]);
+            std::process::exit(run_running_build(&cfg_path, &env));
+        }
+        "smoke" | "--smoke" => {
+            let cfg_path = first_positional(&args[1..]);
+            std::process::exit(run_smoke(&cfg_path, &env, now));
+        }
         "health" | "--health" => {
             let cfg_path = first_positional(&args[1..]);
             let as_json = args.iter().any(|a| a == "--json");
@@ -80,6 +106,107 @@ fn first_positional(args: &[String]) -> String {
         .cloned()
         .or_else(|| std::env::var("STICK_CONFIG").ok())
         .unwrap_or_else(|| "config.yaml".to_string())
+}
+
+fn run_check(cfg_path: &str, env: &OsEnv) -> i32 {
+    let cfg = match Config::load_with_env(cfg_path, env) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("check: config: {e}");
+            return 1;
+        }
+    };
+    let mut problems = Vec::new();
+    let tg_on = cfg.telegram_enabled(env);
+    if !tg_on && !cfg.app_api {
+        problems.push(format!(
+            "no front door enabled: enable telegram (with env {}) or services.app_api",
+            cfg.telegram_token_env
+        ));
+    }
+    if tg_on && cfg.allowed_users.is_empty() && cfg.telegram_unknown_senders == "silent" {
+        problems.push("telegram allowlist is empty and unknown_senders is silent".to_string());
+    }
+    if !cfg.any_usable(env) {
+        problems.push("no provider is usable: set an API key env or enable a keyless provider".to_string());
+    }
+    if let Err(e) = std::fs::create_dir_all(&cfg.data_dir) {
+        problems.push(format!("data_dir {} is not writable: {e}", cfg.data_dir.display()));
+    }
+    if problems.is_empty() {
+        println!(
+            "ok (stick {} {}, tg={}, app_api={})",
+            buildinfo::version(),
+            buildinfo::sha(),
+            tg_on,
+            cfg.app_api
+        );
+        0
+    } else {
+        for p in problems {
+            eprintln!("check: {p}");
+        }
+        1
+    }
+}
+
+fn run_running_build(cfg_path: &str, env: &OsEnv) -> i32 {
+    let cfg = match Config::load_with_env(cfg_path, env) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("running-build: config: {e}");
+            return 1;
+        }
+    };
+    match buildinfo::read_running_build(&cfg.data_dir) {
+        Some(rec) => {
+            println!("{} {} {}", rec.build, rec.pid, rec.live);
+            if rec.live { 0 } else { 1 }
+        }
+        None => 1,
+    }
+}
+
+fn run_smoke(cfg_path: &str, env: &OsEnv, now: f64) -> i32 {
+    let cfg = match Config::load_with_env(cfg_path, env) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("smoke: config: {e}");
+            return 1;
+        }
+    };
+    let tmp = std::env::temp_dir().join(format!("stick-smoke-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let res = (|| -> Result<(), String> {
+        let st = SqliteStore::open(&tmp).map_err(|e| e.to_string())?;
+        if !st.fts5_available() {
+            return Err("FTS5 unavailable".to_string());
+        }
+        let ver = st.schema_version().map_err(|e| e.to_string())?;
+        if ver != 7 {
+            return Err(format!("unexpected schema version {ver}"));
+        }
+        let _ = st
+            .app_outbox_append("boundary", "{\"text\":\"smoke\"}", now, true, Some("smoke"), None)
+            .map_err(|e| e.to_string())?;
+        let evs = st.app_events_since(0, 10).map_err(|e| e.to_string())?;
+        if evs.is_empty() {
+            return Err("app_outbox round-trip failed".to_string());
+        }
+        let _ = cfg.deployment.as_str();
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    match res {
+        Ok(()) => {
+            println!("smoke: ok (stick {} {})", buildinfo::version(), buildinfo::sha());
+            0
+        }
+        Err(e) => {
+            eprintln!("smoke: failed: {e}");
+            1
+        }
+    }
 }
 
 fn run_health(cfg_path: &str, as_json: bool, env: &OsEnv, now: f64) -> i32 {
@@ -179,12 +306,198 @@ fn run_backup_check(cfg_path: &str, env: &OsEnv, now: f64) -> i32 {
     if v.ok { 0 } else { 1 }
 }
 
+struct StoreFactorKv(Arc<SqliteStore>);
+
+impl secondfactor::FactorKv for StoreFactorKv {
+    fn get(&self, key: &str) -> Option<String> {
+        self.0.kv_get(key).ok().flatten()
+    }
+    fn set(&self, key: &str, value: &str) {
+        let _ = self.0.kv_set(key, value);
+    }
+}
+
+struct NoopChannel;
+
+#[async_trait]
+impl Channel for NoopChannel {
+    async fn setup(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+        Ok(Vec::new())
+    }
+    async fn send(&self, _msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
+        Ok(SendReceipt {
+            message_id: Some(1),
+            ambiguous: false,
+            chunks_sent: 1,
+            queued_tail: false,
+        })
+    }
+    async fn react(&self, _chat_id: i64, _message_id: i64, _emoji: &str) -> Result<bool, ChannelError> {
+        Ok(false)
+    }
+    async fn answer_callback(&self, _callback_id: &str, _text: &str) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn edit_message(
+        &self,
+        _chat_id: i64,
+        _message_id: i64,
+        _text: &str,
+        _verbatim: bool,
+    ) -> Result<bool, ChannelError> {
+        Ok(false)
+    }
+    fn commit_offset(&self) {}
+    fn rollback_offset(&self) {}
+    fn allowed_users(&self) -> Vec<i64> {
+        Vec::new()
+    }
+    fn owner_id(&self) -> Option<i64> {
+        Some(0)
+    }
+}
+
+struct LateAppSink(OnceLock<Arc<AppApi>>);
+
+impl AppEventSink for LateAppSink {
+    fn emit_event(&self, event_type: &str, payload: Value) -> i64 {
+        match self.0.get() {
+            Some(api) => api.emit_event(event_type, payload),
+            None => 0,
+        }
+    }
+    fn record_user_msg(&self, text: &str, ts: f64) -> Option<i64> {
+        self.0.get().and_then(|api| api.record_user_msg(text, ts))
+    }
+}
+
+struct DaemonAppHooks {
+    agent: Arc<Agent>,
+    sqlite: Arc<SqliteStore>,
+    provider: Arc<ProviderChain>,
+    cfg: Config,
+    cfg_path: PathBuf,
+    clock: Arc<SystemClock>,
+}
+
+#[async_trait]
+impl AppHooks for DaemonAppHooks {
+    async fn on_message(&self, text: String, msg_id: Option<i64>) {
+        self.agent.handle_app_message(&text, msg_id).await;
+    }
+
+    async fn on_approval(
+        &self,
+        id: &str,
+        yes: bool,
+        choice: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<Value, String> {
+        self.agent.app_approval_decide(id, yes, choice, reason).await
+    }
+
+    fn on_approval_pending(&self) -> Vec<Value> {
+        self.agent.app_approval_pending()
+    }
+
+    async fn on_control(&self, action: &str) -> Result<Value, String> {
+        self.agent.app_control_action(action).await
+    }
+
+    fn on_goal(&self, action: &str, payload: Option<&Value>) -> Result<Value, String> {
+        self.agent.app_goal_action(action, payload)
+    }
+
+    fn on_diag(&self, kind: &str) -> Result<Value, String> {
+        let env = OsEnv;
+        let now = self.clock.now_unix();
+        match kind {
+            "status" => Ok(ops::health::check(&self.cfg, &env, now)),
+            "doctor" => {
+                let checks = ops::doctor::check(&self.cfg, Some(&self.cfg_path), &env, now);
+                Ok(ops::doctor::to_json(&checks, &[]))
+            }
+            "diagnostics" => {
+                let checks = ops::doctor::check(&self.cfg, Some(&self.cfg_path), &env, now);
+                Ok(json!({
+                    "ok": true,
+                    "version": buildinfo::version(),
+                    "build": buildinfo::sha(),
+                    "health": ops::health::check(&self.cfg, &env, now),
+                    "doctor": ops::doctor::to_json(&checks, &[]),
+                }))
+            }
+            _ => Err("diagnostics not available".to_string()),
+        }
+    }
+
+    fn on_provider(&self, action: &str, _name: Option<&str>) -> Result<Value, String> {
+        let providers: Vec<Value> = self
+            .provider
+            .provider_states()
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "model": p.model,
+                    "state": p.state,
+                    "reason": p.reason,
+                })
+            })
+            .collect();
+        match action {
+            "list" | "set" => Ok(json!({ "ok": true, "pinned": Value::Null, "providers": providers })),
+            _ => Err("unknown provider action".to_string()),
+        }
+    }
+
+    fn on_settings(&self) -> Vec<Value> {
+        stick_agent::settings::listing(&self.cfg, self.sqlite.as_ref())
+    }
+
+    fn on_usage(&self, days: i64) -> Value {
+        let now = self.clock.now_unix();
+        let tz = &self.cfg.timezone;
+        let since = stick_core::tz::day_offset(tz, now, days - 1)
+            .unwrap_or_else(|_| stick_core::tz::day_in("UTC", now).unwrap());
+        let today = usage::day_total(self.sqlite.as_ref(), tz, now, 0);
+        let budget = usage::get_budget(self.sqlite.as_ref());
+        let by_day = self.sqlite.usage_by_day(&since).unwrap_or_default();
+        let by_provider = self.sqlite.usage_by_provider(&since).unwrap_or_default();
+        json!({
+            "today": today,
+            "budget": budget,
+            "paused": usage::over_budget(self.sqlite.as_ref(), tz, now),
+            "unpriced_calls": today.unpriced,
+            "estimated_calls": today.estimated,
+            "warnings": [],
+            "by_day": by_day,
+            "by_provider": by_provider,
+        })
+    }
+
+    fn on_budget(&self, set: Option<(Option<f64>, Option<u64>)>) -> Result<Value, String> {
+        if let Some((usd, tokens)) = set {
+            usage::set_budget(self.sqlite.as_ref(), usd, tokens).map_err(|e| e.to_string())?;
+        }
+        let now = self.clock.now_unix();
+        Ok(json!({
+            "budget": usage::get_budget(self.sqlite.as_ref()),
+            "paused": usage::over_budget(self.sqlite.as_ref(), &self.cfg.timezone, now),
+        }))
+    }
+}
+
 async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     let env = OsEnv;
     let cfg = Config::load_with_env(cfg_path, &env).map_err(|e| e.to_string())?;
-    if !cfg.telegram_enabled(&env) {
+    let tg_on = cfg.telegram_enabled(&env);
+    if !tg_on && !cfg.app_api {
         return Err(format!(
-            "telegram is off or missing env {} (set telegram.enabled: true and the bot token)",
+            "no front door enabled: set telegram.enabled: true (env {}) or services.app_api: true",
             cfg.telegram_token_env
         ));
     }
@@ -193,20 +506,39 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     }
 
     let sqlite = Arc::new(SqliteStore::open(&cfg.data_dir).map_err(|e| e.to_string())?);
+    let data_dir_s = cfg.data_dir.to_string_lossy().into_owned();
+    let _ = secrets::configure(&data_dir_s);
+    if !cfg.public_base_url.is_empty() {
+        consent::configure(&data_dir_s, &cfg.public_base_url, consent::DEFAULT_TTL);
+    }
+    {
+        let dd = cfg.data_dir.clone();
+        let kv = Arc::new(StoreFactorKv(Arc::clone(&sqlite)));
+        consent::set_factor_verifier(Some(Arc::new(move |code| {
+            secondfactor::verify(&dd, kv.as_ref(), code, None)
+        })));
+    }
+
     let store: Arc<dyn Store> = Arc::clone(&sqlite) as Arc<dyn Store>;
     let provider = Arc::new(
         ProviderChain::from_config(&cfg, Some(Arc::clone(&store))).map_err(|e| e.to_string())?,
     );
     let clock = Arc::new(SystemClock);
-    let channel = Arc::new(
-        TelegramClient::from_config(&cfg, Arc::clone(&store), clock.clone(), &env)
-            .map_err(|e| e.to_string())?,
-    );
-    if let Err(err) = channel.setup().await {
-        eprintln!("[stick] telegram setup warning: {err}");
-    }
+    let channel: Arc<dyn Channel> = if tg_on {
+        let tg = Arc::new(
+            TelegramClient::from_config(&cfg, Arc::clone(&store), clock.clone(), &env)
+                .map_err(|e| e.to_string())?,
+        );
+        if let Err(err) = tg.setup().await {
+            eprintln!("[stick] telegram setup warning: {err}");
+        }
+        tg
+    } else {
+        Arc::new(NoopChannel)
+    };
 
     let _ = std::fs::write(cfg.data_dir.join("stick.pid"), format!("{}\n", std::process::id()));
+    let _ = buildinfo::write_running_build(&cfg.data_dir, None);
 
     let shutdown = InterruptSignal::new();
     let shutdown_sig = shutdown.clone();
@@ -225,34 +557,67 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         now,
         loops::default_specs(cfg.jobs_poll_s, cfg.heartbeat_minutes, cfg.budget_minutes),
     );
+    let late_sink = Arc::new(LateAppSink(OnceLock::new()));
 
-    let agent = Arc::new(
-        Agent::new(
-            cfg.history_messages,
+    let mut builder = Agent::new(
+        cfg.history_messages,
+        Arc::clone(&store),
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        channel,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_limits(cfg.front_max_steps, cfg.worker_max_steps, cfg.max_workers)
+    .with_timezone(cfg.timezone.clone())
+    .with_quiet_hours(cfg.quiet_start, cfg.quiet_end)
+    .with_brief_config(cfg.brief_enabled, cfg.brief_hour, cfg.brief_minute)
+    .with_schedule_limits(
+        cfg.jobs_poll_s,
+        cfg.reminder_poll_s,
+        cfg.daily_fire_cap,
+        cfg.heartbeat_minutes,
+    )
+    .with_goal_limits(cfg.goal_max_steps, cfg.goal_max_minutes)
+    .with_public_base_url(cfg.public_base_url.clone())
+    .with_approval_mode(cfg.approval_mode.clone())
+    .with_mem_guard(mem_guard)
+    .with_loop_registry(loop_registry.clone())
+    .with_config(cfg.clone());
+    if cfg.app_api {
+        builder = builder.with_app_sink(Arc::clone(&late_sink) as Arc<dyn AppEventSink>);
+    }
+    let agent = Arc::new(builder);
+
+    let mut app_handle = None;
+    let mut app_api_arc: Option<Arc<AppApi>> = None;
+    if cfg.app_api {
+        let mut api_cfg = AppApiConfig::new(cfg.data_dir.clone());
+        api_cfg.port = cfg.app_port;
+        api_cfg.timezone = cfg.timezone.clone();
+        api_cfg.dashboard = cfg.app_dashboard;
+        let hooks = Arc::new(DaemonAppHooks {
+            agent: Arc::clone(&agent),
+            sqlite: Arc::clone(&sqlite),
+            provider: Arc::clone(&provider),
+            cfg: cfg.clone(),
+            cfg_path: PathBuf::from(cfg_path),
+            clock: Arc::clone(&clock),
+        });
+        let api = Arc::new(AppApi::new(
+            api_cfg,
             Arc::clone(&store),
-            Arc::clone(&provider) as Arc<dyn Provider>,
-            channel,
+            hooks,
             Arc::clone(&clock) as Arc<dyn Clock>,
-            InterruptSignal::new(),
-            new_soft_interrupt_queue(),
-        )
-        .with_limits(cfg.front_max_steps, cfg.worker_max_steps, cfg.max_workers)
-        .with_timezone(cfg.timezone.clone())
-        .with_quiet_hours(cfg.quiet_start, cfg.quiet_end)
-        .with_brief_config(cfg.brief_enabled, cfg.brief_hour, cfg.brief_minute)
-        .with_schedule_limits(
-            cfg.jobs_poll_s,
-            cfg.reminder_poll_s,
-            cfg.daily_fire_cap,
-            cfg.heartbeat_minutes,
-        )
-        .with_mem_guard(mem_guard)
-        .with_loop_registry(loop_registry.clone()),
-    );
+        )?);
+        let _ = late_sink.0.set(Arc::clone(&api));
+        let (addr, h) = api.clone().start_spawned().await?;
+        eprintln!("[stick] app api listening on http://{addr}");
+        app_api_arc = Some(api);
+        app_handle = Some(h);
+    }
 
     let mut loop_handles = agent.start_background_loops(shutdown.clone());
-    // Supervised upkeep loop: key-out alerts, daily backup health line,
-    // periodic store budget enforcement, rollup/run pruning, and weekly snapshot.
     {
         let agent_outer = Arc::clone(&agent);
         let sqlite_outer = Arc::clone(&sqlite);
@@ -295,6 +660,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                         if !events.is_empty() {
                             let _ = agent.say_key_out(events).await;
                         }
+                        let _ = agent.tick_goals().await;
                         if budget_period_s > 0.0 {
                             let last_b: f64 = sqlite
                                 .kv_get("budget_last_run")
@@ -334,14 +700,25 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
             },
         ));
     }
-    let res = agent.run_until(shutdown).await.map_err(|e| e.to_string());
+
+    eprintln!("[stick] stick up ({} {}, tg={tg_on}, app_api={})", buildinfo::version(), buildinfo::sha(), cfg.app_api);
+    let res = if tg_on {
+        agent.run_until(shutdown).await.map_err(|e| e.to_string())
+    } else {
+        shutdown.notified().await;
+        Ok(())
+    };
+    if let Some(api) = app_api_arc {
+        api.stop();
+    }
+    drop(app_handle);
     drop(loop_handles);
 
-    // Clean exit bookkeeping: flush daily rollup & record clean shutdown time.
     rollup::flush(store.as_ref());
     let exit_now = clock.now_unix();
     let _ = store.kv_set("clean_exit_ts", &format!("{exit_now}"));
     let _ = store.kv_set("prev_exit", "clean");
     let _ = std::fs::remove_file(cfg.data_dir.join("stick.pid"));
+    buildinfo::remove_running_build(&cfg.data_dir);
     res
 }

@@ -475,13 +475,15 @@ impl Tool for NeedAccessTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "need_access".to_string(),
-            description: "Declare missing access (login, key, file, network, or permission) so the job reports exactly what is blocking it.".to_string(),
+            description: "Declare missing access (login, key, file, network, or permission) so the job reports exactly what is missing, what is already done, and what unblocks it.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "kind": {"type": "string"},
                     "label": {"type": "string"},
-                    "why": {"type": "string"}
+                    "why": {"type": "string"},
+                    "done_so_far": {"type": "string"},
+                    "unblock_hint": {"type": "string"}
                 },
                 "required": ["kind", "label"]
             }),
@@ -496,22 +498,43 @@ impl Tool for NeedAccessTool {
         let kind = args.get("kind").and_then(Value::as_str).unwrap_or("access");
         let label = args.get("label").and_then(Value::as_str).unwrap_or("");
         let why = args.get("why").and_then(Value::as_str).unwrap_or("");
+        let done_so_far = args.get("done_so_far").and_then(Value::as_str).unwrap_or("");
+        let unblock_hint = args.get("unblock_hint").and_then(Value::as_str).unwrap_or("");
         if label.trim().is_empty() {
             return Err(ToolError::InvalidArgs("label is required".to_string()));
         }
-        let cause = if why.trim().is_empty() {
+        let now = self.clock.now_unix();
+        let report = if let Some(tid) = ctx.task_id {
+            let (title, brief) = self
+                .store
+                .task_get(tid)
+                .ok()
+                .flatten()
+                .map(|r| (r.title, r.brief))
+                .unwrap_or_else(|| (format!("task {tid}"), String::new()));
+            let rec = crate::access::record_block(
+                self.store.as_ref(),
+                tid,
+                &title,
+                kind,
+                label,
+                why,
+                done_so_far,
+                unblock_hint,
+                &brief,
+                now,
+            );
+            let cause = crate::access::format_blocker(&rec);
+            let _ = self.store.task_set_status(tid, "blocked", Some(&cause));
+            let _ = self.store.task_note_add(tid, &cause, "wait", now);
+            cause
+        } else if why.trim().is_empty() {
             format!("missing {kind}: {label}")
         } else {
             format!("missing {kind}: {label} ({why})")
         };
-        if let Some(tid) = ctx.task_id {
-            let _ = self.store.task_set_status(tid, "blocked", Some(&cause));
-            let _ = self
-                .store
-                .task_note_add(tid, &cause, "wait", self.clock.now_unix());
-        }
         Ok(ToolOutput::ok(format!(
-            "Recorded blocker: {cause}. Stop guessing and end with STATUS: BLOCKED."
+            "Recorded blocker: {report} Stop guessing and end with STATUS: BLOCKED."
         )))
     }
 }

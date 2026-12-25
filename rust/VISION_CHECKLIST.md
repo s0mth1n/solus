@@ -15,9 +15,9 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V04 **One owner.** It is not a team product, a bot platform or a framework. Profiles, multi-user routing and plugin marketplaces are not the goal.  
       code: -  test: -
 - [ ] V05 **Telegram and the app are the front door.** WhatsApp is built and off. More channels are not the goal.  
-      code: -  test: -
+      code: stick-telegram/src/lib.rs::TelegramClient; stick-integrations/src/appapi.rs::AppApi; stick/src/main.rs::run_daemon  test: stick-agent/tests/e2e.rs::e2e_allowlist_stop_words_failover_cooldown_and_reply; stick-agent/tests/phase7.rs::appapi_message_probe_dedupe_sse_deltas_and_whole_telegram (pending cargo test run; WhatsApp stays deferred)
 - [ ] V06 **A small VPS is the home.** One process, about 1 core and 2 GB, free model tiers first. It should stay cheap to run and lean on tokens.  
-      code: stick-store/src/budget.rs::enforce; stick-agent/src/mempressure.rs::MemGuard; stick-agent/src/heartbeat.rs::tick; stick-agent/src/brief.rs::build  test: stick-store/tests/phase5.rs::budget_dry_run_rollups_memory_standing_protection_fts_and_logs; stick-agent/tests/phase5.rs::heartbeat_and_brief_behaviors (pending cargo test run; partial: free-tier ordering comes from config, full VPS RSS soak comes later)
+      code: stick-store/src/budget.rs::enforce; stick-agent/src/mempressure.rs::MemGuard; stick-agent/src/heartbeat.rs::tick; stick-agent/src/brief.rs::build; deploy/stick-rust.service  test: stick-store/tests/phase5.rs::budget_dry_run_rollups_memory_standing_protection_fts_and_logs; stick-agent/tests/phase5.rs::heartbeat_and_brief_behaviors (pending cargo test run; partial: free-tier ordering from config, `MemoryMax=128M` unit, `MAX_BODY` 20 MB cap, full VPS RSS soak still planned)
 - [ ] V07 **Depth over breadth.** A feature is worth adding when it helps the owner in a real situation, not because a competitor has it.  
       code: -  test: -
 - [ ] V08 **Phone and desktop control are left out for now,** by the owner's word on 19 Dec 2026.  
@@ -123,7 +123,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [x] V52 **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.  
       code: stick-core/src/stop.rs::match_stop_intent; stick-core/src/stop.rs::match_targeted_stop; stick-agent/src/lib.rs::handle_message; stick-agent/src/lib.rs::stop_or_pause_all  test: stick-agent/tests/phase2.rs::test_v52_stop_cancels_live_worker_targeted_stop_and_ambiguous_question; stick-agent/tests/e2e.rs::e2e_allowlist_stop_words_failover_cooldown_and_reply
 - [ ] V53 **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.  
-      code: -  test: -
+      code: stick-agent/src/settings.rs::SPECS; stick-agent/src/settings.rs::apply; stick-agent/src/settings.rs::card_for; stick-agent/src/settings.rs::undo; stick-integrations/src/appapi.rs::route  test: stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79; stick-agent/tests/phase7.rs::appapi_files_settings_secrets_memory_board_and_consent (pending cargo test run)
 - [ ] V54 **It pauses new work before the box runs out of memory,** says so once, names what is held back, and resumes on its own without a restart.  
       code: stick-agent/src/mempressure.rs::MemGuard; stick-agent/src/mempressure.rs::decide; stick-agent/src/lib.rs::delegate_inner; stick-agent/src/lib.rs::Agent::tick_mempressure  test: stick-agent/tests/phase5.rs::mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55 (pending cargo test run)
 - [ ] V55 **The memory limit it watches is the box's own,** and the line it says always names where that limit came from.  
@@ -143,7 +143,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V62 **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.  
       code: stick-agent/src/delivery.rs::finalize_file_delivery  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
 - [ ] V63 **A keep-going loop runs until it is told to stop,** and leaves a checkpoint behind so a restart does not lose the thread.  
-      code: -  test: -
+      code: stick-agent/src/goals.rs::add_goal; stick-agent/src/goals.rs::settle_finished_pass; stick-agent/src/lib.rs::Agent::tick_goals; stick-agent/src/checkpoint.rs::build; stick-agent/src/checkpoint.rs::check_str; stick-store/src/appstore.rs::goal_add_impl  test: stick-agent/tests/phase7.rs::goals_and_checkpoint_v63 (pending cargo test run)
 - [ ] V64 **A standing rule is stated once when it is made,** then applied without asking again.  
       code: stick-safety/src/approvals.rs::shell_action_key; stick-safety/src/approvals.rs::parse_revoke_plain; stick-store/src/lib.rs::rule_add; stick-agent/src/lib.rs::handle_callback; stick-agent/src/tools.rs::StandingRulesTool  test: stick-agent/tests/phase4.rs::test_approval_cards_standing_rules_secondfactor_and_revoke (pending cargo test run)
 - [ ] V65 **It touches only what was named.**  
@@ -151,7 +151,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V66 **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.  
       code: stick-store/src/usage.rs::report; stick-llm/src/keys.rs::format_key_out_line; stick-agent/src/lib.rs::say_key_out_inner  test: stick-store/tests/phase5.rs::usage_caps_unpriced_notices_digest_and_yesterday_fix_v66; stick-llm/src/keys.rs::tests::groups_key_pool_and_formats_exhaustion_report_with_date; stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools (pending cargo test run)
 - [ ] V67 **Nothing streams to the chat:** one whole answer is sent, never a partial one. The app sees the text as it lands - that is what makes a long turn feel alive - and it is the one place deltas are allowed.  
-      code: stick-telegram/src/lib.rs::send  test: - (half-done: Telegram whole-message delivery exists; app streaming deltas come last per V84)
+      code: stick-telegram/src/lib.rs::send; stick-core/src/traits.rs::Provider::chat_stream; stick-agent/src/lib.rs::run_front_loop; stick-integrations/src/appapi.rs::stream_events  test: stick-agent/tests/phase7.rs::appapi_message_probe_dedupe_sse_deltas_and_whole_telegram (pending cargo test run)
 - [x] V68 **A provider in a cooldown is skipped until the cooldown ends.**  
       code: stick-llm/src/lib.rs::ProviderChain::available; stick-llm/src/lib.rs::ProviderChain::record_failure  test: stick-llm/src/lib.rs::tests::fails_over_on_429_and_skips_cooling_provider_until_expiry; stick-agent/tests/e2e.rs::e2e_allowlist_stop_words_failover_cooldown_and_reply
 - [x] V69 **The same tool call twice in one job returns "already ran"** rather than running again.  
@@ -171,23 +171,23 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V75 **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.  
       code: stick-safety/src/approvals.rs::is_destructive_op; stick-safety/src/secondfactor.rs::gates; stick-agent/src/lib.rs::ask_approval_inner; stick-agent/src/lib.rs::handle_callback  test: stick-agent/tests/phase4.rs::test_approval_cards_standing_rules_secondfactor_and_revoke (pending cargo test run; partial: shell & handback cards + TOTP gate wired; backup-restore/self-update/outbound-mail actions come in later phases)
 - [ ] V76 **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.  
-      code: -  test: -
+      code: stick-agent/src/firstrun.rs::opening; stick-agent/src/firstrun.rs::turn; stick-agent/src/firstrun.rs::repair_start; stick-agent/src/lib.rs::handle_message  test: stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79 (pending cargo test run)
 - [ ] V77 **A missing access is reported precisely:** what is missing, what is already done and waiting, and what would unblock it. The job never guesses, fakes, or silently skips the locked part.  
-      code: stick-agent/src/tools.rs::NeedAccessTool  test: - (half-done: NeedAccessTool records blocker; access_manifest, "already done and waiting", and grant-resume loop not yet built)
+      code: stick-agent/src/access.rs::record_block; stick-agent/src/access.rs::format_blocker; stick-agent/src/tools.rs::NeedAccessTool  test: stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79 (pending cargo test run)
 - [ ] V78 **A blocked job resumes as soon as the access it asked for is granted,** says so in one line, and its result covers the whole original ask rather than the part after the grant.  
-      code: -  test: -
+      code: stick-agent/src/access.rs::mark_granted; stick-agent/src/lib.rs::Agent::grant_access  test: stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79 (pending cargo test run)
 - [ ] V79 **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.  
-      code: -  test: -
+      code: stick-agent/src/access.rs::format_blocker; stick-agent/src/tools.rs::NeedAccessTool; stick-agent/src/lib.rs::run_worker  test: stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79 (pending cargo test run)
 - [ ] V80 **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.  
       code: stick-safety/src/redact.rs::redact; stick-safety/src/audit.rs::secret_audit; stick-safety/src/egress.rs::inspect; stick-agent/src/lib.rs::send_and_record; stick-agent/src/tools.rs::run_shell_raw  test: stick-safety/tests/test_secret_leak_table.rs; stick-safety/tests/test_no_key_in_the_tree.rs; stick-safety/tests/test_phase4_safety.rs (pending cargo test run)
 - [ ] V81 **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link.  
       code: stick-safety/src/consent.rs::open_secret_request; stick-safety/src/consent.rs::open_reveal; stick-agent/src/tools.rs::RequestSecretTool; stick-agent/src/tools.rs::GeneratePasswordTool  test: stick-agent/tests/phase4.rs::test_request_secret_and_generate_password_never_leak_values; stick-safety/tests/test_phase4_safety.rs (pending cargo test run)
 - [ ] V82 **The owner's word wins over any record,** and the record is still checked against the world before it is used.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::SYSTEM_PROMPT  test: - (prompt rule wired in Phase 7; live behavioral test still needed)
 - [x] V83 **Only the allowed users get answers;** everyone else is ignored.  
       code: stick-telegram/src/lib.rs::TelegramClient::poll; stick-agent/src/lib.rs::Agent::process_batch  test: stick-agent/tests/e2e.rs::e2e_allowlist_stop_words_failover_cooldown_and_reply
 - [ ] V84 **The app stays, and it is last:** chat on one VPS and Telegram is what is built, and the phone app is built only after everything else is implemented - "Keep the app but at the last priority after all is implemented then work on it should be done" (his words, 19 Dec 2026). It is not removed, and it does not compete with the chat path: it is the last item in the queue. That is how this rule and rules 02 and 05 hold together - the app is a front door that comes last, and phone and desktop control stay off until he says otherwise.  
-      code: -  test: -
+      code: stick-integrations/src/appapi.rs::AppApi  test: - (server API ported in Phase 7 behind `services.app_api: false`; Android/app UI remains last priority, prose priority rule per V90)
 
 ## Decided not to guard
 - [ ] V85 **A silent schedule that produces a promise stays silent.** Nothing is delivered, and the run history is the record.  

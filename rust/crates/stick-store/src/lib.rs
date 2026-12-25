@@ -3,6 +3,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod appstore;
 pub mod backup;
 pub mod budget;
 pub mod decay;
@@ -25,11 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use stick_core::redact::redact_literals;
 use stick_core::{
-    AuditRow, DecisionRow, DeliveryRow, DocumentChunk, FactHistoryChain, HeldMessageRow,
-    HistoryRow, MemoryRow, MemoryWriteOutcome, MemoryWriteRequest, PhotoCacheRow, RecallExplain,
+    AppEventRow, AppHistoryRow, AuditRow, BoardTaskRow, CommitmentRow, ConstraintRow, DecisionRow,
+    DeliveryRow, DocumentChunk, FactHistoryChain, GoalRow, HeldMessageRow, HistoryRow, MemoryRow,
+    MemoryWriteOutcome, MemoryWriteRequest, PhotoCacheRow, ProjectRow, RecallExplain,
     RecallOptions, ReminderRow, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, SentFileRow,
-    Store, StoreError, TaskEvent, TaskNote, TaskRow, UsageDayRow, UsageDayTotal, UsageProviderRow,
-    WatchRow,
+    Store, StoreError, SummaryVersionRow, TaskEvent, TaskNote, TaskRow, TodoRow, UsageDayRow,
+    UsageDayTotal, UsageProviderRow, WatchRow,
 };
 
 const WAL_AUTOCHECKPOINT_PAGES: i64 = 1000;
@@ -156,6 +158,9 @@ impl SqliteStore {
 
         // 7. Keep vault_fts in sync on deletes.
         migrations::ensure_vault_triggers(&conn)?;
+
+        // 8. Ensure app_outbox, app_history (+FTS5), and goals exist without bumping user_version.
+        appstore::ensure_tables(&conn)?;
 
         Ok(Self {
             data_dir,
@@ -1493,6 +1498,224 @@ impl Store for SqliteStore {
 
     fn document_all_names(&self) -> Result<Vec<(String, String, f64)>, StoreError> {
         self.document_all_names_impl()
+    }
+
+    fn app_outbox_append(
+        &self,
+        event_type: &str,
+        payload_json: &str,
+        ts: f64,
+        record_history: bool,
+        history_text: Option<&str>,
+        history_extra_json: Option<&str>,
+    ) -> Result<i64, StoreError> {
+        self.app_outbox_append_impl(
+            event_type,
+            payload_json,
+            ts,
+            record_history,
+            history_text,
+            history_extra_json,
+        )
+    }
+
+    fn app_events_since(&self, since: i64, limit: usize) -> Result<Vec<AppEventRow>, StoreError> {
+        self.app_events_since_impl(since, limit)
+    }
+
+    fn app_last_seq(&self) -> Result<i64, StoreError> {
+        self.app_last_seq_impl()
+    }
+
+    fn app_history_add_user(
+        &self,
+        text: &str,
+        extra_json: Option<&str>,
+        ts: f64,
+    ) -> Result<i64, StoreError> {
+        self.app_history_add_user_impl(text, extra_json, ts)
+    }
+
+    fn app_history_page(
+        &self,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<AppHistoryRow>, bool), StoreError> {
+        self.app_history_page_impl(before, limit)
+    }
+
+    fn app_history_search(
+        &self,
+        query: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<AppHistoryRow>, bool), StoreError> {
+        self.app_history_search_impl(query, before, limit)
+    }
+
+    fn app_history_delete(&self, id: i64) -> Result<Vec<AppHistoryRow>, StoreError> {
+        self.app_history_delete_impl(id)
+    }
+
+    fn app_history_delete_range(
+        &self,
+        lo_ts: f64,
+        hi_ts: f64,
+    ) -> Result<Vec<AppHistoryRow>, StoreError> {
+        self.app_history_delete_range_impl(lo_ts, hi_ts)
+    }
+
+    fn app_history_restore(&self, rows: &[AppHistoryRow]) -> Result<usize, StoreError> {
+        self.app_history_restore_impl(rows)
+    }
+
+    fn app_history_clear(&self) -> Result<(), StoreError> {
+        self.app_history_clear_impl()
+    }
+
+    fn goal_add(
+        &self,
+        text: &str,
+        steps_left: i64,
+        secs_left: f64,
+        full_tools: bool,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.goal_add_impl(text, steps_left, secs_left, full_tools, now)
+    }
+
+    fn goal_get(&self, id: i64) -> Result<Option<GoalRow>, StoreError> {
+        self.goal_get_impl(id)
+    }
+
+    fn goals_list(&self, limit: usize) -> Result<Vec<GoalRow>, StoreError> {
+        self.goals_list_impl(limit)
+    }
+
+    fn goals_active(&self) -> Result<Vec<GoalRow>, StoreError> {
+        self.goals_active_impl()
+    }
+
+    fn goal_update(
+        &self,
+        id: i64,
+        status: &str,
+        steps_left: i64,
+        secs_left: f64,
+        task_id: Option<i64>,
+        run_started: Option<f64>,
+        note: Option<&str>,
+        now: f64,
+    ) -> Result<bool, StoreError> {
+        self.goal_update_impl(id, status, steps_left, secs_left, task_id, run_started, note, now)
+    }
+
+    fn commitment_add(
+        &self,
+        text: &str,
+        due: Option<f64>,
+        source_message_id: Option<i64>,
+        origin: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.commitment_add_impl(text, due, source_message_id, origin, now)
+    }
+
+    fn commitments_list(&self, status: &str) -> Result<Vec<CommitmentRow>, StoreError> {
+        self.commitments_list_impl(status)
+    }
+
+    fn commitment_set_status(
+        &self,
+        id: i64,
+        status: &str,
+    ) -> Result<Option<CommitmentRow>, StoreError> {
+        self.commitment_set_status_impl(id, status)
+    }
+
+    fn constraints_list(&self) -> Result<Vec<ConstraintRow>, StoreError> {
+        self.constraints_list_impl()
+    }
+
+    fn constraint_add(
+        &self,
+        text: &str,
+        origin: &str,
+        now: f64,
+    ) -> Result<ConstraintRow, StoreError> {
+        self.constraint_add_impl(text, origin, now)
+    }
+
+    fn constraint_remove(&self, id: i64, owner: bool) -> Result<bool, StoreError> {
+        self.constraint_remove_impl(id, owner)
+    }
+
+    fn memory_list_paged(
+        &self,
+        kind: Option<&str>,
+        query: Option<&str>,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<MemoryRow>, StoreError> {
+        self.memory_list_paged_impl(kind, query, before, limit)
+    }
+
+    fn memory_edit_row(
+        &self,
+        id: i64,
+        text: Option<&str>,
+        kind: Option<&str>,
+        status: Option<&str>,
+    ) -> Result<Option<MemoryRow>, StoreError> {
+        self.memory_edit_row_impl(id, text, kind, status)
+    }
+
+    fn memory_delete_row(&self, id: i64) -> Result<bool, StoreError> {
+        self.memory_delete_row_impl(id)
+    }
+
+    fn memory_export_markdown(&self) -> Result<String, StoreError> {
+        self.memory_export_markdown_impl()
+    }
+
+    fn memory_import_markdown(&self, markdown: &str, now: f64) -> Result<usize, StoreError> {
+        self.memory_import_markdown_impl(markdown, now)
+    }
+
+    fn summary_versions_list(
+        &self,
+        session: &str,
+        limit: usize,
+    ) -> Result<Vec<SummaryVersionRow>, StoreError> {
+        self.summary_versions_list_impl(session, limit)
+    }
+
+    fn summary_version_restore(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        self.summary_version_restore_impl(id, now)
+    }
+
+    fn board_tasks(&self, limit: usize) -> Result<Vec<BoardTaskRow>, StoreError> {
+        self.board_tasks_impl(limit)
+    }
+
+    fn todos_open(&self) -> Result<Vec<TodoRow>, StoreError> {
+        self.todos_open_impl()
+    }
+
+    fn projects_summary(&self) -> Result<Vec<ProjectRow>, StoreError> {
+        self.projects_summary_impl()
+    }
+
+    fn schedule_set_active(&self, id: i64, active: bool) -> Result<bool, StoreError> {
+        self.schedule_set_active_impl(id, active)
+    }
+
+    fn schedule_delete(&self, id: i64) -> Result<bool, StoreError> {
+        self.schedule_delete_impl(id)
+    }
+
+    fn pending_work_add(&self, text: &str, msg_id: Option<i64>, now: f64) -> Result<i64, StoreError> {
+        self.pending_work_add_impl(text, msg_id, now)
     }
 }
 

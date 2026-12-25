@@ -111,6 +111,11 @@ pub struct Config {
     pub allowed_users: Vec<i64>,
     pub whatsapp_on: bool,
     pub app_api: bool,
+    pub app_port: u16,
+    pub app_dashboard: bool,
+    pub owner_name: String,
+    pub goal_max_steps: usize,
+    pub goal_max_minutes: u64,
     pub providers: Vec<ProviderConfig>,
     pub data_dir: PathBuf,
     pub max_workers: usize,
@@ -292,6 +297,22 @@ impl Config {
             .and_then(|m| m.get("app_api"))
             .map(|v| flag_value(v, false))
             .unwrap_or(false);
+        let app_port_raw = services
+            .and_then(|m| m.get("app_port"))
+            .map(|_| get_u64(services.unwrap(), "app_port", 8787))
+            .unwrap_or(8787);
+        let app_port = if app_port_raw <= 65535 {
+            app_port_raw as u16
+        } else {
+            8787
+        };
+        let app_dashboard = services
+            .and_then(|m| m.get("app_dashboard"))
+            .map(|v| flag_value(v, false))
+            .unwrap_or(false);
+        let owner_name = get_str(obj, "name", "");
+        let goal_max_steps = get_u64(obj, "goal_max_steps", 40).max(1) as usize;
+        let goal_max_minutes = get_u64(obj, "goal_max_minutes", 180).max(1);
 
         let data_raw = paths
             .and_then(|m| m.get("data"))
@@ -432,6 +453,11 @@ impl Config {
             allowed_users,
             whatsapp_on,
             app_api,
+            app_port,
+            app_dashboard,
+            owner_name,
+            goal_max_steps,
+            goal_max_minutes,
             providers,
             data_dir,
             max_workers: limits.map(|m| get_u64(m, "workers", 4)).unwrap_or(4) as usize,

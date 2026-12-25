@@ -2,12 +2,14 @@
 //! model endpoints, tools, storage, and wall-clock time.
 
 use crate::types::{
-    AccessMode, AuditRow, ChannelError, ChatRequest, ChatResponse, DecisionRow, DeliveryRow,
-    DocumentChunk, FactHistoryChain, HeldMessageRow, HistoryRow, InboundEvent, MemoryRow,
-    MemoryWriteOutcome, MemoryWriteRequest, OutboundMessage, ProviderError, RecallExplain,
-    RecallOptions, ReminderRow, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, SendReceipt,
-    SentFileRow, StoreError, TaskEvent, TaskNote, TaskRow, ToolContext, ToolError, ToolOutput,
-    ToolSpec, UsageDayRow, UsageDayTotal, UsageProviderRow, WatchRow, PhotoCacheRow,
+    AccessMode, AppEventRow, AppHistoryRow, AuditRow, BoardTaskRow, ChannelError, ChatRequest,
+    ChatResponse, CommitmentRow, ConstraintRow, DecisionRow, DeliveryRow, DocumentChunk,
+    FactHistoryChain, GoalRow, HeldMessageRow, HistoryRow, InboundEvent, MemoryRow,
+    MemoryWriteOutcome, MemoryWriteRequest, OutboundMessage, PhotoCacheRow, ProjectRow,
+    ProviderError, RecallExplain, RecallOptions, ReminderRow, ScheduleIncidentRow, ScheduleRow,
+    ScheduleRunRow, SendReceipt, SentFileRow, StoreError, SummaryVersionRow, TaskEvent, TaskNote,
+    TaskRow, TodoRow, ToolContext, ToolError, ToolOutput, ToolSpec, UsageDayRow, UsageDayTotal,
+    UsageProviderRow, WatchRow,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -27,6 +29,29 @@ pub trait Provider: Send + Sync {
         0
     }
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError>;
+
+    /// Streaming variant used solely for the phone app's live draft bubbles
+    /// (VISION V67). Telegram never calls this and only ever gets whole replies.
+    async fn chat_stream(
+        &self,
+        req: &ChatRequest,
+        delta_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<ChatResponse, ProviderError> {
+        let resp = self.chat(req).await?;
+        if let Some(tx) = delta_tx {
+            if !resp.content.is_empty() && resp.tool_calls.is_empty() {
+                let _ = tx.send(resp.content.clone());
+            }
+        }
+        Ok(resp)
+    }
+}
+
+/// Sink pushed to by `stick-agent` so `appapi` receives real-time events
+/// without introducing a crate cycle between `stick-agent` and `stick-integrations`.
+pub trait AppEventSink: Send + Sync {
+    fn emit_event(&self, event_type: &str, payload: Value) -> i64;
+    fn record_user_msg(&self, text: &str, ts: f64) -> Option<i64>;
 }
 
 #[async_trait]
@@ -615,5 +640,225 @@ pub trait Store: Send + Sync {
     }
     fn document_all_names(&self) -> Result<Vec<(String, String, f64)>, StoreError> {
         Ok(Vec::new())
+    }
+
+    // ---- Phase 7: app outbox/history, goals, board, commitments, constraints ----
+    fn app_outbox_append(
+        &self,
+        event_type: &str,
+        payload_json: &str,
+        ts: f64,
+        record_history: bool,
+        history_text: Option<&str>,
+        history_extra_json: Option<&str>,
+    ) -> Result<i64, StoreError> {
+        let _ = (
+            event_type,
+            payload_json,
+            ts,
+            record_history,
+            history_text,
+            history_extra_json,
+        );
+        Err(StoreError::Sqlite("app_outbox not supported".to_string()))
+    }
+    fn app_events_since(&self, since: i64, limit: usize) -> Result<Vec<AppEventRow>, StoreError> {
+        let _ = (since, limit);
+        Ok(Vec::new())
+    }
+    fn app_last_seq(&self) -> Result<i64, StoreError> {
+        Ok(0)
+    }
+    fn app_history_add_user(
+        &self,
+        text: &str,
+        extra_json: Option<&str>,
+        ts: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (text, extra_json, ts);
+        Err(StoreError::Sqlite("app_history not supported".to_string()))
+    }
+    fn app_history_page(
+        &self,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<AppHistoryRow>, bool), StoreError> {
+        let _ = (before, limit);
+        Ok((Vec::new(), false))
+    }
+    fn app_history_search(
+        &self,
+        query: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<AppHistoryRow>, bool), StoreError> {
+        let _ = (query, before, limit);
+        Ok((Vec::new(), false))
+    }
+    fn app_history_delete(&self, id: i64) -> Result<Vec<AppHistoryRow>, StoreError> {
+        let _ = id;
+        Ok(Vec::new())
+    }
+    fn app_history_delete_range(
+        &self,
+        lo_ts: f64,
+        hi_ts: f64,
+    ) -> Result<Vec<AppHistoryRow>, StoreError> {
+        let _ = (lo_ts, hi_ts);
+        Ok(Vec::new())
+    }
+    fn app_history_restore(&self, rows: &[AppHistoryRow]) -> Result<usize, StoreError> {
+        let _ = rows;
+        Ok(0)
+    }
+    fn app_history_clear(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn goal_add(
+        &self,
+        text: &str,
+        steps_left: i64,
+        secs_left: f64,
+        full_tools: bool,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (text, steps_left, secs_left, full_tools, now);
+        Err(StoreError::Sqlite("goals not supported".to_string()))
+    }
+    fn goal_get(&self, id: i64) -> Result<Option<GoalRow>, StoreError> {
+        let _ = id;
+        Ok(None)
+    }
+    fn goals_list(&self, limit: usize) -> Result<Vec<GoalRow>, StoreError> {
+        let _ = limit;
+        Ok(Vec::new())
+    }
+    fn goals_active(&self) -> Result<Vec<GoalRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn goal_update(
+        &self,
+        id: i64,
+        status: &str,
+        steps_left: i64,
+        secs_left: f64,
+        task_id: Option<i64>,
+        run_started: Option<f64>,
+        note: Option<&str>,
+        now: f64,
+    ) -> Result<bool, StoreError> {
+        let _ = (id, status, steps_left, secs_left, task_id, run_started, note, now);
+        Ok(false)
+    }
+
+    fn commitment_add(
+        &self,
+        text: &str,
+        due: Option<f64>,
+        source_message_id: Option<i64>,
+        origin: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (text, due, source_message_id, origin, now);
+        Err(StoreError::Sqlite("commitments not supported".to_string()))
+    }
+    fn commitments_list(&self, status: &str) -> Result<Vec<CommitmentRow>, StoreError> {
+        let _ = status;
+        Ok(Vec::new())
+    }
+    fn commitment_set_status(
+        &self,
+        id: i64,
+        status: &str,
+    ) -> Result<Option<CommitmentRow>, StoreError> {
+        let _ = (id, status);
+        Ok(None)
+    }
+
+    fn constraints_list(&self) -> Result<Vec<ConstraintRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn constraint_add(
+        &self,
+        text: &str,
+        origin: &str,
+        now: f64,
+    ) -> Result<ConstraintRow, StoreError> {
+        let _ = (text, origin, now);
+        Err(StoreError::Sqlite("constraints not supported".to_string()))
+    }
+    fn constraint_remove(&self, id: i64, owner: bool) -> Result<bool, StoreError> {
+        let _ = (id, owner);
+        Ok(false)
+    }
+
+    fn memory_list_paged(
+        &self,
+        kind: Option<&str>,
+        query: Option<&str>,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<MemoryRow>, StoreError> {
+        let _ = (kind, query, before, limit);
+        Ok(Vec::new())
+    }
+    fn memory_edit_row(
+        &self,
+        id: i64,
+        text: Option<&str>,
+        kind: Option<&str>,
+        status: Option<&str>,
+    ) -> Result<Option<MemoryRow>, StoreError> {
+        let _ = (id, text, kind, status);
+        Ok(None)
+    }
+    fn memory_delete_row(&self, id: i64) -> Result<bool, StoreError> {
+        let _ = id;
+        Ok(false)
+    }
+    fn memory_export_markdown(&self) -> Result<String, StoreError> {
+        Ok(String::new())
+    }
+    fn memory_import_markdown(&self, markdown: &str, now: f64) -> Result<usize, StoreError> {
+        let _ = (markdown, now);
+        Ok(0)
+    }
+
+    fn summary_versions_list(
+        &self,
+        session: &str,
+        limit: usize,
+    ) -> Result<Vec<SummaryVersionRow>, StoreError> {
+        let _ = (session, limit);
+        Ok(Vec::new())
+    }
+    fn summary_version_restore(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        let _ = (id, now);
+        Ok(false)
+    }
+
+    fn board_tasks(&self, limit: usize) -> Result<Vec<BoardTaskRow>, StoreError> {
+        let _ = limit;
+        Ok(Vec::new())
+    }
+    fn todos_open(&self) -> Result<Vec<TodoRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn projects_summary(&self) -> Result<Vec<ProjectRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn schedule_set_active(&self, id: i64, active: bool) -> Result<bool, StoreError> {
+        let _ = (id, active);
+        Ok(false)
+    }
+    fn schedule_delete(&self, id: i64) -> Result<bool, StoreError> {
+        let _ = id;
+        Ok(false)
+    }
+    fn pending_work_add(&self, text: &str, msg_id: Option<i64>, now: f64) -> Result<i64, StoreError> {
+        let _ = (text, msg_id, now);
+        Ok(0)
     }
 }

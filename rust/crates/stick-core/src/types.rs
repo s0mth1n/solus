@@ -828,3 +828,110 @@ pub struct PhotoCacheRow {
     pub bytes: i64,
     pub added: f64,
 }
+
+// ---- Phase 7: app outbox/history, goals, commitments, constraints, board ----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalRow {
+    pub id: i64,
+    pub text: String,
+    pub status: String,
+    pub created: f64,
+    pub updated: f64,
+    pub steps_left: i64,
+    pub secs_left: f64,
+    pub task_id: Option<i64>,
+    pub run_started: Option<f64>,
+    pub note: Option<String>,
+    pub full_tools: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommitmentRow {
+    pub id: i64,
+    pub text: String,
+    pub due: Option<f64>,
+    pub source_message_id: Option<i64>,
+    pub status: String,
+    pub created_at: f64,
+    pub origin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConstraintRow {
+    pub id: i64,
+    pub text: String,
+    pub origin: String,
+    pub created_at: f64,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SummaryVersionRow {
+    pub id: i64,
+    pub session: String,
+    pub text: String,
+    pub upto: i64,
+    pub ts: f64,
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppEventRow {
+    pub seq: i64,
+    pub event_type: String,
+    pub payload_json: String,
+    pub ts: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppHistoryRow {
+    pub id: i64,
+    pub role: String,
+    pub msg_type: String,
+    pub text: Option<String>,
+    pub extra_json: Option<String>,
+    pub ts: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardTaskRow {
+    pub id: i64,
+    pub title: String,
+    pub status: String,
+    pub created: f64,
+    pub finished: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TodoRow {
+    pub id: i64,
+    pub text: String,
+    pub done: bool,
+    pub created: f64,
+    pub task_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub priority: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRow {
+    pub id: i64,
+    pub name: String,
+    pub open: i64,
+    pub tasks: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccessRecord {
+    pub task_id: i64,
+    pub title: String,
+    pub kind: String,
+    pub label: String,
+    pub why: String,
+    pub done_so_far: String,
+    pub unblock_hint: String,
+    pub original_brief: String,
+    pub created: f64,
+    pub granted: bool,
+}
