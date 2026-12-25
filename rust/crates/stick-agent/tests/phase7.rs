@@ -1272,3 +1272,62 @@ async fn saying_the_access_is_in_place_resumes_the_blocked_job() {
     let row = store.task_get(task).unwrap().unwrap();
     assert_ne!(row.status, "blocked", "the job must have been started again");
 }
+
+struct TooLongOnce(Mutex<Vec<usize>>);
+
+#[async_trait]
+impl Provider for TooLongOnce {
+    fn name(&self) -> &str {
+        "toolong"
+    }
+    fn model(&self) -> &str {
+        "toolong"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        if req.tools.is_empty() {
+            return Ok(ChatResponse::default());
+        }
+        let chars: usize = req.messages.iter().map(|m| m.content.len()).sum();
+        let mut seen = self.0.lock().unwrap();
+        seen.push(chars);
+        if seen.len() == 1 {
+            return Err(ProviderError::ContextTooLong {
+                provider: "toolong".to_string(),
+            });
+        }
+        Ok(ChatResponse {
+            content: "Shorter now.".to_string(),
+            ..Default::default()
+        })
+    }
+}
+
+/// A refusal for length folds the history and asks again; the turn survives.
+#[tokio::test]
+async fn a_request_refused_as_too_long_is_folded_and_sent_again() {
+    let tmp = TempDir::new("toolong");
+    let store = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    for i in 0..12 {
+        store
+            .add_message("chat", "user", &format!("note {i}: {}", "x".repeat(3000)), None, 1.0)
+            .unwrap();
+        store
+            .add_message("chat", "assistant", "noted", None, 1.0)
+            .unwrap();
+    }
+    let provider = Arc::new(TooLongOnce(Mutex::new(Vec::new())));
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        40,
+        store as Arc<dyn Store>,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.handle_app_message("carry on", Some(1)).await;
+    let seen = provider.0.lock().unwrap().clone();
+    assert!(seen.len() >= 2 && seen[1] < seen[0], "{seen:?}");
+    assert!(channel.sent_texts().iter().any(|t| t.contains("Shorter now.")));
+}

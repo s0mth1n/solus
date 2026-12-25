@@ -3301,6 +3301,7 @@ async fn run_front_loop(
         sink.emit_event("turn_start", json!({ "ts_ms": turn_start_ms, "msg_id": ev.message_id }));
     }
 
+    let mut shrunk = false;
     for step in 0..shared.front_max_steps {
         maybe_compact_messages(shared, &mut messages, true).await;
         let req = ChatRequest {
@@ -3327,6 +3328,12 @@ async fn run_front_loop(
         };
         let resp = match resp_res {
             Ok(r) => r,
+            Err(ProviderError::ContextTooLong { .. }) if !shrunk => {
+                // Too long for that model: fold the history once and ask again.
+                shrunk = true;
+                shrink_messages(shared, &mut messages, true).await;
+                continue;
+            }
             Err(err) => {
                 if step == 0 {
                     if let ProviderError::AllDown { .. } = err {
@@ -3706,6 +3713,7 @@ async fn run_worker(
     let mut seen_notes: HashSet<String> = HashSet::new();
 
     let mut model_failed = false;
+    let mut shrunk = false;
     for step in 0..shared.worker_max_steps {
         if is_stopped() {
             remove_worker_handle(&shared, task_id);
@@ -3739,6 +3747,11 @@ async fn run_worker(
         };
         let resp = match resp {
             Ok(r) => r,
+            Err(ProviderError::ContextTooLong { .. }) if !shrunk => {
+                shrunk = true;
+                shrink_messages(&shared, &mut messages, false).await;
+                continue;
+            }
             Err(err) => {
                 last_tool_outcome = Some(("model".to_string(), user_facing_error(&err)));
                 model_failed = true;
@@ -5065,12 +5078,32 @@ async fn send_and_record(
     sent_ok
 }
 
+/// A provider refused the request as too long: fold hard, whatever the
+/// configured window says, and cut any very long result that is left.
+async fn shrink_messages(shared: &AgentShared, messages: &mut Vec<Message>, is_front: bool) {
+    let half = compact::est_tokens(messages) / 2;
+    compact_to(shared, messages, is_front, half.max(512)).await;
+    for m in messages.iter_mut().skip(1) {
+        if m.content.chars().count() > 2000 {
+            m.content = compact::truncate_tool_result_head_tail(&m.content, 2000);
+        }
+    }
+}
+
 async fn maybe_compact_messages(
     shared: &AgentShared,
     messages: &mut Vec<Message>,
     is_front: bool,
 ) {
-    let window = shared.provider.context_window();
+    compact_to(shared, messages, is_front, shared.provider.context_window()).await;
+}
+
+async fn compact_to(
+    shared: &AgentShared,
+    messages: &mut Vec<Message>,
+    is_front: bool,
+    window: usize,
+) {
     if !compact::needs_compaction(messages, window) {
         return;
     }
