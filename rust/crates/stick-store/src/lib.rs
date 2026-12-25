@@ -246,6 +246,10 @@ impl Store for SqliteStore {
         &self.data_dir
     }
 
+    fn db_path(&self) -> Option<std::path::PathBuf> {
+        Some(self.db_path.clone())
+    }
+
     fn schema_version(&self) -> Result<i64, StoreError> {
         self.with_conn(migrations::version)
     }

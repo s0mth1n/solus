@@ -10,6 +10,7 @@ members = [
     "crates/stick-media",
     "crates/stick-integrations",
     "crates/stick-agent",
+    "crates/stick-knowledge",
     "crates/stick",
 ]
 
@@ -38,6 +39,7 @@ stick-telegram = { path = "crates/stick-telegram" }
 stick-media = { path = "crates/stick-media" }
 stick-integrations = { path = "crates/stick-integrations" }
 stick-agent = { path = "crates/stick-agent" }
+stick-knowledge = { path = "crates/stick-knowledge" }
 
 [profile.release]
 opt-level = "s"

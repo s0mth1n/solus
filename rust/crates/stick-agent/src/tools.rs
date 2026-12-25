@@ -223,6 +223,7 @@ fn index_text_file(store: &dyn Store, doc_name: &str, path: &Path, text: &str, n
         }
         pos = end.saturating_sub(80);
     }
+    let _ = stick_knowledge::index::index_chunks(store, doc_name, now);
 }
 
 fn is_text_ext(path: &Path) -> bool {
@@ -1085,6 +1086,22 @@ impl Tool for AskDocumentTool {
 
     async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let q = args.get("question").and_then(Value::as_str).unwrap_or("");
+        if let Ok(hy) = stick_knowledge::index::hybrid(self.store.as_ref(), q, 5, 60.0) {
+            if !hy.is_empty() {
+                let lines: Vec<String> = hy
+                    .iter()
+                    .map(|h| {
+                        format!(
+                            "[{} page {}] {}",
+                            h["document"].as_str().unwrap_or("document"),
+                            h["page"].as_i64().unwrap_or(1),
+                            h["text"].as_str().unwrap_or("").trim()
+                        )
+                    })
+                    .collect();
+                return Ok(ToolOutput::ok(lines.join("\n")));
+            }
+        }
         let fts = fts_query_from_text(q);
         let mut hits = self.store.search_documents(&fts, 5).unwrap_or_default();
         if hits.is_empty() {

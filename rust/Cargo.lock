@@ -1029,6 +1029,7 @@ dependencies = [
  "serde_json",
  "stick-core",
  "stick-integrations",
+ "stick-knowledge",
  "stick-llm",
  "stick-media",
  "stick-safety",
@@ -1067,6 +1068,19 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "stick-knowledge"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "stick-core",
+ "stick-safety",
+ "stick-store",
 ]
 
 [[package]]

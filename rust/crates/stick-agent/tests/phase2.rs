@@ -423,6 +423,43 @@ async fn test_v02_v10_no_commands_and_what_can_you_do() {
 }
 
 #[tokio::test]
+async fn test_v91_slash_words_are_plain_text_not_commands() {
+    let provider = Arc::new(FakeProvider::scripted(vec![
+        ScriptAction::Reply(text_resp("Saved 3 rows to summary.md.")),
+        ScriptAction::Reply(text_resp("Saved 3 rows to summary.md.")),
+        ScriptAction::Reply(text_resp("Saved 3 rows to summary.md.")),
+        ScriptAction::Reply(text_resp("Saved 3 rows to summary.md.")),
+    ]));
+    let (_dir, _store, _tg, agent) = make_harness("slashplain", Arc::clone(&provider)).await;
+
+    // None of these are commands: every leading slash is just dropped and the
+    // words reach the model as an ordinary message.
+    agent.process_batch(vec![msg(1, "/deploy now")]).await;
+    agent.process_batch(vec![msg(2, "/new chat")]).await;
+    agent.process_batch(vec![msg(3, "/profile work")]).await;
+    agent.process_batch(vec![msg(4, "/model fast")]).await;
+
+    let reqs = provider.requests();
+    assert_eq!(reqs.len(), 4);
+    let seen: Vec<String> = reqs
+        .iter()
+        .map(|r| {
+            r.messages
+                .iter()
+                .rev()
+                .find(|m| m.role == stick_core::Role::User)
+                .unwrap()
+                .content
+                .clone()
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec!["deploy now", "new chat", "profile work", "model fast"]
+    );
+}
+
+#[tokio::test]
 async fn test_v12_v13_v14_empty_done_and_promise_bounce_once_then_fallback() {
     // 1) Bare "Done" bounces once and accepts the real figure reply.
     // 2) Promise "I will check that right away." bounces once; 2nd is bare "on it"

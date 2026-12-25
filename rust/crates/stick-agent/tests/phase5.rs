@@ -677,3 +677,18 @@ async fn key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools() {
     assert_eq!(store.schedules_active().unwrap().len(), 2);
     assert!(store.incidents_open().unwrap()[0].acked.is_some());
 }
+
+#[test]
+fn test_v06_rust_unit_is_one_bounded_process_for_a_small_vps() {
+    let unit_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join("deploy/stick-rust.service");
+    let unit = fs::read_to_string(&unit_path)
+        .unwrap_or_else(|e| panic!("missing {}: {e}", unit_path.display()));
+    // One binary process, restarted on failure, and capped for a small VPS.
+    assert_eq!(unit.matches("ExecStart=").count(), 1, "{unit}");
+    assert!(unit.contains("ExecStart=/usr/local/bin/stick"), "{unit}");
+    assert!(unit.contains("Restart=always"), "{unit}");
+    assert!(unit.contains("MemoryMax=128M"), "{unit}");
+    assert!(!unit.contains("python"), "Rust unit must not run Python: {unit}");
+}

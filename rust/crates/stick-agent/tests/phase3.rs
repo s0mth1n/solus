@@ -758,3 +758,43 @@ async fn test_v49_v50_six_result_word_gates_and_tentative_trust_mark() {
     agent.process_batch(vec![owner_msg(2, "where is home?")]).await;
     assert!(agent.trust_mark(), "confirmed fact via recall sets trust_mark");
 }
+
+#[tokio::test]
+async fn test_v82_owner_word_wins_and_record_still_checked_against_world() {
+    let provider = Arc::new(MockProvider::scripted(vec![Ok(reply(
+        "Noted, the rent is 45,000 rupees.",
+    ))]));
+    let (_dir, store, _ch, agent) = make_agent("ownerword", Arc::clone(&provider));
+    store
+        .remember(&MemoryWriteRequest::owner_fact("the rent is 40000", NOW))
+        .unwrap();
+
+    // The front prompt carries both halves of the rule: the owner's word wins
+    // over a record, and a stored record is still checked against the world.
+    agent
+        .process_batch(vec![owner_msg(1, "the rent is 45000 rupees now")])
+        .await;
+    let sys_text: String = provider.requests()[0]
+        .messages
+        .iter()
+        .filter(|m| m.role == stick_core::Role::System)
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(sys_text.contains("owner's word wins"), "{sys_text}");
+    assert!(sys_text.contains("verify stored records against the live world"), "{sys_text}");
+
+    // His word alone never makes a live-class record trusted: lookup still
+    // asks for a fresh fetch before relying on the stored value.
+    let his_price = Proposition {
+        text: "diesel price".to_string(),
+        cls: LookupClass::L,
+        band: Some(Band::Intraday),
+        stored_value: Some("92.40".to_string()),
+        stored_age_days: Some(0.1),
+        stored_origin: Origin::HisWord,
+        ..Default::default()
+    };
+    let decision = lookup::decide(&his_price);
+    assert!(decision.fetch, "stored record must still be checked: {decision:?}");
+}

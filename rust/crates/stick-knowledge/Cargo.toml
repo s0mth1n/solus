@@ -1,0 +1,16 @@
+[package]
+name = "stick-knowledge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+regex = "1"
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stick-core.workspace = true
+stick-safety.workspace = true
+
+[dev-dependencies]
+stick-store.workspace = true
