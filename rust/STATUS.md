@@ -101,6 +101,22 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | Disk guards, config rollback, crash notes, key rotation, folder permissions |
 | ⬜ | Trial run on your server with your bot |
 
+## Ported but never switched on (found 26 Dec, night)
+
+About 250 functions were ported and nothing called them. The serious ones:
+
+| | What | State |
+| --- | --- | --- |
+| ✅ | The full instructions to the model (rules, today's date, your memory files) were replaced by a one-paragraph stub | Fixed |
+| ✅ | Secrets were sent to the model provider as typed | Fixed |
+| ✅ | Saved logins: stored unencrypted, and Python's encrypted file read as empty | Fixed |
+| ✅ | Log lines kept credentials nobody had registered | Fixed |
+| ✅ | Model calls were never counted, so the daily budget never stopped anything | Fixed |
+| ✅ | No command history, no self-check of the server | Fixed |
+| 🟠 | **The web browser: no browser tool is connected at all** | `agy` next |
+| 🟠 | External tool servers (MCP) listed in the config are ignored | `agy` next |
+| 🟠 | The rest of the list | Being worked through |
+
 ## Found with a real model and fixed
 
 | | What |
@@ -136,7 +152,7 @@ desktop and phone control. See `PORT.md`.
 
 ## Numbers
 
-- Tests: 388 passing, 0 failing.
+- Tests: 405 passing, 0 failing.
 - Code: about 102,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
