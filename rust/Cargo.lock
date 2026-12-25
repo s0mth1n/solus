@@ -1174,6 +1174,7 @@ dependencies = [
  "stick-safety",
  "stick-store",
  "stick-telegram",
+ "stick-upkeep",
  "stick-web",
  "tokio",
 ]

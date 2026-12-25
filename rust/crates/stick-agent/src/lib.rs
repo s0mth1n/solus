@@ -58,6 +58,7 @@ mod tools_everyday;
 mod tools_extra;
 mod tools_group;
 mod tools_owner;
+mod tools_code;
 mod cmdrecord;
 mod workstate;
 mod tools_files;

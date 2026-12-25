@@ -61,6 +61,7 @@ impl ToolRunner for WeakAgentRunner {
 pub(crate) fn register(shared: &Arc<AgentShared>) {
     crate::tools_group::register(shared);
     crate::tools_owner::register(shared);
+    crate::tools_code::register(shared);
     shared
         .front_tools
         .lock()
