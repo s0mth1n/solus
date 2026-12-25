@@ -1186,6 +1186,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "stick-safety",
  "thiserror 1.0.69",
  "tokio",
 ]

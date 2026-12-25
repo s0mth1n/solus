@@ -26,8 +26,9 @@ pub fn log_line(data_dir: &Path, event: &str, ts: f64, fields: Map<String, Value
     for (k, v) in fields {
         obj.insert(k, v);
     }
-    let raw = Value::Object(obj).to_string();
-    let scrubbed = redact_literals(&raw);
+    // Credentials by their shape, then the values this box knows.
+    let (obj, _) = stick_safety::redact::scrub_log_obj(&Value::Object(obj));
+    let scrubbed = redact_literals(&obj.to_string());
     let capped: String = scrubbed.chars().take(MAX_LINE_CHARS).collect();
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{capped}");
@@ -43,4 +44,22 @@ pub fn stamp_utc(unix_secs: i64) -> String {
     let mm = (sod % 3600) / 60;
     let ss = sod % 60;
     format!("{y:04}{m:02}{d:02}-{hh:02}{mm:02}{ss:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_credential_nobody_registered_is_not_written_to_the_log() {
+        let dir = std::env::temp_dir().join(format!("stick-log-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let token = concat!("gh", "p_ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210");
+        let mut fields = Map::new();
+        fields.insert("err".to_string(), serde_json::json!([format!("bad token {token}")]));
+        log_line(&dir, "x", 1.0, fields);
+        let written = fs::read_to_string(dir.join("log.jsonl")).unwrap();
+        assert!(!written.contains(token), "{written}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
