@@ -123,7 +123,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = SqliteStore::open(&dir).unwrap();
         let now = 1_766_664_000.0;
-        let mut add = |text: &str, days: f64| {
+        let add = |text: &str, days: f64| {
             let mut req = MemoryWriteRequest::owner_fact(text, now);
             req.ts = Some(now - days * 86_400.0);
             store.remember(&req).unwrap()

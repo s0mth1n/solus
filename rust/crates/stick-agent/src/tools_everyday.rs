@@ -1314,6 +1314,14 @@ impl Tool for ManageScheduleTool {
 
 // ---------------- set_setting ----------------
 
+/// The card undoing the last change needs, if it turns something back on.
+fn undo_card(cfg: &Config, store: &dyn Store) -> Option<String> {
+    let last: Value = serde_json::from_str(&store.kv_get("last_setting_change").ok()??).ok()?;
+    let key = last.get("key")?.as_str()?;
+    let old = last.get("old")?;
+    settings::card_for(key, &settings::current(cfg, store, key), old)
+}
+
 pub struct SetSettingTool {
     store: Arc<dyn Store>,
     cfg_access: Arc<dyn ConfigAccess>,
@@ -1371,6 +1379,22 @@ impl Tool for SetSettingTool {
         match action.as_str() {
             "list" => Ok(ToolOutput::ok(settings::describe(&cfg, self.store.as_ref()))),
             "undo" => {
+                // Putting access back is granting it, so it asks like granting.
+                if approved_clean.is_none() {
+                    if let Some(card_text) = undo_card(&cfg, self.store.as_ref()) {
+                        return self
+                            .nonces
+                            .ask_card(
+                                self.broker.as_deref(),
+                                ctx,
+                                "set_setting",
+                                clean_args,
+                                card_text,
+                                String::new(),
+                            )
+                            .await;
+                    }
+                }
                 let res = settings::undo(&mut cfg, self.store.as_ref()).map_err(ToolError::Failed)?;
                 self.cfg_access.set_config(cfg);
                 Ok(ToolOutput::ok(

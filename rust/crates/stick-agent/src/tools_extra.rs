@@ -202,7 +202,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
     let use_toolsets: Arc<dyn Tool> = Arc::new(tools_skills::UseToolsetsTool::new(toolsets));
     let tool_search: Arc<dyn Tool> = Arc::new(tools_skills::ToolSearchTool::new(catalog));
     let edit_code: Arc<dyn Tool> = Arc::new(tools_skills::EditCodeTool::new(
-        shared.deny_cfg.clone(),
+        sh_cfg.clone(),
         Arc::clone(&nonces),
         Some(Arc::clone(&broker)),
     ));
@@ -210,8 +210,6 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         sh_cfg,
         Arc::clone(&shared.store),
         Arc::clone(&shared.clock),
-        Arc::clone(&nonces),
-        Some(Arc::clone(&broker)),
     ));
     let command_history: Arc<dyn Tool> = Arc::new(tools_skills::CommandHistoryTool::new(
         Arc::clone(&shared.store),

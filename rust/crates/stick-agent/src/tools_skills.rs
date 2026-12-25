@@ -4,7 +4,7 @@
 
 #![deny(unsafe_code)]
 
-use crate::tools::{run_shell_raw, ApprovalBroker, ShellConfig};
+use crate::tools::{run_gated_tests, ApprovalBroker, ShellConfig};
 use crate::tools_approval::{clip_str, looks_secret, str_arg, wrap_untrusted, ApprovalNonces};
 use crate::tools_files::resolve_tool_path;
 use crate::{codepatch, repo, unconfined};
@@ -744,18 +744,18 @@ impl Tool for ToolSearchTool {
 // ---------------- edit_code ----------------
 
 pub struct EditCodeTool {
-    deny_cfg: Option<deny::DenyConfig>,
+    cfg: ShellConfig,
     nonces: Arc<ApprovalNonces>,
     broker: Option<Arc<dyn ApprovalBroker>>,
 }
 
 impl EditCodeTool {
     pub(crate) fn new(
-        deny_cfg: Option<deny::DenyConfig>,
+        cfg: ShellConfig,
         nonces: Arc<ApprovalNonces>,
         broker: Option<Arc<dyn ApprovalBroker>>,
     ) -> Self {
-        Self { deny_cfg, nonces, broker }
+        Self { cfg, nonces, broker }
     }
 }
 
@@ -803,8 +803,9 @@ impl Tool for EditCodeTool {
             .get("new")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("new is required".to_string()))?;
-        let test_cmd = str_arg(&clean_args, "test");
-        let target = resolve_tool_path(raw_path, ctx, self.deny_cfg.as_ref(), true)?;
+        let test_cmd = str_arg(&clean_args, "test").to_string();
+        let test_cmd = test_cmd.as_str();
+        let target = resolve_tool_path(raw_path, ctx, self.cfg.deny_cfg.as_ref(), true)?;
         let planned = codepatch::plan(&target, old, new).map_err(ToolError::Failed)?;
         if approved_clean.is_none() {
             let fname = target
@@ -819,7 +820,14 @@ impl Tool for EditCodeTool {
                     ctx,
                     "edit_code",
                     clean_args,
-                    format!("edit {fname} (1 file, exact match)"),
+                    if test_cmd.is_empty() {
+                        format!("edit {fname} (1 file, exact match)")
+                    } else {
+                        format!(
+                            "edit {fname} (1 file, exact match), then run: {}",
+                            carddisplay::sanitize_command_for_display(test_cmd, false)
+                        )
+                    },
                     clip_str(&shown_diff, 1500),
                 )
                 .await;
@@ -833,7 +841,7 @@ impl Tool for EditCodeTool {
             .map_err(ToolError::Failed)?;
         let tests = if res.ok && !test_cmd.is_empty() {
             let conv_root = repo::find_root(&target);
-            Some(codepatch::run_tests(test_cmd, Some(&conv_root)))
+            Some(run_gated_tests(test_cmd, &conv_root, ctx, &self.cfg).await)
         } else {
             None
         };
@@ -853,19 +861,11 @@ pub struct VerifyTool {
     cfg: ShellConfig,
     store: Arc<dyn Store>,
     clock: Arc<dyn Clock>,
-    nonces: Arc<ApprovalNonces>,
-    broker: Option<Arc<dyn ApprovalBroker>>,
 }
 
 impl VerifyTool {
-    pub(crate) fn new(
-        cfg: ShellConfig,
-        store: Arc<dyn Store>,
-        clock: Arc<dyn Clock>,
-        nonces: Arc<ApprovalNonces>,
-        broker: Option<Arc<dyn ApprovalBroker>>,
-    ) -> Self {
-        Self { cfg, store, clock, nonces, broker }
+    pub(crate) fn new(cfg: ShellConfig, store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
+        Self { cfg, store, clock }
     }
 }
 
@@ -890,66 +890,20 @@ impl Tool for VerifyTool {
     }
 
     async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let approved_clean = self.nonces.consume_if_valid("verify", &args);
-        let (_, clean_args) = ApprovalNonces::strip_nonce(&args);
-        let cmd = str_arg(&clean_args, "command");
+        let cmd = str_arg(&args, "command");
         if cmd.is_empty() {
             return Err(ToolError::InvalidArgs("command is required".to_string()));
         }
-        if let Some(why) = deny::refuse_command(cmd, self.cfg.deny_cfg.as_ref()) {
-            return Err(ToolError::Denied(why));
-        }
-        if let Some(why) = egress::inspect_shell("shell", &clean_args, self.cfg.deny_cfg.as_ref()) {
-            return Err(ToolError::Denied(why));
-        }
-        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
-        let will_confine = unconfined::will_be_confined(self.cfg.sandbox);
-        let net_unsandboxed = self.cfg.network_unsandboxed.unwrap_or(false);
-        let refusal = unconfined::refusal(
-            cmd,
-            self.cfg.deny_cfg.as_ref(),
-            self.cfg.unconfined_refuse,
-            will_confine,
-            net_unsandboxed,
-            true,
-            true,
-        );
-        if !refusal.is_empty() {
-            return Err(ToolError::Denied(refusal));
-        }
-        let tier = risk::classify_shell(cmd, &risk::default_high_patterns(), &data_dir_s);
-        if tier == risk::BLOCK {
-            return Err(ToolError::Denied(format!(
-                "Refused: {}",
-                risk::plain(tier, cmd, &data_dir_s)
-            )));
-        }
-        if approved_clean.is_none() && risk::needs_ask(tier, &self.cfg.approval_mode) {
-            let summary = carddisplay::sanitize_command_for_display(
-                &risk::plain(tier, cmd, &data_dir_s),
-                true,
-            );
-            let shown = carddisplay::sanitize_command_for_display(cmd, false);
-            return self
-                .nonces
-                .ask_card(self.broker.as_deref(), ctx, "verify", clean_args, summary, shown)
-                .await;
-        }
-        let wants_net = crate::shellrun::wants_network(cmd);
-        let scope = ctx
-            .task_id
-            .map(|id| format!("task:{id}"))
-            .unwrap_or_else(|| "front".to_string());
-        let out = run_shell_raw(
-            cmd,
-            &ctx.work_dir,
-            &ctx.data_dir,
-            &self.cfg,
-            &scope,
-            wants_net && (will_confine || net_unsandboxed),
-            self.cfg.timeout_s,
-        )
-        .await;
+        let res = run_gated_tests(&cmd, &ctx.work_dir, ctx, &self.cfg).await;
+        let cmd = &cmd;
+        let out = if res.ran {
+            ToolOutput {
+                ok: res.ok,
+                ..ToolOutput::ok(res.output.clone())
+            }
+        } else {
+            ToolOutput::err(format!("{}. {}", res.why, res.output))
+        };
         let now = self.clock.now_unix();
         let snippet = clip_str(&out.text, 200);
         if let Some(tid) = ctx.task_id {
@@ -1137,7 +1091,7 @@ mod tests {
 
         // edit_code refuses multiple files and demands approval card on single file.
         fs::write(out_dir.join("app.py"), "x = 1\n").unwrap();
-        let ec = EditCodeTool::new(None, Arc::new(ApprovalNonces::new()), None);
+        let ec = EditCodeTool::new(ShellConfig::default(), Arc::new(ApprovalNonces::new()), None);
         let multi = ec.call(json!({"path":"app.py","old":"1","new":"2","paths":["a.py","b.py"]}), &ctx).await.unwrap();
         assert!(!multi.ok);
         assert!(ec.call(json!({"path":"app.py","old":"x = 1","new":"x = 2"}), &ctx).await.is_err());

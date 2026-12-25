@@ -19,7 +19,7 @@ use stick_safety::{crypto, redact, risk};
 /// Internal argument field inserted ONLY inside `ApprovalRequest.args` when
 /// presenting an owner approval card. Always stripped before matching/running.
 pub(crate) const NONCE_KEY: &str = "__stick_approved_nonce";
-const NONCE_TTL: Duration = Duration::from_secs(15 * 60);
+const NONCE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct NonceEntry {
     tool_name: String,
