@@ -892,7 +892,7 @@ impl Agent {
             self.shared.quiet_end,
             now,
         );
-        let paused = self.is_auto_paused();
+        let paused = self.is_auto_paused() || budget_spent(&self.shared, now);
         let mut started = false;
         let owner_chat = self.shared.channel.owner_id().unwrap_or(0);
         for g in active {
@@ -1364,6 +1364,9 @@ impl Agent {
     /// Run one heartbeat review tick when due.
     pub async fn tick_heartbeat(&self) -> heartbeat::HeartbeatOutcome {
         let now = self.shared.clock.now_unix();
+        if budget_spent(&self.shared, now) {
+            return heartbeat::HeartbeatOutcome::Quiet;
+        }
         let out = heartbeat::tick(
             self.shared.store.as_ref(),
             self.shared.provider.as_ref(),
@@ -5276,6 +5279,10 @@ fn next_schedule_due(s: &stick_core::ScheduleRow, after: f64, tz_name: &str) -> 
     None
 }
 
+fn budget_spent(shared: &AgentShared, now: f64) -> bool {
+    stick_store::usage::over_budget(shared.store.as_ref(), &shared.timezone, now)
+}
+
 async fn tick_schedules_inner(shared: &AgentShared) -> usize {
     let now = shared.clock.now_unix();
     let mono = shared.mono_epoch.elapsed().as_secs_f64();
@@ -5400,6 +5407,21 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
                 handled += 1;
                 continue;
             }
+        }
+
+        // At the daily cap a job waits for tomorrow (V94).
+        if budget_spent(shared, now) {
+            let status = "paused: usage budget";
+            let already_logged = shared
+                .store
+                .schedule_runs(s.id, 1)
+                .ok()
+                .and_then(|v| v.first().map(|r| r.status == status))
+                .unwrap_or(false);
+            if !already_logged {
+                let _ = shared.store.schedule_run_add(s.id, status, "", 0, now);
+            }
+            continue;
         }
 
         // Mark running & advance next_due before invoking the model.

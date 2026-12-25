@@ -772,6 +772,15 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                                 let _ = agent.autonomous_say(&line, "safety", None, None).await;
                             }
                         }
+                        // Said once a day at 80% of the budget and once at it.
+                        for kind in stick_store::usage::pending_notices(sqlite.as_ref(), &tz_name, ts) {
+                            let line = if kind == "80" {
+                                "Heads up: 80% of today's usage budget is used."
+                            } else {
+                                "Today's usage budget is reached. Background work is paused until tomorrow; your own messages still run."
+                            };
+                            let _ = agent.autonomous_say(line, "safety", None, None).await;
+                        }
                         let events = prov.drain_key_out_events();
                         if !events.is_empty() {
                             let _ = agent.say_key_out(events).await;

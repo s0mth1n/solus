@@ -15,12 +15,12 @@ stick-integrations.workspace = true
 stick-knowledge.workspace = true
 stick-media.workspace = true
 stick-safety.workspace = true
+stick-store.workspace = true
 stick-web.workspace = true
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
 stick-llm.workspace = true
-stick-store.workspace = true
 stick-telegram.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }

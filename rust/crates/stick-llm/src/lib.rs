@@ -75,6 +75,8 @@ pub struct ProviderChain {
     client: reqwest::Client,
     state: Mutex<PoolState>,
     front_reasoning: String,
+    /// The owner's zone: usage is counted per local day.
+    timezone: String,
 }
 
 /// VISION V06/V71: a free model tier is keyless, a `:free` model id, or
@@ -110,6 +112,7 @@ impl ProviderChain {
             client,
             state: Mutex::new(PoolState::default()),
             front_reasoning: "none".to_string(),
+            timezone: String::new(),
         };
         chain.load_pool_state();
         Ok(chain)
@@ -127,6 +130,7 @@ impl ProviderChain {
             store,
         )?;
         chain.front_reasoning = cfg.front_reasoning_default.clone();
+        chain.timezone = cfg.timezone.clone();
         Ok(chain)
     }
 
@@ -264,6 +268,38 @@ impl ProviderChain {
 
     fn has_provider(&self, name: &str) -> bool {
         self.providers.iter().any(|p| p.name == name)
+    }
+
+    /// Count the call. A provider that reports nothing is estimated at four
+    /// characters to a token, so a cap still holds.
+    fn record_usage(&self, p: &ProviderConfig, req: &ChatRequest, out: &ChatResponse) {
+        let Some(store) = &self.store else { return };
+        let (mut prompt, mut completion) =
+            (out.usage.prompt_tokens as i64, out.usage.completion_tokens as i64);
+        let mut estimated = false;
+        if prompt == 0 && completion == 0 {
+            if out.usage.total_tokens > 0 {
+                completion = out.usage.total_tokens as i64;
+            } else {
+                estimated = true;
+                prompt = req.messages.iter().map(|m| m.content.len() as i64 / 4).sum();
+                let called: usize = out.tool_calls.iter().map(|c| c.function.arguments.len()).sum();
+                completion = (out.content.len() + called) as i64 / 4;
+            }
+        }
+        // Accounting never breaks a reply.
+        let _ = stick_store::usage::record_call(
+            store.as_ref(),
+            p,
+            prompt,
+            completion,
+            None,
+            !req.background,
+            estimated,
+            &self.timezone,
+            self.clock.now_unix(),
+            None,
+        );
     }
 
     /// Whether any provider could take a request right now.
@@ -637,6 +673,20 @@ impl Provider for ProviderChain {
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
         // Nothing secret goes to a provider: this is the last stop before the wire.
         let req = &scrubbed(req);
+        // At the daily cap quiet jobs wait for tomorrow; his own messages run.
+        if let Some(store) = &self.store {
+            let now = self.clock.now_unix();
+            if req.background && stick_store::usage::over_budget(store.as_ref(), &self.timezone, now) {
+                return Err(ProviderError::AllDown {
+                    retry_after_secs: 3600.0,
+                    provider: String::new(),
+                    model: String::new(),
+                    reason: "today's usage budget is reached".to_string(),
+                    permanent: false,
+                    kind: "budget".to_string(),
+                });
+            }
+        }
         let cap0 = req.max_tokens.map(|m| m.max(REASONING_FLOOR));
         let mut providers = self.available(req.light);
         if providers.is_empty() {
@@ -680,6 +730,7 @@ impl Provider for ProviderChain {
                 match self.call_once(p, req, max_tokens).await {
                     Ok(out) => {
                         self.record_success(p);
+                        self.record_usage(p, req, &out);
                         return Ok(out);
                     }
                     Err(e @ ProviderError::ContextTooLong { .. }) => {
@@ -1573,5 +1624,48 @@ mod tests {
         let out = chain.chat(&req).await.unwrap();
         assert_eq!(out.content, "free");
         assert_eq!(out.provider, "free");
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quiet_jobs_stop_at_the_daily_cap() {
+        let dir = std::env::temp_dir().join(format!("stick-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        stick_store::usage::set_budget(store.as_ref(), None, Some(10)).unwrap();
+        let chain = ProviderChain::new(
+            Vec::new(),
+            BTreeMap::new(),
+            Arc::new(OsEnv),
+            Arc::new(SystemClock),
+            Some(Arc::clone(&store)),
+        )
+        .unwrap();
+        let p: ProviderConfig = stick_core::Config::parse_str(
+            "providers:\n  - name: a\n    base_url: http://127.0.0.1:1/v1\n    model: m\nservices:\n  app_api: true\n",
+            false,
+            &OsEnv,
+        )
+        .unwrap()
+        .providers
+        .remove(0);
+        let out = ChatResponse {
+            content: "x".repeat(400),
+            ..Default::default()
+        };
+        chain.record_usage(&p, &ChatRequest::default(), &out);
+        let quiet = ChatRequest {
+            background: true,
+            ..Default::default()
+        };
+        let err = chain.chat(&quiet).await.expect_err("over the cap");
+        assert!(err.to_string().contains("usage budget"), "{err}");
+        let asked = chain.chat(&ChatRequest::default()).await.expect_err("no providers");
+        assert!(!asked.to_string().contains("usage budget"), "{asked}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

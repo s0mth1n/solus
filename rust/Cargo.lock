@@ -1233,6 +1233,7 @@ dependencies = [
  "serde_json",
  "stick-core",
  "stick-safety",
+ "stick-store",
  "tokio",
 ]
 
