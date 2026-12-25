@@ -26,7 +26,8 @@ correctly. Nothing is called perfect.
 | ✅ | Messages are read while a turn runs; yours are answered in order |
 | ✅ | Forwarded messages are labelled as someone else's words |
 | ✅ | You hear something when the model is down, and get told when it is back |
-| 🟠 | A second question waits until the first is answered (Python answers both at once) |
+| 🟡 | A short question is answered while a long reply is still being written |
+| 🟠 | A second request that needs a tool still waits its turn |
 
 ## Files, pictures, voice
 
@@ -61,6 +62,9 @@ correctly. Nothing is called perfect.
 | 🟡 | Test commands given to the code tools run in the shell sandbox with its checks (until 26 Dec they ran unchecked, with your keys visible) |
 | ✅ | Command checking matches Python on 1597 test commands, apart from two sentences Python fails to parse |
 | 🟡 | Sandbox works on an Ubuntu 24.04 container; background commands not yet tried inside it |
+| 🟡 | A key pasted into the chat is redacted before it is stored |
+| 🟡 | An approval card expires after 30 minutes and then runs nothing |
+| 🟡 | A background job gets no card for a command reaching outside what you asked |
 
 ## Memory
 
@@ -101,6 +105,8 @@ model has been tried. The recall test is small (21 questions, invented).
 | ✅ | One 11 MB binary that runs on Debian 11 and Ubuntu 24.04 |
 | 🟡 | Install script, systemd unit, rollback, database backup before replacing Python (tried into a temporary folder, not a real server) |
 | 🟡 | Disk guards, config rollback, crash notes, key rotation, folder permissions |
+| 🟡 | Weekly database backup, nightly clean-up, weekly usage summary (none of these ran until 26 Dec) |
+| ⬜ | Updating itself: it tells you the command to run on the server |
 | ⬜ | Trial run on your server with your bot |
 
 ## Ported but never switched on (found 26 Dec, night)
@@ -115,8 +121,8 @@ About 250 functions were ported and nothing called them. The serious ones:
 | ✅ | Log lines kept credentials nobody had registered | Fixed |
 | ✅ | Model calls were never counted, so the daily budget never stopped anything | Fixed |
 | ✅ | No command history, no self-check of the server | Fixed |
-| 🟠 | **The web browser: no browser tool is connected at all** | `agy` is connecting it now |
-| 🟠 | External tool servers (MCP) listed in the config are ignored | `agy`, after the browser |
+| 🟡 | The web browser: no browser tool was connected at all | Connected; the driver checked against a real Chromium 159. The server needs Chromium installed |
+| 🟡 | External tool servers (MCP) listed in the config were ignored | Connected, with approval cards |
 | ✅ | A blocked job never resumed when you said the access was in place | Fixed |
 | ✅ | A request the model called too long failed instead of being shortened | Fixed |
 | ✅ | After a crash it did not say how long it had been down | Fixed |
@@ -152,16 +158,18 @@ phone control. See `PORT.md`.
 ## Not done yet
 
 - WhatsApp, pairing for unknown senders, incoming webhooks, skill drafting and
-  short-lived file links: queued for `agy` after the browser.
-- The 95 rules in `docs/VISION.md`: 50 are ticked with a test. The other 45
+  short-lived file links: `agy` is writing them now.
+- The 95 rules in `docs/VISION.md`: 63 are ticked with a test. The other 32
   may work but have no proof yet; see `VISION_GAPS.md`.
+- More functions that were ported but never called: `freebuff` is connecting
+  them (`WIRING.md`).
 - The Python backend is still in the repository. It goes once the port is
   complete.
 - Old branches: not yet sorted into keep or delete.
 
 ## Numbers
 
-- Tests: 434 passing, 0 failing.
+- Tests: 461 passing, 0 failing.
 - Code: about 123,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
