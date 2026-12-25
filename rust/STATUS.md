@@ -47,8 +47,8 @@ fake model on this computer. Nothing is called perfect.
 | ✅ | Background commands: start, status, list, stop, told when done |
 | ✅ | Reminders fire; memory survives a restart |
 | ✅ | A hard kill recovers; a second copy refuses to start |
-| 🟠 | After a restart, lost background commands are not mentioned (fault found today, being fixed) |
-| 🟠 | The restart message can claim "exited with status 0" when there is no record (being fixed) |
+| ✅ | After a restart you are told which background commands were lost |
+| 🟡 | The restart message no longer claims an exit status it has no record of |
 
 ## Safety
 
@@ -60,14 +60,30 @@ fake model on this computer. Nothing is called perfect.
 | 🟡 | Command checking matches Python on the test list, except 7 cases where Rust is less strict |
 | 🟡 | Sandbox works on an Ubuntu 24.04 container; background commands not yet tried inside it |
 
-## Memory and tools
+## Memory
 
 | | What |
 | --- | --- |
-| ✅ | Remember and recall; old Python chats, memory and reminders carry over |
-| 🟠 | Deeper memory (vault, people, timeline, prompts) is being ported by `freebuff`; not merged |
-| 🟠 | Tools: Python has about 141, Rust had about 40 |
-| 🟡 | 54 more tools (Google mail, calendar, Drive, weather, money, skills) written by `agy`; code tests pass; **not yet reviewed or merged** |
+| ✅ | Facts are saved from plain chat, without asking (this was switched off until today) |
+| ✅ | A newer fact retires the older one ("I moved to Pune") |
+| ✅ | Each message gets your standing rules, kept-for-good facts and the facts that match it (before: only the 12 newest) |
+| ✅ | Conversation older than 60 messages is kept as a running summary |
+| ✅ | Recall answers 21 of 21 on the old Python recall test, with nothing invented |
+| ✅ | Old Python chats, memory and reminders carry over |
+| ⬜ | Search by meaning: a question sharing no word with the fact can still miss |
+| ⬜ | Nightly tidy-up of memory (merging, cleaning) |
+| 🟠 | A correction like "no wait, 7pm not 6" relies on the model (Python handles it in code) |
+| 🟠 | Vault, people, timeline: being ported by `freebuff`; not merged |
+
+How well facts are picked out of a message depends on the model, and no real
+model has been tried. The recall test is small (21 questions, invented).
+
+## Tools
+
+| | What |
+| --- | --- |
+| 🟠 | Python has about 141, Rust has about 40 |
+| 🟡 | 54 more (Google mail, calendar, Drive, weather, money, skills) written by `agy`; code tests pass; **not yet reviewed or merged** |
 | 🟡 | Web search and page reading (never tried on the real internet from Rust) |
 
 ## Upkeep and deployment
@@ -78,6 +94,12 @@ fake model on this computer. Nothing is called perfect.
 | 🟡 | Install script, systemd unit, rollback, database backup before replacing Python (tried into a temporary folder, not a real server) |
 | 🟡 | Disk guards, config rollback, crash notes, key rotation, folder permissions |
 | ⬜ | Trial run on your server with your bot |
+
+## The name
+
+The product is Stick. `solus` is still read from old installs (`solus.db`,
+`SOLUS_*` settings). The GitHub repository and your folder are still named
+`solus`, and many comments and tests in the Python code still say it.
 
 ## Left out on purpose (for now)
 
@@ -92,7 +114,7 @@ desktop and phone control. See `PORT.md`.
 
 ## Numbers
 
-- Tests: 334 passing, 0 failing (352 with `agy`'s unmerged tools).
+- Tests: 343 passing, 0 failing (`agy`'s unmerged tools add 18).
 - Code: about 98,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy

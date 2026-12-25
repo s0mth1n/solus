@@ -49,7 +49,7 @@ A model provider key, if you have one, goes in the same file on its own line
 as `OPENROUTER_API_KEY=...` or `NVIDIA_API_KEY=...`.
 
 Run it from a checkout of this repo. That one command installs the host
-packages, makes the `solus` system user, puts the code in `/opt/stick`,
+packages, makes the `stick` system user, puts the code in `/opt/stick`,
 builds the venv, writes `/etc/stick/config.yaml` and `/etc/stick/stick.env`
 with the right modes, installs the systemd unit and the log rotation rule,
 enables it, starts it, and then runs the preflight and the health check.
@@ -101,7 +101,7 @@ sudo stick-ctl logs             # follow the log
 
 From a checkout instead, `cd backend` first and use `python -m stick
 --version` or `--whats-new`: the package is imported from the working
-directory, so it has to be the one that holds `solus/`. On a box the
+directory, so it has to be the one that holds `stick/`. On a box the
 `stick-ctl` forms above work from anywhere.
 
 Useful things to say:

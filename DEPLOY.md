@@ -27,7 +27,7 @@ refreshes the code, tops up the venv, leaves `config.yaml` and `stick.env`
 alone, and restarts the service only if the preflight passes.
 
 What it does, in order: host packages (python3, venv, git, bubblewrap), a 1 GB
-swapfile on a small box, the `solus` system user, the code in `/opt/stick`, the
+swapfile on a small box, the `stick` system user, the code in `/opt/stick`, the
 venv, `/etc/stick/config.yaml` (from `backend/config.example.yaml`, with the
 deploy overrides applied), `/etc/stick/stick.env` (0600, the keys), the systemd
 unit, `stick-ctl`, then preflight, start, and a health check.
@@ -66,7 +66,7 @@ stays silent, the log names the id that actually messaged:
 Nothing is ever sent back to that id - no reply, no pairing code - the line
 carries the id and the time and never the message text. Put that id in
 `/etc/stick/stick.env` as `STICK_TG_ALLOWED_USERS=` and
-`sudo systemctl restart solus`, and it answers from then on.
+`sudo systemctl restart stick`, and it answers from then on.
 
 ## Is it alive
 
@@ -85,7 +85,7 @@ It never prints a key or a token, only whether one is set.
 - `stick-ctl smoke` - the first-run smoke test: a fake token, a stub Telegram
   API and a mocked model. One message in, one reply out, a stranger ignored.
   No network, no keys. Run it once on the box to prove the whole path.
-- `stick-ctl logs` - `journalctl -u solus -f`. That is the log location.
+- `stick-ctl logs` - `journalctl -u stick -f`. That is the log location.
 - `stick-ctl restart` / `status`.
 
 The after-install checklist, and how to run the tests and the rehearsal on
@@ -96,11 +96,11 @@ the box without mistaking it for the code: docs/VPS-READINESS.md.
 | what | where |
 | --- | --- |
 | code, venv | `/opt/stick`, `/opt/stick/venv` |
-| config | `/etc/stick/config.yaml` (0640, root:solus) |
-| keys | `/etc/stick/stick.env` (0600, solus) - token and provider keys |
+| config | `/etc/stick/config.yaml` (0640, root:stick) |
+| keys | `/etc/stick/stick.env` (0600, stick) - token and provider keys |
 | memory, database, backups | `/var/lib/stick/data` |
 | unit | `/etc/systemd/system/stick.service` (`Restart=always`, 5s) |
-| logs | journald: `journalctl -u solus` |
+| logs | journald: `journalctl -u stick` |
 
 The token is read from `STICK_TG_TOKEN` in the environment (systemd's
 `EnvironmentFile`), else from `data/telegram.json` (what the app's onboarding
@@ -119,7 +119,7 @@ double-answer.
 
     sudo STICK_GIT_TOKEN=<pat> bash /opt/stick/deploy/install.sh     # update
     sudo git -C /opt/stick log --oneline -5                          # what is there
-    sudo git -C /opt/stick reset --hard <older sha> && sudo systemctl restart solus
+    sudo git -C /opt/stick reset --hard <older sha> && sudo systemctl restart stick
 
 **It waits two minutes before it says done, and that is not a hang.** The last
 step starts the agent, asks it to answer, waits `STICK_SOAK_SECONDS` (120 by
