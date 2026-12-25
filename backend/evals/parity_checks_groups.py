@@ -123,7 +123,7 @@ async def l5_an_uninvited_group_is_not_answered():
             raise AssertionError(method)
 
         tg = Telegram("tok", [OWNER], d.app.store)
-        tg.bot_username = "solusbot"
+        tg.bot_username = "stickbot"
         tg._post = post
         items = await tg.poll()
         for it in items:
@@ -133,9 +133,9 @@ async def l5_an_uninvited_group_is_not_answered():
         assert len(told) == 1, told          # told once, and only once
         before = _counts(d)
         replies_before = len(d.texts())
-        for i, text in enumerate(("solus remember the gate code is 8891",
-                                  "solus what did I miss here",
-                                  "solus tell Suresh I'll be late")):
+        for i, text in enumerate(("stick remember the gate code is 8891",
+                                  "stick what did I miss here",
+                                  "stick tell Suresh I'll be late")):
             await d.app.handle({"text": text, "message_id": 10 + i,
                                 "chat_id": CHAT, "chat_title": "Random",
                                 "chat_type": "supergroup",

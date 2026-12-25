@@ -51,7 +51,7 @@ def _feed(app, lines):
         raise AssertionError(method)
     groups.enable(app.store, CHAT, title=TITLE, triggers=[RAHUL, PRIYA])
     tg = Telegram("tok", [OWNER], app.store)
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     tg._post = post
     _run(tg.poll())
 

@@ -590,7 +590,7 @@ def _front_shell(tmp_path, command, grant=None, runner=(0, "")):
     # card. The refusal for a box with no page has its own test in
     # tests/test_second_factor.py.
     from stick import consent as _cns
-    _cns.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+    _cns.configure(str(app.cfg.data_dir), "https://stick.test", 900)
     seen, asks = [], []
     real_run = shellrun.run
 

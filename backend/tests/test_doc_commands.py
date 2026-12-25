@@ -64,7 +64,7 @@ SKIP_REASONS = {
                           r"apt |npm |https?://)"),
     "root or an installed box": re.compile(r"^\s*(sudo|bash deploy/install\.sh|"
                                            r"stick-ctl|/usr/local/bin/stick-ctl|"
-                                           r"sudo -u solus)"),
+                                           r"sudo -u stick)"),
     "long or destructive": re.compile(r"--rehearse|--rollback|--uninstall|"
                                       r"--upgrade|--fix\b"),
 }
@@ -74,7 +74,7 @@ _CMD = re.compile(
     r"python3? -m stick[^`\n]*"
     r"|python3? -c [^`\n]+"
     r"|bash deploy/install\.sh[^`\n]*"
-    r"|sudo -u solus [^`\n]*"
+    r"|sudo -u stick [^`\n]*"
     r"|sudo stick-ctl[^`\n]*"
     r"|stick-ctl[^`\n]*"
     r")")

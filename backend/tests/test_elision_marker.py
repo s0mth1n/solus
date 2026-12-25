@@ -14,7 +14,7 @@ from stick import elide, tools
 def test_the_marker_says_what_it_is_and_counts():
     out = elide.elide("x" * 500, 200)
     assert len(out) == 200
-    assert "\u27eaSOLUS-ELISION:" in out and out.endswith("\u27eb")
+    assert "\u27eaSTICK-ELISION:" in out and out.endswith("\u27eb")
     assert "NOT part of the original" in out
     assert "must never be reproduced" in out
     assert " of 500 chars" in out
@@ -26,7 +26,7 @@ def test_a_text_that_fits_is_untouched():
 
 def test_a_limit_too_small_for_the_marker_returns_the_marker_alone():
     out = elide.elide("x" * 500, 10)
-    assert out.startswith("\u27eaSOLUS-ELISION:") and " of 500 chars" in out
+    assert out.startswith("\u27eaSTICK-ELISION:") and " of 500 chars" in out
 
 
 def test_the_middle_elision_keeps_head_and_tail_and_the_counts():

@@ -920,7 +920,7 @@ def needs_owner(elements) -> str:
 
 
 # WHY THIS EXISTS (main 12-19): the last-resort screenshot dir used to be a
-# fixed /tmp/solus-phone-shots. /tmp is shared, so the first user (or a root
+# fixed /tmp/stick-phone-shots. /tmp is shared, so the first user (or a root
 # run) to create it owned it, and every other user on the box then got
 # PermissionError on the next screenshot. A fixed name in /tmp is also a
 # planting hazard: anyone can pre-create it, or make it a symlink, and the
@@ -933,7 +933,7 @@ _PRIVATE_SHOTS = None
 def _private_shots_dir() -> str:
     global _PRIVATE_SHOTS
     if not _PRIVATE_SHOTS or not os.path.isdir(_PRIVATE_SHOTS):
-        _PRIVATE_SHOTS = tempfile.mkdtemp(prefix="solus-phone-shots-")
+        _PRIVATE_SHOTS = tempfile.mkdtemp(prefix="stick-phone-shots-")
         atexit.register(shutil.rmtree, _PRIVATE_SHOTS, True)
     return _PRIVATE_SHOTS
 
@@ -1071,7 +1071,7 @@ class PhoneTools:
             self._pkg = str(res.get("package") or "")
             lines = [e.line() for e in snap.elements]
             note = ""
-            if "stick" in self._pkg.lower() or "solus" in self._pkg.lower():
+            if "stick" in self._pkg.lower():
                 note = ("NOTE: the foreground app is Stick itself, so this "
                         "is the chat screen, not the thing he asked about. "
                         "Do not read answers from it. phone_launch the "
@@ -1247,7 +1247,7 @@ class PhoneTools:
             return "error: the phone returned an unreadable screen tree"
         snap = self.refs.ingest(res)
         self._pkg = str(res.get("package") or "")
-        if "stick" in self._pkg.lower() or "solus" in self._pkg.lower():
+        if "stick" in self._pkg.lower():
             return ("error: the foreground app is Stick itself. "
                     "phone_launch the target app first.")
         box = _scroll_box(snap.elements)

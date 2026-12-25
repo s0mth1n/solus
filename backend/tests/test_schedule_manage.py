@@ -21,7 +21,7 @@ from stick.store import Store
 
 
 class Clock:
-    """A settable clock. solus reads time.time() in the store, the tools
+    """A settable clock. stick reads time.time() in the store, the tools
     and the agent, so one patch covers all of them; time.monotonic and the
     event loop are untouched."""
 

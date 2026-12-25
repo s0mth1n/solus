@@ -3,7 +3,7 @@ a message.
 
 On his box a boot at 12:36:13 UTC sent two messages in the same second: a
 363-character warning that the shell's confinement "could not be checked on
-this machine (this check runs as solus, not as stick-shell)" and, beside it,
+this machine (this check runs as stick, not as stick-shell)" and, beside it,
 a message with no body at all. The same boot logged
 "[sandbox] bubblewrap=yes case=proven shell=sandboxed probe=passed", and a
 command through the product's own run path returned sandbox_state passed as

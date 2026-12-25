@@ -95,7 +95,7 @@ def test_files():
 
     THE HELPERS MATTER (12-18): tests/test_wa_voice_backstop.py imports
     test_core, and test_core imports stick.agent - so a tool that only looked
-    at `solus.*` lines in the test file would miss the very file that went
+    at `stick.*` lines in the test file would miss the very file that went
     stale this morning. Test modules are nodes in the same graph.
     """
     out = {}

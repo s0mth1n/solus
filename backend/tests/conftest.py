@@ -523,9 +523,9 @@ def pytest_configure_node(node):
 @_pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error):
     out = getattr(node, "workeroutput", None) or {}
-    if "solus_reach" in out:
-        _REACH_NODES["reports"].append(out["solus_reach"])
-    for row in out.get("solus_task_faults") or ():
+    if "stick_reach" in out:
+        _REACH_NODES["reports"].append(out["stick_reach"])
+    for row in out.get("stick_task_faults") or ():
         _TASK_NODES.append(tuple(row))
 
 
@@ -534,10 +534,10 @@ def pytest_sessionfinish(session, exitstatus):
     out = getattr(session.config, "workeroutput", None)
     if out is not None:                 # a worker: ship what it saw
         from stick import tools as _t
-        out["solus_reach"] = {"items": len(getattr(session, "items", ())),
+        out["stick_reach"] = {"items": len(getattr(session, "items", ())),
                               "reached": sorted(REACHED_TOOLS),
                               "impls": sorted(_t._IMPLS)}
-        out["solus_task_faults"] = _hg.late_faults()
+        out["stick_task_faults"] = _hg.late_faults()
         return
     judge_task_faults(session, _hg.late_faults() + _TASK_NODES)
     if not _REACH_NODES["started"]:     # serial: the test judged already

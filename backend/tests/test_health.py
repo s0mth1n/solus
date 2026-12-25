@@ -232,7 +232,7 @@ def test_a_live_process_is_up_even_without_the_lock_file(tmp_path):
 
     data = tmp_path / "data"
     data.mkdir()
-    # a real, live process whose command line says solus
+    # a real, live process whose command line says stick
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
                              "stick"], )
     try:

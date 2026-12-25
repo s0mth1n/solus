@@ -894,7 +894,7 @@ class Telegram:
                         and _chat.get("type") in ("group", "supergroup"):
                     # it was ADDED somewhere: who did it matters, because
                     # that is the only evidence it has about whether he is
-                    # in the group (solus/group-uninvited)
+                    # in the group (stick/group-uninvited)
                     out.append({"update_id": u["update_id"],
                                 "event": "joined_group",
                                 "chat_id": _chat.get("id"),
@@ -971,7 +971,7 @@ class Telegram:
                         and getattr(self, "_store", None) is not None:
                     # A VOICE NOTE HAS NO TEXT TO CARRY A MENTION. In a group
                     # that is his and enabled, a note from someone who may
-                    # trigger it is addressed to it (solus/group-voice);
+                    # trigger it is addressed to it (stick/group-voice);
                     # anywhere else it stays as silent as the rest.
                     try:
                         from . import groups as _grp
@@ -988,7 +988,7 @@ class Telegram:
                     # observe mode: unmentioned group chatter goes to the
                     # rolling buffer, never to the agent and never to disk.
                     # HIS OWN line is the exception: it is how the gate
-                    # learns the group is his (solus/group-uninvited), and
+                    # learns the group is his (stick/group-uninvited), and
                     # the gate still answers only what is addressed.
                     if text and chat.get("id") is not None:
                         self._group_buf_note(chat["id"], frm, text)

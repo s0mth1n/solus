@@ -65,15 +65,15 @@ POLLER_BACK = "Messages are reaching me again."
 
 # the one thing to do, per signal
 FIX = {
-    "process": "restart it: `sudo systemctl restart solus`",
+    "process": "restart it: `sudo systemctl restart stick`",
     "store": "run `stick-ctl doctor --fix`; if it stays broken, restore "
              "last week's backup from data/backups",
     "channel": "check the app api port and the bot token, then "
-               "`sudo systemctl restart solus`",
+               "`sudo systemctl restart stick`",
     "disk": "free space under /var/lib/stick: `journalctl --vacuum-size=50M`"
             " and clear old files in data/out",
     "providers": "add or rotate a key in /etc/stick/stick.env, then "
-                 "`sudo systemctl restart solus`",
+                 "`sudo systemctl restart stick`",
     "audit_chain": "keep the log as evidence and report it; the store is not "
                    "rewritten from here",
 }

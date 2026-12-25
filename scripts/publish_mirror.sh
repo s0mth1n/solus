@@ -25,7 +25,7 @@ REMOTE_MAIN=$(git ls-remote "$URL" refs/heads/main 2>/dev/null | cut -f1)
          "commit to push cannot be built - refusing before anything is pushed" >&2
     exit 9
 }
-WT=${MIRROR_WT:-/tmp/solus-mirror-wt}
+WT=${MIRROR_WT:-/tmp/stick-mirror-wt}
 
 # 1. the source as that commit holds it, never the working tree
 rm -rf "$WT.src" && mkdir -p "$WT.src"

@@ -95,7 +95,7 @@ def test_a_loop_counter_is_not_a_path_token():
 
 def test_a_variable_path_outside_the_workspace_is_contained_by_the_sandbox(
         tmp_path):
-    secret = os.path.join(os.path.expanduser("~"), "solus-not-here.txt")
+    secret = os.path.join(os.path.expanduser("~"), "stick-not-here.txt")
     out = _shell(tmp_path, f"p={secret}; cat $p")
     # the text check let it through (it cannot judge a variable); the sandbox
     # is what made it unreachable, and the reason comes from the command

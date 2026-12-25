@@ -1,7 +1,7 @@
 """A setting that names a transport nobody built is a lie in the config.
 
 config.py offered telegram.transport with "webhook" as a value, and nothing
-in solus/ ever read it: the product polls, and the outbox handles the
+in stick/ ever read it: the product polls, and the outbox handles the
 retries. A reader of the config would take a webhook transport for a
 capability that exists. Removed, and this holds it removed (12-16)."""
 import json

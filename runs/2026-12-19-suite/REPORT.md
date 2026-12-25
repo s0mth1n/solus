@@ -3,7 +3,7 @@
 This is the run #85 asks for: the whole backend suite on a box that is not root,
 has bubblewrap installed, and has working DNS and network. It is not a run I
 did by hand on a laptop - it is the `tests` job of workflow run
-[50505193418](https://github.com/s0mth1n/solus/actions/runs/50505193418), on
+[50505193418](https://github.com/s0mth1n/stick/actions/runs/50505193418), on
 PR #139's head `41ecc47da`, which is the same suite on the same kind of box,
 recorded by the machine that ran it.
 
@@ -120,7 +120,7 @@ Real failures on a real box, and the ones worth fixing one at a time.
 | `tests/test_bg_stopped.py::test_a_stopped_job_stays_stopped_even_if_it_leaves_an_exit_code` | AssertionError: {'id': '1797694388-k2316-81689', 'command': 'sleep 30', 'cwd': '/tmp/pytest-of-runner/pytest-0/popen-gw1/test_a_stoppe..., 'log': '/tmp/pytest-of-runner/pytest-0/po | yes |
 | `tests/test_a_job_state_with_no_call_never_reaches_him.py::test_the_live_sentences_are_the_class` | AssertionError: assert False | yes |
 | `tests/test_a_test_does_not_stub_a_module_by_assignment.py::test_no_test_stubs_a_module_function_by_assignment` | AssertionError: a test stubs a module function by assignment, which leaks into every file that runs after it; use monkeypatch.setattr: | yes |
-| `tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_has_never_had_it` | AssertionError: source: /home/runner/work/solus/solus | yes |
+| `tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_has_never_had_it` | AssertionError: source: /home/runner/work/stick/stick | yes |
 | `tests/test_fixes.py::test_the_price_document_is_byte_identical_under_two_hash_seeds` | AssertionError: Traceback (most recent call last): | yes |
 | `tests/test_no_test_grabs_the_ambient_loop.py::test_no_test_grabs_the_ambient_event_loop` | AssertionError: these tests borrow the ambient loop and will fail depending on which file ran first: tests/test_browser_back.py:107 | no, already in the known-red list |
 | `tests/test_front_message_unchanged.py::test_the_front_message_is_byte_identical_to_the_capture` | AssertionError: the front message changed for 'empty' at character 19280: | yes |

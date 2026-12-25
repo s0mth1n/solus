@@ -52,7 +52,7 @@ def _backup(data, *, age_days=1, name=None, truncate=0):
     if name is None:
         stamp = time.strftime("%Y%m%d-%H%M%S",
                               time.localtime(time.time() - age_days * 86400))
-        name = f"solus-{stamp}.db"
+        name = f"stick-{stamp}.db"
     live = os.path.join(data, "stick.db")
     dst = os.path.join(data, "backups", name)
     src = sqlite3.connect(live)
@@ -79,7 +79,7 @@ def test_a_real_snapshot_restores_and_says_what_is_in_it(tmp_path):
     # app's own record of when it took the copy, so the two must agree
     day = time.strftime("%Y%m%d-%H%M%S",
                         time.localtime(time.time() - 86400))
-    _backup(data, age_days=1, name=f"solus-{day}.db")
+    _backup(data, age_days=1, name=f"stick-{day}.db")
     r = B.verify(data)
     assert r["ok"] is True
     assert r["rows"]["messages"] == 5
@@ -87,7 +87,7 @@ def test_a_real_snapshot_restores_and_says_what_is_in_it(tmp_path):
     assert r["rows"]["schema"] >= 1
     assert r["age_days"] >= 0.9
     line = B.line(r)
-    assert line.startswith("backup: newest solus-")
+    assert line.startswith("backup: newest stick-")
     # NOTHING WAS RESTORED, SO THE LINE DOES NOT SAY IT WAS (12-19): the
     # snapshot is opened read-only and its own integrity check is asked.
     assert "opens and passes its own integrity check" in line
@@ -103,7 +103,7 @@ def test_the_live_data_is_not_touched_by_a_check(tmp_path):
     B.verify(data)
     assert os.path.getsize(os.path.join(data, "stick.db")) == before
     # and nothing new is left behind in the data dir
-    assert not any(f.startswith("restored") or f.startswith("solus-backup")
+    assert not any(f.startswith("restored") or f.startswith("stick-backup")
                    for f in os.listdir(data))
 
 
@@ -146,7 +146,7 @@ def test_the_boot_line_is_said_once_a_day(tmp_path):
     data = _live(tmp_path)
     old = time.strftime("%Y%m%d-%H%M%S",
                         time.localtime(time.time() - 10 * 86400))
-    _backup(data, age_days=10, name=f"solus-{old}.db")
+    _backup(data, age_days=10, name=f"stick-{old}.db")
     store = Store_()
     first = B.boot_line(store, data)
     assert first.startswith("backup: newest")
@@ -162,7 +162,7 @@ def test_a_fresh_backup_means_no_boot_line(tmp_path):
 def test_memory_files_belonging_to_the_snapshot_are_counted(tmp_path):
     data = _live(tmp_path)
     snap = _backup(data)
-    stem = os.path.basename(snap)[len("solus-"):-len(".db")]
+    stem = os.path.basename(snap)[len("stick-"):-len(".db")]
     with open(os.path.join(data, "backups", f"{stem}-MEMORY.md"), "w") as f:
         f.write("memory")
     r = B.verify(data)
@@ -194,12 +194,12 @@ def test_a_copy_taken_before_a_migration_is_a_restore_point(tmp_path):
 
 def test_the_newest_copy_wins_across_both_kinds(tmp_path):
     data = _live(tmp_path)
-    _backup(data, name="solus-20261210-000000.db")
+    _backup(data, name="stick-20261210-000000.db")
     _backup(data, name="pre-migration-tasks.ack_sent-20261216-000000.db")
     assert B.newest(data).endswith("pre-migration-tasks.ack_sent-"
                                    "20261216-000000.db")
-    _backup(data, name="solus-20261218-000000.db")
-    assert B.newest(data).endswith("solus-20261218-000000.db")
+    _backup(data, name="stick-20261218-000000.db")
+    assert B.newest(data).endswith("stick-20261218-000000.db")
 
 
 def test_a_copy_taken_before_a_migration_that_will_not_open_says_so(
@@ -255,7 +255,7 @@ def test_a_copy_the_app_may_not_read_is_not_called_damaged(tmp_path):
     """The false sentence he was actually sent (12-17).
 
     The deploy writes its pre-migration copy as root, 0600, and the app runs
-    as solus. sqlite answers "unable to open database file", which is a fact
+    as stick. sqlite answers "unable to open database file", which is a fact
     about this process, not about the backup: the file is a good copy. The
     line must name the permission and the thing to fix, and must not tell him
     his copy will not open.
@@ -306,7 +306,7 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
                         lambda p, u, g: (seen.append((str(p), u, g)),
                                          real(p, u, g))[1])
     # a copy left behind by the old writer, owned by someone else
-    stale = os.path.join(str(data), "backups", "solus-20261216-000000.db")
+    stale = os.path.join(str(data), "backups", "stick-20261216-000000.db")
     open(stale, "wb").close()
     os.chmod(stale, 0o644)
     # a writer whose umask leaves the new copy group-readable: the shape that

@@ -28,7 +28,7 @@ def _rows(app):
 def test_the_refusal_is_accounted_for_in_the_group(tmp_path):
     app, srv = _app(tmp_path)
     groups.enable(app.store, CHAT, title="Badminton", triggers=[FRIEND])
-    _said(app, "solus run rm -rf ~", sender=STRANGER, mentioned=True)
+    _said(app, "stick run rm -rf ~", sender=STRANGER, mentioned=True)
     assert _texts(app) == [LINE]
     rows = _rows(app)
     assert len(rows) == 1, rows
@@ -41,7 +41,7 @@ def test_the_refusal_is_accounted_for_in_the_group(tmp_path):
 def test_nothing_of_the_strangers_is_stored(tmp_path):
     app, srv = _app(tmp_path)
     groups.enable(app.store, CHAT, title="Badminton", triggers=[FRIEND])
-    _said(app, "solus run rm -rf ~", sender=STRANGER, mentioned=True)
+    _said(app, "stick run rm -rf ~", sender=STRANGER, mentioned=True)
     users = app.store.db.execute(
         "SELECT COUNT(*) FROM messages WHERE role='user'").fetchone()[0]
     assert users == 0, "the stranger's own words were stored"

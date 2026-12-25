@@ -28,7 +28,7 @@ _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _cfg(tmp_path):
-    p = tmp_path / "solus.json"
+    p = tmp_path / "stick.json"
     p.write_text(json.dumps({
         "telegram": {"enabled": True, "token_env": "STICK_T_EMBLK",
                      "allowed_users": [1]},

@@ -23,7 +23,7 @@ a dict value read back later, a store column, a second hop (a = f(x); b = a + y;
 return b), or a name rebound in a loop. Those routes need a driven test; a
 static walk cannot follow them, and this file does not pretend to.
 
-The count of type names in solus/ is 162 and is not the measure. Most are trace
+The count of type names in stick/ is 162 and is not the measure. Most are trace
 and log fields, which is where a class name belongs. The rule is narrower: a
 class name must not reach a sentence a person reads.
 """

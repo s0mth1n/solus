@@ -30,7 +30,7 @@ import pytest
 from stick import browser as B
 from stick import consent, secrets, vaultgate
 
-PUBLIC = "https://solus.test"
+PUBLIC = "https://stick.test"
 A = "https://a.example"
 BO = "https://b.example"
 VALUE = "tap-value-5521-zq"
@@ -417,7 +417,7 @@ def test_the_agent_cannot_clear_the_gate_or_open_its_page():
         assert (await _fill(page)).startswith("error:")
         assert not page.reached()
         # and its own browser refuses the page, whatever the spelling
-        for u in (f"{PUBLIC}/c/{token}", f"https://SOLUS.test:443/c/{token}",
+        for u in (f"{PUBLIC}/c/{token}", f"https://STICK.test:443/c/{token}",
                   f"{PUBLIC}//c/{token}", f"{PUBLIC}/%63/{token}"):
             out = await B.run("browser_open", {"url": u}, page, ".")
             assert out.startswith("error:") and "approval" in out, (u, out)

@@ -23,7 +23,7 @@ def _props(tool):
 @pytest.fixture(autouse=True)
 def _store(tmp_path):
     secrets.configure(str(tmp_path))
-    consent.configure(str(tmp_path), "https://solus.test", 900)
+    consent.configure(str(tmp_path), "https://stick.test", 900)
     yield
     consent.configure("", "", 900)
     secrets.configure(str(tmp_path / "none"))

@@ -34,8 +34,8 @@ import sys
 import time
 
 HOOK = "pre-push"
-OURS = "pre-push.solus"
-LOG = "solus-bypass.log"
+OURS = "pre-push.stick"
+LOG = "stick-bypass.log"
 BYPASS_ENV = "STICK_SKIP_HOOK"
 
 BLOCKING = ("swallowed exception", "test cannot fail", "doc contradiction",
@@ -84,7 +84,7 @@ def install(root: str) -> dict:
         with open(cur, encoding="utf-8", errors="replace") as fh:
             body = fh.read()
         if "Installed by Stick" not in body:
-            kept = cur + ".before-solus"
+            kept = cur + ".before-stick"
             if not os.path.exists(kept):
                 shutil.copyfile(cur, kept)
     script = os.path.join(hd, OURS)

@@ -17,7 +17,7 @@ linter for them. The measurement below is why not.
 
 ## What a mechanical scan found
 
-Scope: 419 test files, 141 `solus` modules, 14 scripts, 15444 `assert`
+Scope: 419 test files, 141 `stick` modules, 14 scripts, 15444 `assert`
 statements. Seven AST detectors plus two targeted passes, 4.5 seconds.
 
 | Shape the detector looks for | Candidates |

@@ -25,7 +25,7 @@ from stick import consent, secondfactor as sf
 from stick.appapi import AppAPI
 from stick.store import Store
 
-PUBLIC = "https://solus.test"
+PUBLIC = "https://stick.test"
 
 
 async def _req(api, method, path, body=b"", headers=None):

@@ -12,13 +12,13 @@ It copies the newest snapshot into a temp directory, opens it with a real
 sqlite connection, reads what is in it, and says so in one line:
 
 ```
-backup: newest solus-20261216-130840.db, 0.0 days old, 0.25 MB, restores cleanly (schema 3, 40 messages, 1 facts, 1 memory files); 1 kept.
+backup: newest stick-20261216-130840.db, 0.0 days old, 0.25 MB, restores cleanly (schema 3, 40 messages, 1 facts, 1 memory files); 1 kept.
 ```
 
 A damaged snapshot is caught and named:
 
 ```
-backup: newest solus-20260101-000000.db, 0.0 days old, 0.12 MB, but it does not restore: it will not open: DatabaseError: database disk image is malformed. 2 kept.
+backup: newest stick-20260101-000000.db, 0.0 days old, 0.12 MB, but it does not restore: it will not open: DatabaseError: database disk image is malformed. 2 kept.
 ```
 
 Nothing touches the live data directory: the snapshot is copied out, opened

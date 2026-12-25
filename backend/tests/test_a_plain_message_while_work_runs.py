@@ -1,8 +1,8 @@
 """A plain message that arrives while a task runs is understood, not commanded.
 
-The owner's rule (19 Dec): solus should behave like a good assistant - no
+The owner's rule (19 Dec): stick should behave like a good assistant - no
 /steer, /btw or /busy. A message sent while work runs is one of four things,
-and solus works out which from his words alone:
+and stick works out which from his words alone:
 
 - a side question: answered now, and the running task is left alone;
 - a correction: folded into the running task, which keeps going;

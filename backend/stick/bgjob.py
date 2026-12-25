@@ -38,7 +38,7 @@ from . import dates, shellrun
 
 OUTPUT_CAP_MB = 64
 TAIL_LINES = 12
-MARKER = "solus-bg-"
+MARKER = "stick-bg-"
 #: THE WRAPPER'S FIRST LINE, AND THE ONE PROOF THAT THE COMMAND WAS REACHED
 #: (main 12-19). The shell prints this with the job's own token before it runs
 #: anything, so a job's log that does not contain it is the log of a command
@@ -47,12 +47,12 @@ MARKER = "solus-bg-"
 #: shape, and the job was reported finished). The absence is only evidence
 #: for a row whose wrapper prints it, which is what the row's `start_mark`
 #: flag records - a row started by an older build keeps the old reading.
-START_MARK = "SOLUS-START:"
+START_MARK = "STICK-START:"
 #: THE WRAPPER'S LAST LINE, AND THE RECORD OF HOW IT ENDED (main 12-18). It is
 #: not output: every tail a person reads filters it out, and status() takes the
 #: code out of it when the exit file could not be written. It used to ride into
 #: the answer as if it were one of the command's own lines (#313).
-EXIT_MARK = "SOLUS-EXIT:"
+EXIT_MARK = "STICK-EXIT:"
 
 
 def _registry_path(data_dir: str) -> str:
@@ -502,7 +502,7 @@ def _cgroup_probe() -> tuple:
     if not (os.path.isdir(root)
             and os.path.exists(os.path.join(root, "cgroup.controllers"))):
         return False, "no cgroup v2 tree"
-    probe = os.path.join(root, "solus-probe-%d" % os.getpid())
+    probe = os.path.join(root, "stick-probe-%d" % os.getpid())
     try:
         os.mkdir(probe)
     except OSError as e:
@@ -524,15 +524,15 @@ def _carries(cmd: bytes, token: str) -> bool:
     """Does this command line carry this token - and not a longer one?
 
     A TOKEN IS A PREFIX OF ANOTHER TOKEN (main 12-20). new_id's last field is
-    unpadded, so `solus-bg-...-45` is a strict prefix of `solus-bg-...-4567`,
+    unpadded, so `stick-bg-...-45` is a strict prefix of `stick-bg-...-4567`,
     and both are ids a registry can hold. A plain substring test then says the
     second job's process is the first job's: measured, a process carrying only
-    `solus-bg-1755000000-k1-4567` was returned by a search for
-    `solus-bg-1755000000-k1-45`, so a stop of the first job signalled the
+    `stick-bg-1755000000-k1-4567` was returned by a search for
+    `stick-bg-1755000000-k1-45`, so a stop of the first job signalled the
     second job's process group.
 
     The boundary is the character after the token. The token rides in the
-    wrapper as a comment (`# solus-bg-...` then a newline), so its own next
+    wrapper as a comment (`# stick-bg-...` then a newline), so its own next
     character is a newline; anything in the id alphabet means a longer token.
     A boundary rather than zero-padding, because it changes no id already in
     a registry on disk.
@@ -796,12 +796,12 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
                # the lines shown to him.
                f"printf '{START_MARK}%s\\n' \"$STICK_BG_ID\"\n"
                f"{command}\n"
-               f"_solus_rc=$?\n"
+               f"_stick_rc=$?\n"
                + ("" if _dropping else
-                  f"printf '%s' \"$_solus_rc\" > "
+                  f"printf '%s' \"$_stick_rc\" > "
                   f"{shlex.quote(exit_path)} 2>/dev/null\n")
-               + "printf 'SOLUS-EXIT:%s:%s\\n' \"$STICK_BG_ID\" "
-                 "\"$_solus_rc\"\n")
+               + "printf 'STICK-EXIT:%s:%s\\n' \"$STICK_BG_ID\" "
+                 "\"$_stick_rc\"\n")
     argv = []
     _confined = False
     if sandbox and _proven:

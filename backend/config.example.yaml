@@ -1,4 +1,4 @@
-# solus config. Copy to config.yaml and fill in.
+# stick config. Copy to config.yaml and fill in.
 # Secrets (bot token, API keys) are environment variables, never this file.
 
 # Where this install runs, as a posed fact: the agent answers "where are
@@ -37,7 +37,7 @@ hook:
 # is against Telegram's terms and can get your account limited or banned.
 # Its session file lives under the data dir and is never the bot token file.
 # Every send needs an approval card. `touch <data>/userbot.off` stops it
-# without a restart. No user-session client ships with Solus.
+# without a restart. No user-session client ships with Stick.
 userbot:
   enabled: false
   session: ""                   # e.g. userbot.session, relative to the data dir
@@ -68,7 +68,7 @@ net:
 #   secret: MAILBOX_APP_PASSWORD
 
 services:
-  app_api: true                 # the phone app talks to Solus on loopback
+  app_api: true                 # the phone app talks to Stick on loopback
   # app_dashboard: false        # read-only page at /dashboard over the app's
   #   own routes; loopback only, same token (as the basic-auth password)
   # mcp_config: mcp.json        # MCP servers, default <data>/mcp.json.
@@ -333,10 +333,10 @@ limits:
   code_exec_network: false                   # true: execute_code may open sockets without the task being given the web toolset; false keeps every code run's network unshared
   code_exec_nproc: 64                        # processes one code run may have: a fork bomb hits this limit and stops
   worker_process_mode: auto                  # on: every job is its own process (cwd its scratch, scrubbed env, pgroup kill on timeout); auto: on from ~1.5 GB RAM, off on the Nano
-  worker_mem_mb: 384                         # per-job resident-memory ceiling in subprocess mode: the worker watches its own RSS and stops the job over it. An address-space cap (RLIMIT_AS) is added only where this interpreter can start under it; on Termux/bionic it cannot, and a cap there stopped every worker existing (issue #300). `solus doctor` prints which ceilings this box has.
+  worker_mem_mb: 384                         # per-job resident-memory ceiling in subprocess mode: the worker watches its own RSS and stops the job over it. An address-space cap (RLIMIT_AS) is added only where this interpreter can start under it; on Termux/bionic it cannot, and a cap there stopped every worker existing (issue #300). `stick doctor` prints which ceilings this box has.
   reminder_poll: 20
 
-# Optional: periodic self-review. Solus wakes, looks at tasks/reminders, and
+# Optional: periodic self-review. Stick wakes, looks at tasks/reminders, and
 # only messages you if something needs attention. 0 = off (default).
 # heartbeat_minutes: 360
 
@@ -370,7 +370,7 @@ memory:
   # semantic recall lane (optional): local all-MiniLM-L6-v2 in ONNX,
   # vectors in sqlite-vec. Download the model once from HuggingFace
   # (sentence-transformers/all-MiniLM-L6-v2 -> onnx/model.onnx +
-  # tokenizer.json) into ~/.local/share/solus/models/all-MiniLM-L6-v2,
+  # tokenizer.json) into ~/.local/share/stick/models/all-MiniLM-L6-v2,
   # or set this path / STICK_EMBED_MODEL. Needs the optional
   # onnxruntime + numpy packages plus sqlite-vec (pip install
   # sqlite-vec): vec0 is a loadable extension, and the store loads it

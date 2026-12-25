@@ -157,7 +157,7 @@ exit 0
     assert r.returncode == 0, out
     # the preflight ran, from the prefix's backend dir
     assert "config ok" in out, out
-    assert "No module named solus" not in out, out
+    assert "No module named stick" not in out, out
     assert "Stick is running" in out, out
     assert "restart stick" in log.read_text()
     assert "--uid=stick" in unit_log.read_text()   # the shim, not the host's

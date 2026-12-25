@@ -97,17 +97,6 @@ if [ -n "${SEEN_SECRETS:-}" ]; then
   . "$SEEN_SECRETS"
   set +a
 fi
-# A SECRETS FILE OR A SHELL FROM BEFORE THE MOVE TO STICK (12-23) NAMES SOLUS_*
-# SETTINGS. Each one is read under its STICK_* name unless that is set already,
-# and then dropped, so /root/solus-secrets written for the old installer still
-# carries his token and keys into this one.
-for _v in $(env | sed -n 's/^SOLUS_\([A-Za-z0-9_]*\)=.*/\1/p'); do
-  if [ -z "$(eval "printf %s \"\${STICK_${_v}+x}\"")" ]; then
-    eval "export STICK_${_v}=\"\${SOLUS_${_v}}\""
-  fi
-  unset "SOLUS_${_v}"
-done
-
 ROOT="${STICK_ROOT:-}"          # a temp root for the tests; empty on a real host
 PREFIX="${ROOT}${STICK_PREFIX:-/opt/stick}"
 ETC="${ROOT}${STICK_ETC:-/etc/stick}"
@@ -122,7 +111,7 @@ SHELL_USER="${STICK_SHELL_USER_NAME:-stick-shell}"   # runs shell commands
 # the branch deployed defaults to the one this script is running from, so
 # running it out of a checkout installs that checkout's branch, not main
 BRANCH="${STICK_BRANCH:-}"
-REPO="${STICK_REPO:-https://github.com/s0mth1n/solus.git}"
+REPO="${STICK_REPO:-https://github.com/s0mth1n/stick.git}"
 DRY="${STICK_DRY_RUN:-0}"
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -704,13 +693,6 @@ if [ "$MODE" = "rollback" ]; then
   was=$("$py" -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("version","?"),"("+d.get("build","?")+")")' "$prev")
   now=$("$py" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import releases;i=releases.info();print(i["version"],"("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
   [ -n "$rev" ] || die "$prev has no revision recorded"
-  # A VERSION FROM BEFORE THE MOVE TO STICK CANNOT COME BACK (12-23). It was
-  # written for /opt/solus, the solus user and SOLUS_* settings, which the move
-  # renamed; put back here it would start against paths that are gone. The
-  # unit file is the mark: the moved layout ships deploy/stick.service.
-  if ! git -C "$PREFIX" cat-file -e "$rev:deploy/stick.service" 2>/dev/null; then
-    die "$was is from before the move to Stick, so it cannot be rolled back to: its code expects /opt/solus and the solus user, which this box no longer has. Nothing was changed. To run the old version again, restore the copy of /opt/solus, /etc/solus and /var/lib/solus taken before the upgrade."
-  fi
   printf '  now %s, going back to %s\n' "$now" "$was"
   if [ "$DRY" = "1" ]; then
     printf '  would restore the data if the schema moved, then check out %s\n' "$rev"
@@ -798,92 +780,6 @@ if [ "$DRY" != "1" ]; then
       "$LOCKFILE" >&2
     printf '  Nothing was changed. Wait for it to finish, then run this again.\n' >&2
     exit 1
-  fi
-fi
-
-# ------------------------------------------ 0. an install from before Stick
-# THE PROJECT WAS CALLED SOLUS UNTIL 12-22. A box installed before then has
-# /opt/solus, /etc/solus, /var/lib/solus, the solus and solus-shell users, the
-# solus unit, solus-ctl and SOLUS_* names in its env file. This moves all of it
-# to the Stick names once, before anything else reads a path, and keeps his
-# data, keys and config as they are apart from the names. It runs only when the
-# old layout is there and the new one is not; with both, it stops and says so
-# rather than choosing. After it, the old code cannot be put back with a
-# rollback: the paths it was written for are gone.
-OLD_PREFIX="${ROOT}/opt/solus"
-OLD_ETC="${ROOT}/etc/solus"
-OLD_DATA="${ROOT}/var/lib/solus"
-OLD_WORK="${ROOT}/var/lib/solus-work"
-NEW_WORK="${ROOT}/var/lib/stick-work"
-_old_there=0
-for _d in "$OLD_PREFIX" "$OLD_ETC" "$OLD_DATA"; do [ -e "$_d" ] && _old_there=1; done
-if [ "$_old_there" = "1" ]; then
-  _new_there=0
-  for _d in "$PREFIX" "$ETC" "$DATA"; do [ -e "$_d" ] && _new_there=1; done
-  if [ "$_new_there" = "1" ]; then
-    printf 'install: both the old solus layout and the new stick one are on this box\n' >&2
-    printf '  (%s and %s). Nothing was moved or changed. Move the one you no longer\n' "$OLD_PREFIX" "$PREFIX" >&2
-    printf '  want out of the way, then run this again.\n' >&2
-    exit 1
-  fi
-  say "moving the solus install to the Stick names"
-  if [ "$DRY" = "1" ]; then
-    printf '  would stop the solus unit and move %s, %s and %s\n' "$OLD_PREFIX" "$OLD_ETC" "$OLD_DATA"
-  else
-    if [ "${STICK_NO_SYSTEMD:-0}" != "1" ] && [ -z "$ROOT" ]; then
-      systemctl stop solus 2>/dev/null || true
-      systemctl disable solus 2>/dev/null || true
-    fi
-    # a process from the old layout still running would keep writing to the
-    # old paths while they move: the pid it left says which one
-    _oldpid=$(cat "$OLD_DATA/data/solus.pid" 2>/dev/null || true)
-    if [ -n "$_oldpid" ] && kill -0 "$_oldpid" 2>/dev/null \
-        && grep -qa solus "/proc/$_oldpid/cmdline" 2>/dev/null; then
-      kill "$_oldpid" 2>/dev/null || true
-      for _i in $(seq 1 50); do kill -0 "$_oldpid" 2>/dev/null || break; sleep 0.2; done
-    fi
-    mkdir -p "$(dirname "$PREFIX")" "$(dirname "$ETC")" "$(dirname "$DATA")"
-    [ -e "$OLD_PREFIX" ] && mv "$OLD_PREFIX" "$PREFIX"
-    [ -e "$OLD_ETC" ] && mv "$OLD_ETC" "$ETC"
-    [ -e "$OLD_DATA" ] && mv "$OLD_DATA" "$DATA"
-    [ -e "$OLD_WORK" ] && [ ! -e "$NEW_WORK" ] && mv "$OLD_WORK" "$NEW_WORK"
-    # a venv records its own path in every script it holds (pip's first line
-    # names /opt/solus/venv/bin/python), so a moved one is rebuilt, not reused
-    rm -rf "$PREFIX/venv"
-    if [ -f "$ETC/solus.env" ]; then
-      sed -e 's/^SOLUS_/STICK_/' -e 's/^export SOLUS_/export STICK_/' \
-        -e 's#/etc/solus#/etc/stick#g; s#/opt/solus#/opt/stick#g; s#/var/lib/solus#/var/lib/stick#g' \
-        "$ETC/solus.env" > "$ETC/stick.env.moving"
-      chmod --reference="$ETC/solus.env" "$ETC/stick.env.moving" 2>/dev/null || chmod 600 "$ETC/stick.env.moving"
-      chown --reference="$ETC/solus.env" "$ETC/stick.env.moving" 2>/dev/null || true
-      mv "$ETC/stick.env.moving" "$ETC/stick.env"
-      rm -f "$ETC/solus.env"
-    fi
-    for _cfg in "$ETC"/config*.yaml; do
-      [ -f "$_cfg" ] || continue
-      sed -i -e 's/SOLUS_/STICK_/g' \
-        -e 's#/etc/solus#/etc/stick#g; s#/opt/solus#/opt/stick#g; s#/var/lib/solus#/var/lib/stick#g' "$_cfg"
-    done
-    for _suf in "" -wal -shm; do
-      if [ -e "$DATADIR/solus.db$_suf" ] && [ ! -e "$DATADIR/stick.db$_suf" ]; then
-        mv "$DATADIR/solus.db$_suf" "$DATADIR/stick.db$_suf"
-      fi
-    done
-    rm -f "$DATADIR/solus.pid" "$DATADIR/solus.lock"
-    if [ -z "$ROOT" ]; then
-      if id -u solus >/dev/null 2>&1 && ! id -u stick >/dev/null 2>&1; then
-        usermod -l stick -d "$DATA" solus && groupmod -n stick solus 2>/dev/null || true
-      fi
-      if id -u solus-shell >/dev/null 2>&1 && ! id -u stick-shell >/dev/null 2>&1; then
-        usermod -l stick-shell solus-shell && groupmod -n stick-shell solus-shell 2>/dev/null || true
-      fi
-    fi
-    rm -f "$UNIT_DIR/solus.service" "$BIN_DIR/solus-ctl" "$BIN_DIR/solus-health.sh" \
-      "$LOGROTATE_DIR/solus" "${ROOT}/etc/sudoers.d/solus-update"
-    if [ "${STICK_NO_SYSTEMD:-0}" != "1" ] && [ -z "$ROOT" ]; then
-      systemctl daemon-reload 2>/dev/null || true
-    fi
-    printf '  moved: %s, %s, %s; settings, database and users now use the Stick names\n' "$PREFIX" "$ETC" "$DATA"
   fi
 fi
 
@@ -1324,7 +1220,7 @@ if [ "$DRY" != "1" ]; then
       # actually running it. A stopped service stayed stopped here, and the
       # installer said everything was fine: re-running it is what an operator
       # does when the agent is not answering, so it has to leave it answering.
-      was=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);exec("try:\n from stick import releases\nexcept ImportError:\n from solus import releases");i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || true)
+      was=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || true)
       if [ -n "$was" ]; then
         printf '  already current: %s, the code needs nothing\n' "$was"
       else
@@ -1390,7 +1286,7 @@ if [ "$DRY" != "1" ]; then
             -m stick --upgrade-check "$ETC/config.yaml" ); then
           git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
             || rm -rf "$wt"
-          was=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);exec("try:\n from stick import releases\nexcept ImportError:\n from solus import releases");i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+          was=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
           die "the upgrade cannot run: a migration failed above. Nothing was changed; still running $was"
         fi
         git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
@@ -1406,10 +1302,7 @@ if [ "$DRY" != "1" ]; then
     "$(stick_py)" - "$DATADIR" "$PREFIX" "$old_rev" "$schema_now" <<'PYEOF'
 import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[2], "backend"))
-try:
-    from stick import releases
-except ImportError:      # the code on disk predates the rename (12-22)
-    from solus import releases
+from stick import releases
 data, prefix, rev, schema = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 os.makedirs(data, exist_ok=True)
 i = releases.info()
@@ -1444,7 +1337,7 @@ PYEOF
     # store itself, read-only, and compared with what this code wants.
     if [ -f "$DATADIR/stick.db" ] && [ -f "$ETC/config.yaml" ]; then
       schema_on_disk=$("$(stick_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/stick.db" 2>/dev/null || echo "")
-      schema_in_code=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);exec("try:\n from stick import migrations\nexcept ImportError:\n from solus import migrations");print(migrations.CURRENT)' "$PREFIX/backend" 2>/dev/null || echo "")
+      schema_in_code=$("$(stick_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from stick import migrations;print(migrations.CURRENT)' "$PREFIX/backend" 2>/dev/null || echo "")
       if [ -n "$schema_on_disk" ] && [ -n "$schema_in_code" ] \
           && [ "$schema_on_disk" = "$schema_in_code" ]; then
         printf '  the data is at schema %s and this code wants %s: nothing to migrate\n' \
@@ -1519,10 +1412,7 @@ printf '  code: %s\n' "${_head_now:0:12}"
 # looks at). The no-op rule compares the process's answer with the commit on
 # disk; the stamp is written from that same commit, so the two agree by
 # construction, and "unknown" now means only "this code predates the stamp".
-# The package directory is backend/stick since the rename (12-22) and
-# backend/solus before it; the stamp goes where that checkout's code reads it.
-_pkgdir="$PREFIX/backend/solus"
-[ -d "$PREFIX/backend/stick" ] && _pkgdir="$PREFIX/backend/stick"
+_pkgdir="$PREFIX/backend/stick"
 if [ -d "$_pkgdir" ] && [ -n "$_head_now" ]; then
   if [ "$DRY" = "1" ]; then
     printf '  would stamp the build: %s\n' "${_head_now:0:12}"

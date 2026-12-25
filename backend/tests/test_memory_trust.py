@@ -38,7 +38,7 @@ def test_recall_lines_carry_a_date(tmp_path):
     from zoneinfo import ZoneInfo
     want = (datetime.now(ZoneInfo("Asia/Calcutta"))
             - timedelta(days=3)).date().isoformat()
-    # a line now says where it came from after the date (solus/recall-source,
+    # a line now says where it came from after the date (stick/recall-source,
     # 12-16): "dentist is Dr Rao [2026-12-13] (you told me)"
     assert f"[{want}]" in out and out.startswith("dentist is Dr Rao")
 

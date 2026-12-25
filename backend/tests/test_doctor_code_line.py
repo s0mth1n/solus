@@ -22,7 +22,7 @@ def _git(repo, *args):
 
 
 def _repo(tmp_path):
-    repo = tmp_path / "solus"
+    repo = tmp_path / "stick"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "config", "user.email", "t@example.com")

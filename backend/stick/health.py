@@ -44,7 +44,7 @@ def _pid(data_dir: str) -> int | None:
 
 
 def _alive(pid: int | None) -> bool:
-    """Is that pid a live solus? A pid file outlives a crash, so the process
+    """Is that pid a live stick? A pid file outlives a crash, so the process
     has to still be there AND be this program, not whatever reused the number."""
     if not pid:
         return False
@@ -53,7 +53,7 @@ def _alive(pid: int | None) -> bool:
             cmd = f.read().replace(b"\x00", b" ").decode("utf-8", "replace")
     except OSError:
         return False
-    return "stick" in cmd or "solus" in cmd
+    return "stick" in cmd
 
 
 def _last_poll(data_dir: str) -> float | None:

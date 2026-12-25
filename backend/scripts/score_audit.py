@@ -18,7 +18,7 @@ that is, because an unverifiable row is not evidence either way.
 What a row's Stick cell can name, and how each is checked:
 
   some_file.py            the file exists somewhere in the repo
-  module.symbol           solus/<module>.py defines that name
+  module.symbol           stick/<module>.py defines that name
   --flag / field=value    stick/config.py declares the field (and default)
   /v1/route               appapi.py answers that path
   tests/test_x.py::name   the test exists, and running its file passes
@@ -45,7 +45,7 @@ REPO = os.path.dirname(BACKEND)
 DOC = os.path.join(REPO, "docs", "COMPARISON.md")
 
 COLS = 9
-# the matrix on this tree: row | feature | solus | peers | comparable |
+# the matrix on this tree: row | feature | stick | peers | comparable |
 # verdict | fit | note | tag
 FEATURE, STICK, PEERS, COMPARABILITY, VERDICT, FIT, NOTE, LEFT, TAG = (
     1, 2, 3, 4, 5, 6, 7, 8, 8)
@@ -270,7 +270,7 @@ def find_file(name: str):
 
 
 def has_symbol(module: str, name: str):
-    """(found, why). Imports solus/<module>.py and looks for the name."""
+    """(found, why). Imports stick/<module>.py and looks for the name."""
     path = os.path.join(BACKEND, "stick", f"{module}.py")
     if not os.path.exists(path):
         return False, f"no stick/{module}.py"
@@ -453,7 +453,7 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
         # copy may keep its bytecode, and without it every proof run pays to
         # recompile the package, which is most of a proof's cost
         env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-    # the suite's conftest and its `solus` imports resolve from backend/,
+    # the suite's conftest and its `stick` imports resolve from backend/,
     # so the test runs from there with a path relative to it
     base = root or REPO
     backend = os.path.join(base, "backend")
@@ -550,7 +550,7 @@ def markers_of(line: str) -> list:
 
 
 def _repo_path(path: str, root: str | None = None):
-    """A marker names a path the way the tree reads it: solus/x.py is under
+    """A marker names a path the way the tree reads it: stick/x.py is under
     backend/, tests/y.py too, docs/z.md is at the top.
 
     `root` resolves the same path inside another copy of the tree, which is
@@ -799,7 +799,7 @@ def proof_root() -> str:
     """
     global _PROOF_ROOT
     if _PROOF_ROOT is None:
-        dst = tempfile.mkdtemp(prefix="solus-proof-")
+        dst = tempfile.mkdtemp(prefix="stick-proof-")
         shutil.copytree(REPO, os.path.join(dst, "tree"),
                         ignore=shutil.ignore_patterns(
                             ".git", "node_modules", ".pytest_cache",
@@ -1738,7 +1738,7 @@ GAP_INFO = {
         "proof": "an image_generate tool returning a real file on a free "
                  "provider; a tool test",
         "split": "", "pairs": ""},
- "95": {"size": "M", "files": ["solus/delivery.py", "stick/agent.py"],
+ "95": {"size": "M", "files": ["stick/delivery.py", "stick/agent.py"],
         "proof": "a send that fails is retried on the same row and a "
                  "confirmed one is not sent twice",
         "split": "", "pairs": ""},
@@ -1808,12 +1808,12 @@ def _clip(text: str, n: int) -> str:
 BLOCKED_INFO = {
  "62": ("the write half (a Doc, a Drive file, a Sheet) needs one Google "
         "grant: the token is documents.readonly and drive.readonly. The "
-        "consent path and docs_create are built on solus/gap-branches "
+        "consent path and docs_create are built on stick/gap-branches "
         "(41d3ea1), so the remaining step is his click, not code: the tool "
         "refuses with the consent link instead of 403ing, and the pasted "
         "code is traded for a refresh token at ingest. A Sheet and a Drive "
         "write are still unbuilt. The read half is done, and "
-        "origin/solus/tool-breadth adds weather, directions and fx."),
+        "origin/stick/tool-breadth adds weather, directions and fx."),
 }
 
 
@@ -1921,7 +1921,7 @@ def _stacked_on(repo, branch, refs=None, heads=None) -> str:
 
 
 def _marker_relpath(file_part: str, repo: str) -> str:
-    """`solus/x.py` is `backend/stick/x.py` in git; `docs/y.md` is as it is."""
+    """`stick/x.py` is `backend/stick/x.py` in git; `docs/y.md` is as it is."""
     name = file_part.lstrip("/")
     for prefix in ("backend/", ""):
         if os.path.exists(os.path.join(repo, prefix + name)):
@@ -2010,7 +2010,7 @@ def branch_map(gaps: list, repo=None) -> dict:
                     for r in _refs_with(repo, sha)[:1]:
                         named.append((r, subj))
             # a branch name is more distinctive than a commit subject:
-            # origin/solus/reword-dedupe names row 15 where its commits do not
+            # origin/stick/reword-dedupe names row 15 where its commits do not
             for r in refs:
                 if _named_by(r, g.get("feature", ""), ref_freq):
                     head = _git(repo, "log", "-1", "--format=%s", r).strip()

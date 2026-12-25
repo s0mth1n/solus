@@ -134,7 +134,7 @@ stands so any later move stays an afternoon.
 
 ## 5. Agent execution sandbox
 
-"a solus that has its own sandbox and stuff": Stick the agent gets its own
+"a stick that has its own sandbox and stuff": Stick the agent gets its own
 workspace on the host, like its owner's Instinct. It writes and runs code,
 clones repos, builds and tests artifacts, and manages files, as a
 capability of the agent, not only as hosting.

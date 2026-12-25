@@ -1,4 +1,4 @@
-Solus - notice of third-party provenance
+Stick - notice of third-party provenance
 
 All code in this repository is original and MIT-licensed (see LICENSE).
 Design ideas were studied from the open-source projects listed in
@@ -24,7 +24,7 @@ backoff, no retry on other 4xx), the audio mime/format table and the upload
 size cap are adapted from HKUDS/nanobot (nanobot/audio/transcription.py,
 nanobot/audio/transcription_registry.py, nanobot/providers/transcription.py),
 MIT License, Copyright (c) 2025-present Xubin Ren and the nanobot
-contributors. Adapted to Solus's config and chat channel; the code here is
+contributors. Adapted to Stick's config and chat channel; the code here is
 our own port of that behaviour.
 
 Shell sandbox launcher, argv and probe (stick/sandbox.py, stick/shellrun.py):
@@ -35,7 +35,7 @@ that proves the sandbox confines are adapted from HKUDS/nanobot
 (nanobot/execution/sandbox.py, nanobot/security/sandbox_launcher.py,
 nanobot/agent/tools/sandbox_check.py), MIT License, Copyright (c) 2025-present
 Xubin Ren and the nanobot contributors. The macOS seatbelt backend is not
-ported; the bind layout, config and reasons are Solus's own.
+ported; the bind layout, config and reasons are Stick's own.
 
 
 One-time approval and secret-entry links (stick/consent.py): the design of
@@ -117,10 +117,10 @@ projects; each module's docstring names the source file it came from.
   before the call is allowed) follows the guard shape of
   invariantlabs-ai/invariant (invariant/analyzer/stdlib/invariant/
   detectors/secrets.py), Apache License 2.0, Copyright (c) 2024 Invariant
-  Labs. The destination rules are Solus's own stick/netpolicy.py.
+  Labs. The destination rules are Stick's own stick/netpolicy.py.
 
 The places that are denied, the sentences a refusal says and the wiring into
-tools.run_tool are Solus's own code.
+tools.run_tool are Stick's own code.
 
 Shell command resolution (stick/shellresolve.py, 2026-12-17): the mechanism is
 adapted from OpenHands' software-agent-sdk (OpenHands/software-agent-sdk, MIT
@@ -130,7 +130,7 @@ openhands-sdk/openhands/sdk/security/_shell_ast.py: resolving a command name
 through quotes, concatenation and a path prefix to one basename, selecting a
 shell runner's script operand by POSIX argv option rules, and re-reading that
 script as a command. Their parser is tree-sitter-bash and is neither used nor
-vendored; the lexer walk is Solus's own, on stick/shelllex.py. No source code
+vendored; the lexer walk is Stick's own, on stick/shelllex.py. No source code
 is copied.
 
 Shell gate (stick/shellgate/): the rail ids fetch-to-exec, raw-disk-op and
@@ -145,4 +145,4 @@ base64 -o, rg --pre) and the wrapper depth cap that fails closed are adapted
 from OpenAI Codex (openai/codex, Apache License 2.0, Copyright OpenAI),
 codex-rs/shell-command/src/command_safety/. Both are reimplemented in Python
 against tree-sitter-bash (MIT); no Rust or TypeScript source is vendored. The
-rails Solus adds, the reasons, the tier mapping and the corpus are our own.
+rails Stick adds, the reasons, the tier mapping and the corpus are our own.

@@ -1,5 +1,5 @@
 import asyncio, sys, time, os, shutil
-sys.path.insert(0, os.path.expanduser("~/solus"))
+sys.path.insert(0, os.path.expanduser("~/stick"))
 from stick import browser as B
 R = []
 def rec(n, ok, note=""):

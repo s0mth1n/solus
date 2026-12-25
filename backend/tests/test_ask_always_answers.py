@@ -399,7 +399,7 @@ def test_a_named_object_anywhere_beats_the_vague_word():
     besides the verb and a time word. A noun anywhere in it is what the ask
     is about, so it searches rather than asking (live 12-10, B-51)."""
     from stick.agent import _missing_referent
-    for ask in ("find the solus agent android thing",
+    for ask in ("find the stick agent android thing",
                 "find my stuff in the garage",
                 "order the usual coffee beans",
                 "tidy things up in downloads"):

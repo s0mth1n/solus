@@ -97,10 +97,10 @@ REQUIRED = ("phone_number_id", "access_token", "app_secret")
 # which transport answers: "" is the default one, set per turn by the
 # channel that took the message in (the same idea as mirror._APP_ORIGIN)
 CHANNEL: contextvars.ContextVar = contextvars.ContextVar(
-    "solus_channel", default="")
+    "stick_channel", default="")
 # the WhatsApp number this turn is answered on
 WA_TO: contextvars.ContextVar = contextvars.ContextVar(
-    "solus_wa_to", default="")
+    "stick_wa_to", default="")
 
 
 def digits(number) -> str:

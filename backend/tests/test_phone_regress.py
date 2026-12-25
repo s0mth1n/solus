@@ -521,7 +521,7 @@ def test_shared_storage_path_error_is_plain_and_list_ask_caveat():
     from stick import tools
     from stick.agent import _LIST_ASK
     ctx = tools.ToolContext.__new__(tools.ToolContext)
-    ctx.cfg = type("C", (), {"data_dir": "/tmp/solus-data-x"})()
+    ctx.cfg = type("C", (), {"data_dir": "/tmp/stick-data-x"})()
     try:
         ctx.data_path("/sdcard/Download")
         assert False
@@ -678,7 +678,7 @@ def test_stale_history_list_is_never_the_answer_for_live_files(tmp_path):
     script = {"front": [
         {"tool_calls": [("phone_tree", {})]},
         {"content": "Here are the files currently in Download: 1. old.hprof"}],
-        "worker": [{"content": "Download has solus_probe.txt and old.hprof."}]}
+        "worker": [{"content": "Download has stick_probe.txt and old.hprof."}]}
     app, srv = make_app(tmp_path, script)
     app.cfg.phone_enabled = True
     _record(app)
@@ -689,7 +689,7 @@ def test_stale_history_list_is_never_the_answer_for_live_files(tmp_path):
         try:
             await app.handle({"text": "list the files in /sdcard/Download",
                               "message_id": 9})
-            assert await _until(lambda: any("solus_probe" in t for t, _ in app.replies))
+            assert await _until(lambda: any("stick_probe" in t for t, _ in app.replies))
         finally:
             d.cancel()
     run(asyncio.wait_for(go(), 60))

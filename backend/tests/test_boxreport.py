@@ -22,7 +22,7 @@ def _box(tmp_path, *, backup=True, bad_backup=False):
     finally:
         s.close()
     if backup:
-        snap = data / "backups" / f"solus-{time.strftime('%Y%m%d-%H%M%S')}.db"
+        snap = data / "backups" / f"stick-{time.strftime('%Y%m%d-%H%M%S')}.db"
         src = sqlite3.connect(str(data / "stick.db"))
         out = sqlite3.connect(str(snap))
         src.backup(out)

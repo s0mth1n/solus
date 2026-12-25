@@ -83,7 +83,7 @@ def test_the_job_survives_the_turn_and_is_reconciled_after_a_restart(
 
 def test_a_runaway_command_does_not_fill_the_disk(tmp_path):
     app, srv = make_app(tmp_path, [])
-    jid, _ = _start(app, "sh -c 'yes solus-runaway-test'")
+    jid, _ = _start(app, "sh -c 'yes stick-runaway-test'")
     deadline = time.time() + 40
     res = {}
     while time.time() < deadline:

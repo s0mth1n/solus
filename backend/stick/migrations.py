@@ -214,7 +214,7 @@ def backup(db_path: str, data_dir: str, tag: str) -> str:
         # A COPY THE APP CANNOT READ IS NOT A WAY BACK (12-17). This runs as
         # root at install time, so the copy was root:root 0600 while the app -
         # which is what puts a copy back, in store._restore_backup - runs as
-        # solus and could not open it. The backup check then reported the
+        # stick and could not open it. The backup check then reported the
         # rollback net as broken, and it was right about the product and wrong
         # about the file. Hand the copy to whoever owns the data dir, and keep
         # it private to that account.
@@ -223,7 +223,7 @@ def backup(db_path: str, data_dir: str, tag: str) -> str:
             # THE NEW COPY AND THE COPIES ALREADY THERE, ONE RULE (12-17).
             # This path runs as root at install time, so the copy was
             # root:root 0600 while the app - which is what puts a copy back,
-            # in store._restore_backup - runs as solus and could not open it.
+            # in store._restore_backup - runs as stick and could not open it.
             # The same mistake left the existing pre-migration copies
             # unreadable, and the one he needs may be one of them, so the
             # folder is repaired with the copy: anything it cannot hand over is

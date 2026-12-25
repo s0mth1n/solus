@@ -2655,31 +2655,10 @@ def _is_ask(text) -> bool:
 
 
 
-def carry_old_db(data_dir: str) -> bool:
-    """Rename solus.db, with its -wal and -shm, to stick.db when only the old one is there.
-
-    The project was called solus until 12-22 and its database file with it. The
-    installer renames it when it moves an old install; this covers a data dir
-    the installer never touched (a checkout run by hand). It runs before the
-    file is opened, never over an existing stick.db, and all three files move
-    together, so the write-ahead log stays with the database it belongs to.
-    Returns whether it moved anything."""
-    old = os.path.join(data_dir, "solus.db")
-    new = os.path.join(data_dir, "stick.db")
-    if os.path.exists(new) or not os.path.exists(old):
-        return False
-    for suf in ("", "-wal", "-shm"):
-        if os.path.exists(old + suf):
-            os.replace(old + suf, new + suf)
-    return True
-
-
 class Store:
     def __init__(self, data_dir: str, read_only: bool = False):
         os.makedirs(data_dir, exist_ok=True)
         os.makedirs(os.path.join(data_dir, "out"), exist_ok=True)
-        if not read_only:
-            carry_old_db(data_dir)
         #: the last assistant line written or attempted, per session (the
         #: floor under add_message's dedupe), and the ids of his messages
         self._said_mem: dict = {}
@@ -2710,7 +2689,7 @@ class Store:
         # THE CLAIM EVERY WRITER HAS TO PASS (main 12-19): a second writable
         # Store in another process is refused here, naming the holder, because
         # a lock only binds the code that takes it and the only code taking it
-        # used to be `solus` itself. Released in close(), and by the kernel if
+        # used to be `stick` itself. Released in close(), and by the kernel if
         # this process dies. A filesystem without flock opens unlocked and says
         # so rather than refusing - see stick/dirlock.py.
         from . import dirlock
@@ -2732,10 +2711,6 @@ class Store:
         if self.crash_signature:
             self._log_line("store_crash_signature", **self.crash_signature)
         path = os.path.join(data_dir, "stick.db")
-        if read_only and not os.path.exists(path) \
-                and os.path.exists(os.path.join(data_dir, "solus.db")):
-            # an inspection renames nothing: it reads the old file where it is
-            path = os.path.join(data_dir, "solus.db")
         if self.read_only:
             # AN INSPECTION IS NOT A WRITER (12-18, re-cut 12-19). --status,
             # --budget and index status only read, and each of them used to
@@ -3084,7 +3059,7 @@ class Store:
             # backup that will not open - so a Python class name in it
             # says machinery where the store could say what went wrong.
             # tests/test_sentences_say_why_not_what.py holds the rule
-            # across solus/; this line was the one it found.
+            # across stick/; this line was the one it found.
             return ("unknown", words(e)[:160])
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
@@ -5731,7 +5706,7 @@ class Store:
                    "can", "do", "is", "it", "that", "this", "now", "please",
                    "thanks", "hey", "hi", "hello", "so", "then", "if",
                    "make", "sure", "also", "actually", "telegram", "whatsapp",
-                   "github", "gmail", "slack", "instinct", "solus", "iphone",
+                   "github", "gmail", "slack", "instinct", "stick", "iphone",
                    "android", "chrome", "linux", "windows", "mac", "api",
                    "pr", "app"}
 
@@ -6603,7 +6578,7 @@ class Store:
         # the memory rows before it is used.
         try:
             self.db.execute(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS temp.solus_vault_vocab "
+                "CREATE VIRTUAL TABLE IF NOT EXISTS temp.stick_vault_vocab "
                 "USING fts5vocab(main, vault_fts, row)")
         except sqlite3.Error:
             return out
@@ -6618,7 +6593,7 @@ class Store:
             near = []
             try:
                 for term, doc in self.db.execute(
-                        "SELECT term, doc FROM temp.solus_vault_vocab "
+                        "SELECT term, doc FROM temp.stick_vault_vocab "
                         "WHERE term >= ? AND term < ?",
                         (stem[0], chr(ord(stem[0]) + 1))):
                     if abs(len(term) - len(stem)) > most or term == stem:
@@ -7390,7 +7365,7 @@ class Store:
             self.db.commit()
         _older_ids = self._older_versions(rows)
         # AT MOST ONE STALE FACT IS ASKED ABOUT, AND ONLY WHEN IT IS DUE
-        # (solus/memory-refresh): the bookkeeping lives in refresh.py, so a
+        # (stick/memory-refresh): the bookkeeping lives in refresh.py, so a
         # fact he declined is never asked about again and one he has been
         # asked about waits REASK_DAYS.
         _ask_id = None

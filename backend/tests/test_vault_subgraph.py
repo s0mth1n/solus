@@ -14,8 +14,8 @@ from stick import vault
 def _chain(tmp_path):
     d = str(tmp_path)
     vault.write(d, "people", "Asha", "asha", "Asha",
-                ["sister, lives in Pune", "works on [[solus]]"])
-    vault.write(d, "projects", "Solus", "solus", "Solus",
+                ["sister, lives in Pune", "works on [[stick]]"])
+    vault.write(d, "projects", "Stick", "stick", "Stick",
                 ["the phone agent", "depends on [[store]]"])
     vault.write(d, "projects", "Store", "store", "Store",
                 ["sqlite, one file"])
@@ -25,19 +25,19 @@ def _chain(tmp_path):
 def test_one_hop_stops_where_the_old_search_stopped(tmp_path):
     d = _chain(tmp_path)
     got = vault.subgraph(d, "asha", depth=1)
-    assert [s for s, _k, _h in got] == ["asha", "solus"], got
+    assert [s for s, _k, _h in got] == ["asha", "stick"], got
 
 
 def test_two_hops_reach_the_page_a_link_points_at(tmp_path):
     d = _chain(tmp_path)
     got = {s: h for s, _k, h in vault.subgraph(d, "asha", depth=2)}
-    assert got == {"asha": 0, "solus": 1, "store": 2}, got
+    assert got == {"asha": 0, "stick": 1, "store": 2}, got
 
 
 def test_the_walk_is_bidirectional(tmp_path):
     d = _chain(tmp_path)
     got = {s: h for s, _k, h in vault.subgraph(d, "store", depth=2)}
-    assert got == {"store": 0, "solus": 1, "asha": 2}, got
+    assert got == {"store": 0, "stick": 1, "asha": 2}, got
     one_way = {s for s, _k, _h in vault.subgraph(d, "store", depth=2,
                                                  bidirectional=False)}
     assert one_way == {"store"}, one_way

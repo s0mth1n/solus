@@ -543,11 +543,11 @@ def test_a_file_that_names_the_row_is_flagged_before_anyone_starts(tmp_path):
 
 
 def test_a_branch_name_names_the_row_without_its_marker():
-    """origin/solus/reword-dedupe is row 15's work, and the row's marker
+    """origin/stick/reword-dedupe is row 15's work, and the row's marker
     token is not on that branch at all."""
     assert A._named_by("reword dedupe: one fact, one row, however he words it",
                        "Write-time dedupe of reworded repeats")
-    assert A._named_by("solus/reword-dedupe",
+    assert A._named_by("stick/reword-dedupe",
                        "Write-time dedupe of reworded repeats")
     assert not A._named_by("fix(worker): stop lines read as English and name "
                            "their tool", "Tool count and breadth")

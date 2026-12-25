@@ -1,7 +1,7 @@
 """Why that memory came back, and what it beat.
 
 Two things are pinned here. First, the answer does not move: the recall lines
-are the exact ones the code on solus/integ produced, captured before the
+are the exact ones the code on stick/integ produced, captured before the
 explain sink existed (GOLDEN below). Second, the explanation says where the
 memory came from, when, what put it above the others, and what the runner-up
 lost on - and it never quotes a fact he has forgotten.
@@ -16,7 +16,7 @@ from stick.store import Store, render_recall_why
 NOW = 1_800_000_000.0
 
 # Captured from stick/integ before this row touched store.py. Since
-# solus/memory-age a decaying fact carries an age note in parentheses; the
+# stick/memory-age a decaying fact carries an age note in parentheses; the
 # lines below are the same lines with that note stripped, so this still pins
 # the ranking, the dates and the order exactly as they were.
 GOLDEN = {
@@ -57,10 +57,10 @@ def _corpus(tmp_path):
 
 
 def _without_age(line: str) -> str:
-    # solus/recall-source gave every line a note saying where it came from
+    # stick/recall-source gave every line a note saying where it came from
     # (and, for a decaying fact, the age note rides in that same bracket), so
     # the comparison strips it: what is pinned is the ranking, the dates and
-    # the order, exactly as solus/integ produced them.
+    # the order, exactly as stick/integ produced them.
     return provenance.strip(line)
 
 
@@ -86,7 +86,7 @@ def test_the_explanation_is_the_answer_it_explains(tmp_path):
     st = _corpus(tmp_path)
     for q in GOLDEN:
         why = st.recall_why(q, now=NOW)
-        # the refresh offer is a once-only annotation (solus/memory-refresh),
+        # the refresh offer is a once-only annotation (stick/memory-refresh),
         # so two calls in a row differ by exactly that and nothing else
         assert ([_without_offer(x) for x in why["lines"]]
                 == [_without_offer(x) for x in st.recall(q, now=NOW)]), q

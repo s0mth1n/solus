@@ -45,9 +45,9 @@ def _classify(name: str):
     can be put back, which is the whole reason this exists."""
     if not name.endswith(".db"):
         return None
-    if name.startswith("solus-"):
+    if name.startswith("stick-"):
         return {"kind": "snapshot", "tag": "",
-                "stamp": name[len("solus-"):-len(".db")]}
+                "stamp": name[len("stick-"):-len(".db")]}
     if name.startswith(PRE):
         parts = name[len(PRE):-len(".db")].rsplit("-", 2)
         if len(parts) != 3:
@@ -67,7 +67,7 @@ def _stamp_epoch(stamp: str) -> float:
 def restore_points(data_dir: str) -> list[dict]:
     """Every copy of the database that could be put back, newest first.
 
-    Two kinds live in data/backups: the weekly solus-<stamp>.db snapshots and
+    Two kinds live in data/backups: the weekly stick-<stamp>.db snapshots and
     the pre-migration-<tag>-<stamp>.db copies a data migration takes before it
     touches anything. The second kind is exactly what he needs when a
     migration is what went wrong, and the moment he needs it is the moment
@@ -185,7 +185,7 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     out["size_mb"] = round(st.st_size / (1024 * 1024), 2)
     # A CHECK THAT CANNOT OPEN THE FILE IS MEASURING ITSELF (12-17). The
     # deploy writes its pre-migration copy as root, 0600, and the app runs as
-    # solus: sqlite then answers "unable to open database file", which is a
+    # stick: sqlite then answers "unable to open database file", which is a
     # fact about this process's permissions and not about the backup. Saying
     # "it does not restore" from that was false about the file and true about
     # the app, and he was told his safety net was broken. The permission is
@@ -233,7 +233,7 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     # the memory files that belong to a weekly snapshot; a pre-migration
     # copy is the database alone, so there is nothing to count
     if out["kind"] == "snapshot":
-        stem = os.path.basename(snap)[len("solus-"):-len(".db")]
+        stem = os.path.basename(snap)[len("stick-"):-len(".db")]
         bdir = os.path.dirname(snap)
         try:
             out["memory_files"] = sum(

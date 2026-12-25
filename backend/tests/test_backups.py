@@ -31,7 +31,7 @@ def _snapshot(store, tmp_path, stamp):
     """A real snapshot of the live store, named like the weekly job's."""
     bdir = tmp_path / "backups"
     bdir.mkdir(exist_ok=True)
-    dst = str(bdir / f"solus-{stamp}.db")
+    dst = str(bdir / f"stick-{stamp}.db")
     out = sqlite3.connect(dst)
     store.db.backup(out)
     out.close()
@@ -58,13 +58,13 @@ def test_backup_snapshot_goes_to_the_owner_off_host(tmp_path):
     run(a._backup_run({"name": "weekly_backup"}))
     docs = [p for k, p in tg.sent if k == "doc"]
     assert len(docs) == 1
-    assert os.path.basename(docs[0]).startswith("solus-")
+    assert os.path.basename(docs[0]).startswith("stick-")
     # rotation still trims to 4 with the off-host copy in place
     for _ in range(4):
         time.sleep(1.1)
         run(a._backup_run({"name": "weekly_backup"}))
     d = tmp_path / "backups"
-    assert len(list(d.glob("solus-*.db"))) == 4
+    assert len(list(d.glob("stick-*.db"))) == 4
     assert len([p for k, p in tg.sent if k == "doc"]) == 5
 
 
@@ -79,7 +79,7 @@ def test_backup_failing_integrity_is_deleted_and_announced(tmp_path, monkeypatch
     monkeypatch.setattr(agent_mod, "_integrity_verdict",
                         lambda p: (False, ""))
     run(a._backup_run({"name": "weekly_backup"}))
-    assert list((tmp_path / "backups").glob("solus-*.db")) == []
+    assert list((tmp_path / "backups").glob("stick-*.db")) == []
     said = [b for k, b in tg.sent if k == "text"]
     assert any("integrity check" in t for t in said)
     # AND IT SAYS FAILED, NOT COULD NOT RUN (gate, 12-17): with only "integrity
@@ -96,7 +96,7 @@ def test_integrity_check_helper_reads_real_files(tmp_path):
     st.remember("fact", "x")
     good = _snapshot(st, tmp_path, "20261201-030000")
     assert _integrity_ok(good) is True
-    bad = str(tmp_path / "backups" / "solus-20261202-030000.db")
+    bad = str(tmp_path / "backups" / "stick-20261202-030000.db")
     with open(bad, "wb") as f:
         f.write(b"garbage" * 100)
     assert _integrity_ok(bad) is False
@@ -114,11 +114,11 @@ def test_doctor_warns_without_a_recent_backup(tmp_path):
         bdir.mkdir()
         old = time.strftime("%Y%m%d-%H%M%S", time.localtime(
             time.time() - 9 * 86400))
-        (bdir / f"solus-{old}.db").write_bytes(b"x")
+        (bdir / f"stick-{old}.db").write_bytes(b"x")
         assert "backup" in {c["id"] for c in doctor.doctor(app)["checks"]
                             if c["level"] == "warn"}
         fresh = time.strftime("%Y%m%d-%H%M%S")
-        (bdir / f"solus-{fresh}.db").write_bytes(b"x")
+        (bdir / f"stick-{fresh}.db").write_bytes(b"x")
         assert "backup" in {c["id"] for c in doctor.doctor(app)["checks"]
                             if c["level"] == "ok"}
     finally:
@@ -135,7 +135,7 @@ def test_corrupt_db_restores_the_newest_snapshot(tmp_path):
     st2 = Store(str(tmp_path))
     assert st2.recovered_from is not None
     assert ".corrupt-" in st2.recovered_from
-    assert st2.restored_backup == "solus-20261201-030000.db"
+    assert st2.restored_backup == "stick-20261201-030000.db"
     rows = st2.db.execute("SELECT text FROM memory").fetchall()
     assert any(r["text"] == "the good fact" for r in rows)
     assert os.path.exists(st2.recovered_from)   # aside kept
@@ -158,11 +158,11 @@ def test_bad_snapshots_are_skipped_for_a_good_older_one(tmp_path):
     st.remember("fact", "the good fact")
     _snapshot(st, tmp_path, "20261201-030000")
     bdir = tmp_path / "backups"
-    (bdir / "solus-20261202-030000.db").write_bytes(b"garbage" * 50)
-    (bdir / "solus-20261203-030000.db").write_bytes(b"garbage" * 50)
+    (bdir / "stick-20261202-030000.db").write_bytes(b"garbage" * 50)
+    (bdir / "stick-20261203-030000.db").write_bytes(b"garbage" * 50)
     _wedge(tmp_path)
     st2 = Store(str(tmp_path))
-    assert st2.restored_backup == "solus-20261201-030000.db"
+    assert st2.restored_backup == "stick-20261201-030000.db"
     rows = st2.db.execute("SELECT text FROM memory").fetchall()
     assert any(r["text"] == "the good fact" for r in rows)
 
@@ -174,7 +174,7 @@ def test_four_bad_snapshots_mean_a_clean_start(tmp_path):
     bdir = tmp_path / "backups"
     # four newer bad snapshots: the good fifth is beyond the max of 4
     for d in range(2, 6):
-        (bdir / f"solus-2026120{d}-030000.db").write_bytes(b"garbage" * 50)
+        (bdir / f"stick-2026120{d}-030000.db").write_bytes(b"garbage" * 50)
     _wedge(tmp_path)
     st2 = Store(str(tmp_path))
     assert st2.restored_backup is None
@@ -193,7 +193,7 @@ def test_boot_tells_the_owner_which_backup_came_back(tmp_path):
     _wedge(tmp_path)
     app2, srv2 = make_app(tmp_path, [])
     try:
-        assert app2.store.restored_backup == "solus-20261201-030000.db"
+        assert app2.store.restored_backup == "stick-20261201-030000.db"
         run(app2._boot_recovery())
         said = [b for k, b in app2.tg.sent if k == "text"]
         # THE PATH IS THE LOG'S, NOT HIS (main 12-18): he is told which
@@ -307,7 +307,7 @@ def test_a_snapshot_it_could_not_check_is_kept_and_says_so(tmp_path,
     monkeypatch.setattr(agent_mod, "_integrity_verdict",
                         lambda p: (False, "unable to open database file"))
     run(a._backup_run({"name": "weekly_backup"}))
-    kept = list((tmp_path / "backups").glob("solus-*.db"))
+    kept = list((tmp_path / "backups").glob("stick-*.db"))
     assert len(kept) == 1, kept                  # kept, not deleted
     said = [b for k, b in tg.sent if k == "text"]
     assert any("could not run the integrity check" in t for t in said), said
@@ -326,11 +326,11 @@ def test_the_verdict_tells_a_bad_snapshot_from_one_it_could_not_open(tmp_path):
     st.remember("fact", "x")
     good = _snapshot(st, tmp_path, "20261201-030000")
     assert _integrity_verdict(good) == (True, "")
-    bad = str(tmp_path / "backups" / "solus-20261202-030000.db")
+    bad = str(tmp_path / "backups" / "stick-20261202-030000.db")
     with open(bad, "wb") as f:
         f.write(b"garbage" * 100)
     assert _integrity_verdict(bad) == (False, "")
-    shut = str(tmp_path / "backups" / "solus-20261203-030000.db")
+    shut = str(tmp_path / "backups" / "stick-20261203-030000.db")
     with open(shut, "wb") as f:
         f.write(b"x")
     os.chmod(shut, 0o000)
@@ -346,7 +346,7 @@ def _real_trace_agent(store, tmp_path, tg=None):
     (gate, 12-17).
     """
     a = _agent(store, tmp_path, tg)
-    a._log_path = str(tmp_path / "solus.log")
+    a._log_path = str(tmp_path / "stick.log")
     del a.trace                      # drop the stub, keep the real method
     return a
 
@@ -385,7 +385,7 @@ def test_the_failed_backup_is_traced(tmp_path, monkeypatch):
     evs = [e for e in _events(a) if e.get("event", "").startswith(
         "weekly_backup")]
     assert [e["event"] for e in evs] == ["weekly_backup_bad"], evs
-    assert evs[0]["file"].startswith("solus-"), evs
+    assert evs[0]["file"].startswith("stick-"), evs
 
 
 def _opens_but_fails_integrity(path):
@@ -424,10 +424,10 @@ def test_a_snapshot_that_opens_but_fails_its_integrity_check_is_skipped(tmp_path
     st = Store(str(tmp_path))
     st.remember("fact", "the good fact")
     _snapshot(st, tmp_path, "20261201-030000")
-    _opens_but_fails_integrity(tmp_path / "backups" / "solus-20261203-030000.db")
+    _opens_but_fails_integrity(tmp_path / "backups" / "stick-20261203-030000.db")
     _wedge(tmp_path)
     st2 = Store(str(tmp_path))
-    assert st2.restored_backup == "solus-20261201-030000.db"
+    assert st2.restored_backup == "stick-20261201-030000.db"
     rows = st2.db.execute("SELECT text FROM memory").fetchall()
     assert any(r["text"] == "the good fact" for r in rows)
 
@@ -440,7 +440,7 @@ def _snapshot_reads_as(monkeypatch, size):
     def fake(p):
         name = os.path.basename(str(p))
         if (os.path.basename(os.path.dirname(str(p))) == "backups"
-                and name.startswith("solus-") and name.endswith(".db")):
+                and name.startswith("stick-") and name.endswith(".db")):
             return size
         return real(p)
     monkeypatch.setattr(os.path, "getsize", fake)
@@ -466,12 +466,12 @@ def test_a_snapshot_over_the_upload_cap_is_not_sent_and_says_so(
     assert len(skips) == 1, _events(a)
     assert skips[0]["size_mb"] == 45, skips
     # the snapshot itself is kept on the box: only the off-host copy skipped
-    assert len(list((tmp_path / "backups").glob("solus-*.db"))) == 1
+    assert len(list((tmp_path / "backups").glob("stick-*.db"))) == 1
 
     time.sleep(1.1)                  # the next snapshot gets its own stamp
     tg2 = FakeTG()
     b = _real_trace_agent(st, tmp_path, tg2)
-    b._log_path = str(tmp_path / "solus2.log")
+    b._log_path = str(tmp_path / "stick2.log")
     _snapshot_reads_as(monkeypatch, cap)
     run(b._backup_run({"name": "weekly_backup"}))
     assert len([p for k, p in tg2.sent if k == "doc"]) == 1

@@ -35,7 +35,7 @@ def test_a_lane_gets_its_own_tree_and_branch(tmp_path):
     info = worktree.create(repo, "lane1")
     assert info and os.path.isdir(info["path"])
     assert info["path"] == os.path.join(repo, ".worktrees", "lane1")
-    assert info["branch"] == "solus-worker/lane1"
+    assert info["branch"] == "stick-worker/lane1"
     assert info["base_commit"]
     # the parent's status is not polluted by the copy
     assert ".worktrees/" in open(os.path.join(repo, ".gitignore")).read()
@@ -117,7 +117,7 @@ def test_the_tool_creates_and_finishes_a_lane(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     out = str(run(tools.run_tool("worktree", {"op": "create", "lane": "row71",
                                               "repo": repo}, ctx, app)))
-    assert "solus-worker/row71" in out, out
+    assert "stick-worker/row71" in out, out
     got = json.loads(str(run(tools.run_tool(
         "worktree", {"op": "finish", "lane": "row71"}, ctx, app))))
     assert got["pruned"] is True, got

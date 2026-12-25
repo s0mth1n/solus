@@ -99,7 +99,7 @@ def _refuse_bad_content(patch: str, parts: list) -> None:
 
 def verify(patch: str, parts: list, root: str) -> str:
     """Apply it to a clean copy and compare. Returns "" or the reason."""
-    tmp = tempfile.mkdtemp(prefix="solus-patch-")
+    tmp = tempfile.mkdtemp(prefix="stick-patch-")
     try:
         for p in parts:
             rel = _rel(p["path"], root)

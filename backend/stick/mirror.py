@@ -15,7 +15,7 @@ from .visible import strip_placeholders
 # where the current turn's output belongs: True when the owner wrote in
 # the app. Set per task, so overlapping turns never share it.
 _APP_ORIGIN: contextvars.ContextVar = contextvars.ContextVar(
-    "solus_app_origin", default=False)
+    "stick_app_origin", default=False)
 
 
 class MirrorTG:

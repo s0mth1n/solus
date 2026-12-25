@@ -34,8 +34,8 @@ passes.
   deploy learns things, and some are judged only when the install gets far
   enough to have something to say, so compare a run against its own last line,
   not against a number remembered from an older run.
-- **What it writes:** a fresh temp root (`solus-rehearsal-*`, and
-  `solus-upgrade-*` / `solus-rollback-*` for the other two, in the system temp
+- **What it writes:** a fresh temp root (`stick-rehearsal-*`, and
+  `stick-upgrade-*` / `stick-rollback-*` for the other two, in the system temp
   folder) that the installer is pointed at with `STICK_ROOT`, plus the two
   stubs on loopback and the installer's own short-lived `mktemp` files.
   Nothing outside that root is installed or changed. The
@@ -63,7 +63,7 @@ coming up and cannot be sped up):
    exited 255. A swapfile is a nicety: the install now says what the host said,
    removes the half-made file, and carries on without swap.
 2. **Step 9's preflight ran `python -m stick` from the installer's own working
-   directory**, so it died "No module named solus" on a box where the unit
+   directory**, so it died "No module named stick" on a box where the unit
    starts fine, because the unit sets `WorkingDirectory=/opt/stick/backend`.
    The preflight and the health line now run from `$PREFIX/backend`.
 3. **A broken pip download was fatal.** Every `pip install` now carries
@@ -71,7 +71,7 @@ coming up and cannot be sped up):
 
 The first two tests run the real script: one fakes a 512 MB host and a swapon
 that refuses, the other runs the whole of step 9 with a fake `runuser`,
-`systemctl` and `journalctl` and a repo whose `solus` package can only be
+`systemctl` and `journalctl` and a repo whose `stick` package can only be
 imported from its backend directory.
 
 ## What it does
@@ -84,7 +84,7 @@ imported from its backend directory.
    package, the config at 0640 with his id in `allowed_users` and
    `paths.data` under the root, the keys in a 0600 env file and not in the
    config, the unit with `Restart=always` / `WantedBy=multi-user.target` /
-   `User=solus` / the preflight as `ExecStartPre`, `stick-ctl` with its modes,
+   `User=stick` / the preflight as `ExecStartPre`, `stick-ctl` with its modes,
    and the logrotate rule.
 3. **Preflight, start, health.** The three things systemd does, done the way
    systemd does them: `--check`, then `python -m stick <config>` from the

@@ -1,7 +1,7 @@
 """A stop that has something to wait for (main 12-19).
 
 The unit stops with SIGTERM and a thirty-second grace; nothing asks whether the
-store is mid-write and nothing waits for the directory to go quiet. `solus
+store is mid-write and nothing waits for the directory to go quiet. `stick
 --stop` does: it asks the pid to stop, then waits on the claim - the thing that
 says whether anything still holds the data dir - and refuses to report success
 when it never comes free.

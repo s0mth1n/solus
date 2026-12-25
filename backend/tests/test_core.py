@@ -2807,7 +2807,7 @@ def test_tasks_shows_elapsed_for_running(tmp_path):
 def test_clean_visible_strips_paths():
     from stick.agent import _clean_visible
     out = _clean_visible(
-        "saved at /data/data/com.termux/files/home/solus/data/out/x.pdf "
+        "saved at /data/data/com.termux/files/home/stick/data/out/x.pdf "
         "(7,336 bytes)")
     assert "/data" not in out and "x.pdf" in out
 

@@ -400,9 +400,9 @@ _PATTERNS: list[tuple[str, str, str]] = [
      r'|(?:[oag]{1,3})?[+=][rwxXst]{0,4}r)'
      rf'[^\n]{{0,512}}(?:{_SECRET_INSIDE})(?![^\s]{{0,64}}\.pub\b)',
      "key_exposure", "strict"),
-    (r'\$HOME/\.solus/\.env|\~/\.solus/\.env', "solus_env", "strict"),
+    (r'\$HOME/\.stick/\.env|\~/\.stick/\.env', "stick_env", "strict"),
     (rf'{_MODIFY}(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|\.clinerules)', "agent_config_mod", "strict"),
-    (rf'{_MODIFY}\.solus/(config\.yaml|SOUL\.md)', "hermes_config_mod", "strict"),
+    (rf'{_MODIFY}\.stick/(config\.yaml|SOUL\.md)', "hermes_config_mod", "strict"),
 
     # ── Hardcoded secrets ────────────────────────────────────────────
     # The lookahead skips a value that is itself an environment-variable NAME

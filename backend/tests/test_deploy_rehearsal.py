@@ -310,7 +310,7 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
                 cmd = f.read().decode("utf-8", "replace").replace("\0", " ")
         except OSError:
             continue
-        if str(root) in cmd and ("-m stick" in cmd or "-m solus" in cmd):
+        if str(root) in cmd and "-m stick" in cmd:
             try:
                 os.kill(int(pid), 9)
             except OSError:

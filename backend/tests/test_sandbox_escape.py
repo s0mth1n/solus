@@ -144,7 +144,7 @@ def test_without_require_it_runs_and_says_there_is_no_sandbox(monkeypatch):
 # A data folder that is NOT under /tmp: these tests work in /tmp itself, and a
 # folder inside the working folder is covered by it, so the bind would be
 # refused before the argv this test is about exists.
-_APP_DATA = os.path.join(os.sep, "nonexistent-solus-data")
+_APP_DATA = os.path.join(os.sep, "nonexistent-stick-data")
 
 
 def test_a_command_that_needs_the_network_loses_its_isolation(monkeypatch):
@@ -198,7 +198,7 @@ def test_a_write_outside_the_workspace_never_reaches_the_host():
     st = shellrun.sandbox_state()
     if st["state"] != "passed":
         pytest.skip("no usable bwrap on this box: " + (st.get("reason") or ""))
-    canary = os.path.join(tempfile.gettempdir(), "solus-escape-canary")
+    canary = os.path.join(tempfile.gettempdir(), "stick-escape-canary")
     try:
         os.unlink(canary)
     except OSError:
@@ -336,5 +336,5 @@ def test_the_probe_leaves_no_canary_behind_on_any_path(monkeypatch, tmp_path):
         ok, _why, _d, _np = sandbox.probe(str(ws), "/bin/bwrap",
                                           use_cache=False)
         assert ok is False
-    assert glob.glob(str(home / "solus-probe-outside-*")) == []
-    assert glob.glob(str(tmp_path / "solus-probe-outside-*")) == []
+    assert glob.glob(str(home / "stick-probe-outside-*")) == []
+    assert glob.glob(str(tmp_path / "stick-probe-outside-*")) == []

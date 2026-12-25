@@ -7,14 +7,14 @@ sudo stick-ctl report        # or: python -m stick --status /etc/stick/config.ya
 ```
 
 ```
-solus 1.0.0: something is wrong
+stick 1.0.0: something is wrong
   [BAD ] health: process is not running (data-dir lock missing); no channel can reach it: app api not listening on 8787 (ConnectionRefusedError)
   [ok  ] sandbox: shell commands are confined (/bin/bwrap)
   [ok  ] shell: runs as stick-shell
   [ok  ] update: can (d6aa553 on main, runs /usr/bin/sudo -n bash /opt/stick/deploy/install.sh --upgrade)
   [ok  ] disk: 1.9% used, 506006 MB free, data dir 1 MB (other 1 MB). Warn threshold 85%.
   [ok  ] memory: 1.2% of the 1993 MB limit (23 MB resident, limit from MemTotal) - fine.
-  [ok  ] backup: newest solus-20261216-130921.db, 0.0 days old, 0.25 MB, restores cleanly (schema 3, 12 messages, 0 facts, 0 memory files); 1 kept.
+  [ok  ] backup: newest stick-20261216-130921.db, 0.0 days old, 0.25 MB, restores cleanly (schema 3, 12 messages, 0 facts, 0 memory files); 1 kept.
   [ok  ] process: 0.06s cpu, 23.9 MB rss, 7 fds, data 1.02 MB, 506007 MB free on disk
 ```
 

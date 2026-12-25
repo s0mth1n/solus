@@ -13,7 +13,7 @@ answer that reached the owner was:
 No listing, no exit code, and a paragraph of possibilities instead. Three
 separate defects sat behind that shape, and these pin each of them:
 
-- the record markers (`SOLUS-START:`, `SOLUS-EXIT:`) were shown as if they
+- the record markers (`STICK-START:`, `STICK-EXIT:`) were shown as if they
   were the command's own output;
 - nothing said that what is shown is the end of a longer log, or that the
   log hit the size cap - a truncation with no line about it;
@@ -58,8 +58,8 @@ def test_a_finished_job_shows_its_output_and_its_status(tmp_path):
     line = procs.notice(st)
     assert "alpha.txt" in line, line
     assert "Exit 0." in line, line
-    assert "SOLUS-EXIT" not in line, line
-    assert "SOLUS-START" not in line, line
+    assert "STICK-EXIT" not in line, line
+    assert "STICK-START" not in line, line
 
 
 def test_the_record_markers_are_not_part_of_the_tail(tmp_path):
@@ -68,8 +68,8 @@ def test_the_record_markers_are_not_part_of_the_tail(tmp_path):
     st = _run(tmp_path, "echo hello")
     assert st["exit_code"] == 0, st
     assert st["tail"], st
-    assert not [ln for ln in st["tail"] if ln.startswith("SOLUS-EXIT")], st
-    assert not [ln for ln in st["tail"] if ln.startswith("SOLUS-START")], st
+    assert not [ln for ln in st["tail"] if ln.startswith("STICK-EXIT")], st
+    assert not [ln for ln in st["tail"] if ln.startswith("STICK-START")], st
     assert "hello" in "\n".join(st["tail"])
 
 
@@ -146,7 +146,7 @@ def test_render_shows_the_output_and_not_the_marker(tmp_path):
     st = _run(tmp_path, "echo hello")
     line = bgjob.render(st)
     assert "hello" in line, line
-    assert "SOLUS-EXIT" not in line, line
+    assert "STICK-EXIT" not in line, line
     assert "Exit 0." in line, line
 
 

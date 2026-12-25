@@ -33,7 +33,7 @@
 | tests/test_day_timezone.py|today = _dt.date.today()
 | tests/test_people_due.py|_today = datetime.date.today()
 | tests/test_people_due.py|today = datetime.date.today()
-| tests/test_rows.py|solus/day-timezone changed this line from time.strftime("%Y-%m-%d") to
+| tests/test_rows.py|stick/day-timezone changed this line from time.strftime("%Y-%m-%d") to
 
 ## prose - mentions the pattern, computes nothing
 | tests/test_day_fact_guard.py|# "the coming Friday" from date.today() - both the box's clock - so it

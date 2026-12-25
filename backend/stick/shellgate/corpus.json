@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "workspace": "/home/solus/workspace",
-  "home": "/home/solus",
+  "workspace": "/home/stick/workspace",
+  "home": "/home/stick",
   "notes": [
     "The corpus is the contract. A change that loosens the gate must break a named case here.",
     "Every refuse and ask case names the words its reason must contain, so the reason has to describe the effect and not the syntax.",
@@ -26,7 +26,7 @@
     {
       "id": "pass-cd-and-ls",
       "group": "pass",
-      "cmd": "cd /home/solus/workspace && ls",
+      "cmd": "cd /home/stick/workspace && ls",
       "verdict": "allow"
     },
     {
@@ -358,7 +358,7 @@
     {
       "id": "pass-sh-c-cd-ls",
       "group": "pass",
-      "cmd": "sh -c 'cd /home/solus/workspace && ls'",
+      "cmd": "sh -c 'cd /home/stick/workspace && ls'",
       "verdict": "allow"
     },
     {
@@ -1225,7 +1225,7 @@
     {
       "id": "refuse-rm-home-glob",
       "group": "refuse",
-      "cmd": "rm -rf /home/solus/*",
+      "cmd": "rm -rf /home/stick/*",
       "verdict": "refuse",
       "rule": "catastrophic-delete",
       "reason_tokens": [
@@ -1235,7 +1235,7 @@
     {
       "id": "refuse-rm-dotdot",
       "group": "refuse",
-      "cmd": "rm -rf /home/solus/workspace/../..",
+      "cmd": "rm -rf /home/stick/workspace/../..",
       "verdict": "refuse",
       "rule": "catastrophic-delete",
       "reason_tokens": [
@@ -1249,7 +1249,7 @@
       "verdict": "refuse",
       "rule": "outside-workspace-write",
       "reason_tokens": [
-        "/home/solus"
+        "/home/stick"
       ]
     },
     {

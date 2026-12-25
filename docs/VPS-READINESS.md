@@ -14,7 +14,7 @@ Written 2026-12-19 against main at b707d2b.
 
 | need | what the installer does about it |
 | --- | --- |
-| root, once | it refuses to run without it (`run as root`); the agent itself runs as the `solus` user, never root |
+| root, once | it refuses to run without it (`run as root`); the agent itself runs as the `stick` user, never root |
 | packages | on apt: `python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg apparmor sudo` (dnf and apk get the same list minus venv/apparmor) |
 | Python | the distro's `python3` and a venv built from `backend/requirements.txt`. The repo declares no minimum version; the 12-19 full suite ran on 3.13 |
 | bubblewrap | required, see below |
@@ -49,11 +49,11 @@ sudo stick-ctl check      # the preflight systemd runs before each start: "ok", 
 sudo stick-ctl report     # the whole box on one screen: health, disk, memory, backup, budget
 sudo stick-ctl budget     # each store against its bound, and what the process is using
 sudo stick-ctl smoke      # fake token, stub Telegram, mocked model: one reply, stranger ignored
-systemctl status solus    # active (running)
+systemctl status stick    # active (running)
 ```
 
 A second read a minute later should show the same pid. If `health` shows a new
-pid each time, the unit is restarting: `journalctl -u solus -n 100 --no-pager`.
+pid each time, the unit is restarting: `journalctl -u stick -n 100 --no-pager`.
 
 ## Running the test suite on the box
 
@@ -61,7 +61,7 @@ Run it as a **normal user**, from your own checkout, in a venv with the dev
 requirements (they pull in the runtime ones):
 
 ```sh
-python3 -m venv ~/solus-test-venv && . ~/solus-test-venv/bin/activate
+python3 -m venv ~/stick-test-venv && . ~/stick-test-venv/bin/activate
 pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 cd backend && python3 -m pytest -n 4 -q
 ```
@@ -118,7 +118,7 @@ spare VPS or a laptop), never as root, and with `STICK_WORKSPACE_ROOT` unset.
 ## Running the deploy rehearsal
 
 The rehearsal runs this same installer into a fresh temp root
-(`solus-rehearsal-*` in the system temp folder), with loopback stubs for
+(`stick-rehearsal-*` in the system temp folder), with loopback stubs for
 Telegram and the model, and needs no root, no systemd and no network beyond
 loopback ([REHEARSAL.md](REHEARSAL.md)). From `backend/`:
 

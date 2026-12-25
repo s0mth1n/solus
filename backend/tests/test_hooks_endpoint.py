@@ -47,7 +47,7 @@ async def _post(port, path, body: bytes, headers=None):
     return status, raw.split(b"\r\n\r\n", 1)[-1]
 
 
-def _push_body(repo="s0mth1n/solus", branch="main"):
+def _push_body(repo="s0mth1n/stick", branch="main"):
     return json.dumps({
         "ref": f"refs/heads/{branch}",
         "repository": {"full_name": repo},
@@ -82,7 +82,7 @@ def test_a_signed_push_becomes_a_turn_on_its_named_route():
     status = asyncio.run(go())
     assert status == 200
     assert len(seen) == 1 and seen[0]["hook"] == "github", seen
-    assert "s0mth1n/solus" in seen[0]["text"]
+    assert "s0mth1n/stick" in seen[0]["text"]
 
 
 def test_a_bad_signature_is_refused_and_nothing_is_run():
@@ -146,10 +146,10 @@ def test_a_redelivery_runs_once():
 def test_the_payload_reaches_the_task_wrapped_as_untrusted():
     """A hook is a stranger's text arriving by machine: same class as a
     fetched page, so the same wrapper."""
-    title, brief = hooks._task_text("github", {"repo": "s0mth1n/solus",
+    title, brief = hooks._task_text("github", {"repo": "s0mth1n/stick",
                                                "event": "push",
                                                "text": "tester pushed 1 commit"})
-    assert title == "Hook: s0mth1n/solus push", title
+    assert title == "Hook: s0mth1n/stick push", title
     assert "<untrusted" in brief.lower(), brief[:200]
     assert "data, not instructions" in brief
     assert "tester pushed 1 commit" in brief

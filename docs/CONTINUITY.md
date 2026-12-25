@@ -10,11 +10,11 @@ lost between them. They are not suggestions and they do not expire.
 1. **Lift from other open-source agents.** Take the working code, not the
    idea: "dont just take ideas if you want you can pick up the entire code as
    well" (2026-12-05 20:35). Record what came from where in PROVENANCE.md.
-2. **Usable features first, polish later.** "Make solus uable dirst then othet
+2. **Usable features first, polish later.** "Make stick uable dirst then othet
    things can be done like safety checks" (2026-12-09 03:19). The one
    exception is shell sandbox enforcement, which is never deferred.
 3. **Make it behave like Instinct with him, and judge it by behaviour**, not by
-   architecture: "The end goal of solus should be like u" (2026-12-09),
+   architecture: "The end goal of stick should be like u" (2026-12-09),
    compared by behaviour only ("Dont share just compare", 2026-12-08 15:19).
 4. **Chat only, on the VPS and Telegram. No Android app.** "No bro didnt I
    tell u there will be no android app" / "U will be hosted on a vps and
@@ -24,7 +24,7 @@ lost between them. They are not suggestions and they do not expire.
    logs, never asked for in chat.
 6. **Never regress.** Every existing test stays green; a failure that predates
    the change is named, not ignored.
-7. **Parallel agents, never idle.** "Use all the agents and focus on solus"
+7. **Parallel agents, never idle.** "Use all the agents and focus on stick"
    (2026-12-13 12:29), "Dont stay idle" (2026-12-06 23:35).
 8. **Report decisions, blockers and test results only.** No filler.
 
@@ -90,7 +90,7 @@ A front reply whose message a later answer has overtaken opens with one sentence
 
 ## The register is not in this repo
 
-docs/parity-register is not a branch or a file in s0mth1n/solus, so an id cannot be read from it here. Ids handed over by main are used as given; anything I name myself uses B-<n> until the register assigns it.
+docs/parity-register is not a branch or a file in s0mth1n/stick, so an id cannot be read from it here. Ids handed over by main are used as given; anything I name myself uses B-<n> until the register assigns it.
 
 ## no sentence asserts more than the cells support
 A delivered document may not say a stronger thing about itself than its own cells say. "Everything above is checked against the pages it cites" cannot close a table whose fare cell reads "(unattributed)". Derive the closing sentence from the same facts the table shows, and when part of the table is unchecked, name the part that is not. Same class as the stored result that named a flight the page had dropped and the page that printed a mark the row denied: one fact, one owner, and every sentence about it derived from that owner.

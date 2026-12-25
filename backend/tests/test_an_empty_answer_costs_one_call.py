@@ -10,7 +10,7 @@ fixture shapes the empty.
 
 The twelve was the worker's provider waits, each of which re-enters llm.chat
 inside the worker - twelve waits, not twelve front re-entries - fixed on
-solus/empty-answer-is-not-a-rate-limit (e4d38fc4).
+stick/empty-answer-is-not-a-rate-limit (e4d38fc4).
 
 This is a bound, not a timing number: it cannot move unless someone changes
 the ladder, which is exactly what a test should notice.

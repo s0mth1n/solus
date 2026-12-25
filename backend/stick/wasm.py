@@ -243,7 +243,7 @@ def run_module(module_path: str, export: str = "", args=None,
     if not exe:
         return {"error": "this box has no WebAssembly runtime (node is not "
                          "installed), so a wasm tool cannot run here"}
-    here = tempfile.mkdtemp(prefix="solus-wasm-")
+    here = tempfile.mkdtemp(prefix="stick-wasm-")
     module = os.path.join(here, os.path.basename(path))
     host = os.path.join(here, ".wasm-host.js")
     try:

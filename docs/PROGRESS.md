@@ -117,7 +117,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 
 ## Queue order (owner, 12-08)
 
-hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browser P1 (done) -> secrets 1-2 (done) -> prompt survey (done) -> G4 + subagent-pool remainder -> memory rebuild (1-5, 7-8; dogfood T1-T9 verify against it) -> toolset/channels -> backups+recovery -> files -> import -> phone -> voice -> skills -> logging -> UI -> cost. Parity scorecard (dogfood box, ~/solus/docs/PARITY.md): 3/48, 42 untested as of 12-08.
+hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browser P1 (done) -> secrets 1-2 (done) -> prompt survey (done) -> G4 + subagent-pool remainder -> memory rebuild (1-5, 7-8; dogfood T1-T9 verify against it) -> toolset/channels -> backups+recovery -> files -> import -> phone -> voice -> skills -> logging -> UI -> cost. Parity scorecard (dogfood box, ~/stick/docs/PARITY.md): 3/48, 42 untested as of 12-08.
 
 ## Beyond parity (owner directive 12-08, benchmark-approved order)
 | # | Item | Status |
@@ -144,9 +144,9 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | G7b | Multiple keys per provider (api_key_envs) | done (this batch) |
 | G7c | Verify step before DONE | done (already built: _verify_kind, verify_step) |
 | G8 | WhatsApp Cloud API channel (webhook + signature, allowlist, media in/out, no channel without credentials, 17 tests, docs/WHATSAPP.md) | done (stick/whatsapp) |
-| G9 | One conversation across Telegram and WhatsApp (one session id and memory, delivery to the door he is on, cross-door approvals, edit parity, Telegram unchanged when WhatsApp is off; test_one_conversation.py) | done (solus/one-conversation) |
-| G10 | Message shape on every door (one splitter: paragraphs, lines, list items, sentences, words, never a URL or a fence; WhatsApp gets its own markup, a plain fallback for the rest; test_message_shape.py) | done (solus/message-shape) |
-| G11 | Newline integrity: the answer reaches storage and every door with the shape it was written in (lookup.back_claims keeps each sentence's separator; the false-secret guard tidies only inside a line; test_newline_integrity.py) | done (solus/newline-integrity) |
+| G9 | One conversation across Telegram and WhatsApp (one session id and memory, delivery to the door he is on, cross-door approvals, edit parity, Telegram unchanged when WhatsApp is off; test_one_conversation.py) | done (stick/one-conversation) |
+| G10 | Message shape on every door (one splitter: paragraphs, lines, list items, sentences, words, never a URL or a fence; WhatsApp gets its own markup, a plain fallback for the rest; test_message_shape.py) | done (stick/message-shape) |
+| G11 | Newline integrity: the answer reaches storage and every door with the shape it was written in (lookup.back_claims keeps each sentence's separator; the false-secret guard tidies only inside a line; test_newline_integrity.py) | done (stick/newline-integrity) |
 | K3b | Dated-fact dedupe, chat+tool dual write | done (ddf2d91) |
 | Q1 | Mail/calendar/drive via MCP + free connectors | queued |
 | Q2 | Voice-note ASR and photo vision input | queued |

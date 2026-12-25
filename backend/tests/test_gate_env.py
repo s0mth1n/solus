@@ -28,7 +28,7 @@ ALIAS = {"yaml": "pyyaml", "fpdf": "fpdf2", "pytest_timeout": "pytest-timeout",
          # fresh checkout as broken when the declaration was already there.
          "sqlite_vec": "sqlite-vec",
          # same spelling split: the local TTS engine imports sherpa_onnx and
-         # the distribution is sherpa-onnx (solus/voice-replies, 12-16)
+         # the distribution is sherpa-onnx (stick/voice-replies, 12-16)
          "sherpa_onnx": "sherpa-onnx",
          # Pillow is the distribution and PIL is the module it provides
          # (stick/vision.py, stick/photo_pdf.py). The declaration was there;

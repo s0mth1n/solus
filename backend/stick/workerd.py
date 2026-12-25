@@ -110,7 +110,7 @@ def start_memory_watch(cap_mb: int, interval: float = 0.5,
                 die(line)
                 return
 
-    t = threading.Thread(target=loop, name="solus-worker-memory",
+    t = threading.Thread(target=loop, name="stick-worker-memory",
                          daemon=True)
     t.start()
     return t

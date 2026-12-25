@@ -133,7 +133,7 @@ services:
 
 
 def test_the_cli_dry_run_repairs_nothing(tmp_path, monkeypatch, capsys):
-    """The door the operator actually uses: `solus doctor --dry-run`.
+    """The door the operator actually uses: `stick doctor --dry-run`.
 
     The dry-run test above calls doctor.repair directly, so a call site that
     passed dry_run=False would repair for real and leave it green. This drives

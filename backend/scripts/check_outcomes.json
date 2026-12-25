@@ -123,7 +123,7 @@
     {"script": "backend/scripts/get_voice.py", "why": "fetches a voice into the data dir: a download step, not a question about the tree"},
     {"script": "backend/scripts/key_smoke.py", "why": "a live smoke against real provider keys: it cannot run where the keys are not, so it is not a gate on the tree"},
     {"script": "backend/scripts/latency.py", "why": "a measurement over data/log.jsonl: where the time went"},
-    {"script": "backend/scripts/measure_hinglish_postpass.py", "why": "a measurement, and its own docstring says nothing in solus/ imports it"},
+    {"script": "backend/scripts/measure_hinglish_postpass.py", "why": "a measurement, and its own docstring says nothing in stick/ imports it"},
     {"script": "backend/scripts/mechanism_status.py", "why": "a module, not a command: docs_truth.py calls its findings() directly"},
     {"script": "backend/scripts/parity_bite.py", "why": "a mutation harness over a list of ids, run by hand; it reports per id rather than answering one question"},
     {"script": "backend/scripts/parse_corpus.py", "why": "a stage-1 measurement over a stored corpus, run by hand"},

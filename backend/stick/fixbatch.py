@@ -79,7 +79,7 @@ def build(root: str, branch: str = "", limit: int = 5, test: str = "",
     findings = got.get("findings") or []
     if not findings:
         raise BatchError("the sweep found nothing to fix")
-    branch = branch or ("solus-fixes-%s" % os.strftime("%Y%m%d-%H%M%S"))
+    branch = branch or ("stick-fixes-%s" % os.strftime("%Y%m%d-%H%M%S"))
     n = max(1, min(int(limit or 5), MAX_TAKE))
     out = {"branch": branch, "commits": [], "left": [], "taken": 0,
            "text": ""}
@@ -122,7 +122,7 @@ def build(root: str, branch: str = "", limit: int = 5, test: str = "",
             made = True
         # ONLY THE FILE THE FINDING WAS IN
         _git(root, ["add", "--", os.path.relpath(path, root)])
-        _git(root, ["-c", "user.name=solus-agent",
+        _git(root, ["-c", "user.name=stick-agent",
                     "-c", "user.email=agent@stick.local",
                     "commit", "-q", "-m", message(finding, change)])
         head = _git(root, ["rev-parse", "--short", "HEAD"]).strip()

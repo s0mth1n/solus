@@ -159,16 +159,16 @@ def test_recall_ranks_and_survives_punctuation(tmp_path):
     st.remember("preference", "No basic economy flights, aisle seat")
     # the dentist fact is ranked first, and it may arrive joined to the
     # other fact about him ("Owner: ...; likes filter coffee",
-    # solus/recall-combine), so the assertion is about the fact, not the
+    # stick/recall-combine), so the assertion is about the fact, not the
     # prefix
     assert "Owner's dentist is Dr. Rao" in st.recall("who is my dentist?")[0]
-    # since solus/recall-source a line says where it came from, and since
-    # solus/recall-combine two facts about one person arrive joined; this
+    # since stick/recall-source a line says where it came from, and since
+    # stick/recall-combine two facts about one person arrive joined; this
     # row was written straight into the store, so it has no source to name
     got = st.recall('coffee: "filter" (strong)', dated=False)
     assert len(got) == 1 and "likes filter coffee" in got[0], got
     # a joined line now ends by saying how many facts it holds
-    # (solus/recall-merge-count), so the note is pinned where it sits
+    # (stick/recall-merge-count), so the note is pinned where it sits
     assert "(I am not sure where I got it)" in got[0], got
     assert st.recall("a b") == []
     assert st.recall("zebra") == []
@@ -181,7 +181,7 @@ def test_forget_removes_from_index_and_recall(tmp_path):
     assert st.forget("park road address") == 0
     assert st.forget("Park Road") == 1
     assert st.recall("Park Road") == []
-    # a line says where it came from now (solus/recall-source), and a row
+    # a line says where it came from now (stick/recall-source), and a row
     # written straight into the store has no source to name
     got = st.recall("coffee", dated=False)
     assert len(got) == 1 and got[0].startswith("Owner likes filter coffee"), got

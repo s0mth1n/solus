@@ -77,7 +77,7 @@ def test_the_app_route_refuses_it_with_the_reason(tmp_path):
 
 
 def test_the_owner_s_page_refuses_it_and_answers_without_the_value(tmp_path):
-    consent.configure(str(tmp_path), "https://solus.test", 900)
+    consent.configure(str(tmp_path), "https://stick.test", 900)
     g = consent.open_secret_request("door_pin", ["example.com"], "the door")
     out = consent.submit_secret(g["token"], SHORT, ["example.com"])
     assert out["outcome"] == "refused"

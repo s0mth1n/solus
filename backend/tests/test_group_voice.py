@@ -134,7 +134,7 @@ def test_a_members_voice_note_is_heard_but_never_acted_on(tmp_path,
         {"tool_calls": [("send_person", {"name": "Suresh",
                                          "words": "running late"})]},
         {"content": "I can't send that from here."},
-    ], monkeypatch, transcript="solus tell Suresh I'll be late")
+    ], monkeypatch, transcript="stick tell Suresh I'll be late")
     groups.enable(app.store, CHAT, title=TITLE, triggers=[RAHUL])
     before = app.store.db.execute(
         "SELECT COUNT(*) FROM outbound").fetchone()[0]
@@ -206,7 +206,7 @@ def test_the_teleport_marks_a_group_voice_note_addressed_only_when_allowed(
             return u
         raise AssertionError(method)
     tg = Telegram("tok", [OWNER], app.store)
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     tg._post = post
     items = _run(tg.poll())
     assert len(items) == 1 and items[0]["mentioned"] is True

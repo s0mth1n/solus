@@ -5,7 +5,7 @@ PORTED FROM HERMES, tools/skills_hub_install.py (18,228 bytes, read whole
 identifier, a content hash and a revision, and check_for_skill_updates compares
 that record against upstream rather than trusting the installed copy.
 
-WHAT SOLUS HAD, and why this exists: curator._write records `origin:` - the URL
+WHAT STICK HAD, and why this exists: curator._write records `origin:` - the URL
 a guide came from - and skillimport.update_skill re-fetches that URL and diffs
 the text. That answers "did the file change", but not "is the catalogue offering
 something else now", because the digest the catalogue promised at install time

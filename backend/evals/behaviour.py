@@ -49,7 +49,7 @@ class Door:
 
     def __init__(self, script=None):
         from test_core import make_app
-        self.tmp = tempfile.mkdtemp(prefix="solus-behaviour-")
+        self.tmp = tempfile.mkdtemp(prefix="stick-behaviour-")
         self.app, self.srv = make_app(self.tmp, script or {"front": [],
                                                           "worker": []})
         self._mid = 0

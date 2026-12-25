@@ -79,7 +79,7 @@ The local voice needs no key, no account and no network:
 
 That fetches the Supertonic voice (MIT, Supertone Inc., int8, ~80 MB) into
 the voice folder. `voice_local_dir`, `voice_style` (0-9) and `voice_speed`
-in config pick the folder and the voice. `solus doctor` says which engine a
+in config pick the folder and the voice. `stick doctor` says which engine a
 reply would use.
 
 Two other engines, tried in this order before and after the local one:

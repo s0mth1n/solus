@@ -34,7 +34,7 @@ class Bot:
                 raise RuntimeError("no answer")
             return {"short_description": self.desc}
         if method == "getMe":
-            return {"username": "solus_bot"}
+            return {"username": "stick_bot"}
         return True
 
 

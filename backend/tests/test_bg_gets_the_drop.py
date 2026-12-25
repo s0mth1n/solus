@@ -116,11 +116,11 @@ def test_the_last_line_the_child_wrote_carries_its_exit_code(tmp_path):
     import json
     log = tmp_path / "bg" / "j1.log"
     log.parent.mkdir()
-    log.write_text("hi\nSOLUS-EXIT:# SOLUS-BG-j1:0\n")
+    log.write_text("hi\nSTICK-EXIT:# STICK-BG-j1:0\n")
     (tmp_path / "bg_jobs.json").write_text(json.dumps({"j1": {
         "id": "j1", "command": "echo hi", "cwd": str(tmp_path),
         "log": str(log), "exit_file": str(tmp_path / "bg" / "j1.exit"),
-        "started": 0, "status": "running", "token": "# SOLUS-BG-j1",
+        "started": 0, "status": "running", "token": "# STICK-BG-j1",
         "sandboxed": True}}))
     st = bgjob.status("j1", data_dir=str(tmp_path))
     assert st["status"] == "finished", st
@@ -200,7 +200,7 @@ def test_a_dropped_job_does_not_write_an_exit_file_it_cannot_reach(monkeypatch,
     seen = _box(monkeypatch, tmp_path)
     bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
     assert ".exit" not in seen["wrapped"], seen["wrapped"]
-    assert "SOLUS-EXIT:" in seen["wrapped"]
+    assert "STICK-EXIT:" in seen["wrapped"]
     seen2 = _box(monkeypatch, tmp_path, can_drop=False)
     bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
     assert ".exit" in seen2["wrapped"]

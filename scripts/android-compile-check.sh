@@ -13,14 +13,14 @@
 #
 # Usage: scripts/android-compile-check.sh
 # Env:
-#   STICK_ANDROID_CACHE  toolchain cache (default ${XDG_CACHE_HOME:-~/.cache}/solus-android-compile)
+#   STICK_ANDROID_CACHE  toolchain cache (default ${XDG_CACHE_HOME:-~/.cache}/stick-android-compile)
 #   ANDROID_JAR          use this android.jar instead of downloading android-all
 #   KOTLINC              use this kotlinc instead of downloading one
 # Exit: 0 compiled, 1 did not compile, 3 toolchain unavailable.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-CACHE=${STICK_ANDROID_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/solus-android-compile}
+CACHE=${STICK_ANDROID_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/stick-android-compile}
 ANDROID_ALL=android-all-14-robolectric-10818077.jar
 ANDROID_ALL_SHA=6be2218c6a53fe3c57bc22ebdc723edcb7270a8a6f187545708aa5c0ed813977
 SER_JSON=kotlinx-serialization-json-jvm-1.7.3.jar

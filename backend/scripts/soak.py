@@ -38,7 +38,7 @@ def main(argv=None) -> int:
 
     from test_core import make_app      # the suite's own harness
 
-    tmp = tempfile.mkdtemp(prefix="solus-soak-")
+    tmp = tempfile.mkdtemp(prefix="stick-soak-")
     script = {"front": [soak.front_step], "worker": [soak.worker_step]}
 
     async def go():

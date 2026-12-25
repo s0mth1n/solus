@@ -53,7 +53,7 @@ def store(tmp_path):
                    origin_msg=1)
     st.todo_add("renew the passport before the trip")
     st.db.execute("INSERT INTO projects(name, created) VALUES (?,?)",
-                  ("solus", now))
+                  ("stick", now))
     st.reminder_add(now + 3600, "call Suresh about the tooth")
     st.db.execute(
         "INSERT INTO people(name, relation, notes, created, updated) VALUES "
@@ -119,7 +119,7 @@ def test_the_queries_recall_cannot_answer(store):
     answer: they live in tables recall does not read. That is the claim, so it
     is asserted rather than skipped - recall returns nothing, the index returns
     the row, and it comes from the table the question is about."""
-    for query, source in (("the solus project", "projects"),
+    for query, source in (("the stick project", "projects"),
                           ("what am I reminding about", "reminders")):
         old, new, missing, order_ok, padded = compare(store, query)
         assert old == [], (query, old)

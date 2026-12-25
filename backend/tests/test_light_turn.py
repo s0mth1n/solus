@@ -45,7 +45,7 @@ SHORT_TOOL_ASKS = [
     "set a daily reminder at 12:30 am to check the box",
     "email Priya the invoice",
     "forget what I said about the car",
-    "remember the wifi is solus123",
+    "remember the wifi is stick123",
     "book a table for 4 at 8",
     "what's on my calendar today",
     "how many steps today",

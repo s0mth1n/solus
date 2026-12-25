@@ -81,7 +81,7 @@ def test_a_secret_is_redacted_on_the_way_in(tmp_path):
 
 
 @pytest.mark.parametrize("command", [
-    "git clone https://user:hunter2@github.com/s0mth1n/solus.git",
+    "git clone https://user:hunter2@github.com/s0mth1n/stick.git",
     "export API_KEY=sk-live-9f8e7d6c5b4a3210",
     "mysql --password=hunter2 -u root",
     "curl -H 'X-Token: ghp_abcdefghijklmnopqrst' https://x.example",

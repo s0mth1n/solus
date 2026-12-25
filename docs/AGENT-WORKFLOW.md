@@ -1,4 +1,4 @@
-# How work happens on s0mth1n/solus
+# How work happens on s0mth1n/stick
 
 Every working instruction in one file. Claude plans, writes specs, reviews and merges. Instinct builds. Where another doc disagrees with this one, this one wins and that doc gets fixed.
 
@@ -28,7 +28,7 @@ Every working instruction in one file. Claude plans, writes specs, reviews and m
      branch the clone tracks; `git remote set-branches origin '*'` once per
      clone fixes it for good.
   2. `git rev-parse origin/main` must equal the head the API reports for main
-     (`/repos/s0mth1n/solus/git/ref/heads/main`). A clone can have a
+     (`/repos/s0mth1n/stick/git/ref/heads/main`). A clone can have a
      correct-looking `origin/main` that is simply old, so the API is the
      tie-breaker: when the local ref and the API disagree, the repo wins.
   3. With a branch in hand, `git merge-base --is-ancestor <base> origin/main` is

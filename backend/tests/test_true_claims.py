@@ -152,8 +152,8 @@ def test_a_secret_request_with_a_public_link_creates_the_gate(tmp_path):
         {"content": "Sent you a one-time link to save SHOP_PW."}],
         "worker": []}
     app, srv = make_app(tmp_path, script)
-    app.cfg.public_base_url = "https://solus.test"
-    consent.configure(app.cfg.data_dir, "https://solus.test", 900)
+    app.cfg.public_base_url = "https://stick.test"
+    consent.configure(app.cfg.data_dir, "https://stick.test", 900)
     try:
         run(app.handle({"text": "ask me for the shop password, not here",
                         "message_id": 22}))
@@ -164,7 +164,7 @@ def test_a_secret_request_with_a_public_link_creates_the_gate(tmp_path):
     assert len(gates) == 1, gates
     assert gates[0]["secret_name"] == "SHOP_PW"
     assert gates[0]["hosts"] == ["shop.example"]
-    assert any("https://solus.test/s/" in b for b in _texts(app))
+    assert any("https://stick.test/s/" in b for b in _texts(app))
     said = _last(app)
     assert "one-time link" in said, said
     assert "did not" not in said.lower() and "no link" not in said.lower()

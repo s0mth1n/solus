@@ -23,7 +23,7 @@ class Skip(Exception):
 
 class Env:
     def __init__(self):
-        self.tmp = tempfile.mkdtemp(prefix="solus-eval-")
+        self.tmp = tempfile.mkdtemp(prefix="stick-eval-")
         self.app = None
         self.srv = None
         self.api = None

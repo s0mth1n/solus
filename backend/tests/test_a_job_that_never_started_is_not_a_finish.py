@@ -18,7 +18,7 @@ was missing - and `render_list()` and the death notice in `procs.py` said
 exit code could read as a finished one in all four places.
 
 The proof that the command was never reached is the wrapper's own first line:
-the shell prints SOLUS-START:<token> before it runs anything, so a log without
+the shell prints STICK-START:<token> before it runs anything, so a log without
 it is a log of a job that did not run, and the bwrap line in the same file says
 why. That is `not_started`, and no surface may turn it into an ending.
 

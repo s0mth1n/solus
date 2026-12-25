@@ -137,8 +137,8 @@ Nothing is filed here yet.
 
 ### Not built yet
 
-These are behaviour solus is supposed to have and does not have yet. The
-owner's instruction behind them: everything Instinct can do, solus should be
+These are behaviour stick is supposed to have and does not have yet. The
+owner's instruction behind them: everything Instinct can do, stick should be
 able to do as well. They are the target, not a description of the product
 today, and they are kept here so the work has something to build against.
 

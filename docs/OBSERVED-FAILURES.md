@@ -15,9 +15,9 @@ this list. Each count below comes from a run made on the SHA in the same row.
 
 | main SHA | working directory | `pytest tests --collect-only -q` | run |
 | --- | --- | --- | --- |
-| `d7b7c46` | `/tmp/solus-base/backend` | 5578 tests collected | the 16 test IDs in this file, run once: 16 failed in 21.1s |
-| `df75a580` | `/tmp/solus/backend` | 5610 tests collected | chunked sweep of the whole suite, 3049 of 5610 tests run before the sweep stopped: 3033 passed, 16 failed, 0 errors, 0 skipped |
-| `85887226` | `/tmp/solus-tip/backend` | 5711 tests collected | the 16 test IDs in this file, run once: 15 failed, 1 passed in 6.4s |
+| `d7b7c46` | `/tmp/stick-base/backend` | 5578 tests collected | the 16 test IDs in this file, run once: 16 failed in 21.1s |
+| `df75a580` | `/tmp/stick/backend` | 5610 tests collected | chunked sweep of the whole suite, 3049 of 5610 tests run before the sweep stopped: 3033 passed, 16 failed, 0 errors, 0 skipped |
+| `85887226` | `/tmp/stick-tip/backend` | 5711 tests collected | the 16 test IDs in this file, run once: 15 failed, 1 passed in 6.4s |
 
 The df75a580 row is a partial sweep, so its 16 failures are what that sweep
 reached, not a complete list for that head. The other two rows are the same 16
@@ -29,9 +29,9 @@ Each entry: the test ID, the line in the test that fails, the one-line cause as
 pytest printed it, and the state on each of the three SHAs with that SHA's own
 collection count and working directory.
 
-Red at `d7b7c46` (5578 collected, `/tmp/solus-base/backend`), red at
-`df75a580` (5610 collected, `/tmp/solus/backend`), red at `85887226` (5711
-collected, `/tmp/solus-tip/backend`) unless the entry says otherwise.
+Red at `d7b7c46` (5578 collected, `/tmp/stick-base/backend`), red at
+`df75a580` (5610 collected, `/tmp/stick/backend`), red at `85887226` (5711
+collected, `/tmp/stick-tip/backend`) unless the entry says otherwise.
 
 ### `tests/test_delegate_dedupe.py`
 
@@ -67,9 +67,9 @@ collected, `/tmp/solus-tip/backend`) unless the entry says otherwise.
 
 `tests/test_sessions.py::test_new_command_keeps_the_live_chat` (line 191,
 `assert 5 == 4`): red at `d7b7c46` (5578 collected,
-`/tmp/solus-base/backend`) and red at `df75a580` (5610 collected,
-`/tmp/solus/backend`); it passes at `85887226` (5711 collected,
-`/tmp/solus-tip/backend`), from the same run of the 16 IDs that left the 15
+`/tmp/stick-base/backend`) and red at `df75a580` (5610 collected,
+`/tmp/stick/backend`); it passes at `85887226` (5711 collected,
+`/tmp/stick-tip/backend`), from the same run of the 16 IDs that left the 15
 above red. Resolved on the evidence of that run at `85887226`, and not carried
 as a failure.
 

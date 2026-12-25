@@ -1,6 +1,6 @@
 **The behaviour rules this lists are in [VISION.md](VISION.md).** What stays here is the map: what the files are, what was studied, and the limits of this version.
 
-# solus architecture
+# stick architecture
 
 One Python asyncio process. SQLite for all state. Three pip dependencies.
 Target: runs next to other apps on a 6-8 GB Android phone under Termux.
@@ -26,12 +26,12 @@ From **Nod** (n8n-io/nod, Apache-2.0, docs read, no code reused):
 
 - One thread per owner; every piece of work is a turn; a task ledger keeps
   each background job in its own session while results return to the same
-  chat. solus: `chat` session + `tasks` table + per-task worker runs.
-- Policy in code, not only in the prompt (Nod's "turn guard"). solus
+  chat. stick: `chat` session + `tasks` table + per-task worker runs.
+- Policy in code, not only in the prompt (Nod's "turn guard"). stick
   enforces in Python: short-ack structure, no streaming (so no narration can
   leak), result trimming, secret refusal in `remember`, path jail for file
   and shell tools.
-- External content reaches the model wrapped as untrusted data. solus
+- External content reaches the model wrapped as untrusted data. stick
   prefixes all web results with an untrusted-data banner.
 
 From **Hermes Agent** (running on the target phone, audited for weeks):
@@ -47,7 +47,7 @@ From **Hermes Agent** (running on the target phone, audited for weeks):
   process killer must be disabled in Developer Options.
 
 From **HKUDS/nanobot** (MIT): the shape proof that a single small Python
-gateway (~150 MiB) can serve many sessions. solus aims for the same
+gateway (~150 MiB) can serve many sessions. stick aims for the same
 footprint with far fewer features.
 
 ## Files

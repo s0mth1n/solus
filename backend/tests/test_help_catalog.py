@@ -4,7 +4,7 @@ This file used to assert the opposite: that /help was the catalog - every
 command's usage string joined in order, and a command added to COMMANDS
 reaching /help in the same edit. That catalog no longer exists. F took the
 dispatch off chat and left two commands, /start and /help, both Telegram-only
-(the owner's rule in solus-workflow#40); a help that listed them would be a
+(the owner's rule in stick-workflow#40); a help that listed them would be a
 menu of two commands, one of which is itself, which is the one thing help must
 not be.
 

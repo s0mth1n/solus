@@ -119,14 +119,14 @@ def test_the_refused_name_is_not_held_against_the_next_ask(tmp_path):
         _no_link_went_out(app)
 
         # the owner sets a public origin: the same name now goes through
-        app.cfg.public_base_url = "https://solus.test"
-        consent.configure(app.cfg.data_dir, "https://solus.test", 900)
+        app.cfg.public_base_url = "https://stick.test"
+        consent.configure(app.cfg.data_dir, "https://stick.test", 900)
         ok = run(T.run_tool("request_secret", dict(args), ctx, app))
         assert not ok.startswith("error:"), ok
         assert "asked the owner" in ok, ok
         gates = [g for g in consent.open_gates() if g.get("kind") == "secret"]
         assert [g["secret_name"] for g in gates] == ["SHOP_PW"], gates
-        assert any("https://solus.test/s/" in b for b in _sent_texts(app))
+        assert any("https://stick.test/s/" in b for b in _sent_texts(app))
     finally:
         consent.configure("", "", 900)
         srv.stop()

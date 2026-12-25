@@ -9,7 +9,7 @@ the app logged crashed: false (main 12-17).
 systemd keeps the last main process's exit in three fields: Result,
 ExecMainCode and ExecMainStatus. They describe the last main process to exit
 and keep that value until the next one exits, which is exactly what a boot
-wants. The service user can read them as itself (`systemctl show solus -p
+wants. The service user can read them as itself (`systemctl show stick -p
 Result ...`); the journal is closed to that user, so nothing here reads the
 journal.
 

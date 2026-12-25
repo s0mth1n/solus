@@ -104,7 +104,7 @@ def test_the_commands_the_readme_shows_exist_on_a_box():
 def test_stick_ctl_changes_into_the_directory_the_package_is_in():
     """Every mode goes through `python -m stick`, and the package is not
     installed into the venv, so from any other directory the command dies
-    with "No module named solus". That is what the README tells him to run,
+    with "No module named stick". That is what the README tells him to run,
     so the ctl script must change into the backend before it starts python.
     """
     ctl = open(INSTALL, encoding="utf-8").read()

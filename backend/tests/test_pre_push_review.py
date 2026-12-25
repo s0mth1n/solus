@@ -164,7 +164,7 @@ def test_install_writes_a_hook_and_keeps_the_old_one(tmp_path):
     assert got["kept"], "the existing hook was not kept"
     body = open(old, encoding="utf-8").read()
     assert "Installed by Stick" in body
-    assert "pre-push.before-solus" in body
+    assert "pre-push.before-stick" in body
     assert open(got["kept"], encoding="utf-8").read().strip().endswith(
         "echo mine")
     assert os.access(got["runner"], os.X_OK)

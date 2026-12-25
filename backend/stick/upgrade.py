@@ -85,7 +85,7 @@ def preflight(data_dir: str, *, new_schema_text: str = "") -> dict:
         # nothing to migrate: a first install is not an upgrade
         out["to"] = migrations.CURRENT
         return out
-    tmp = tempfile.mkdtemp(prefix="solus-preflight-")
+    tmp = tempfile.mkdtemp(prefix="stick-preflight-")
     copy = os.path.join(tmp, "stick.db")
     try:
         try:

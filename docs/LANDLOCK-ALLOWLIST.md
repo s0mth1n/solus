@@ -89,13 +89,13 @@ will not bind either.
 
 The shape the wall must not break: `sandbox_state` reads passed with `no_proc`
 and bwrap, `workspace_root` is `/var/lib/stick-work`, and through
-`shellrun.run` as solus a bare `echo ok`, a write to `/tmp`, and a mkdir plus a
+`shellrun.run` as stick a bare `echo ok`, a write to `/tmp`, and a mkdir plus a
 write in the working folder all return rc 0, with `/proc` absent inside the
 namespace by design. A wall that makes any of those three fail is an outage,
 not a wall.
 
 Measured on that box, where the wall is not armed, so what refuses the store
-is the namespace: `ls /etc` shows only the bound files and no `solus`
+is the namespace: `ls /etc` shows only the bound files and no `stick`
 directory, and the store's path answers "No such file or directory" by
 literal path and `FileNotFoundError` built from character codes.
 

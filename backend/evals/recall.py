@@ -88,7 +88,7 @@ def build_store(spec: dict):
     from stick.store import Store
     from test_core import make_cfg
 
-    cfg = make_cfg(pathlib.Path(tempfile.mkdtemp(prefix="solus-recall-")), [])
+    cfg = make_cfg(pathlib.Path(tempfile.mkdtemp(prefix="stick-recall-")), [])
     store = Store(cfg.data_dir)
     now = time.time()
     for fact in spec["facts"]:

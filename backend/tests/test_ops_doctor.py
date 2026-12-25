@@ -1,4 +1,4 @@
-"""`solus doctor --fix` (solus/ops): the checks stay read-only, and the
+"""`stick doctor --fix` (stick/ops): the checks stay read-only, and the
 flag repairs only the problems whose fix cannot lose data - a missing
 folder, a mode loosened on the data folder or a secrets file, a stale pid
 left by a dead process, and a config value the loader replaced with its

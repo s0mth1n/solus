@@ -56,7 +56,7 @@ root and the bisect will fail rather than find anything.
 | 1-10 | 1 failed, 38 passed: `test_a_deadline_is_ours.py::test_read_page_s_deadline_names_our_own_deadline_too` |
 | 11-20 | 52 passed |
 | 21-30 | 1 failed, 38 passed: `test_a_reason_only_if_we_checked.py::test_a_failed_save_carries_the_error` |
-| 31-40 | 1 failed, 63 passed: `test_a_run_that_produced_nothing_is_not_a_success.py::test_a_worker_that_returns_nothing_is_not_reported_done` (fixed on `solus/j-119-and-the-red`) |
+| 31-40 | 1 failed, 63 passed: `test_a_run_that_produced_nothing_is_not_a_success.py::test_a_worker_that_returns_nothing_is_not_reported_done` (fixed on `stick/j-119-and-the-red`) |
 | 41-50 | 2 failed, 38 passed: `test_a_shown_time_is_his_time.py::test_every_shown_site_goes_through_one_helper`, `test_a_summary_survives_the_digest.py::test_a_fact_from_the_middle_reaches_the_model_after_a_compaction` |
 | 51-60 | 53 passed |
 | 61-70 | 48 passed |
@@ -174,7 +174,7 @@ Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 
 | File | First reading |
 | --- | --- |
-| `test_recall_framing.py` (2 red) | Stale assertion, fixed on `solus/recall-framing-reads-the-prompt`: both tests grepped `inspect.getsource(agent)` for a sentence the product builds across two adjacent literals, so one failed on wording the prompt does have and the other raised ValueError on a substring not in the file. The file now reads the frame out of the system prompt the model is given |
+| `test_recall_framing.py` (2 red) | Stale assertion, fixed on `stick/recall-framing-reads-the-prompt`: both tests grepped `inspect.getsource(agent)` for a sentence the product builds across two adjacent literals, so one failed on wording the prompt does have and the other raised ValueError on a substring not in the file. The file now reads the frame out of the system prompt the model is given |
 | `test_scoreline.py` (4 red) | `assert '2026-12-17' == '2026-12-16'`, plus three about the audit dated 2026-12-17 not being fresh: the stored audit's date has moved on since the fixture was written |
 | `test_sentences_say_why_not_what.py` | `tools.py: line 12139, line 12151` - two sentences built from a type name |
 | `test_sessions.py` | `assert 382 <= (60 + 320)` - a segment budget over its cap by 2 |
@@ -184,7 +184,7 @@ Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 | `test_test_env_hygiene.py` | `test_chain_window.py` names `api_key_env=K_` and never sets it, so that file passes only if the environment carries it |
 
 | `test_the_deploy_still_answers_after_the_soak.py` | 1 failed; it is the deploy soak, which needs a real deploy - box, by the shape, not checked |
-| `test_tool_results_say_why_not_what.py` | `line 12139, line 12151` - the same two returns the sentences test named, under a second rule; fixed on `solus/skill-errors-say-why` (2 passed there) |
+| `test_tool_results_say_why_not_what.py` | `line 12139, line 12151` - the same two returns the sentences test named, under a second rule; fixed on `stick/skill-errors-say-why` (2 passed there) |
 
 Unmeasured, not green: the 20-second cap stopped these and nothing is claimed
 about them - `test_receipt.py`, `test_rehearsal_poll_age.py`,
@@ -239,7 +239,7 @@ STILL RED, and each needs its own bisect before anyone calls it stale:
 
 NOW GREEN at this head, so their old reds are history rather than work:
 `test_a_run_that_produced_nothing_is_not_a_success.py` (fixed on
-`solus/j-119-and-the-red`), `test_a_shown_time_is_his_time.py`,
+`stick/j-119-and-the-red`), `test_a_shown_time_is_his_time.py`,
 `test_a_summary_survives_the_digest.py`, `test_appapi.py` (52 passed),
 `test_backupcheck.py`, `test_bg_process_list.py`, `test_bg_stopped.py`,
 `test_cron_manage.py`, `test_day_fact_guard.py`.

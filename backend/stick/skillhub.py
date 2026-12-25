@@ -53,7 +53,7 @@ from . import skillimport, skillprovenance
 
 # The document we know how to read. A different schema is refused rather than
 # guessed at: an unknown shape is a shape whose fields we would be inventing.
-SCHEMA = "solus-skill-index/1"
+SCHEMA = "stick-skill-index/1"
 
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")

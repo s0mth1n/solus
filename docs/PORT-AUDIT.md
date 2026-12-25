@@ -47,7 +47,7 @@ present except two:
   detector that flags the product's own instructions is the one that gets
   turned off.
 - `hermes_env` — **adapted**: the same shape against our path
-  (`$HOME/.stick/.env`, id `solus_env`).
+  (`$HOME/.stick/.env`, id `stick_env`).
 
 The eleven ids lost by `9f4cc67e` and restored by `c488fcc9` were an
 **accidental** drop and are the model for this document.
@@ -81,7 +81,7 @@ dropped. **Complete.**
 
 ### elide.py — hermes-agent `agent/compression_marker.py`
 
-The marker is renamed and reworded for us (`SOLUS-ELISION`), and the matcher a
+The marker is renamed and reworded for us (`STICK-ELISION`), and the matcher a
 dispatch boundary uses is kept (`ARTIFACT_RE`: prefix plus a rendered count).
 Upstream's full-first-sentence regex served its own renderer tests and has no
 caller here. **Adapted, nothing behavioural lost.**

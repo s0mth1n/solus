@@ -3978,14 +3978,14 @@ WORKER_MODEL: contextvars.ContextVar = contextvars.ContextVar(
 WORKER_LEVEL: contextvars.ContextVar = contextvars.ContextVar(
     "worker_level", default=None)      # sub-agent reasoning effort
 FRONT_REASONING: contextvars.ContextVar = contextvars.ContextVar(
-    "solus_front_reasoning", default=None)
+    "stick_front_reasoning", default=None)
 # A wait this long says so before it is sat out (main 12-16): the park
 # path speaks for a parked turn, and a retry that keeps the turn in hand
 # owes him the same sentence instead of silence.
 _WAIT_NOTE_AFTER = 2.5
 
 LIGHT_TURN: contextvars.ContextVar = contextvars.ContextVar(
-    "solus_light_turn", default=False)   # a simple-tier (light) chat call
+    "stick_light_turn", default=False)   # a simple-tier (light) chat call
 
 
 class _NoContent(Exception):

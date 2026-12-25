@@ -14,7 +14,7 @@ that mechanism.
 Three cases from one night:
 
 - `tests/test_core.py::test_new_is_a_boundary_marker_not_a_reset`
-  (`solus/command-reply-rows`, 9d2d8284 then 50f04ea5). It asserted
+  (`stick/command-reply-rows`, 9d2d8284 then 50f04ea5). It asserted
   `len(app.store.history("chat", 10)) == 2`; the row for the line `/new` sends
   made that stale. The first re-cut replaced it with
   `any("same chat" in c for c in contents)`, which a `/new` writing five extra
@@ -24,7 +24,7 @@ Three cases from one night:
   works is `contents[2:] == ["New topic. It is the same chat, ..."]`.
 
 - `tests/test_document_index.py::test_a_store_that_opens_with_a_broken_index_rebuilds_it`
-  (`solus/document-index`, 559e39c1 then e771ca5d). Its store had an empty
+  (`stick/document-index`, 559e39c1 then e771ca5d). Its store had an empty
   `vault_fts`, so boot ran `rebuild_vault_fts` for its own emptiness reason, and
   that call runs `rebuild_document_fts`. Deleting the new
   `or not self.document_fts_intact()` clause left all 21 tests green and the
@@ -32,7 +32,7 @@ Three cases from one night:
   vault index, which is every real box - made the clause load-bearing.
 
 - `tests/test_memory_across_chats.py::test_an_existing_store_gains_the_chat_columns`
-  (`solus/memory-chat-provenance`, cf0c8dfa, in main). Cutting
+  (`stick/memory-chat-provenance`, cf0c8dfa, in main). Cutting
   `Migration(4, "memory.chat_id")` out of `MIGRATIONS` leaves the test passing:
   `store.py` calls `migrations.add_missing_columns(self.db, SCHEMA)` on every
   open ("A COLUMN CAN ARRIVE WITHOUT A VERSION MOVING"), so the columns arrive
@@ -43,7 +43,7 @@ Three cases from one night:
 The same shape appears when a test stubs the value it is meant to exercise. A
 preflight test that handed in a `kind` string stayed green through four cuts
 while the real `sandbox_kind()` returned `""` for a healthy box and `"ran"` for a
-measured leak (`solus/check-never-fatal`, fixed at 510324ba by driving
+measured leak (`stick/check-never-fatal`, fixed at 510324ba by driving
 `sandbox_state()` and letting the real mapping underneath). Drive the real
 mapping, not a stand-in for it.
 
@@ -55,7 +55,7 @@ merge window. Three of one night's wrong verdicts came from a control that was
 not the control:
 
 - **The branch's file on main is not a control for behaviour.** Copying
-  `test_probe_classification.py` from `solus/probe-inside-path` onto main gives
+  `test_probe_classification.py` from `stick/probe-inside-path` onto main gives
   `TypeError: _probe_script() takes from 1 to 2 positional arguments` - a red
   for the shape of the signature, not for the defect. The behavioural control
   was running the old script from a foreign cwd and watching it write
@@ -90,7 +90,7 @@ the mutation is that evidence.
 
 ## 4. A guard that reports success for a crashed check cannot fail
 
-`solus/check-never-fatal`: `--check` swallowed an exception into `problems`,
+`stick/check-never-fatal`: `--check` swallowed an exception into `problems`,
 printed "ok" and exited 0, so a crashed sandbox check and a healthy sandbox had
 the same output (fixed at 9ed3e607). Any `except ...: pass` around a block whose
 job is to measure something needs a line in the log, or it is a silent pass.
@@ -99,13 +99,13 @@ job is to measure something needs a line in the log, or it is a silent pass.
 
 The fix lands where the author was looking. Check the other door:
 
-- `solus/workspace-root`: the env file was made to name the workspace, but
+- `stick/workspace-root`: the env file was made to name the workspace, but
   `install -d` stayed inside the `SHELL_OK` branch, so on the box that mattered
   the named folder was never created.
-- `solus/workspace-root`: the network card was refused at `_shell`, but the two
+- `stick/workspace-root`: the network card was refused at `_shell`, but the two
   card sites in `agent.py` still built a card first, and an approved card sets
   `ctx.network_ok`, which skips the refusal. Fixed at dfafd59d.
-- `solus/document-index`: the document index got FTS5's `integrity-check` while
+- `stick/document-index`: the document index got FTS5's `integrity-check` while
   `vault_fts` kept the emptiness-only check, which was the same hole one table
   over (closed at e771ca5d).
 
@@ -114,12 +114,12 @@ The fix lands where the author was looking. Check the other door:
 - `vault_fts_intact()` as a per-row `NOT EXISTS` with `CAST(f.ref AS INTEGER)`
   took 7.95 s at 8,000 messages on the boot path, quadratic, because proving
   nothing is missing visits everything and the CAST defeats the index. The count
-  form is 0.0026 s at 8,000 and 0.0066 s at 20,000 (`solus/document-index`
+  form is 0.0026 s at 8,000 and 0.0066 s at 20,000 (`stick/document-index`
   5a6d07f0), and it cannot tell a swap of two from a clean index - stated in the
   commit rather than hidden.
 - A phrase list that omits the phrase two lines below the ones it just fixed
   reports "no module promises a wait it cannot keep" while two do
-  (`solus/false-lines-by-ast`: `tools.py` "Ask again in a minute", `asr.py`
+  (`stick/false-lines-by-ast`: `tools.py` "Ask again in a minute", `asr.py`
   "Try again in a minute").
 - A bound that only checks the lower end lets a command write any number of
   rows: `any("same chat" in c)` versus `contents[2:] == [the line]`.

@@ -216,7 +216,7 @@ def test_a_box_with_a_public_link_offers_the_page(tmp_path, monkeypatch):
         monkeypatch.setattr(sf, "_PATH",
                             [str(app.cfg.data_dir) + "/second_factor.seed"])
         sf.enrol()
-        consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+        consent.configure(str(app.cfg.data_dir), "https://stick.test", 900)
         needs, line = app._factor_for("rm -rf /home/sandbox/data/notes")
         assert needs is True and line == "", line
     finally:
@@ -311,7 +311,7 @@ def test_a_gated_delete_that_also_wants_the_network_is_ONE_card(
                         [str(app.cfg.data_dir) + "/second_factor.seed"])
     sf.enrol()
     # a gated card needs the page that asks for the code
-    consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+    consent.configure(str(app.cfg.data_dir), "https://stick.test", 900)
     app.cfg.shell_sandbox = False
     cards, real_run = [], shellrun.run
 

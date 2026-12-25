@@ -26,7 +26,7 @@ The map, so the next person does not have to re-derive it:
 The first row used to be broken and is not any more: _say_photo_doc wrote the
 user and assistant rows before `await self._say(...)`, so a refused
 photo-document line left an assistant row claiming a line that never landed.
-That landed as ef7a3366 (branch solus/card-ack-refused-gated-90496b4cf406,
+That landed as ef7a3366 (branch stick/card-ack-refused-gated-90496b4cf406,
 2ab9d81e, carrying 90496b4c): the send comes first, the assistant row is written
 only when _went_ok says the line went, and a refused line traces
 photo_doc_unsaid instead. tests/test_card_ack_delivery.py holds its cases. The

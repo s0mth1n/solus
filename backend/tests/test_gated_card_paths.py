@@ -36,7 +36,7 @@ def _gated_app(tmp_path, monkeypatch):
     sf.enrol()
     # a gated card needs the page that asks for the code, or _factor_for
     # refuses before the card (a box with no public_base_url)
-    consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+    consent.configure(str(app.cfg.data_dir), "https://stick.test", 900)
     return app, srv
 
 
@@ -219,7 +219,7 @@ def test_a_second_ask_that_rides_a_gated_card_asks_the_rule_again(
 # ---------- the page is the door that works ----------
 
 def _page_gate(app, card="ap-1", needs_factor=True):
-    consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+    consent.configure(str(app.cfg.data_dir), "https://stick.test", 900)
     # what AppAPI.__init__ installs in the process that serves the page
     consent.set_factor_verifier(lambda code: sf.verify(app.store, code))
     return consent.open_gate("approve", "rm -rf notes", card=card,

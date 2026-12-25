@@ -1,4 +1,4 @@
-"""Schedule run history (solus/ops): every fire leaves a record - when it
+"""Schedule run history (stick/ops): every fire leaves a record - when it
 fired, how it ended, why not, what it said - so "did my morning check
 run?" is answered from the store instead of a guess.
 

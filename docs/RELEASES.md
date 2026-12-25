@@ -4,7 +4,7 @@ What he is running is a release number with the build hash beside it, and what
 changed is a changelog entry written for him. Neither answer comes from git.
 
 ```sh
-python -m stick --version      # solus 1.0.0 (build d6aa553), released 2026-12-16
+python -m stick --version      # stick 1.0.0 (build d6aa553), released 2026-12-16
 python -m stick --whats-new    # the entries since he last asked
 python -m stick --migrations   # the schema versions, with what each does
 ```

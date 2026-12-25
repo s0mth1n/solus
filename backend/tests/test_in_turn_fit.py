@@ -55,7 +55,7 @@ def _loop(steps=14, window=8000):
         return _summary()
 
     async def run():
-        msgs = [{"role": "system", "content": "you are solus"},
+        msgs = [{"role": "system", "content": "you are stick"},
                 {"role": "user", "content": "Task #1: fare\n\nfind the fare"}]
         last, passes = -99, 0
         for s in range(steps):
@@ -104,7 +104,7 @@ def test_carried_words_stay_newest_first():
 
 
 def _small_window_turn():
-    msgs = [{"role": "system", "content": "you are solus " + "s" * 2000},
+    msgs = [{"role": "system", "content": "you are stick " + "s" * 2000},
             {"role": "user", "content": "Task #1: fare\n\nfind the fare"},
             {"role": "user", "content": CHECKPOINT + " trust]\n"
              + _summary()}]

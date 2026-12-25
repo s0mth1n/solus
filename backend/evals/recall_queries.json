@@ -55,16 +55,16 @@
       "shape": "deadline"
     },
     {
-      "id": "f-solus",
+      "id": "f-stick",
       "kind": "fact",
-      "text": "solus is my agent and it is written in Python on SQLite",
+      "text": "stick is my agent and it is written in Python on SQLite",
       "age_days": 4,
       "shape": "project"
     },
     {
       "id": "f-phone",
       "kind": "fact",
-      "text": "my spare phone is a Pixel 4a and it runs solus",
+      "text": "my spare phone is a Pixel 4a and it runs stick",
       "age_days": 6,
       "shape": "device"
     },
@@ -253,18 +253,18 @@
       "why": "a deadline"
     },
     {
-      "id": "solus-written",
+      "id": "stick-written",
       "shape": "project",
-      "query": "what is solus written in",
-      "expect": "f-solus",
+      "query": "what is stick written in",
+      "expect": "f-stick",
       "why": "a project fact"
     },
     {
       "id": "phone-runs",
       "shape": "device",
-      "query": "which phone runs solus",
+      "query": "which phone runs stick",
       "expect": "f-phone",
-      "why": "a device fact, two facts mention solus so the ranking has to choose"
+      "why": "a device fact, two facts mention stick so the ranking has to choose"
     },
     {
       "id": "size-wear",

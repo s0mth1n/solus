@@ -145,9 +145,9 @@ def test_the_program_still_runs_private_from_its_first_line(tmp_path):
     """`python -m stick` owns its process: whatever it writes, even on a
     path that exits early, is private."""
     got = _child("import runpy\n"
-                 "sys.argv = ['solus', '--check', '/nonexistent/config.yaml']\n"
+                 "sys.argv = ['stick', '--check', '/nonexistent/config.yaml']\n"
                  "try:\n"
-                 "    runpy.run_module('solus', run_name='__main__')\n"
+                 "    runpy.run_module('stick', run_name='__main__')\n"
                  "except SystemExit:\n"
                  "    pass\n", tmp_path)
     assert got == 0o600, oct(got)
