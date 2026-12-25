@@ -465,3 +465,17 @@ fn a_relative_date_is_pinned_and_a_second_weekday_is_not_a_correction() {
     assert_eq!(texts.iter().filter(|t| t.contains("Ravi")).count(), 2, "{texts:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_weekly_backup_comes_due_is_taken_and_then_waits() {
+    let dir = std::env::temp_dir().join(format!("stick-weekly-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = stick_store::SqliteStore::open(&dir).unwrap();
+    let now = 1_798_286_400.0;
+    assert!(stick_store::backup::weekly_due(&store, &dir, now), "never backed up");
+    assert!(!stick_store::backup::weekly_due(&store, &dir, now + 60.0), "just tried");
+    store.take_backup_snapshot(now).unwrap();
+    assert!(!stick_store::backup::weekly_due(&store, &dir, now + 86_400.0));
+    assert!(stick_store::backup::weekly_due(&store, &dir, now + 8.0 * 86_400.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}

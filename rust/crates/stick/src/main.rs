@@ -792,6 +792,18 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                                 let _ = agent.autonomous_say(&line, "safety", None, None).await;
                             }
                         }
+                        // A consistent copy of the database once a week.
+                        if backup::weekly_due(sqlite.as_ref(), &data_dir, ts) {
+                            let line = match sqlite.take_backup_snapshot(ts) {
+                                Ok(backup::SnapshotOutcome::BadIntegrity { .. }) => Some("The weekly backup failed its integrity check, so I deleted it. Your live data opened fine when I copied it.".to_string()),
+                                Ok(backup::SnapshotOutcome::Unchecked { reason, .. }) => Some(format!("I could not run the integrity check on this week's backup ({reason}), so I kept the file.")),
+                                Ok(_) => None,
+                                Err(e) => Some(format!("I could not back up the database this week: {e}")),
+                            };
+                            if let Some(line) = line {
+                                let _ = agent.autonomous_say(&line, "safety", None, None).await;
+                            }
+                        }
                         // Said once a day at 80% of the budget and once at it.
                         for kind in stick_store::usage::pending_notices(sqlite.as_ref(), &tz_name, ts) {
                             let line = if kind == "80" {

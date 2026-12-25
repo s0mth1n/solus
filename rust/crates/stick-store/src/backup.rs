@@ -484,6 +484,33 @@ pub fn boot_line(store: &dyn Store, data_dir: &Path, now: f64, stale_days: f64) 
     format_line(&v)
 }
 
+/// Whether a weekly snapshot should be taken now. A week after the newest
+/// one, and at most one try in six hours so a failing disk is not hammered.
+pub fn weekly_due(store: &dyn Store, data_dir: &Path, now: f64) -> bool {
+    const WEEK_S: f64 = 7.0 * 86_400.0;
+    const RETRY_S: f64 = 6.0 * 3600.0;
+    let newest = restore_points(data_dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.kind == "snapshot")
+        .map(|r| stamp_to_epoch(&r.stamp))
+        .fold(0.0, f64::max);
+    if newest > 0.0 && now - newest < WEEK_S {
+        return false;
+    }
+    let tried = store
+        .kv_get("backup_tried_ts")
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    if now - tried < RETRY_S {
+        return false;
+    }
+    let _ = store.kv_set("backup_tried_ts", &now.to_string());
+    true
+}
+
 /// Take a weekly online snapshot, verify its integrity (deleting only if the
 /// check RAN and FAILED, keeping if unchecked), rotate to `KEEP_WEEKLY`, and
 /// report whether off-host Telegram upload fits within `MAX_UPLOAD_BYTES`.
