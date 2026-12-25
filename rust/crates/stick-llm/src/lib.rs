@@ -74,6 +74,7 @@ pub struct ProviderChain {
     store: Option<Arc<dyn Store>>,
     client: reqwest::Client,
     state: Mutex<PoolState>,
+    front_reasoning: String,
 }
 
 impl ProviderChain {
@@ -100,6 +101,7 @@ impl ProviderChain {
             store,
             client,
             state: Mutex::new(PoolState::default()),
+            front_reasoning: "none".to_string(),
         };
         chain.load_pool_state();
         Ok(chain)
@@ -109,13 +111,15 @@ impl ProviderChain {
         cfg: &stick_core::Config,
         store: Option<Arc<dyn Store>>,
     ) -> Result<Self, ProviderError> {
-        Self::new(
+        let mut chain = Self::new(
             cfg.providers.clone(),
             cfg.env_overrides.clone(),
             Arc::new(OsEnv),
             Arc::new(SystemClock),
             store,
-        )
+        )?;
+        chain.front_reasoning = cfg.front_reasoning_default.clone();
+        Ok(chain)
     }
 
     pub fn last_served(&self) -> Option<String> {
@@ -420,6 +424,8 @@ impl ProviderChain {
             body["tools"] = Value::Array(tools_json);
             body["tool_choice"] = Value::String("auto".to_string());
         }
+
+        apply_reasoning(p, req, &self.front_reasoning, &mut body);
 
         let resp = self
             .client
@@ -1197,6 +1203,34 @@ fn err_words(body: &str, key: &str) -> String {
 
 fn truncate(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
+}
+
+/// How hard a front turn thinks (Python `_apply_reasoning`). Thinking models
+/// default to thinking, which costs seconds on a one-line question; job
+/// requests keep the provider's own default.
+fn apply_reasoning(p: &ProviderConfig, req: &ChatRequest, front: &str, body: &mut Value) {
+    if req.background {
+        return;
+    }
+    let lists = |level: &str| p.reasoning_levels.iter().any(|l| l == level);
+    let asked = req.reasoning_level.as_deref().filter(|l| lists(l));
+    let level = match asked {
+        Some(level) => Some(level),
+        None if req.light && lists("none") => Some("none"),
+        None if lists(front) => Some(front),
+        None => None,
+    };
+    if let Some(level) = level {
+        body["reasoning_effort"] = json!(level);
+        if asked.is_some() && p.base_url.contains("openrouter") {
+            body["reasoning"] = json!({ "effort": level });
+        }
+        if level == "none" && p.base_url.contains("integrate.api.nvidia.com") {
+            body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+        }
+    } else if req.light && p.base_url.contains("api.z.ai") {
+        body["thinking"] = json!({ "type": "disabled" });
+    }
 }
 
 /// The request shape of one message: text, or text and pictures.

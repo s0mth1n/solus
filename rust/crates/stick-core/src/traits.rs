@@ -100,6 +100,8 @@ pub trait Channel: Send + Sync {
             message: "this channel cannot send files".to_string(),
         })
     }
+    /// Show that an answer is being written.
+    async fn typing(&self, _chat_id: i64, _thread_id: Option<i64>) {}
     fn commit_offset(&self);
     fn rollback_offset(&self);
     fn allowed_users(&self) -> Vec<i64>;

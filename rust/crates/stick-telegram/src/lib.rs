@@ -555,6 +555,14 @@ impl Channel for TelegramClient {
         })
     }
 
+    async fn typing(&self, chat_id: i64, thread_id: Option<i64>) {
+        let mut payload = json!({ "chat_id": chat_id, "action": "typing" });
+        if let Some(thread) = thread_id {
+            payload["message_thread_id"] = json!(thread);
+        }
+        let _ = self.post("sendChatAction", &payload).await;
+    }
+
     async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
         let has_buttons = !msg.buttons.is_empty();
         let body = if has_buttons {

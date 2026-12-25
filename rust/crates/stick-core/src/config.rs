@@ -117,6 +117,8 @@ pub struct Config {
     pub goal_max_steps: usize,
     pub goal_max_minutes: u64,
     pub providers: Vec<ProviderConfig>,
+    /// Effort a front turn asks for, when the provider lists it.
+    pub front_reasoning_default: String,
     pub data_dir: PathBuf,
     pub max_workers: usize,
     pub front_max_steps: usize,
@@ -459,6 +461,7 @@ impl Config {
             goal_max_steps,
             goal_max_minutes,
             providers,
+            front_reasoning_default: get_str(obj, "front_reasoning_default", "none"),
             data_dir,
             max_workers: limits.map(|m| get_u64(m, "workers", 4)).unwrap_or(4) as usize,
             front_max_steps: limits

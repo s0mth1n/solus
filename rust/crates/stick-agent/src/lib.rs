@@ -2374,6 +2374,7 @@ impl Agent {
             .store
             .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
 
+        let typing = Typing::start(Arc::clone(&self.shared.channel), ev.chat_id, ev.thread_id);
         let made: Arc<Mutex<Vec<String>>> = Arc::default();
         let (raw_reply, stage) =
             run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref(), &made).await;
@@ -2386,6 +2387,7 @@ impl Agent {
             store_ref.task_get(n).ok().flatten().is_some()
         });
 
+        drop(typing);
         let sent_ok =
             send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, stage == "answered").await;
         let made: Vec<String> = made.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -2762,6 +2764,27 @@ async fn maybe_steer(
         }
     }
     None
+}
+
+/// The "typing…" line, renewed while a turn runs and gone when it is dropped.
+struct Typing(tokio::task::JoinHandle<()>);
+
+impl Typing {
+    fn start(channel: Arc<dyn Channel>, chat_id: i64, thread_id: Option<i64>) -> Self {
+        Self(tokio::spawn(async move {
+            // Telegram forgets it after five seconds; five minutes is enough.
+            for _ in 0..75 {
+                channel.typing(chat_id, thread_id).await;
+                tokio::time::sleep(Duration::from_secs(4)).await;
+            }
+        }))
+    }
+}
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 async fn run_front_loop(
