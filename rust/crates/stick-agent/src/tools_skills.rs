@@ -1,5 +1,5 @@
 //! Group 5 skills and code-help tools:
-//! `skill_read`, `skill_save`, `skill_manage`, `use_toolsets`, `tool_search`,
+//! `skill_read`, `skill_save`, `skill_manage`, 
 //! `edit_code`, `verify`, `command_history`.
 
 #![deny(unsafe_code)]
@@ -24,12 +24,6 @@ use stick_safety::{carddisplay, deny, egress, redact as safe_redact, risk};
 const MAX_LEARNED_SKILLS: usize = 40;
 const SKILL_BODY_CAP: usize = 6000;
 const CMDHIST_KV: &str = "cmdhist:recent";
-
-/// Catalog hook for `tool_search` so it sees every registered tool name and
-/// description across front and worker registries.
-pub(crate) trait SpecCatalog: Send + Sync {
-    fn all_specs(&self) -> Vec<(String, String, &'static str)>;
-}
 
 // ---------------- skill helpers ----------------
 
@@ -424,323 +418,6 @@ impl Tool for SkillManageTool {
     }
 }
 
-// ---------------- use_toolsets & tool_search ----------------
-
-pub(crate) fn toolsets() -> &'static [(&'static str, &'static [&'static str])] {
-    &[
-        ("web", &["web_search", "web_fetch", "web_research"]),
-        (
-            "files",
-            &[
-                "read_file", "read_document", "read_receipt", "expense_sheet",
-                "expense_total", "receipt_currency", "write_file", "list_files",
-                "search_files", "documents", "project_map", "pdf", "spreadsheet",
-                "slides", "edit_document", "image_generate", "restore_file",
-                "task_changes", "file_done", "send_download", "verify_code",
-            ],
-        ),
-        (
-            "shell",
-            &[
-                "shell", "execute_code", "start_command", "worktree",
-                "command_status", "stop_command", "list_commands", "verify",
-                "wasm_tool", "command_history", "edit_code", "code_patch", "edit_set",
-            ],
-        ),
-        (
-            "memory",
-            &[
-                "remember", "recall", "fact_history", "people_audit",
-                "mark_new_topic", "recall_why", "memory_age", "memory_refresh",
-                "memory_export", "memory_timeline", "forget", "memory_update",
-                "memory_file", "memory_list", "memory_pin", "commitment",
-                "constraint", "history_search",
-            ],
-        ),
-        (
-            "schedule",
-            &["set_reminder", "schedule_task", "schedule_job", "list_schedules", "list_reminders", "manage_schedule", "watch", "watch_stop"],
-        ),
-        ("changes", &["change"]),
-        ("skills", &["skill_read", "skill_save", "skill_manage", "skills_admin", "skill_hub"]),
-        ("recipes", &["recipe_save", "recipe_run", "recipe_list"]),
-        ("world", &["weather", "convert", "date_math", "maps", "world_facts"]),
-        ("people", &["person", "send_person", "group_digest", "group_memory", "group_state"]),
-        ("his", &["his_things", "day_view"]),
-        ("settings", &["agent_settings", "set_setting", "messaging_admin", "service_set"]),
-        ("mail", &["mail_search", "mail_read", "mail_send", "mail_draft"]),
-        ("mailbox", &["mailbox_search", "mailbox_read", "mailbox_send"]),
-        ("calendar", &["calendar_list", "calendar_freebusy", "calendar_manage"]),
-        ("drive", &["drive_search", "drive_read", "drive_list", "drive_upload"]),
-        ("sheets", &["sheet_create", "sheet_read", "sheet_update"]),
-        ("docs", &["docs_read", "docs_structure", "docs_create", "google_connect"]),
-        ("home", &["home_devices", "home_state", "home_turn_on", "home_turn_off", "home_set_temperature"]),
-        ("tasks", &["delegate_task", "delegate_group", "task_status", "list_tasks", "stop_task", "note_task", "plan_update", "briefcase", "need_access", "redirect_task", "resume_task"]),
-        ("work", &["work_state"]),
-        ("admin", &[]),
-        ("browser", &["generate_password"]),
-        ("phone", &[]),
-        ("mcp", &[]),
-        ("plugins", &[]),
-    ]
-}
-
-fn toolset_of(name: &str) -> &'static str {
-    for &(group, members) in toolsets() {
-        if members.contains(&name) {
-            return group;
-        }
-    }
-    if name.starts_with("browser_") {
-        "browser"
-    } else if name.starts_with("phone_") {
-        "phone"
-    } else if name.starts_with("mcp__") {
-        "mcp"
-    } else if name.starts_with("plugin__") {
-        "plugins"
-    } else {
-        "general"
-    }
-}
-
-fn validate_toolsets(names: &[String]) -> Option<String> {
-    let valid: HashSet<&str> = toolsets().iter().map(|(g, _)| *g).collect();
-    let bad: Vec<&str> = names
-        .iter()
-        .map(String::as_str)
-        .filter(|s| !valid.contains(*s))
-        .collect();
-    if bad.is_empty() {
-        None
-    } else {
-        let mut all: Vec<&str> = valid.into_iter().collect();
-        all.sort_unstable();
-        Some(format!(
-            "unknown toolset(s): {}. Valid: {}",
-            bad.join(", "),
-            all.join(", ")
-        ))
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct ToolsetState {
-    scopes: Mutex<HashMap<String, (HashSet<String>, HashSet<String>)>>,
-}
-
-impl ToolsetState {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-}
-
-pub struct UseToolsetsTool {
-    state: Arc<ToolsetState>,
-}
-
-impl UseToolsetsTool {
-    pub(crate) fn new(state: Arc<ToolsetState>) -> Self {
-        Self { state }
-    }
-}
-
-#[async_trait]
-impl Tool for UseToolsetsTool {
-    fn spec(&self) -> ToolSpec {
-        ToolSpec {
-            name: "use_toolsets".to_string(),
-            description: "Enable or disable tool groups for this turn (web, files, shell, memory, schedule, skills, settings, tasks, mail, calendar, drive, docs, browser, phone, mcp). The settings group (model, messaging platforms, shell/browser/phone service) starts OFF: enable it before changing any of those. 'enable' REPLACES the enabled set: pass every group you want on, an empty list turns all groups off. 'disable' is one-way for the rest of the turn. Call with no arguments to see the current state.".to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "enable": {"type": "array", "items": {"type": "string"}},
-                    "disable": {"type": "array", "items": {"type": "string"}}
-                },
-                "required": []
-            }),
-        }
-    }
-
-    fn access_mode(&self) -> AccessMode {
-        AccessMode::ReadOnly
-    }
-
-    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let scope = ctx
-            .task_id
-            .map(|t| format!("task:{t}"))
-            .unwrap_or_else(|| format!("chat:{}", ctx.chat_id));
-        let enable_in: Option<Vec<String>> = args.get("enable").and_then(Value::as_array).map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
-                .filter(|s| !s.is_empty())
-                .collect()
-        });
-        let disable_in: Option<Vec<String>> = args.get("disable").and_then(Value::as_array).map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
-                .filter(|s| !s.is_empty())
-                .collect()
-        });
-        if let Some(ref list) = enable_in {
-            if let Some(err) = validate_toolsets(list) {
-                return Ok(ToolOutput::err(err));
-            }
-        }
-        if let Some(ref list) = disable_in {
-            if let Some(err) = validate_toolsets(list) {
-                return Ok(ToolOutput::err(err));
-            }
-        }
-        let mut g = self.state.scopes.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = g.entry(scope).or_insert_with(|| {
-            let defaults: HashSet<String> = toolsets()
-                .iter()
-                .map(|(name, _)| (*name).to_string())
-                .filter(|n| n != "settings" && n != "admin")
-                .collect();
-            (defaults, HashSet::new())
-        });
-        if let Some(en) = enable_in {
-            entry.0 = en.into_iter().filter(|n| !entry.1.contains(n)).collect();
-        }
-        if let Some(dis) = disable_in {
-            for d in dis {
-                entry.0.remove(&d);
-                entry.1.insert(d);
-            }
-        }
-        let mut en_sorted: Vec<&str> = entry.0.iter().map(String::as_str).collect();
-        en_sorted.sort_unstable();
-        let mut dis_sorted: Vec<&str> = entry.1.iter().map(String::as_str).collect();
-        dis_sorted.sort_unstable();
-        let dis_note = if dis_sorted.is_empty() {
-            String::new()
-        } else {
-            format!("; disabled (one-way): {}", dis_sorted.join(", "))
-        };
-        Ok(ToolOutput::ok(format!(
-            "Recorded toolsets for this scope — enabled: {}{dis_note}.",
-            en_sorted.join(", ")
-        )))
-    }
-}
-
-fn hint_keywords(tool_name: &str) -> &'static [&'static str] {
-    match tool_name {
-        "mail_search" | "mail_read" | "mail_send" | "mail_draft" => &["email", "gmail", "inbox", "mail"],
-        "mailbox_search" | "mailbox_read" | "mailbox_send" => &["imap", "smtp", "email", "mailbox"],
-        "calendar_list" | "calendar_freebusy" | "calendar_manage" => &["meeting", "calendar", "event", "free", "slot"],
-        "drive_search" | "drive_list" | "drive_read" | "drive_upload" => &["google drive", "cloud", "upload", "drive"],
-        "docs_read" | "docs_structure" | "docs_create" => &["google doc", "document", "docs"],
-        "sheet_read" | "sheet_create" | "sheet_update" => &["google sheet", "spreadsheet", "sheets"],
-        "spreadsheet" => &["excel", "xlsx", "spreadsheet", "table"],
-        "pdf" => &["pdf", "brief", "report"],
-        "slides" | "edit_document" => &["powerpoint", "pptx", "deck", "slides"],
-        "weather" => &["forecast", "rain", "temperature", "weather"],
-        "maps" => &["distance", "route", "where", "geocode", "maps"],
-        "convert" => &["currency", "units", "convert", "exchange"],
-        "date_math" => &["weekday", "days between", "date"],
-        "expense_sheet" | "expense_total" | "receipt_currency" => &["receipt", "invoice", "spend", "expense"],
-        "edit_code" | "code_patch" => &["patch", "modify", "diff", "edit code"],
-        "verify" => &["test", "build", "check", "verify"],
-        "command_history" => &["history", "ran", "commands"],
-        "skill_read" | "skill_save" | "skill_manage" => &["guide", "procedure", "skill"],
-        _ => &[],
-    }
-}
-
-pub struct ToolSearchTool {
-    catalog: Arc<dyn SpecCatalog>,
-}
-
-impl ToolSearchTool {
-    pub(crate) fn new(catalog: Arc<dyn SpecCatalog>) -> Self {
-        Self { catalog }
-    }
-}
-
-#[async_trait]
-impl Tool for ToolSearchTool {
-    fn spec(&self) -> ToolSpec {
-        ToolSpec {
-            name: "tool_search".to_string(),
-            description: "Find a tool this build has that you were not offered this turn. Search by what you want to do ('send a message to someone on WhatsApp', 'make a spreadsheet', 'read a pdf'). It answers with the matching tools and the group each belongs to; a tool in a group you do not have needs use_toolsets to switch that group on. If nothing matches it says so and nothing changes: the tools you already have stay exactly as they are.".to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "limit": {"type": "integer", "description": "how many matches to name, default 5"}
-                },
-                "required": ["query"]
-            }),
-        }
-    }
-
-    fn access_mode(&self) -> AccessMode {
-        AccessMode::ReadOnly
-    }
-
-    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let query = str_arg(&args, "query").to_ascii_lowercase();
-        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5).clamp(1, 10) as usize;
-        let tokens: Vec<&str> = query
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|t| t.len() >= 2)
-            .collect();
-        if tokens.is_empty() {
-            return Err(ToolError::InvalidArgs("query is required".to_string()));
-        }
-        let mut seen = HashSet::new();
-        let mut scored: Vec<(i32, String, String, &'static str)> = Vec::new();
-        for (name, desc, role) in self.catalog.all_specs() {
-            if !seen.insert(name.clone()) {
-                continue;
-            }
-            let nl = name.to_ascii_lowercase();
-            let dl = desc.to_ascii_lowercase();
-            let group = toolset_of(&name);
-            let hints = hint_keywords(&name);
-            let mut score = 0i32;
-            for tok in &tokens {
-                if nl == *tok {
-                    score += 10;
-                } else if nl.contains(tok) {
-                    score += 5;
-                }
-                if group.contains(tok) {
-                    score += 4;
-                }
-                if hints.iter().any(|h| h.contains(tok)) {
-                    score += 4;
-                }
-                if dl.contains(tok) {
-                    score += 2;
-                }
-            }
-            if score > 0 {
-                scored.push((score, name, desc, role));
-            }
-        }
-        if scored.is_empty() {
-            return Ok(ToolOutput::ok(format!(
-                "No tools matched \"{query}\". Nothing changed."
-            )));
-        }
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let lines: Vec<String> = scored
-            .into_iter()
-            .take(limit)
-            .map(|(_, name, desc, role)| {
-                let grp = toolset_of(&name);
-                format!("- {name} [{grp}, {role}]: {}", clip_str(&desc, 120))
-            })
-            .collect();
-        Ok(ToolOutput::ok(lines.join("\n")))
-    }
-}
-
 // ---------------- edit_code ----------------
 
 pub struct EditCodeTool {
@@ -1022,17 +699,6 @@ mod tests {
     use stick_core::clock::FakeClock;
     use stick_store::SqliteStore;
 
-    struct FakeCatalog;
-
-    impl SpecCatalog for FakeCatalog {
-        fn all_specs(&self) -> Vec<(String, String, &'static str)> {
-            vec![
-                ("spreadsheet".to_string(), "Write an xlsx spreadsheet file.".to_string(), "worker"),
-                ("weather".to_string(), "Forecast for a place.".to_string(), "front"),
-            ]
-        }
-    }
-
     #[tokio::test]
     async fn skills_save_read_manage_and_lint_secrets() {
         let tmp = std::env::temp_dir().join(format!("stick-sk1-{}", std::process::id()));
@@ -1070,24 +736,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn toolsets_search_edit_code_and_cmdhist_work() {
+    async fn edit_code_and_cmdhist_work() {
         let tmp = std::env::temp_dir().join(format!("stick-sk2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let out_dir = tmp.join("out");
         fs::create_dir_all(&out_dir).unwrap();
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&tmp).unwrap());
         let ctx = ToolContext::front(tmp.clone(), 1, None, None);
-
-        let ts = UseToolsetsTool::new(Arc::new(ToolsetState::new()));
-        let bad = ts.call(json!({"enable":["bogus"]}), &ctx).await.unwrap();
-        assert!(!bad.ok);
-        let ok = ts.call(json!({"enable":["files","web"],"disable":["web"]}), &ctx).await.unwrap();
-        assert!(ok.ok);
-        assert!(ok.text.contains("disabled (one-way): web"));
-
-        let search = ToolSearchTool::new(Arc::new(FakeCatalog));
-        let sout = search.call(json!({"query":"excel"}), &ctx).await.unwrap();
-        assert!(sout.text.contains("spreadsheet [files, worker]"));
 
         // edit_code refuses multiple files and demands approval card on single file.
         fs::write(out_dir.join("app.py"), "x = 1\n").unwrap();

@@ -10,7 +10,7 @@ use crate::tools_everyday::{self, ConfigAccess};
 use crate::tools_files;
 use crate::tools_google;
 use crate::tools_money::{self, ToolRunner};
-use crate::tools_skills::{self, SpecCatalog, ToolsetState};
+use crate::tools_skills;
 use crate::{AgentShared, WeakAgentOps};
 use async_trait::async_trait;
 use serde_json::Value;
@@ -55,30 +55,6 @@ impl ToolRunner for WeakAgentRunner {
     }
 }
 
-struct WeakAgentCatalog(Weak<AgentShared>);
-
-impl SpecCatalog for WeakAgentCatalog {
-    fn all_specs(&self) -> Vec<(String, String, &'static str)> {
-        let Some(shared) = self.0.upgrade() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        {
-            let front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
-            for s in front.specs(false) {
-                out.push((s.name, s.description, "front"));
-            }
-        }
-        {
-            let worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
-            for s in worker.specs(false) {
-                out.push((s.name, s.description, "worker"));
-            }
-        }
-        out
-    }
-}
-
 /// Register all ported extended tools onto `front_tools` and `worker_tools`.
 /// Safe to call from `Agent::new`, `rebind_ops`, and `with_config`.
 /// Never holds more than one mutex lock at a time.
@@ -86,9 +62,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
     let broker: Arc<dyn ApprovalBroker> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
     let cfg_access: Arc<dyn ConfigAccess> = Arc::new(WeakAgentCfg(Arc::downgrade(shared)));
     let runner: Arc<dyn ToolRunner> = Arc::new(WeakAgentRunner(Arc::downgrade(shared)));
-    let catalog: Arc<dyn SpecCatalog> = Arc::new(WeakAgentCatalog(Arc::downgrade(shared)));
     let nonces = Arc::new(ApprovalNonces::new());
-    let toolsets = Arc::new(ToolsetState::new());
     let sh_cfg = shared.shell_config();
     let cfg_opt = shared
         .cfg_snapshot
@@ -199,8 +173,6 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         Arc::new(tools_skills::SkillReadTool::new(Arc::clone(&shared.store)));
     let skill_save: Arc<dyn Tool> = Arc::new(tools_skills::SkillSaveTool);
     let skill_manage: Arc<dyn Tool> = Arc::new(tools_skills::SkillManageTool);
-    let use_toolsets: Arc<dyn Tool> = Arc::new(tools_skills::UseToolsetsTool::new(toolsets));
-    let tool_search: Arc<dyn Tool> = Arc::new(tools_skills::ToolSearchTool::new(catalog));
     let edit_code: Arc<dyn Tool> = Arc::new(tools_skills::EditCodeTool::new(
         sh_cfg.clone(),
         Arc::clone(&nonces),
@@ -250,8 +222,6 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         front.register(Arc::clone(&skill_read));
         front.register(Arc::clone(&skill_save));
         front.register(Arc::clone(&skill_manage));
-        front.register(Arc::clone(&use_toolsets));
-        front.register(Arc::clone(&tool_search));
         front.register(Arc::clone(&edit_code));
         front.register(Arc::clone(&verify));
         front.register(Arc::clone(&command_history));
@@ -352,8 +322,6 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         worker.register(skill_read);
         worker.register(skill_save);
         worker.register(skill_manage);
-        worker.register(use_toolsets);
-        worker.register(tool_search);
         worker.register(edit_code);
         worker.register(verify);
         worker.register(command_history);
