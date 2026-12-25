@@ -1,6 +1,6 @@
 # Stick in Rust: what is done
 
-Last updated: 26 Dec 2026. Branch `work/rust`. Nothing has been pushed.
+Last updated: 26 Dec 2026. On `main` (local). Nothing has been pushed.
 
 **Read this first:** nothing here has run against real Telegram or a real
 server. "Works" below means it passed against a fake Telegram. A real model has
@@ -74,7 +74,9 @@ correctly. Nothing is called perfect.
 | ✅ | Old Python chats, memory and reminders carry over |
 | ⬜ | Search by meaning: a question sharing no word with the fact can still miss |
 | ⬜ | Nightly tidy-up of memory (merging, cleaning) |
-| 🟠 | A correction like "no wait, 7pm not 6" relies on the model (Python handles it in code) |
+| ✅ | "Tomorrow" and "next Friday" are stored with the real date beside your words |
+| ✅ | 20 sample corrections come out the same as in Python |
+| ✅ | You can edit your profile notes by chat (`memory_file`) |
 | 🟡 | Vault, people, groups, timeline, memory files: merged (ported by `freebuff`) |
 
 How well facts are picked out of a message depends on the model, and no real
@@ -84,11 +86,11 @@ model has been tried. The recall test is small (21 questions, invented).
 
 | | What |
 | --- | --- |
-| 🟡 | 54 more tools merged (Google mail, calendar, Drive, weather, money, skills), written by `agy`; code tests pass |
+| ✅ | Each message now carries 60 tool descriptions instead of 99, like Python, so it costs about half as much of a free quota |
+| ✅ | Messaging someone else for you: nothing leaves until you tap the card |
+| 🟡 | Google mail, calendar, Drive, weather, money, skills, code review, memory and people tools: code tests pass |
 | ✅ | Turning something on asks first, including when "undo" would turn it back on |
-| 🟡 | Those 54 were reviewed for approvals and command running, not line by line |
 | 🟡 | Photos of receipts are read and checked (`read_receipt`) |
-| 🟠 | About 37 Python tools are still missing: code review and fixing, managing memory by chat, people and groups, a few everyday ones. Being ported |
 | 🟠 | Google tools have never run against a real account |
 | 🟡 | Web search and page reading (never tried on the real internet from Rust) |
 
@@ -113,8 +115,12 @@ About 250 functions were ported and nothing called them. The serious ones:
 | ✅ | Log lines kept credentials nobody had registered | Fixed |
 | ✅ | Model calls were never counted, so the daily budget never stopped anything | Fixed |
 | ✅ | No command history, no self-check of the server | Fixed |
-| 🟠 | **The web browser: no browser tool is connected at all** | `agy` next |
-| 🟠 | External tool servers (MCP) listed in the config are ignored | `agy` next |
+| 🟠 | **The web browser: no browser tool is connected at all** | `agy` is connecting it now |
+| 🟠 | External tool servers (MCP) listed in the config are ignored | `agy`, after the browser |
+| ✅ | A blocked job never resumed when you said the access was in place | Fixed |
+| ✅ | A request the model called too long failed instead of being shortened | Fixed |
+| ✅ | After a crash it did not say how long it had been down | Fixed |
+| ✅ | With no model that can see pictures, sending one broke the turn | Fixed |
 | 🟠 | The rest of the list | Being worked through |
 
 ## Found with a real model and fixed
@@ -140,20 +146,23 @@ renamed by hand first. Git history and old branches still carry the old name.
 
 ## Left out on purpose (for now)
 
-Phone app and its API, WhatsApp, developer-only scoring tools, rehearsal,
-desktop and phone control. See `PORT.md`.
+Phone app and its API, developer-only scoring tools, rehearsal, desktop and
+phone control. See `PORT.md`.
 
-## Not checked yet
+## Not done yet
 
-- The 95 rules in `docs/VISION.md`: 44 are ticked for Rust in
-  `VISION_CHECKLIST.md`. The other 51 may work but have no proof yet; see
-  `VISION_GAPS.md`.
+- WhatsApp, pairing for unknown senders, incoming webhooks, skill drafting and
+  short-lived file links: queued for `agy` after the browser.
+- The 95 rules in `docs/VISION.md`: 50 are ticked with a test. The other 45
+  may work but have no proof yet; see `VISION_GAPS.md`.
+- The Python backend is still in the repository. It goes once the port is
+  complete.
 - Old branches: not yet sorted into keep or delete.
 
 ## Numbers
 
-- Tests: 405 passing, 0 failing.
-- Code: about 102,000 lines of Rust; the Python it replaces is about 186,000.
+- Tests: 434 passing, 0 failing.
+- Code: about 123,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
 
