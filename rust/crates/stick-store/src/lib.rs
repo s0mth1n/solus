@@ -41,6 +41,8 @@ pub struct SqliteStore {
     data_dir: PathBuf,
     db_path: PathBuf,
     conn: Mutex<Connection>,
+    /// His timezone: the day a fact was told is his day.
+    timezone: std::sync::RwLock<String>,
     pub migration: MigrationReport,
     pub recovered_from: Option<String>,
     pub restored_backup: Option<String>,
@@ -55,6 +57,10 @@ impl SqliteStore {
     /// 5. Build post-adoption indexes.
     /// 6. Verify `missing_columns` is empty.
     /// 7. Install `vault_fts` unindex triggers.
+    pub fn set_timezone(&self, tz: &str) {
+        *self.timezone.write().unwrap_or_else(|e| e.into_inner()) = tz.to_string();
+    }
+
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         let data_dir = data_dir.as_ref().to_path_buf();
         fs::create_dir_all(&data_dir).map_err(|e| StoreError::Io(e.to_string()))?;
@@ -148,6 +154,7 @@ impl SqliteStore {
             data_dir,
             db_path,
             conn: Mutex::new(conn),
+            timezone: std::sync::RwLock::new("UTC".to_string()),
             migration: report,
             recovered_from,
             restored_backup,

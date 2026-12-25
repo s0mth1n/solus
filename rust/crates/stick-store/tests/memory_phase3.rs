@@ -437,3 +437,31 @@ fn test_v37_decisions_ledger_supersedes_and_keeps_both() {
     assert_eq!(live[0].decision, "buy the Dell XPS");
     assert!(st.memory_all_raw(10).unwrap().is_empty());
 }
+
+#[test]
+fn a_relative_date_is_pinned_and_a_second_weekday_is_not_a_correction() {
+    let dir = std::env::temp_dir().join(format!("stick-dates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = stick_store::SqliteStore::open(&dir).unwrap();
+    store.set_timezone("UTC");
+    let say = |text: &str, ts: f64| {
+        let mut req = stick_core::MemoryWriteRequest::owner_fact(text, ts);
+        req.source = Some("chat".to_string());
+        stick_core::Store::remember(&store, &req).unwrap();
+    };
+    // 2026-12-26 12:00 UTC.
+    say("the plumber comes tomorrow", 1_798_286_400.0);
+    say("the meeting with Ravi is on Monday", 1_798_286_401.0);
+    say("the meeting with Ravi is on Wednesday", 1_798_286_402.0);
+    let texts: Vec<String> = stick_core::Store::memory_all_live(&store, 10)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.text)
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("tomorrow = Sunday 2026-12-27")),
+        "{texts:?}"
+    );
+    assert_eq!(texts.iter().filter(|t| t.contains("Ravi")).count(), 2, "{texts:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

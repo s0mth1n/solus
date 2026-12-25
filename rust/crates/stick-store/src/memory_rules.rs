@@ -694,8 +694,14 @@ pub fn dates_agree(a: &str, b: &str) -> bool {
 /// True when `a` and `b` share the exact same subject, both carry values of the
 /// same kind, and their values differ (so `b` replaces `a` at write time).
 pub fn value_swap(old_text: &str, new_text: &str) -> bool {
-    let (os, ov) = subject_and_values(old_text);
-    let (ns, nv) = subject_and_values(new_text);
+    let (os, mut ov) = subject_and_values(old_text);
+    let (ns, mut nv) = subject_and_values(new_text);
+    // A weekday alone is not a changeable value: "with Ravi on Monday" and
+    // "with Ravi on Wednesday" can be two meetings. A real move says so, and
+    // `cued_word_change` reads that.
+    let numbered = |v: &String| v.chars().any(|c| c.is_ascii_digit());
+    ov.retain(numbered);
+    nv.retain(numbered);
     if os.is_empty() || ov.is_empty() || nv.is_empty() {
         return false;
     }

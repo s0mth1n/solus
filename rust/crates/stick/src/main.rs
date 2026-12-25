@@ -546,6 +546,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
 
     let dir_lock = dirlock::claim(&cfg.data_dir, true).map_err(|e| e.to_string())?;
     let sqlite = Arc::new(SqliteStore::open(&cfg.data_dir).map_err(|e| e.to_string())?);
+    sqlite.set_timezone(&cfg.timezone);
     let tightened = modes::harden(&cfg.data_dir, false);
     if !tightened.is_empty() {
         eprintln!("[stick] {}", modes::summary(&tightened));

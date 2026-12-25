@@ -489,6 +489,14 @@ pub fn annotate(text: &str, today: NaiveDate) -> String {
     )
 }
 
+/// `annotate` with today given as "YYYY-MM-DD".
+pub fn annotate_day(text: &str, today: &str) -> String {
+    match NaiveDate::parse_from_str(today, "%Y-%m-%d") {
+        Ok(day) => annotate(text, day),
+        Err(_) => text.to_string(),
+    }
+}
+
 /// A duration in the shortest unit that still carries what is left.
 pub fn dur(seconds: f64) -> String {
     let s = seconds.max(0.0);

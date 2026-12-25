@@ -222,6 +222,7 @@ fn insert_single_fact(
     req: &MemoryWriteRequest,
     raw_text: &str,
     owner_write: bool,
+    today: &str,
 ) -> Result<MemoryWriteOutcome, StoreError> {
     let cleaned = mr::neutralize_boundaries(&redact_literals(raw_text));
     if cleaned.is_empty() {
@@ -253,6 +254,8 @@ fn insert_single_fact(
     if text.is_empty() {
         return Ok(MemoryWriteOutcome::Deduplicated);
     }
+    // "Tomorrow" means nothing next week: keep his words and add the date.
+    let text = stick_web::dates::annotate_day(&text, today);
 
     // Tombstone check: owner restating a forgotten fact lifts the tombstone;
     // non-owner re-extraction is refused.
@@ -410,15 +413,18 @@ impl SqliteStore {
         }
 
         let parts = mr::split_two_facts(&req.text);
+        let tz = self.timezone.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let today = stick_core::tz::fmt_in(&tz, req.ts.unwrap_or(req.now), "%Y-%m-%d")
+            .unwrap_or_default();
         self.with_conn(|c| {
             let _ = c.execute_batch("BEGIN IMMEDIATE");
             let res = (|| {
                 if parts.len() == 1 {
-                    insert_single_fact(c, req, &parts[0], owner_write)
+                    insert_single_fact(c, req, &parts[0], owner_write, &today)
                 } else {
                     let mut ids = Vec::new();
                     for p in &parts {
-                        if let Some(id) = insert_single_fact(c, req, p, owner_write)?.stored_id() {
+                        if let Some(id) = insert_single_fact(c, req, p, owner_write, &today)?.stored_id() {
                             ids.push(id);
                         }
                     }
