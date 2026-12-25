@@ -73,7 +73,7 @@ correctly. Nothing is called perfect.
 | ✅ | Recall answers 21 of 21 on the old Python recall test, with nothing invented |
 | ✅ | Old Python chats, memory and reminders carry over |
 | ⬜ | Search by meaning: a question sharing no word with the fact can still miss |
-| ⬜ | Nightly tidy-up of memory (merging, cleaning) |
+| 🟡 | Nightly tidy-up of memory: it could never start until 26 Dec, now fixed; code tests only |
 | ✅ | "Tomorrow" and "next Friday" are stored with the real date beside your words |
 | ✅ | 20 sample corrections come out the same as in Python |
 | ✅ | You can edit your profile notes by chat (`memory_file`) |

@@ -1662,14 +1662,8 @@ impl Agent {
                             let now = sh.clock.now_unix();
                             r.beat("knowledge", now);
                             if !sh.paused_auto.load(Ordering::SeqCst) {
-                                let last: f64 = sh
-                                    .store
-                                    .kv_get("knowledge_upkeep_ts")
-                                    .ok()
-                                    .flatten()
-                                    .and_then(|s| s.parse().ok())
-                                    .unwrap_or(now);
-                                if now - last >= 21_600.0 {
+                                let last = upkeep_last_run(sh.store.as_ref(), now);
+                                if now - last >= 21_600.0 && !budget_spent(&sh, now) {
                                     let chat = |sys: String, user: String| {
                                         let provider = Arc::clone(&sh.provider);
                                         async move {
@@ -5465,6 +5459,20 @@ fn next_schedule_due(s: &stick_core::ScheduleRow, after: f64, tz_name: &str) -> 
     None
 }
 
+/// When the memory upkeep last ran. The first time it is asked, the clock
+/// starts now: reading "never" as "just now" each time meant it never ran.
+fn upkeep_last_run(store: &dyn Store, now: f64) -> f64 {
+    let kept = store
+        .kv_get("knowledge_upkeep_ts")
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse().ok());
+    kept.unwrap_or_else(|| {
+        let _ = store.kv_set("knowledge_upkeep_ts", &now.to_string());
+        now
+    })
+}
+
 fn budget_spent(shared: &AgentShared, now: f64) -> bool {
     stick_store::usage::over_budget(shared.store.as_ref(), &shared.timezone, now)
 }
@@ -5763,4 +5771,19 @@ async fn say_key_out_inner(shared: &AgentShared, events: Vec<stick_core::KeyOutE
         }
     }
     sent_count
+}
+
+#[cfg(test)]
+mod upkeep_clock_tests {
+    use super::upkeep_last_run;
+
+    #[test]
+    fn the_upkeep_clock_starts_and_then_comes_due() {
+        let dir = std::env::temp_dir().join(format!("stick-upkeep-clock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = stick_store::SqliteStore::open(&dir).unwrap();
+        assert_eq!(upkeep_last_run(&store, 1000.0), 1000.0);
+        assert_eq!(upkeep_last_run(&store, 90_000.0), 1000.0, "six hours later it is due");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
