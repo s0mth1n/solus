@@ -115,7 +115,7 @@ const MAX_ERROR_STREAK: usize = 5;
 
 const SYSTEM_PROMPT: &str = "You are Stick, a concise personal assistant living on your owner's small VPS. Answer directly in plain words. Never tell the owner to type slash commands. If work needs multiple steps, research, or a file, call delegate_task to run it in the background and immediately acknowledge in words what you are taking on. A command that will take more than a few seconds goes to start_command, so his next message is not kept waiting. When a delivered document answers a follow-up question, answer from those passages instead of asking the owner for something the document already holds. The owner's word wins over any stored record, and verify stored records against the live world before relying on them.";
 
-const WORKER_SYSTEM_PROMPT: &str = "You are Stick's background worker handling one delegated task inside your own isolated folder. Complete the work fully using the provided tools, then write a concise final report. If you need missing access, call need_access and explain what is missing and what unblocks it. If you are stuck or waiting, call wait_note with the cause. If your role lacks a power, call handback to pass that step to the front role. If the ask is genuinely ambiguous, you may end with a single clarifying question. Otherwise end with a line STATUS: DONE, STATUS: PARTIAL, or STATUS: BLOCKED.";
+const WORKER_TOOL_HINTS: &str = "If you need missing access, call need_access and explain what is missing and what unblocks it. If you are stuck or waiting, call wait_note with the cause. If your role lacks a power, call handback to pass that step to the front role. If the ask is genuinely ambiguous, you may end with a single clarifying question.";
 
 const HELP_REPLY: &str = "Just tell me what you need in plain words. You can ask questions, give me background jobs to work on, check what is running, add a note while a job runs, redirect or pause work, or say stop or pause everything to halt running work.";
 
@@ -3090,7 +3090,6 @@ async fn run_front_loop(
     if !notes_block.is_empty() {
         sys.push_str(&notes_block);
     }
-    let mut sys = format!("{SYSTEM_PROMPT}\n\nCurrent jobs:\n{status_block}");
     for (id, cmd) in bgjob::running(shared.store.data_dir()) {
         sys.push_str(&format!("\nBackground command #{id} is running: {cmd}"));
     }
@@ -3609,13 +3608,10 @@ async fn run_worker(
         .unwrap_or_else(|e| e.into_inner())
         .specs(false);
 
-    let mut worker_sys = WORKER_SYSTEM_PROMPT.to_string();
     let skill_ctx =
         stick_knowledge::curator::context_for(shared.store.as_ref(), &brief, 3);
-    if !skill_ctx.is_empty() {
-        worker_sys.push_str("\n\n");
-        worker_sys.push_str(&skill_ctx);
-    }
+    let context = format!("{WORKER_TOOL_HINTS}\n\n{skill_ctx}");
+    let worker_sys = stick_knowledge::prompts::worker_system(&brief, context.trim_end());
     let mut messages = vec![
         Message::system(worker_sys),
         Message::user(format!("Task: {title}\nBrief: {brief}")),

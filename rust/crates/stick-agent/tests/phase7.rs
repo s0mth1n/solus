@@ -1169,3 +1169,57 @@ fn test_v84_app_is_present_but_off_by_default_and_never_steals_chat() {
     assert!(cfg_app.app_api, "app API must remain available when enabled");
     assert_eq!(cfg_app.app_port, 8787);
 }
+
+struct Recording(Mutex<Vec<ChatRequest>>);
+
+#[async_trait]
+impl Provider for Recording {
+    fn name(&self) -> &str {
+        "recording"
+    }
+    fn model(&self) -> &str {
+        "recording"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        self.0.lock().unwrap().push(req.clone());
+        Ok(ChatResponse {
+            content: "Hello.".to_string(),
+            ..Default::default()
+        })
+    }
+}
+
+/// The front model is sent the behaviour rules, today's date and his memory
+/// files. A later line once replaced all three with a one-paragraph stub.
+#[tokio::test]
+async fn the_front_prompt_carries_the_rules_the_date_and_his_notes() {
+    let tmp = std::env::temp_dir().join(format!("stick-prompt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    stick_knowledge::memfiles::write(&tmp, "user", "He likes his tea black.", None).unwrap();
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&tmp).unwrap());
+    let provider = Arc::new(Recording(Mutex::new(Vec::new())));
+    let agent = Agent::new(
+        20,
+        store,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_timezone("UTC")
+    .with_config(minimal_config(&tmp));
+    agent.handle_app_message("hello", Some(1)).await;
+    let seen = provider.0.lock().unwrap();
+    let system = seen
+        .iter()
+        .filter(|r| !r.tools.is_empty())
+        .map(|r| r.messages[0].content.clone())
+        .next()
+        .expect("a front request");
+    for part in ["Hard rules:", "Now, for this turn:", "He likes his tea black.", "Current jobs:"] {
+        assert!(system.contains(part), "missing {part:?} in {system}");
+    }
+    let _ = fs::remove_dir_all(&tmp);
+}
