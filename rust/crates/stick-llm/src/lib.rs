@@ -630,6 +630,8 @@ impl Provider for ProviderChain {
     }
 
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        // Nothing secret goes to a provider: this is the last stop before the wire.
+        let req = &scrubbed(req);
         let cap0 = req.max_tokens.map(|m| m.max(REASONING_FLOOR));
         let mut providers = self.available(req.light);
         if providers.is_empty() {
@@ -1254,6 +1256,53 @@ fn wire_message(m: &stick_core::types::Message) -> Value {
         out["content"] = Value::Array(parts);
     }
     out
+}
+
+/// A copy of the request with credentials taken out of every text field.
+/// Pictures are left alone.
+fn scrubbed(req: &ChatRequest) -> ChatRequest {
+    fn clean(text: &mut String) {
+        if text.len() >= 8 {
+            *text = stick_safety::redact::redact_egress(text);
+        }
+    }
+    let mut out = req.clone();
+    for m in &mut out.messages {
+        clean(&mut m.content);
+        for call in &mut m.tool_calls {
+            clean(&mut call.function.arguments);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod scrub_tests {
+    use super::*;
+
+    #[test]
+    fn a_pasted_token_never_reaches_a_provider() {
+        let token = concat!("gh", "p_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        let mut msg = stick_core::Message::user(format!("use {token} for the repo"));
+        msg.images = vec!["data:image/png;base64,iVBORw0KGgo=".to_string()];
+        let mut said = stick_core::Message::user("ok then");
+        said.tool_calls = vec![stick_core::ToolCall {
+            id: "c1".to_string(),
+            kind: "function".to_string(),
+            function: stick_core::types::ToolCallFunction {
+                name: "shell".to_string(),
+                arguments: format!("{{\"command\":\"echo {token}\"}}"),
+            },
+        }];
+        let req = ChatRequest {
+            messages: vec![msg, said],
+            ..Default::default()
+        };
+        let out = scrubbed(&req);
+        assert!(!format!("{:?}", out.messages).contains(token), "{:?}", out.messages);
+        assert_eq!(out.messages[0].images, req.messages[0].images);
+        assert_eq!(out.messages[1].content, "ok then");
+    }
 }
 
 #[cfg(test)]
