@@ -2757,6 +2757,11 @@ async fn run_front_loop(
         messages.push(Message::user(plain_text));
     }
     if let Some(att) = ev.attachment.as_ref().filter(|a| !a.note.is_empty()) {
+        if !att.image.is_empty() {
+            if let Some(m) = messages.iter_mut().rev().find(|m| m.role == stick_core::types::Role::User) {
+                m.images.push(att.image.clone());
+            }
+        }
         messages.push(Message::system(att.note.clone()));
     }
 

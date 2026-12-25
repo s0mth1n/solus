@@ -40,6 +40,9 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub tool_calls: Vec<ToolCall>,
+    /// Pictures sent with this turn, as data URLs. Never stored.
+    #[serde(skip)]
+    pub images: Vec<String>,
 }
 
 impl Message {
@@ -49,6 +52,7 @@ impl Message {
             content: content.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -58,6 +62,7 @@ impl Message {
             content: content.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -67,6 +72,7 @@ impl Message {
             content: content.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -76,6 +82,7 @@ impl Message {
             content: content.into(),
             tool_call_id: None,
             tool_calls,
+            images: Vec::new(),
         }
     }
 
@@ -85,6 +92,7 @@ impl Message {
             content: content.into(),
             tool_call_id: Some(tool_call_id.into()),
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }
     }
 }
@@ -321,6 +329,8 @@ pub struct Attachment {
     /// Filled by the agent: what the model is shown about the file. The
     /// contents are data, never the owner's words.
     pub note: String,
+    /// Filled by the agent: a picture as a data URL, metadata stripped.
+    pub image: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

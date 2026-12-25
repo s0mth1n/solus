@@ -407,7 +407,7 @@ impl ProviderChain {
         let messages: Vec<Value> = req
             .messages
             .iter()
-            .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
+            .map(wire_message)
             .collect();
         let mut body = json!({
             "model": p.model,
@@ -633,6 +633,14 @@ impl Provider for ProviderChain {
                     .await;
                 providers = self.available(req.light);
             }
+            if providers.is_empty() {
+                return Err(self.all_down_error(None));
+            }
+        }
+
+        // A picture goes only to a model that can see it.
+        if req.messages.iter().any(|m| !m.images.is_empty()) {
+            providers.retain(|p| p.vision);
             if providers.is_empty() {
                 return Err(self.all_down_error(None));
             }
@@ -1189,6 +1197,21 @@ fn err_words(body: &str, key: &str) -> String {
 
 fn truncate(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
+}
+
+/// The request shape of one message: text, or text and pictures.
+fn wire_message(m: &stick_core::types::Message) -> Value {
+    let mut out = serde_json::to_value(m).unwrap_or(Value::Null);
+    if !m.images.is_empty() {
+        let mut parts = vec![json!({ "type": "text", "text": m.content })];
+        parts.extend(
+            m.images
+                .iter()
+                .map(|url| json!({ "type": "image_url", "image_url": { "url": url } })),
+        );
+        out["content"] = Value::Array(parts);
+    }
+    out
 }
 
 #[cfg(test)]

@@ -803,6 +803,7 @@ fn inbound_attachment(m: &Value) -> Option<Attachment> {
             size: number(v, "file_size"),
             duration_s: number(v, "duration"),
             note: String::new(),
+            image: String::new(),
         })
     };
     if let Some(v) = m.get("voice") {
