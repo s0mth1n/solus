@@ -91,6 +91,7 @@ impl Channel for FakeChannel {
         Ok(())
     }
     async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+        tokio::time::sleep(Duration::from_millis(5)).await;
         Ok(Vec::new())
     }
     async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
@@ -1122,4 +1123,29 @@ async fn settings_firstrun_offline_and_access_v53_v76_v77_v78_v79() {
     assert!(elide::contains_marker(&cut));
     assert!(labels::label_for(labels::PAST_CHAT).contains("authorship unverified"));
     assert_eq!(words::words("GoogleError: token expired", 80), "token expired");
+}
+
+#[tokio::test]
+async fn a_background_command_lost_in_a_restart_is_mentioned() {
+    let dir = TempDir::new("lostjob");
+    let rows = json!({"1": {"command": "sleep 99", "status": "running", "started": 1.0}});
+    fs::write(dir.path().join("bg_jobs.json"), rows.to_string()).unwrap();
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(StreamProvider::new(vec!["ok"])) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let run = agent.run_until(InterruptSignal::new());
+    let _ = tokio::time::timeout(Duration::from_millis(500), run).await;
+    let said = channel.sent_texts();
+    assert!(
+        said.iter().any(|t| t.contains("did not survive") && t.contains("sleep 99")),
+        "{said:?}"
+    );
 }

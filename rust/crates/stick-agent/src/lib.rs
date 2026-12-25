@@ -1756,6 +1756,7 @@ impl Agent {
     /// acted on at once, and ordinary messages wait their turn in order.
     pub async fn run_until(&self, shutdown: InterruptSignal) -> Result<(), ChannelError> {
         type Running<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
+        self.report_lost_jobs().await;
         self.deliver_pending_results().await;
         let mut backoff_secs = 2u64;
         let mut waiting: VecDeque<InboundEvent> = VecDeque::new();
@@ -1831,6 +1832,20 @@ impl Agent {
             let _ = tokio::time::timeout(Duration::from_secs(8), t).await;
         }
         Ok(())
+    }
+
+    /// Background commands do not survive a restart, and he is told which.
+    async fn report_lost_jobs(&self) {
+        let lost = bgjob::reconcile(self.shared.store.data_dir());
+        if lost.is_empty() {
+            return;
+        }
+        let names: Vec<String> = lost.iter().map(|(id, cmd)| format!("#{id} {cmd}")).collect();
+        let line = format!(
+            "I restarted, and this background command did not survive it: {}.",
+            names.join(", ")
+        );
+        let _ = autonomous_say_inner(&self.shared, &line, "job", None, None).await;
     }
 
     async fn next_batch(&self, delay_secs: u64) -> Result<Vec<InboundEvent>, ChannelError> {

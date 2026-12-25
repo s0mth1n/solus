@@ -206,6 +206,14 @@ pub fn cause(rec: Option<&UnitRecord>) -> Cause {
             ..Default::default()
         };
     }
+    // A unit with no exit on record answers success, code 0, status 0.
+    if rec.code == "0" && rec.result == "success" {
+        return Cause {
+            kind: "unknown".to_string(),
+            why: "no exit is on record".to_string(),
+            ..Default::default()
+        };
+    }
     let named = named_code(&rec.code);
     let signal = if matches!(named, "killed" | "dumped") {
         rec.status
@@ -334,5 +342,18 @@ mod tests {
         assert!(line(None, 0).is_err());
         assert!(killed_line(0).contains("killed from outside"));
         assert_eq!(short_line("killed"), "I was killed from outside, not you;");
+    }
+
+    #[test]
+    fn a_record_with_no_exit_on_it_claims_none() {
+        let empty = UnitRecord {
+            ok: true,
+            result: "success".to_string(),
+            code: "0".to_string(),
+            status: Some(0),
+            why: String::new(),
+        };
+        assert_eq!(cause(Some(&empty)).kind, "unknown");
+        assert!(line(Some(&empty), 0).is_err());
     }
 }
