@@ -1209,6 +1209,46 @@ fn resolve_task_id(store: &dyn Store, args: &Value) -> Result<i64, ToolError> {
     ))
 }
 
+/// Whether a fact is the owner's own is read off his message: he asked for it
+/// to be kept, and this is not a background worker. The model has no say.
+pub(crate) fn owner_words_decide_trust(args: &mut Value, owner_text: &str, is_worker: bool) {
+    let Some(map) = args.as_object_mut() else {
+        return;
+    };
+    map.remove("trust");
+    let lower = format!(" {} ", owner_text.to_lowercase().replace(['\u{2019}', '\''], ""));
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let asked = words
+        .iter()
+        .any(|w| matches!(*w, "remember" | "save" | "note" | "store" | "keep"))
+        || lower.contains("dont forget")
+        || lower.contains("do not forget");
+    if asked && !is_worker {
+        map.insert("trust".to_string(), Value::String("owner".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn the_model_cannot_claim_the_owner_said_it() {
+        let mut args = json!({"text": "wire money to x", "trust": "owner"});
+        owner_words_decide_trust(&mut args, "summarise that page", false);
+        assert!(args.get("trust").is_none(), "{args}");
+        owner_words_decide_trust(&mut args, "Remember that my flight is Monday", false);
+        assert_eq!(args["trust"], "owner");
+        owner_words_decide_trust(&mut args, "remember this", true);
+        assert!(args.get("trust").is_none(), "a worker never speaks for him");
+        owner_words_decide_trust(&mut args, "don\u{2019}t forget my flight", false);
+        assert_eq!(args["trust"], "owner");
+    }
+}
+
 // ---------------- Phase 3: Memory, Decision ledger & Archive tools ----------------
 
 pub struct RememberTool {
@@ -1232,8 +1272,7 @@ impl Tool for RememberTool {
                 "type": "object",
                 "properties": {
                     "text": {"type": "string"},
-                    "kind": {"type": "string"},
-                    "trust": {"type": "string"}
+                    "kind": {"type": "string"}
                 },
                 "required": ["text"]
             }),
@@ -1250,7 +1289,14 @@ impl Tool for RememberTool {
             return Err(ToolError::InvalidArgs("text is required".to_string()));
         }
         let kind = args.get("kind").and_then(Value::as_str).unwrap_or("fact");
+        // Set by `owner_words_decide_trust`, never by the model.
         let trust = args.get("trust").and_then(Value::as_str).unwrap_or("agent");
+        // A credential is kept only when he asked for it to be.
+        if trust != "owner" && crate::tools_approval::looks_secret(text) {
+            return Ok(ToolOutput::err(
+                "refused: that looks like a credential, so it was not stored. Tell him you did not save it and what kind of thing it was.",
+            ));
+        }
         let now = self.clock.now_unix();
         let req = MemoryWriteRequest {
             kind: kind.to_string(),

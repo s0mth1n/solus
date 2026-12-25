@@ -3327,7 +3327,10 @@ async fn run_front_loop(
             if !tools_called.contains(&name.to_string()) {
                 tools_called.push(name.to_string());
             }
-            let parsed_args = parse_tool_args(raw_args);
+            let mut parsed_args = parse_tool_args(raw_args);
+            if name == "remember" {
+                tools::owner_words_decide_trust(&mut parsed_args, plain_text, false);
+            }
             let (tool, deny_pat, deny_cfg) = {
                 let reg = shared
                     .front_tools
@@ -3772,7 +3775,10 @@ async fn run_worker(
             if !tools_called.contains(&name.to_string()) {
                 tools_called.push(name.to_string());
             }
-            let parsed_args = parse_tool_args(raw_args);
+            let mut parsed_args = parse_tool_args(raw_args);
+            if name == "remember" {
+                tools::owner_words_decide_trust(&mut parsed_args, "", true);
+            }
 
             let (worker_has, deny_pat, deny_cfg) = {
                 let reg = shared
