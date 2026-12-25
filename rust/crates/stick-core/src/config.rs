@@ -134,6 +134,8 @@ pub struct Config {
     pub selfmon_minutes: u64,
     pub budget_minutes: u64,
     pub brief_enabled: bool,
+    /// Save durable facts from his messages without being asked.
+    pub auto_memory: bool,
     pub brief_hour: u8,
     pub brief_minute: u8,
     pub mem_pause_percent: u8,
@@ -484,6 +486,10 @@ impl Config {
             heartbeat_minutes: get_u64(obj, "heartbeat_minutes", 0),
             selfmon_minutes: get_u64(obj, "selfmon_minutes", 10),
             budget_minutes: get_u64(obj, "budget_minutes", 360),
+            auto_memory: obj
+                .get("auto_memory")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
             brief_enabled: obj
                 .get("brief_enabled")
                 .map(|v| flag_value(v, true))

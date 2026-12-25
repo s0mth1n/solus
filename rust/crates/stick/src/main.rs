@@ -644,6 +644,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     )
     .with_limits(cfg.front_max_steps, cfg.worker_max_steps, cfg.max_workers)
     .with_timezone(cfg.timezone.clone())
+    .with_auto_remember(cfg.auto_memory)
     .with_quiet_hours(cfg.quiet_start, cfg.quiet_end)
     .with_brief_config(cfg.brief_enabled, cfg.brief_hour, cfg.brief_minute)
     .with_schedule_limits(

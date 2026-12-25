@@ -46,6 +46,7 @@ pub mod repo;
 pub mod research;
 pub mod sandbox;
 pub mod settings;
+mod memorize;
 mod recollect;
 pub mod shellrun;
 pub mod sources;
@@ -1659,7 +1660,7 @@ impl Agent {
     /// Run automatic background memory/decision extraction for one owner message.
     /// Questions (including tag questions without `?`) never call the model or write.
     pub async fn auto_remember(&self, owner_text: &str, msg_id: Option<i64>) {
-        auto_remember_inner(&self.shared, owner_text, msg_id).await;
+        memorize::memorize(&self.shared, owner_text, msg_id).await;
     }
 
     pub fn stop_generation(&self) -> u64 {
@@ -2514,8 +2515,9 @@ impl Agent {
                 .store
                 .turn_finish(tid, if sent_ok { stage } else { "interrupted" });
         }
-        if self.shared.auto_remember_enabled {
-            auto_remember_inner(&self.shared, plain_text, ev.message_id).await;
+        // A forward is someone else's words, never a fact about him.
+        if self.shared.auto_remember_enabled && !ev.is_forwarded() {
+            memorize::memorize(&self.shared, plain_text, ev.message_id).await;
         }
     }
 }
@@ -4720,10 +4722,11 @@ fn auto_remember_apply_inner(
     owner_text: &str,
     msg_id: Option<i64>,
     extractor_output: &str,
-) {
+) -> Vec<(i64, String)> {
+    let mut stored = Vec::new();
     // VISION V36: questions (including tag questions with or without '?') NEVER write.
     if evidence::is_question_or_tag(owner_text) {
-        return;
+        return stored;
     }
     let now = shared.clock.now_unix();
     let items = evidence::parse_extracted_items(extractor_output, owner_text);
@@ -4745,10 +4748,10 @@ fn auto_remember_apply_inner(
                     Some("owner"),
                 );
             }
-            evidence::ExtractedItem::Fact(fact_text) => {
+            evidence::ExtractedItem::Fact(kind, fact_text) => {
                 let req = stick_core::MemoryWriteRequest {
-                    kind: "fact".to_string(),
-                    text: fact_text,
+                    kind: kind.to_string(),
+                    text: fact_text.clone(),
                     status: "confirmed".to_string(),
                     source: Some("chat".to_string()),
                     trust: Some("owner".to_string()),
@@ -4758,32 +4761,19 @@ fn auto_remember_apply_inner(
                     words: Some(owner_text.to_string()),
                     now,
                 };
-                let _ = shared.store.remember(&req);
+                if let Some(id) = shared
+                    .store
+                    .remember(&req)
+                    .ok()
+                    .as_ref()
+                    .and_then(memorize::new_row)
+                {
+                    stored.push((id, fact_text));
+                }
             }
         }
     }
-}
-
-async fn auto_remember_inner(shared: &AgentShared, owner_text: &str, msg_id: Option<i64>) {
-    if evidence::is_question_or_tag(owner_text) {
-        return;
-    }
-    let req = ChatRequest {
-        messages: vec![
-            Message::system(
-                "Extract durable facts or decisions from the owner's message. Reply with one line per item:\n\
-                 fact: <fact>\n\
-                 decision: <decision> | about <topic> | because <why>\n\
-                 Or reply NOTHING.",
-            ),
-            Message::user(owner_text),
-        ],
-        light: true,
-        ..Default::default()
-    };
-    if let Ok(resp) = shared.provider.chat(&req).await {
-        auto_remember_apply_inner(shared, owner_text, msg_id, &resp.content);
-    }
+    stored
 }
 
 fn user_facing_error(err: &ProviderError) -> String {

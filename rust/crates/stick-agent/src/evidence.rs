@@ -746,7 +746,7 @@ pub fn likeliest_reading(text: &str, out_dir: &Path) -> ReadingDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtractedItem {
-    Fact(String),
+    Fact(&'static str, String),
     Decision {
         decision: String,
         about: Option<String>,
@@ -858,10 +858,13 @@ pub fn parse_extracted_items(raw: &str, owner_text: &str) -> Vec<ExtractedItem> 
                     why,
                 });
             }
-        } else if let Some(rest) = strip_prefix_ci(t, "fact:") {
+        } else if let Some((kind, rest)) = ["fact", "preference", "project"]
+            .into_iter()
+            .find_map(|k| Some((k, strip_prefix_ci(t, k)?.strip_prefix(':')?)))
+        {
             let fact = rest.trim();
             if !fact.is_empty() {
-                out.push(ExtractedItem::Fact(fact.to_string()));
+                out.push(ExtractedItem::Fact(kind, fact.to_string()));
             }
         }
     }
