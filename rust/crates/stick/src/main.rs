@@ -662,6 +662,9 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         builder = builder.with_app_sink(Arc::clone(&late_sink) as Arc<dyn AppEventSink>);
     }
     let agent = Arc::new(builder);
+    for warn in agent.start_mcp().await {
+        eprintln!("[stick] mcp: {}", stick_safety::redact::redact(&warn));
+    }
 
     let mut app_handle = None;
     let mut app_api_arc: Option<Arc<AppApi>> = None;
@@ -838,6 +841,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     }
     drop(app_handle);
     drop(loop_handles);
+    agent.close_mcp().await;
 
     rollup::flush(store.as_ref());
     let exit_now = clock.now_unix();

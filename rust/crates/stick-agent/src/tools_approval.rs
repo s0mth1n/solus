@@ -85,6 +85,33 @@ impl ApprovalNonces {
         summary: String,
         command: String,
     ) -> Result<ToolOutput, ToolError> {
+        self.ask_card_with(
+            broker,
+            ctx,
+            tool_name,
+            clean_args,
+            summary,
+            command,
+            risk::CONSENT,
+            String::new(),
+        )
+        .await
+    }
+
+    /// Same single-use args-bound nonce card, with caller-chosen `risk_tier`
+    /// and standing-rule `action_key` (used by MCP tools when saveable).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn ask_card_with(
+        &self,
+        broker: Option<&dyn ApprovalBroker>,
+        ctx: &ToolContext,
+        tool_name: &str,
+        clean_args: Value,
+        summary: String,
+        command: String,
+        risk_tier: &str,
+        action_key: String,
+    ) -> Result<ToolOutput, ToolError> {
         let Some(broker) = broker else {
             return Err(ToolError::Denied(format!(
                 "owner approval is required before running {tool_name}: {summary}"
@@ -119,8 +146,8 @@ impl ApprovalNonces {
                 args: Value::Object(card_args),
                 command,
                 summary,
-                risk_tier: risk::CONSENT.to_string(),
-                action_key: String::new(),
+                risk_tier: risk_tier.to_string(),
+                action_key,
                 needs_factor: false,
             })
             .await

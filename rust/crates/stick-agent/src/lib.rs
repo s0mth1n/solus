@@ -60,11 +60,13 @@ mod tools_group;
 mod tools_memory;
 mod tools_people;
 mod tools_owner;
+mod tools_browser;
 mod tools_code;
 mod cmdrecord;
 mod workstate;
 mod tools_files;
 mod tools_google;
+mod tools_mcp;
 mod tools_money;
 mod tools_skills;
 pub mod unconfined;
@@ -202,6 +204,7 @@ struct AgentShared {
     loop_registry: Option<loops::LoopRegistry>,
     mono_epoch: std::time::Instant,
     web_runtime: Arc<web_tools::WebRuntime>,
+    mcp: Arc<tokio::sync::Mutex<stick_integrations::mcp::McpManager>>,
     // Phase 7: app API event sink, pause-new-auto-work switch, goals, first-run setup.
     app_sink: Option<Arc<dyn AppEventSink>>,
     paused_auto: AtomicBool,
@@ -445,6 +448,9 @@ impl Agent {
             loop_registry: None,
             mono_epoch: std::time::Instant::now(),
             web_runtime,
+            mcp: Arc::new(tokio::sync::Mutex::new(
+                stick_integrations::mcp::McpManager::new(),
+            )),
             app_sink: None,
             paused_auto: AtomicBool::new(false),
             setup_mode: AtomicBool::new(false),
@@ -823,6 +829,23 @@ impl Agent {
         }
         tools_extra::register(&self.shared);
         self
+    }
+
+    /// Connect configured MCP servers and register their tools on the front
+    /// loop. Returns redacted warnings; a missing config or dead server never
+    /// stops the agent.
+    pub async fn start_mcp(&self) -> Vec<String> {
+        tools_mcp::start(&self.shared).await
+    }
+
+    /// Close all connected MCP servers cleanly during shutdown.
+    pub async fn close_mcp(&self) {
+        tools_mcp::close(&self.shared).await;
+    }
+
+    /// Snapshot of MCP server states and warnings (no secret values).
+    pub async fn mcp_status(&self) -> Value {
+        self.shared.mcp.lock().await.status()
     }
 
     pub fn is_auto_paused(&self) -> bool {
