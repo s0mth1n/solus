@@ -1,0 +1,10 @@
+[package]
+name = "stick-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+serde_json.workspace = true
+stick-core.workspace = true

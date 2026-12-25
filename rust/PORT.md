@@ -1,0 +1,540 @@
+# Stick (formerly Solus) — Rust Port Architecture & Module Map
+
+This document plans the full Rust port of Stick (`backend/stick/`, ~242 modules,
+~186k lines) as a drop-in replacement for the Python implementation. Python
+stays untouched as the reference.
+
+**Hard constraints (from owner + `docs/VISION.md`):**
+- One Cargo workspace under `rust/`, producing one binary: `stick`.
+- Drop-in replacement: same `config.yaml` (and JSON config), same env vars
+  (including `SOLUS_* -> STICK_*` carry-over), same `data_dir`, and the **same
+  SQLite schema** (`PRAGMA user_version = 7`, WAL, FTS5).
+- Lean for a **1 core / 2 GB VPS**: `tokio`, `rusqlite` (`bundled`, FTS5),
+  `reqwest` (`rustls-tls`, no OpenSSL), minimal dependencies, single binary.
+- **No commands, ever.** Plain words and inline card buttons only. Telegram
+  keeps `/start` and `/help` (plain words, listing no commands); any other
+  leading `/` is stripped and read as plain text.
+- Nothing is silently dropped: every Python module appears in the table below,
+  and anything deferred is marked explicitly with the reason.
+
+---
+
+## 1. Architecture
+
+### 1.1 Workspace layout
+
+The workspace starts lean (6 crates) and grows only where isolation or optional
+feature compilation saves memory and build time on a small VPS.
+
+| Crate | Role | Phase |
+|---|---|---|
+| `crates/stick-core` | Pure core types, traits (`Provider`, `Tool`, `Channel`, `Store`, `Clock`), `config.yaml`/JSON loader + validator, `SOLUS_* -> STICK_*` env carry-over, `InterruptSignal` + `SoftInterruptQueue`, deterministic stop/pause matcher, literal secret redactor, JSONL logger. No DB or network deps. | 0 (now) |
+| `crates/stick-store` | `rusqlite` (`bundled`, FTS5) drop-in store: exact Python `SCHEMA` (56 tables + 3 FTS5 virtual tables), triggers, numbered migrations `1..=7`, `TooNew`/`MigrationError`/`SchemaError`, backup-before-migration, idempotent `add_missing_columns`, post-adoption indexes, `kv`, `messages`, `tasks`, `turns`, `delivery`, `memory` (Phase 1+), `schedules`/`watches` (Phase 2+). | 0 (now) |
+| `crates/stick-llm` | OpenAI-compatible `/chat/completions` client over `reqwest` (`rustls-tls`), key expansion (`api_key_envs`), failover chain, per-provider cooldown ladder (`60s -> 300s -> 900s -> 3600s`), `Retry-After` parsing with finite-float guard, `free-models-per-day` UTC-midnight detection, error classification (429/402/401/403/5xx/400-context/permanent 4xx/retired-model 24h bench/200-error envelope), SSE fallback assembly, single-provider bounded retry, key parking, error redaction, persisted pool state (`llm_pool_state`). Phase 2 adds hedging, first-byte timeout, streaming deltas (app only), Anthropic/Gemini native APIs. | 0 (now) |
+| `crates/stick-telegram` | Telegram Bot API long-poller over `reqwest` (`rustls-tls`), honours `STICK_TG_API`, `allowed_updates`, persisted `tg_offset` committed only after batch handling, allowlist gating (strangers logged by id/time only, never text), `401`/`404` fatal vs `409` grace window (`POLL_CONFLICT_GRACE = 4`), `forward_origin` tagging, UTF-16 chunk splitting (`<= 4000` units), HTML-escape with plain fallback, `delivery` obligation rows, `may_have_landed` vs `never_left` classification, `outgoing_text` cleanup, `setMyCommands` registering only `start` and `help`. | 0 (now) |
+| `crates/stick-agent` | Orchestrator implementing the front chat loop, pre-model stop/pause interception, `/start` + `/help` + slash-stripping, offset commit discipline, message dedupe, and (Phase 1+) worker pool, soft-interrupt steering, `EVIDENCE_ORDER` reply-check chain, approval gate, background loops. | 0 (now) |
+| `crates/stick` | Single binary `stick` (`src/main.rs`): CLI/env config discovery, `SOLUS_*` carry-over, exclusive dirlock (Phase 1 upgrades to `flock`), boot wiring, graceful shutdown on Ctrl-C/SIGTERM. | 0 (now) |
+| `crates/stick-safety` *(Phase 1)* | Full `redact` issuer/entropy table, `threatscan` injection guard, `risk`, `shellgate` (tree-sitter-bash behind feature flag or pure Rust parser), `shellmask`, `shelllex`/`shellresolve`/`shellshape`, `deny`, `protect`, `egress`, `secrets`, `consent`, `secondfactor`, `leakguard`, `visible`, `privatefs`. | 1 |
+| `crates/stick-tools` *(Phase 1-2)* | Tool registry, `READ_ONLY_TOOLS`/`WRITE_TOOLS` (undeclared defaults to write), `tools.policy.deny` globs, `shellrun` + confinement (bwrap/landlock/unconfined refusal), file tools + checkpoints, `search`/`webread`/`research`/`pagewatch`, `dates`/`world`. | 1-2 |
+| `crates/stick-media` *(Phase 3, optional features)* | Document parsing/generation (`docread`, `docgen`, `docindex`, `sheetwrite`, `slidewrite`, `photo_pdf`, `receipt`), vision prep, ASR/TTS HTTP + optional local engines. Heavy deps stay off by default for 1c/2GB VPS. | 3 |
+| `crates/stick-integrations` *(Phase 3-4, feature-gated)* | Google Workspace REST (`gauth`, `gmail`, `gcal`, `gdrive`, `gdocs`, `gsheets`), IMAP/SMTP (`mail`), Home Assistant (`home`), MCP client/server, A2A, WhatsApp webhook, app HTTP/WS API. | 3-4 |
+
+### 1.2 Core traits (`stick-core`)
+
+Every subsystem plugs into five `Send + Sync` traits so unit and end-to-end
+tests swap in deterministic fakes without network or wall-clock sleeps:
+
+- **`Provider`**: `name()`, `model()`, `is_light()`, `supports_vision()`, `context_window()`, `async chat(&ChatRequest) -> Result<ChatResponse, ProviderError>`. (Phase 2 adds `chat_stream` for app deltas only.)
+- **`Tool`**: `spec() -> ToolSpec`, `access_mode() -> AccessMode` (`ReadOnly` | `Write`; undeclared defaults to `Write`), `async call(args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError>`.
+- **`Channel`**: `async setup()`, `async poll() -> Result<Vec<InboundEvent>, ChannelError>`, `async send(&OutboundMessage) -> Result<SendReceipt, ChannelError>`, `async react(chat_id, message_id, emoji)`, `async answer_callback(callback_id, text)`, `async edit_message(chat_id, message_id, text, verbatim)`, `commit_offset()`, `rollback_offset()`, `allowed_users()`, `owner_id()`.
+- **`Store`**: `kv_get`/`kv_set`/`kv_del`, `add_message` (redacted, deduped by `msg_id`), `history`, `task_create`/`task_finish`/`running_tasks`/`cancel_running_tasks`, `delivery_add`/`delivery_sent`/`delivery_attempt`, `schema_version`, `load_pool_state`/`save_pool_state`.
+- **`Clock`**: `now_unix() -> f64`, `async sleep(Duration)`.
+
+### 1.3 Agent loop
+
+Stick is **one owner, one continuous chat** (no sessions, modes, or profiles to
+manage):
+
+1. **Inbound gate** (deterministic, no model call):
+   - Ignore any sender not in `allowed_users` (log `id` + timestamp only, never
+     text). In Phase 2, optional `unknown_senders: pair` handles pairing codes.
+   - Forwarded messages (`forward_origin` / legacy fields) are tagged with
+     `forwarded_from` and wrapped as untrusted data; they never trigger stop
+     words, approvals, or commands.
+   - If the message matches a **stop/pause intent** (`match_stop_intent`), handle
+     it immediately before any model call (see §1.5).
+   - Handle Telegram's `/start` (keeps slash) and `/help` (plain-word reply,
+     listing no commands). Strip leading `/` from any other slash word so it is
+     read as plain text (VISION rule 1; dispatcher does not exist in chat).
+2. **Front turn** (Phase 0: single provider-chain call + store persistence +
+   whole-message reply; Phase 1+: full tool loop bounded by `front_max_steps`
+   and `front_timeout`):
+   - Stable system prompt prefix first, volatile `now_block` (date, instant,
+     UTC, timezone, per-turn untrusted block id) last for prompt-cache reuse.
+   - Record `messages` row (user) before calling model; dedupe retries by
+     `msg_id`.
+   - Call `ProviderChain` with failover & cooldowns (no streaming to Telegram;
+     app deltas only in Phase 4).
+   - Pass reply through `EVIDENCE_ORDER` chain (§1.8), style cleanup, secret
+     literal redaction, and internal-id scrubbing before delivery.
+   - Record `messages` row (assistant) only when delivery succeeds or is queued;
+     commit `tg_offset` only after the whole batch has been handled.
+3. **Background worker loop** *(Phase 1)*:
+   - Long or parallel asks delegate via `delegate_task` into bounded async/process
+     workers (`max_workers`, default 4), each with its own workspace folder.
+   - Workers enforce `worker_max_steps`, `RepeatGuard` (same tool call twice
+     returns `"already ran"` per VISION rule 65; third triggers forced final),
+     compaction at 70% window (preserving pinned brief + structured Facts +
+     verbatim owner words), and `STATUS: DONE|PARTIAL|BLOCKED` validation.
+   - On step exhaustion, write an honest final report with what was produced
+     and what is missing.
+
+### 1.4 Mid-turn steering *(inspired by jcode `docs/SOFT_INTERRUPT.md`)*
+
+While a turn or worker runs, a new user message is never dropped and never
+blindly triggers a hard cancel-and-restart:
+
+- **Queue**: `SoftInterruptQueue` (`Arc<Mutex<Vec<SoftInterruptMessage>>>`)
+  collects incoming notes tagged with `source` (`User`, `System`,
+  `BackgroundTask`, `ChildEnd`, `Stop`), `urgent`, and optional `client_id`.
+- **Safe injection points** (never splitting `tool_use` from `tool_result`):
+  - **Point B** (turn complete, no tool calls): drain queue, append user note,
+    continue the loop instead of breaking.
+  - **Point C** (between tool calls, only when `urgent` or ASAP user steer):
+    emit stub `tool_result` (`"[Skipped: user interrupted]"`) for every
+    remaining call in the batch *before* injecting the user message.
+  - **Point D** (default — after all tool results in the batch are recorded,
+    before the next model call): drain non-urgent notes and append them.
+- **Stick overlap split (VISION rule 22)**: before handing a message to the
+  steering judge, compute topic word overlap with the running task. Zero
+  overlap (and not an amendment phrase) skips the judge (`steer_skipped_new_topic`)
+  and handles the message as its own ask. Judge silence defaults to new work
+  (never silently swallows an ask into another job).
+
+### 1.5 Stop and pause
+
+Stop/pause is **deterministic and runs before any model call**:
+
+- **Phase 0 (implemented)**: `stick_core::stop::match_stop_intent` catches
+  explicit stop/cancel/abort/halt/kill/never-mind/pause-everything phrases (with
+  optional polite prefixes and trailing punctuation), while refusing forwarded
+  messages and ordinary sentences containing words like `"bus stop"` or
+  `"at the end"`. On match:
+  1. Bumps `stop_gen` (`AtomicU64`) and fires `InterruptSignal` (epoch-guarded
+     `AtomicBool` + `tokio::Notify` with explicit `enable()` registration,
+     adapted from `jcode-agent-runtime`).
+  2. Cancels running tasks in `Store` (`status = 'cancelled'`, `result = 'stopped by owner'`).
+  3. Replies with confirmed count (`Stopped N running task(s).` or `Nothing is running.`).
+- **Phase 1+**: extends to live subprocess sweeps (`shellrun._STOP_GEN` pattern:
+  each command captures `stop_gen` before spawn and self-kills with exit 130
+  `"stopped as it started"` if overtaken before registration), confirmed-exit
+  counting only (never reporting unconfirmed kills as stopped), active watch
+  matching (`stop watching bitcoin`), and asking which job when multiple run.
+
+### 1.6 Background jobs *(Phase 1-2)*
+
+- Bounded concurrency (`max_workers`, optional memory-pressure pause/resume at
+  `mem_pause_percent`/`mem_resume_percent`).
+- Each job writes inside its own isolated directory (`<data>/out/w<id>/`); two
+  concurrent jobs cannot see each other's files.
+- Subprocess isolation (`worker_process_mode: auto|on|off`): scrubbed env
+  (never the Telegram token), own session/pgroup, RSS watch thread enforcing
+  `worker_mem_mb`.
+- Durable checkpoints in `kv` (`task_ckpt_<id>`); clean shutdown marks running
+  tasks `interrupted`; boot sweep announces cut-off tasks once and resumes
+  eligible checkpoints without reviving owner-stopped tasks (rule 10).
+- Child tasks record `parent_id` and `depth` (`MAX_TASK_DEPTH` cap); finishing
+  or interrupting a child posts a typed `kind='child'` note to its parent.
+- Detached shell commands (`bgjob`/`procs`) survive turns and are polled by the
+  process watch loop; dead ones are reported truthfully.
+
+### 1.7 Delivery
+
+- **Whole answer only to chat** (VISION rule 63): Telegram receives one
+  complete message (split only if over Telegram's 4096 UTF-16 code-unit cap,
+  via fence-aware chunking capped at 10 chunks with overflow queued). The phone
+  app (Phase 4) is the only surface allowed streaming deltas.
+- **Durable obligation ledger** (`delivery` table):
+  - Opened (`state='pending'`) *before* the transport send attempt.
+  - Marked `sent` on ACK; updated with `error_kind` (`flood`/`reconnect`/`dead`/`unknown`)
+    and `wait_s` on failure.
+  - **`may_have_landed` vs `never_left`**: connect/DNS/TLS errors prove nothing
+    left and may retry or queue; read timeouts, resets, and 5xx may have landed
+    and are **never** auto-retried (recorded as unconfirmed and disclosed once
+    on the next working send, preventing duplicate messages to real people).
+- **Result delivery**: worker finishes -> `tasks.delivered = 0` -> delivery loop
+  sends text + files (documents one per message, photos as one album, zip only
+  if asked; file keeps disk name unless scratch name) -> marks `delivered = 1`
+  and records `sent_files` only after ACK. Boot sweep re-delivers un-delivered
+  `done`/`partial`/`blocked` rows once.
+- **Never silent**: empty replies, bare `"done"`, or <=30-word promises with no
+  figure/completed action/reason bounce once, then become an honest line naming
+  what stopped the run.
+
+### 1.8 Reply-check chain (`EVIDENCE_ORDER`, VISION rule 35)
+
+One declared, pinned sequence checks **both** front-turn replies and delegated
+job reports. A missing guard in either the declaration or dispatcher is a hard
+error. Order rules: shape before content, withdrawal before annotation,
+specific before general, one source of truth per fact, and nothing added may be
+withdrawn by a check that runs after it.
+
+Pinned order (from `backend/tests/test_the_chain_order_is_a_rule.py`):
+1. `injected` (`_strip_injected`)
+2. `check_back_promise` (`_back_check_back_promise`)
+3. `reminder_claim` (`_back_reminder_claim`)
+4. `flight_origin` (`_back_flight_origin`)
+5. `running_names` (`_back_running_names`)
+6. `verify_line` (`_back_verify_line`)
+7. `unread_pages` (`_back_unread_pages`)
+8. `unheld_sources` (`_back_unheld_sources`)
+9. `page_absence` (`_back_page_absence_claims`)
+10. `unverified_limits` (`_back_unverified_limits`)
+11. `stripped_aggregates` (`_back_stripped_aggregates`)
+12. `unearned_counts` (`_back_unearned_counts`)
+13. `expired_offers` (`_back_expired_offers`)
+14. `price_asof` (`_back_price_asof`)
+15. `rule_clash` (`_back_rule_clash`)
+16. `figure_correction` (`_back_figure_correction`)
+17. `sources_footer` (`_sources_footer`)
+
+*(Phase 0 implements literal secret scrubbing, `outgoing_text` internal-marker
+stripping, and clean whole-message delivery; Phase 1 implements all 17 guards
+with parity tests mirroring `test_the_chain_order_is_a_rule.py`.)*
+
+### 1.9 Approvals *(Phase 1)*
+
+- Risk tiers: `low`, `medium`, `high`, `consent` (unknown/opaque, never
+  remembered), `block` (catastrophic, refused outright).
+- Modes: `smart` (default: ask `high`/`consent`), `manual` (ask `medium`+),
+  `off` (`block` still refused).
+- Shell scoring runs `risk` + `shellmask` (embedded interpreter shell-outs) +
+  `shellgate` (parse-tree policy raising tiers only, never lowering without
+  explicit opt-in).
+- Approval cards persist in `approvals` (`ap-<task_id>`) and render raw (no
+  markdown stripping) with inline buttons:
+  - `ap:<id>` (once)
+  - `ap:<id>:always` (only when a safe standing key exists)
+  - `deny:<id>` (deny)
+- **Standing rule guards**: allowlisted `shell_action_key` verbs only; never
+  covers network, protected paths, `NEVER_ALWAYS` (`git push -f`, `dd`, `mkfs`,
+  `rm -r`), device words (`hass`, `light`, `lock`, ...), outbound/money verbs,
+  or MCP `destructiveHint: true`. Revocable in plain words (`rule_revoke`).
+- Parking on an approval card releases the front lane lock so chat stays live.
+- Destructive ops (restore backup, self-update, delete, send-to-others) always
+  confirm via card; secret entry uses one-time form links (`consent`), never
+  chat text.
+
+---
+
+## 2. Full Python Module Map
+
+Source inventory: all 235 top-level modules listed in `docs/CAPABILITIES.md`
+(verified complete against `backend/stick/` by
+`backend/tests/test_capabilities_doc.py`) plus the 7 `shellgate/` submodules
+observed via imports = **242 modules**.
+
+*Note: because the workspace shell rule forbids non-`cargo` commands, no
+directory listing was run; any non-imported helper file inside subpackages
+beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
+
+**Phases:**
+- **0**: Vertical slice (implemented now)
+- **1**: Core agent loop, tools, safety, approvals, evidence chain, memory core
+- **2**: Workers, schedules, watches, web search/research, compaction, key pool
+- **3**: Documents, office files, photos, voice, Google/IMAP, ops/doctor/backups
+- **4**: Optional/off-by-default/deferred (Android app last per VISION rule 78;
+  phone/desktop control left out per owner 19 Dec 2026)
+
+| Python module (`backend/stick/`) | Rust home | Phase | Status | Notes |
+|---|---|---|---|---|
+| `__init__` | `stick-core::env` | 0 | implemented | `carry_old_env` (`SOLUS_* -> STICK_*`) |
+| `__main__` | `stick` (`src/main.rs`) | 0 | partial | Boot/run done; `--check`/`--migrations`/`doctor`/`--soak` in Phase 3 |
+| `a2a` | `stick-integrations::a2a` | 4 | deferred | Off by default (`a2a.enabled`) |
+| `agent` | `stick-agent` | 0 | partial | Stop/allowlist/turn/reply slice done; full 54k-line loop, workers, steering, 17-guard chain in Phases 1-2 |
+| `appapi` | `stick-integrations::appapi` | 4 | deferred | Off by default (`app_api`); phone app is last priority (VISION rule 78) |
+| `approvals_suggest` | `stick-agent::approvals_suggest` | 2 | planned | Standing-approval suggestions from approved cards |
+| `asr` | `stick-media::asr` | 3 | planned | Cloud `/audio/transcriptions` first; local offline model optional feature |
+| `atomicwrite` | `stick-core::fs` | 1 | planned | Write-tmp + chmod + rename helper |
+| `audit` | `stick-safety::audit` | 2 | planned | Store secret audit |
+| `backonline` | `stick-agent::backonline` | 2 | planned | Downtime range + cut-off turns summary |
+| `backupcheck` | `stick-store::backup` | 3 | planned | Snapshot verify + restore points |
+| `bgjob` | `stick-tools::bgjob` | 2 | planned | Detached shell jobs surviving turns |
+| `bgtasks` | `stick-agent::bgtasks` | 1 | planned | JoinSet/task supervision replacing asyncio retrieval guard |
+| `boxreport` | `stick::ops::boxreport` | 3 | planned | One-screen box status |
+| `brief` | `stick-agent::brief` | 2 | planned | Daily brief from real rows |
+| `browser` | `stick-integrations::browser` | 4 | deferred | Off by default (`browser_enabled`); CDP client if enabled |
+| `browser_ax` | `stick-integrations::browser::ax` | 4 | deferred | Accessibility tree reader for browser |
+| `browser_ops` | `stick-integrations::browser::ops` | 4 | deferred | Browser action wrappers |
+| `budget` | `stick-store::budget` | 3 | planned | Table bounds + rollups |
+| `buildinfo` | `stick-core::buildinfo` | 3 | planned | Build hash/version via `build.rs` |
+| `carddisplay` | `stick-safety::carddisplay` | 1 | planned | Show hidden shell content on approval cards |
+| `channels` | `stick-agent::channels` | 2 | planned | Multi-channel outbound routing |
+| `checkpoint` | `stick-agent::checkpoint` | 2 | planned | Worker checkpoint + boot resume |
+| `checkpoints` | `stick-tools::checkpoints` | 2 | planned | Per-task file undo blobs |
+| `clockskew` | `stick-agent::clockskew` | 2 | planned | Clock-jump guard for schedules |
+| `cmdhist` | `stick-tools::cmdhist` | 2 | planned | Shell run/refused ledger |
+| `codecheck` | `stick-tools::codecheck` | 2 | planned | Verify generated scripts before delivery |
+| `codeexec` | `stick-tools::codeexec` | 2 | planned | Sandboxed snippet runner |
+| `codepatch` | `stick-tools::codepatch` | 2 | planned | Region-checked edits |
+| `compact` | `stick-agent::compact` | 2 | planned | Structured compaction + cache-edge idle fold |
+| `config` | `stick-core::config` | 0 | partial | YAML/JSON load, `SOLUS_*` rewrite, `api_key_envs` expansion, validation done; `services.json`/onboarding/providerenv overlays in Phase 1 |
+| `configguard` | `stick::ops::configguard` | 3 | planned | Last-good config snapshot & rollback |
+| `confinement` | `stick-tools::confinement` | 1 | planned | bwrap -> landlock -> firejail -> refusal list |
+| `consent` | `stick-safety::consent` | 2 | planned | One-time approval & secret-entry links |
+| `contextfiles` | `stick-agent::contextfiles` | 1 | planned | Scan `SOUL.md`/product prompts for injections |
+| `conventions` | `stick-tools::conventions` | 3 | planned | Repo rule checks |
+| `conventionsfile` | `stick-tools::conventionsfile` | 3 | planned | Derive conventions file |
+| `crashdump` | `stick::ops::crashdump` | 3 | planned | Panic hook + backtrace dump to `data_dir` |
+| `crashnote` | `stick::ops::crashnote` | 3 | planned | Boot note explaining prior crash |
+| `cron` | `stick-agent::cron` | 2 | planned | 5-field cron parser (name ranges, catch-up, grace) |
+| `curator` | `stick-agent::curator` | 2 | planned | Skill draft/approve/edit-safe |
+| `dates` | `stick-core::dates` | 1 | planned | Relative date arithmetic + owner tz formatting |
+| `deadmark` | `stick-telegram::deadmark` | 1 | planned | Dead target tracking across restarts |
+| `decay` | `stick-store::decay` | 1 | planned | Fact staleness vs `standing` flag |
+| `deny` | `stick-safety::deny` | 1 | planned | Protected path denials |
+| `diffreview` | `stick-tools::diffreview` | 3 | planned | Diff review |
+| `dirlock` | `stick-store::dirlock` | 1 | planned | Reentrant `flock` dir lock + inherited fd |
+| `diskfull` | `stick-store::diskfull` | 2 | planned | Spill queue when disk is full |
+| `diskguard` | `stick::ops::diskguard` | 3 | planned | Disk usage warnings |
+| `docanswer` | `stick-media::docanswer` | 3 | planned | Grounded doc Q&A with file + page |
+| `docedit` | `stick-media::docedit` | 3 | planned | Atomic doc editing |
+| `docgen` | `stick-media::docgen` | 3 | planned | PDF/doc builder (incl. Devanagari font) |
+| `docindex` | `stick-media::docindex` | 3 | planned | Document chunker into `document_chunks`/`document_fts` |
+| `docread` | `stick-media::docread` | 3 | planned | PDF/Office parsing outside agent loop |
+| `doctor` | `stick::ops::doctor` | 3 | planned | Self-check + safe `--fix` repairs |
+| `downloads` | `stick-tools::downloads` | 3 | planned | Finished-download sweep |
+| `dream` | `stick-agent::dream` | 2 | planned | Nightly memory curation with evidence quotes |
+| `editset` | `stick-tools::editset` | 2 | planned | Atomic multi-file edits |
+| `effect` | `stick-safety::effect` | 2 | planned | Command effect explainer helper |
+| `elide` | `stick-core::elide` | 1 | planned | Safe truncation helpers |
+| `embed` | `stick-integrations::embed` | 4 | deferred | Android embedded host (VISION rule 78: app last) |
+| `embedding` | `stick-store::embedding` | 4 | deferred | Optional local ONNX MiniLM feature (off by default for 1c/2GB VPS) |
+| `envcheck` | `stick::ops::envcheck` | 3 | planned | Runtime environment verification |
+| `explain` | `stick-safety::explain` | 2 | planned | Step-by-step plain explanation of pasted command |
+| `export` | `stick-store::export` | 2 | planned | Full owner memory export / import |
+| `facthistory` | `stick-store::facthistory` | 1 | planned | Superseded/valid_to history chain |
+| `figures` | `stick-agent::figures` | 1 | planned | Numeric extraction for reply-check chain |
+| `filefind` | `stick-tools::filefind` | 2 | planned | Phrase search across workspace files |
+| `filelinks` | `stick-integrations::filelinks` | 3 | planned | Short-lived download links |
+| `firstrun` | `stick-agent::firstrun` | 2 | planned | Conversational first-run setup |
+| `fixbatch` | `stick-tools::fixbatch` | 3 | planned | Batch code-review fix branches |
+| `ftsquery` | `stick-store::ftsquery` | 1 | planned | Safe FTS5 query builder |
+| `gateway` | `stick-integrations::gateway` | 4 | deferred | Key gateway server; off by default (`gateway_enabled`) |
+| `gauth` | `stick-integrations::google::auth` | 3 | planned | OAuth refresh-token exchange via secret store |
+| `gcal` | `stick-integrations::google::gcal` | 3 | planned | Google Calendar REST |
+| `gdocs` | `stick-integrations::google::gdocs` | 3 | planned | Google Docs reader |
+| `gdrive` | `stick-integrations::google::gdrive` | 3 | planned | Google Drive read-only tools |
+| `generations` | `stick::ops::generations` | 3 | planned | Config/release generation records |
+| `gitrun` | `stick-tools::gitrun` | 2 | planned | Safe git subprocess helper |
+| `gmail` | `stick-integrations::google::gmail` | 3 | planned | Gmail REST + reply threading + HTML-to-text |
+| `goals` | `stick-agent::goals` | 2 | planned | Standing goals worked each heartbeat |
+| `groups` | `stick-telegram::groups` | 2 | planned | Group chat gating & isolated `group:<id>` logs |
+| `gsheets` | `stick-integrations::google::gsheets` | 3 | planned | Google Sheets writer/reader |
+| `health` | `stick::ops::health` | 3 | planned | Process/store/channel/provider health probe |
+| `heartbeat` | `stick-agent::heartbeat` | 2 | planned | Quiet periodic self-review loop |
+| `home` | `stick-integrations::home` | 4 | deferred | Home Assistant API; off until `home.base_url` set |
+| `hook` | `stick-integrations::hooks` | 3 | planned | Inbound `POST /hook` handler |
+| `hook_coalesce` | `stick-integrations::hooks::coalesce` | 3 | planned | Coalesce burst webhook deliveries |
+| `hook_mcp_events` | `stick-integrations::hooks::mcp_events` | 4 | deferred | Off by default |
+| `hooks` | `stick-integrations::hooks` | 3 | planned | Webhook listener (`127.0.0.1:8791`) |
+| `hygiene` | `stick-tools::hygiene` | 3 | planned | Dead code & duplicate detector |
+| `hygienegate` | `stick-tools::hygienegate` | 3 | planned | Hygiene delta gate |
+| `incidents` | `stick-store::incidents` | 2 | planned | `schedule_incidents` table management |
+| `index` | `stick-media::index` | 3 | planned | Optional doc vector index |
+| `installcheck` | `stick::ops::installcheck` | 3 | planned | Post-install chat proof |
+| `kanban` | `stick-store::board` | 2 | planned | Task board (`doing`/`needs_you`/`done`) |
+| `keys` | `stick-llm::keys` | 2 | planned | Pool health description & reporting |
+| `labels` | `stick-core::labels` | 1 | planned | Unified `label_for(source)` untrusted/excerpt prefixes |
+| `landlock` | `stick-tools::landlock` | 2 | planned | Linux Landlock confinement fallback |
+| `leakguard` | `stick-safety::leakguard` | 1 | planned | Recover/strip prose-leaked tool calls |
+| `llm` | `stick-llm` | 0 | partial | OpenAI-compatible failover/cooldowns/error classes/pool-state done; hedging, streaming, native Anthropic/Gemini, token-bucket pacing, vision probe in Phase 2 |
+| `lookup` | `stick-agent::lookup` | 1 | planned | Lookup routing classifier (L/R/S/O/U/Q) |
+| `lookup_asks` | `stick-agent::lookup` (test data) | 2 | planned | Eval asks dataset |
+| `lookup_devset` | `stick-agent::lookup` (test data) | 2 | planned | Eval devset |
+| `lookup_exam` | `stick-agent::lookup` (test data) | 2 | planned | Eval exam |
+| `lookup_metrics` | `stick-agent::lookup` (test data) | 2 | planned | Eval metrics |
+| `loops` | `stick-agent::loops` | 2 | planned | Background loop registry + heartbeat stall detection |
+| `mail` | `stick-integrations::imap` | 3 | planned | Generic IMAP/SMTP mailbox |
+| `mcp` | `stick-integrations::mcp` | 4 | deferred | MCP client; heavy external servers off by default |
+| `mcp_auth` | `stick-integrations::mcp::auth` | 4 | deferred | MCP OAuth |
+| `mcp_sdk` | `stick-integrations::mcp::sdk` | 4 | deferred | MCP protocol transport |
+| `mcp_server` | `stick-integrations::mcp_server` | 4 | deferred | Off by default (`mcp_server`) |
+| `mcpshape` | `stick-integrations::mcp::shape` | 4 | deferred | MCP schema shaping |
+| `memfiles` | `stick-store::memfiles` | 1 | planned | Layered memory files + versioning |
+| `mempressure` | `stick::ops::mempressure` | 2 | planned | cgroup/MemAvailable pause & auto-resume |
+| `messaging` | `stick-core::messaging` | 1 | planned | Shared channel envelope helpers |
+| `migrations` | `stick-store::migrations` | 0 | implemented | Versions `1..=7`, `TooNew`, `MigrationError`, `SchemaError`, backup-before-data-migration, `add_missing_columns`, 1-step `downgrade` |
+| `mirror` | `stick-integrations::mirror` | 4 | deferred | App event-stream mirror (with `appapi`, VISION rule 78) |
+| `modelcaps` | `stick-llm::modelcaps` | 2 | planned | Vision red-square probe & capability cache |
+| `modes` | `stick-safety::privatefs` | 1 | planned | 0600/0700 file mode enforcement |
+| `msgshape` | `stick-telegram::msgshape` | 0 | partial | UTF-16 length + paragraph/line/word splitter done; fence carry-over, headings binding, WhatsApp/plain renderers in Phase 1 |
+| `netpolicy` | `stick-safety::netpolicy` | 1 | planned | Domain allow/deny lists |
+| `offline` | `stick-agent::offline` | 2 | planned | Local-state answers when all providers down |
+| `onboarding` | `stick-agent::onboarding` | 3 | planned | Saved bot token/allowlist overlay |
+| `outbound` | `stick-agent::outbound` | 2 | planned | Send-to-others approval card & ledger |
+| `outgoing` | `stick-telegram::outgoing` | 0 | partial | `outgoing_text` internal-marker strip + narration trim baseline; full style pipeline in Phase 1 |
+| `pageparse` | `stick-tools::pageparse` | 2 | planned | Deterministic flight/fare/page value parser |
+| `pagewatch` | `stick-tools::pagewatch` | 2 | planned | Noise-masked URL/topic watch & rules |
+| `pairing` | `stick-agent::pairing` | 2 | planned | One-time pairing codes when `unknown_senders: pair` |
+| `patchfile` | `stick-tools::patchfile` | 2 | planned | Owner-applicable patch output |
+| `people` | `stick-store::people` | 2 | planned | People graph, merges, contact tracking |
+| `periods` | `stick-store::periods` | 2 | planned | Verified day/period foldups (`memory_periods`) |
+| `phone` | `stick-integrations::phone` | 4 | deferred | Left out per owner 19 Dec 2026 (`VISION.md`) & `phone_enabled=false` |
+| `photo_doc` | `stick-media::photo_doc` | 3 | planned | Photos of pages -> editable document |
+| `photo_pdf` | `stick-media::photo_pdf` | 3 | planned | Photos of pages -> single PDF |
+| `photocache` | `stick-media::photocache` | 3 | planned | `photo_cache` lifetime & clear |
+| `plan` | `stick-agent::plan` | 1 | planned | Step tracker & `RepeatGuard` (rule 65) |
+| `plugins` | `stick-tools::plugins` | 4 | deferred | Off by default (`plugins.enabled` empty); note: Rust binary uses WASM/subprocess plugins, not Python import |
+| `prepush` | `stick-tools::prepush` | 3 | planned | Git pre-push review hook |
+| `pricing` | `stick-llm::pricing` | 2 | planned | Model cost catalog + unpriced tracking |
+| `privatefs` | `stick-safety::privatefs` | 1 | planned | Restrictive umask & dir/file permissions |
+| `procs` | `stick-tools::procs` | 2 | planned | Background command watch loop |
+| `projindex` | `stick-tools::projindex` | 2 | planned | One-call workspace tree map |
+| `prompts` | `stick-agent::prompts` | 1 | planned | Stable `FRONT` rules + generated `capabilities()` + `now_block()` |
+| `protect` | `stick-safety::protect` | 1 | planned | Protected file guard |
+| `provenance` | `stick-store::provenance` | 1 | planned | Short fact origin strings |
+| `providerenv` | `stick-llm::providerenv` | 1 | planned | Saved API key store (`provider_env.json`, 0600) + redaction registration |
+| `quiet` | `stick-agent::quiet` | 2 | planned | Quiet-hours gate for proactive messages |
+| `reacts` | `stick-telegram::reacts` | 2 | planned | Emoji reactions matching owner history |
+| `receipt` | `stick-media::receipt` | 3 | planned | Receipt/bill extraction + expense sheet |
+| `receipts` | `stick-store::receipts` | 2 | planned | `said` / `sent_files` message provenance |
+| `recipes` | `stick-agent::recipes` | 2 | planned | Named multi-step recipes (`recipes`, `recipe_runs`) |
+| `redact` | `stick-core::redact` | 0 | partial | Exact registered-secret literal redaction done; full vendor/entropy/Luhn/PEM/assignment table in Phase 1 (`stick-safety`) |
+| `refresh` | `stick-store::refresh` | 2 | planned | Ask once to refresh stale facts |
+| `rehearsal` | `stick::ops::rehearsal` | 3 | planned | Clean install & upgrade rehearsal harness |
+| `releases` | `stick-core::releases` | 3 | planned | Version, changelog, upgrade notices |
+| `repo` | `stick-tools::repo` | 3 | planned | Repo metadata helpers |
+| `research` | `stick-tools::research` | 2 | planned | Multi-query concurrent research with citations |
+| `retrycmd` | `stick-agent::retry` | 2 | planned | Plain-word `"retry"` turn replay |
+| `review` | `stick-tools::review` | 3 | planned | Ranked code review |
+| `reviewfix` | `stick-tools::reviewfix` | 3 | planned | Single-finding review fix |
+| `risk` | `stick-safety::risk` | 1 | planned | Risk tier classifier (`low`/`medium`/`high`/`consent`/`block`) |
+| `rollup` | `stick-store::rollup` | 2 | planned | Daily activity counters in `kv` |
+| `rows` | `stick-media::rows` | 2 | planned | Span-verified row extraction for tables/PDFs |
+| `runningbuild` | `stick-core::buildinfo` | 3 | planned | Running build identity |
+| `runstate` | `stick-agent::runstate` | 2 | planned | Active run bookkeeping |
+| `sandbox` | `stick-tools::sandbox` | 1 | planned | Sandbox probe & enforcement |
+| `scoreboard` | `stick::ops::scoreboard` | 3 | planned | Parity board summary |
+| `scoreline` | `stick::ops::scoreline` | 3 | planned | One-line parity score |
+| `search` | `stick-tools::search` | 2 | planned | Keyless search chain (DDG/Keenable/SearXNG) + rescue query |
+| `secondfactor` | `stick-safety::secondfactor` | 2 | planned | Second-factor confirmation for irreversible ops |
+| `secretpaths` | `stick-safety::secretpaths` | 1 | planned | Sensitive credential path detection |
+| `secrets` | `stick-safety::secrets` | 1 | planned | Model-blind `{{secret:NAME}}` vault |
+| `settings` | `stick-agent::settings` | 2 | planned | Limit/preference settings written to real home (rule 49) |
+| `sheetwrite` | `stick-media::sheetwrite` | 3 | planned | `.xlsx` writer |
+| `shellgate` | `stick-safety::shellgate` | 1 | planned | Parse-tree shell gate (wraps submodules below) |
+| `shellgate/allowlist` | `stick-safety::shellgate::allowlist` | 1 | planned | Known-safe read-only command allowlist |
+| `shellgate/ast_view` | `stick-safety::shellgate::ast_view` | 1 | planned | Typed view over bash parse tree |
+| `shellgate/policy` | `stick-safety::shellgate::policy` | 1 | planned | Top-level allow/ask/refuse policy + blind spots |
+| `shellgate/rails` | `stick-safety::shellgate::rails` | 1 | planned | Structural danger rails (`fetch-to-exec`, `raw-disk-op`, `catastrophic-delete`, etc.) |
+| `shellgate/resolve` | `stick-safety::shellgate::resolve` | 1 | planned | Wrapper option-arity resolution |
+| `shellgate/substitute` | `stick-safety::shellgate::substitute` | 1 | planned | Static `echo`/`printf` substitution resolver |
+| `shellgate/tiers` | `stick-safety::shellgate::tiers` | 1 | planned | Raise-only tier integration |
+| `shellheredoc` | `stick-safety::shellheredoc` | 1 | planned | Heredoc parser |
+| `shelllex` | `stick-safety::shelllex` | 1 | planned | Bounded shell lexer |
+| `shellmask` | `stick-safety::shellmask` | 1 | planned | Mask strings/comments in embedded python/perl/node/ruby/php/awk |
+| `shellquotes` | `stick-safety::shellquotes` | 1 | planned | Quote stripping |
+| `shellresolve` | `stick-safety::shellresolve` | 1 | planned | Script operand & flag resolution |
+| `shellrun` | `stick-tools::shellrun` | 1 | planned | Env allowlist, rlimits, pgroup kill, `_STOP_GEN` self-kill |
+| `shellshape` | `stick-safety::shellshape` | 1 | planned | Normalized command projection |
+| `silence` | `stick-agent::silence` | 2 | planned | Silence sweep for unanswered asks/tasks |
+| `skillhub` | `stick-agent::skillhub` | 3 | planned | Skill discovery hub |
+| `skillimport` | `stick-agent::skillimport` | 3 | planned | Validated URL skill import & update drafts |
+| `skillledger` | `stick-agent::skillledger` | 2 | planned | Skill undo ledger |
+| `skilllint` | `stick-agent::skilllint` | 2 | planned | Skill validation linter |
+| `skillprovenance` | `stick-agent::skillprovenance` | 2 | planned | Skill source tracking |
+| `slidewrite` | `stick-media::slidewrite` | 3 | planned | `.pptx` writer |
+| `smoke` | `stick::ops::smoke` | 3 | planned | End-to-end smoke test CLI |
+| `soak` | `stick::ops::soak` | 3 | planned | Long-run fake-backed leak/RSS soak test |
+| `sources` | `stick-agent::sources` | 1 | planned | Source attribution footer |
+| `store` | `stick-store` | 0 | partial | Exact Python `SCHEMA`, WAL, migrations 1..=7, kv, messages, tasks, turns, delivery, pool state done; full memory/recall/respell/supersede/people/decisions/schedules/watches in Phases 1-2 |
+| `style` | `stick-telegram::style` | 1 | planned | No praise openers, no uninvited emoji, no machinery narration |
+| `summ` | `stick-agent::summ` | 2 | planned | Rolling chat summary |
+| `sysprompt` | `stick-agent::sysprompt` | 1 | planned | Prompt window fitting |
+| `telegram` | `stick-telegram` | 0 | partial | Long poll, `STICK_TG_API`, allowlist, offset commit, `forward_origin`, HTML/plain send, UTF-16 split, obligation rows, `may_have_landed`, `/start`+`/help` menu done; media/voice/albums/group buffer/status indicator/outbox flush loop in Phases 1-2 |
+| `telemetry` | `stick::ops::telemetry` | 4 | deferred | Optional OTLP export; off unless `telemetry.otlp_endpoint` set |
+| `threatscan` | `stick-safety::threatscan` | 1 | planned | Invisible/lookalike/TAG/variation-selector/base64/rot13 scanner + Hermes table |
+| `threads` | `stick-store::threads` | 2 | planned | Weekly owed-threads review |
+| `timeline` | `stick-store::timeline` | 2 | planned | Time-window memory queries |
+| `tools` | `stick-tools` | 1 | planned | Tool dispatch, `READ_ONLY_TOOLS`/`WRITE_TOOLS`, deny globs, core file/memory/history/task/schedule tools |
+| `toolsearch` | `stick-tools::toolsearch` | 2 | planned | BM25/keyword tool discovery |
+| `translit` | `stick-media::translit` | 3 | planned | Devanagari -> Latin Hinglish transliteration |
+| `tts` | `stick-media::tts` | 3 | planned | Keyed `/audio/speech` + optional local voice feature |
+| `turnreview` | `stick-agent::turnreview` | 2 | planned | Post-turn quote-grounded tentative memory review |
+| `unconfined` | `stick-tools::unconfined` | 1 | planned | Unconfined-host refusal floor (`unconfined_refuse`) |
+| `unitrecord` | `stick::ops::unitrecord` | 3 | planned | systemd unit exit-status reader |
+| `unreadable` | `stick-media::unreadable` | 3 | planned | Scanned/unreadable file notices |
+| `untrusted` | `stick-safety::untrusted` | 1 | planned | Case-insensitive `<untrusted id="...">` wrapper/neutraliser |
+| `update` | `stick::ops::update` | 3 | planned | Card-gated self-update |
+| `upgrade` | `stick::ops::upgrade` | 3 | planned | Upgrade + rollback orchestration |
+| `usage` | `stick-store::usage` | 2 | planned | Token/cost accounting + daily USD cap |
+| `userbot` | `stick-integrations::userbot` | 4 | deferred | Off by default (`userbot.enabled`); MTProto client out of scope |
+| `vault` | `stick-store::vault` | 2 | planned | Markdown entity vault + `vault_fts` |
+| `vaultgate` | `stick-safety::vaultgate` | 1 | planned | Host-scoped secret fill approval gate |
+| `verify` | `stick-agent::verify` | 2 | planned | Proof check before sealing `DONE` |
+| `vision` | `stick-media::vision` | 3 | planned | Magic-byte image check + album byte budget |
+| `visible` | `stick-safety::visible` | 1 | planned | `scrub_ids` + placeholder stripping |
+| `waimport` | `stick-store::waimport` | 3 | planned | Resumable WhatsApp chat export import |
+| `walcompare` | `stick-store::walcompare` | 3 | planned | Parked-WAL diff |
+| `walimport` | `stick-store::walimport` | 3 | planned | Parked-WAL fact recovery |
+| `waonboard` | `stick-integrations::whatsapp::onboard` | 4 | deferred | Off by default (`whatsapp.enabled`) |
+| `wasm` | `stick-tools::wasm` | 4 | deferred | Optional WASM tool sandbox (`wasmtime` too heavy unless requested) |
+| `watch` | `stick::ops::watch` | 3 | planned | Health watcher |
+| `webread` | `stick-tools::webread` | 2 | planned | Article extraction + JSON-LD fallback |
+| `whatsapp` | `stick-integrations::whatsapp` | 4 | deferred | Off by default (`whatsapp.enabled`) |
+| `why` | `stick-agent::why` | 2 | planned | Answer `"why did you say that"` from `said`/`turns` |
+| `windowcheck` | `stick-llm::windowcheck` | 2 | planned | Context-window floor enforcement |
+| `words` | `stick-core::words` | 1 | planned | Exception-to-plain-words formatter |
+| `workerd` | `stick-agent::workerd` | 2 | planned | Worker subprocess entry (single `stick --worker <id>` mode) |
+| `worktree` | `stick-tools::worktree` | 3 | planned | Per-worker git worktree isolation |
+| `world` | `stick-tools::world` | 2 | planned | Weather/unit/date answers without model |
+
+**Summary:** 242 modules mapped — **0 silently dropped**.
+- Phase 0 (implemented/partial right now): `__init__`, `__main__`, `config`, `llm`, `migrations`, `msgshape`, `outgoing`, `redact`, `store`, `telegram`, `agent` (11).
+- Phases 1–3: full parity port.
+- Phase 4 (explicitly deferred/off-by-default): `a2a`, `appapi`, `browser`, `browser_ax`, `browser_ops`, `embed`, `embedding`, `gateway`, `home`, `hook_mcp_events`, `mcp`, `mcp_auth`, `mcp_sdk`, `mcp_server`, `mcpshape`, `mirror`, `phone`, `plugins`, `telemetry`, `userbot`, `waonboard`, `wasm`, `whatsapp` (23).
+
+---
+
+## 3. Parity Test Strategy
+
+1. **Schema & migration round-trip (Python <-> Rust):**
+   - Open a fresh Rust-created `stick.db` with Python `Store` (verify zero pending
+     migrations, identical table/column/index/FTS5 definitions, `user_version == 7`).
+   - Open Python's `OLD_SCHEMA` fixture (`backend/tests/fixtures/store-before-depth.db`
+     and hand-built v0 DBs) with Rust `SqliteStore`: assert every row survives,
+     backfills (`delivered=1`, `ack_sent=1`, `watches.created`) match, backup is
+     taken and integrity-checked, `TooNew` refuses higher versions untouched, and
+     1-step `downgrade` matches `NeedRestore` past one step.
+2. **End-to-end fake-server harness (Phase 0 delivered):**
+   - Spin up real loopback TCP fake Telegram Bot API (`STICK_TG_API`) and fake
+     OpenAI-compatible `/chat/completions` servers inside `cargo test` using
+     `tokio::net::TcpListener`.
+   - Drive the full `stick-agent` loop against them: allowlist filtering
+     (stranger silently ignored, no model call, no reply), stop-word preemption
+     (zero model calls, running task cancelled, confirmed reply), provider 429
+     failover + cooldown skip on next turn, `/help` plain-word reply with no
+     commands, `/tasks` slash-stripping, offset committed only after handling,
+     message persistence in SQLite.
+3. **Behavioral port of `backend/tests/` invariants (Phases 1–3):**
+   - `test_no_commands.py` -> menu is only `start`/`help`, slash stripped, no
+     reply hints at slash commands (with planted-string self-check).
+   - `test_the_chain_order_is_a_rule.py` -> exact 17-guard `EVIDENCE_ORDER`,
+     missing guard refused, nothing added withdrawn later.
+   - `test_stop_stops_the_work.py` + `test_stop_covers_the_start_window.py` ->
+     stop cancels live work and self-kills commands started across the stop race.
+   - `test_a_steer_is_split_by_overlap.py` -> zero-overlap ask never hits judge.
+   - `test_one_ask_one_reply.py` -> one whole message, no duplicate or
+     contradictory ack, ambiguous send never retried.
+   - `test_shellgate_corpus.py`, `test_secret_leak_table.py`,
+     `test_injection_redteam.py`, `test_recall_respell.py`,
+     `test_memory_standing_migration.py`.
+4. **Resource & soak checks (Phase 3):**
+   - Run `stick --soak` on fake servers under a 1-core / 2 GB memory ceiling;
+     assert bounded RSS, no unbounded SQLite table growth, zero leaked tasks,
+     and clean WAL checkpoints.
+5. **Differential parity replay (Phase 3):**
+   - Replay scripted `VISION.md` acceptance conversations through both Python
+     and Rust against the same mock responses and diff observable outputs:
+     outbound messages, DB rows, task states, approval cards, and redacted logs.

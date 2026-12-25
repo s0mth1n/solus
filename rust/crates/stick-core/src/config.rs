@@ -1,0 +1,708 @@
+//! Drop-in `config.yaml` (and JSON config) loader and validator matching
+//! `backend/stick/config.py`. Secrets come from env vars or token files, never
+//! hardcoded in config.
+
+use crate::env::{EnvSource, OsEnv};
+use crate::redact::register_secret;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("failed to read config {path}: {source}")]
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("failed to parse config: {0}")]
+    Parse(String),
+    #[error("bad config: {0}")]
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderConfig {
+    pub name: String,
+    pub base_url: String,
+    pub api_key_env: String,
+    pub model: String,
+    pub max_tokens: u32,
+    pub vision: bool,
+    pub cooldown_429: u64,
+    pub cooldown_5xx: u64,
+    pub timeout: u64,
+    pub first_byte_timeout: u64,
+    pub light: bool,
+    pub rpm: u32,
+    pub tpm: u32,
+    pub rpd: u32,
+    pub tpd: u32,
+    pub price_in: f64,
+    pub price_out: f64,
+    pub keyless: bool,
+    pub context: usize,
+    pub max_inflight: usize,
+    pub account: String,
+    pub enabled: bool,
+    pub reasoning_levels: Vec<String>,
+    pub catalog: bool,
+    pub auth_style: String,
+    pub extra_headers: BTreeMap<String, String>,
+    pub models: Vec<String>,
+}
+
+impl ProviderConfig {
+    pub fn api_key(&self, env_overrides: &BTreeMap<String, String>, env: &dyn EnvSource) -> String {
+        if self.keyless || self.api_key_env.is_empty() {
+            return String::new();
+        }
+        if let Some(v) = env.get(&self.api_key_env) {
+            if !v.is_empty() {
+                return v;
+            }
+        }
+        env_overrides
+            .get(&self.api_key_env)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn auth_headers(
+        &self,
+        env_overrides: &BTreeMap<String, String>,
+        env: &dyn EnvSource,
+    ) -> Vec<(String, String)> {
+        let mut headers: Vec<(String, String)> = Vec::new();
+        let style = self.auth_style.trim().to_ascii_lowercase();
+        let key = self.api_key(env_overrides, env);
+        if !key.is_empty() && style != "none" {
+            match style.as_str() {
+                "x_api_key" => headers.push(("x-api-key".to_string(), key)),
+                "api_key" => headers.push(("api-key".to_string(), key)),
+                _ => headers.push(("Authorization".to_string(), format!("Bearer {key}"))),
+            }
+        }
+        for (k, v) in &self.extra_headers {
+            headers.push((k.clone(), v.clone()));
+        }
+        headers
+    }
+
+    pub fn has_usable_credential(
+        &self,
+        env_overrides: &BTreeMap<String, String>,
+        env: &dyn EnvSource,
+    ) -> bool {
+        self.keyless || !self.api_key(env_overrides, env).is_empty()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub deployment: String,
+    pub telegram_on: bool,
+    pub telegram_token_env: String,
+    pub telegram_token_file: String,
+    pub telegram_unknown_senders: String,
+    pub allowed_users: Vec<i64>,
+    pub whatsapp_on: bool,
+    pub app_api: bool,
+    pub providers: Vec<ProviderConfig>,
+    pub data_dir: PathBuf,
+    pub max_workers: usize,
+    pub front_max_steps: usize,
+    pub worker_max_steps: usize,
+    pub history_messages: usize,
+    pub front_timeout: u64,
+    pub worker_timeout: u64,
+    pub shell_timeout: u64,
+    pub quiet_start: u8,
+    pub quiet_end: u8,
+    pub timezone: String,
+    pub key_setaside_after: u32,
+    pub shell_sandbox_required: bool,
+    pub approval_mode: String,
+    pub loaded_from: Option<PathBuf>,
+    /// Secrets carried in JSON config `env:` maps, registered with redactor.
+    pub env_overrides: BTreeMap<String, String>,
+}
+
+impl Config {
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        Self::load_with_env(path, &OsEnv)
+    }
+
+    pub fn load_with_env(
+        path: impl AsRef<Path>,
+        env: &dyn EnvSource,
+    ) -> Result<Self, ConfigError> {
+        let p = path.as_ref();
+        let text = fs::read_to_string(p).map_err(|source| ConfigError::Io {
+            path: p.display().to_string(),
+            source,
+        })?;
+        let is_json = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("json"))
+            .unwrap_or(false)
+            || text.trim_start().starts_with('{');
+        let abs_path = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut cfg = Self::parse_str(&text, is_json, env)?;
+        cfg.loaded_from = Some(abs_path);
+        Ok(cfg)
+    }
+
+    pub fn parse_str(
+        text: &str,
+        is_json: bool,
+        env: &dyn EnvSource,
+    ) -> Result<Self, ConfigError> {
+        let raw_val: Value = if is_json {
+            serde_json::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?
+        } else {
+            let y: serde_yaml::Value =
+                serde_yaml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
+            serde_json::to_value(y).map_err(|e| ConfigError::Parse(e.to_string()))?
+        };
+        let raw = rewrite_solus_names(raw_val);
+        let obj = raw
+            .as_object()
+            .ok_or_else(|| ConfigError::Invalid("config root must be a mapping".to_string()))?;
+
+        let mut env_overrides = BTreeMap::new();
+        if let Some(env_map) = obj.get("env").and_then(Value::as_object) {
+            for (k, v) in env_map {
+                if let Some(s) = v.as_str() {
+                    if !s.is_empty() {
+                        register_secret(s);
+                        env_overrides.insert(k.clone(), s.to_string());
+                    }
+                }
+            }
+        }
+
+        let tg = obj.get("telegram").and_then(Value::as_object);
+        let wa = obj.get("whatsapp").and_then(Value::as_object);
+        let services = obj.get("services").and_then(Value::as_object);
+        let limits = obj.get("limits").and_then(Value::as_object);
+        let paths = obj.get("paths").and_then(Value::as_object);
+
+        let raw_providers = obj
+            .get("providers")
+            .and_then(Value::as_array)
+            .ok_or_else(|| ConfigError::Invalid("no providers configured".to_string()))?;
+        let providers = expand_provider_keys(raw_providers)?;
+
+        // Register any provider key visible in the environment for redaction.
+        for p in &providers {
+            let k = p.api_key(&env_overrides, env);
+            if !k.is_empty() {
+                register_secret(&k);
+            }
+        }
+
+        let telegram_token_env = tg
+            .and_then(|m| m.get("token_env"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("STICK_TG_TOKEN")
+            .to_string();
+
+        let telegram_token_file = tg
+            .and_then(|m| m.get("token_file"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        let telegram_on = tg
+            .and_then(|m| m.get("enabled"))
+            .map(|v| flag_value(v, false))
+            .unwrap_or(false)
+            || env
+                .get("STICK_TG_ENABLED")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+                .unwrap_or(false);
+
+        let telegram_unknown_senders = tg
+            .and_then(|m| m.get("unknown_senders"))
+            .and_then(Value::as_str)
+            .unwrap_or("silent")
+            .trim()
+            .to_ascii_lowercase();
+
+        let allowed_users = parse_allowed_users(tg, env);
+
+        let whatsapp_on = wa
+            .and_then(|m| m.get("enabled"))
+            .map(|v| flag_value(v, false))
+            .unwrap_or(false)
+            || env
+                .get("STICK_WA_ENABLED")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+                .unwrap_or(false);
+
+        let app_api = services
+            .and_then(|m| m.get("app_api"))
+            .map(|v| flag_value(v, false))
+            .unwrap_or(false);
+
+        let data_raw = paths
+            .and_then(|m| m.get("data"))
+            .and_then(Value::as_str)
+            .unwrap_or("./data");
+        let data_dir = absolutize(Path::new(data_raw));
+
+        let mut shell_sandbox_required = limits
+            .and_then(|m| m.get("shell_sandbox_required"))
+            .map(|v| flag_value(v, false))
+            .unwrap_or(false);
+        if let Some(req) = env.get("STICK_REQUIRE_SANDBOX") {
+            let w = req.trim().to_ascii_lowercase();
+            if !w.is_empty() {
+                shell_sandbox_required = matches!(w.as_str(), "1" | "true" | "yes" | "on");
+            }
+        }
+
+        let approval_mode = match obj.get("approval_mode").and_then(Value::as_str) {
+            Some(m @ ("smart" | "manual" | "off")) => m.to_string(),
+            _ => "smart".to_string(),
+        };
+
+        let cfg = Self {
+            deployment: get_str(obj, "deployment", ""),
+            telegram_on,
+            telegram_token_env,
+            telegram_token_file,
+            telegram_unknown_senders,
+            allowed_users,
+            whatsapp_on,
+            app_api,
+            providers,
+            data_dir,
+            max_workers: limits.map(|m| get_u64(m, "workers", 4)).unwrap_or(4) as usize,
+            front_max_steps: limits
+                .map(|m| get_u64(m, "front_max_steps", 8))
+                .unwrap_or(8) as usize,
+            worker_max_steps: limits
+                .map(|m| get_u64(m, "worker_max_steps", 25))
+                .unwrap_or(25) as usize,
+            history_messages: limits.map(|m| get_u64(m, "history", 60)).unwrap_or(60) as usize,
+            front_timeout: get_u64(obj, "front_timeout", 240),
+            worker_timeout: limits
+                .map(|m| get_u64(m, "worker_timeout", 1800))
+                .unwrap_or(1800),
+            shell_timeout: limits
+                .map(|m| get_u64(m, "shell_timeout", 120))
+                .unwrap_or(120),
+            quiet_start: get_u64(obj, "quiet_start", 23) as u8,
+            quiet_end: get_u64(obj, "quiet_end", 7) as u8,
+            timezone: get_str(obj, "timezone", "Asia/Calcutta"),
+            key_setaside_after: get_u64(obj, "key_setaside_after", 3) as u32,
+            shell_sandbox_required,
+            approval_mode,
+            loaded_from: None,
+            env_overrides,
+        };
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let mut problems = Vec::new();
+        if self.providers.is_empty() {
+            problems.push("no providers configured".to_string());
+        }
+        for p in &self.providers {
+            if !p.base_url.starts_with("http://") && !p.base_url.starts_with("https://") {
+                problems.push(format!("provider {}: bad base_url", p.name));
+            }
+            if !p.price_in.is_finite() || p.price_in < 0.0 {
+                problems.push(format!(
+                    "provider {}: price_in must be a finite number, 0 or more",
+                    p.name
+                ));
+            }
+            if !p.price_out.is_finite() || p.price_out < 0.0 {
+                problems.push(format!(
+                    "provider {}: price_out must be a finite number, 0 or more",
+                    p.name
+                ));
+            }
+            if p.cooldown_429 < 1 || p.timeout < 5 {
+                problems.push(format!("provider {}: cooldown/timeout too small", p.name));
+            }
+        }
+        for (name, val) in [
+            ("front_timeout", self.front_timeout),
+            ("worker_timeout", self.worker_timeout),
+            ("shell_timeout", self.shell_timeout),
+        ] {
+            if val < 10 {
+                problems.push(format!("{name} must be >= 10s"));
+            }
+        }
+        if self.quiet_start > 23 || self.quiet_end > 23 {
+            problems.push("quiet_start/quiet_end must be hours 0-23".to_string());
+        }
+        if self.telegram_unknown_senders != "silent" && self.telegram_unknown_senders != "pair" {
+            problems.push("telegram.unknown_senders is silent or pair".to_string());
+        }
+        if self.allowed_users.is_empty()
+            && !self.app_api
+            && !self.telegram_on
+            && !self.whatsapp_on
+        {
+            problems.push(
+                "no front door: set a Telegram token and allowed_users, or turn on services.app_api, or whatsapp.enabled"
+                    .to_string(),
+            );
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::Invalid(problems.join("; ")))
+        }
+    }
+
+    pub fn telegram_token(&self, env: &dyn EnvSource) -> String {
+        if let Some(v) = env.get(&self.telegram_token_env) {
+            let t = v.trim();
+            if !t.is_empty() {
+                register_secret(t);
+                return t.to_string();
+            }
+        }
+        if let Some(v) = self.env_overrides.get(&self.telegram_token_env) {
+            let t = v.trim();
+            if !t.is_empty() {
+                register_secret(t);
+                return t.to_string();
+            }
+        }
+        let env_file = if !self.telegram_token_file.is_empty() {
+            self.telegram_token_file.clone()
+        } else {
+            env.get("STICK_TG_TOKEN_FILE")
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        let default_file = self.data_dir.join("telegram_token");
+        let candidates = [
+            (!env_file.is_empty()).then(|| PathBuf::from(env_file)),
+            Some(default_file),
+        ];
+        for cand in candidates.into_iter().flatten() {
+            if let Ok(content) = fs::read_to_string(&cand) {
+                let t = content.trim();
+                if !t.is_empty() {
+                    register_secret(t);
+                    return t.to_string();
+                }
+            }
+        }
+        String::new()
+    }
+
+    pub fn telegram_enabled(&self, env: &dyn EnvSource) -> bool {
+        self.telegram_on && !self.telegram_token(env).is_empty()
+    }
+
+    pub fn any_usable(&self, env: &dyn EnvSource) -> bool {
+        self.providers
+            .iter()
+            .any(|p| p.enabled && p.has_usable_credential(&self.env_overrides, env))
+    }
+}
+
+/// Coerce YAML/JSON bool-like scalars identically to `stick.config._flag`.
+pub fn flag_value(v: &Value, default: bool) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(default),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "" | "false" | "off" | "no" | "0" | "none" | "disabled" => false,
+            "true" | "on" | "yes" | "1" | "enabled" => true,
+            _ => default,
+        },
+        _ => default,
+    }
+}
+
+fn rewrite_solus_names(v: Value) -> Value {
+    match v {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, val)| {
+                    let nk = if let Some(rest) = k.strip_prefix("SOLUS_") {
+                        format!("STICK_{rest}")
+                    } else {
+                        k
+                    };
+                    (nk, rewrite_solus_names(val))
+                })
+                .collect(),
+        ),
+        Value::Array(arr) => Value::Array(arr.into_iter().map(rewrite_solus_names).collect()),
+        Value::String(s) => {
+            if let Some(rest) = s.strip_prefix("SOLUS_") {
+                Value::String(format!("STICK_{rest}"))
+            } else {
+                Value::String(s)
+            }
+        }
+        other => other,
+    }
+}
+
+fn parse_allowed_users(tg: Option<&serde_json::Map<String, Value>>, env: &dyn EnvSource) -> Vec<i64> {
+    let mut ids = Vec::new();
+    if let Some(arr) = tg.and_then(|m| m.get("allowed_users")).and_then(Value::as_array) {
+        for v in arr {
+            if let Some(id) = v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    if let Some(csv) = env.get("STICK_TG_ALLOWED_USERS") {
+        for part in csv.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(id) = trimmed.parse::<i64>() {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn expand_provider_keys(raw: &[Value]) -> Result<Vec<ProviderConfig>, ConfigError> {
+    let mut out = Vec::new();
+    for item in raw {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| ConfigError::Invalid("each provider must be a mapping".to_string()))?;
+        let base_name = get_str(obj, "name", "");
+        let base_url = get_str(obj, "base_url", "");
+        let model = get_str(obj, "model", "");
+        let account = get_str(obj, "account", "");
+        let envs: Vec<String> = obj
+            .get("api_key_envs")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if envs.is_empty() {
+            out.push(build_provider(
+                obj,
+                base_name,
+                base_url,
+                get_str(obj, "api_key_env", ""),
+                model,
+                account,
+            ));
+            continue;
+        }
+        for (idx, env_name) in envs.into_iter().enumerate() {
+            let n = idx + 1;
+            let name = if n == 1 {
+                base_name.clone()
+            } else {
+                format!("{base_name}-k{n}")
+            };
+            let acct = if !account.is_empty() {
+                account.clone()
+            } else {
+                format!("{base_name}-k{n}")
+            };
+            out.push(build_provider(
+                obj,
+                name,
+                base_url.clone(),
+                env_name,
+                model.clone(),
+                acct,
+            ));
+        }
+    }
+    Ok(out)
+}
+
+fn build_provider(
+    obj: &serde_json::Map<String, Value>,
+    name: String,
+    base_url: String,
+    api_key_env: String,
+    model: String,
+    account: String,
+) -> ProviderConfig {
+    let extra_headers = obj
+        .get("extra_headers")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let reasoning_levels = obj
+        .get("reasoning_levels")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let models = obj
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    ProviderConfig {
+        name,
+        base_url,
+        api_key_env,
+        model,
+        max_tokens: get_u64(obj, "max_tokens", 4096) as u32,
+        vision: obj.get("vision").map(|v| flag_value(v, false)).unwrap_or(false),
+        cooldown_429: get_u64(obj, "cooldown_429", 60),
+        cooldown_5xx: get_u64(obj, "cooldown_5xx", 30),
+        timeout: get_u64(obj, "timeout", 120),
+        first_byte_timeout: get_u64(obj, "first_byte_timeout", 18),
+        light: obj.get("light").map(|v| flag_value(v, false)).unwrap_or(false),
+        rpm: get_u64(obj, "rpm", 0) as u32,
+        tpm: get_u64(obj, "tpm", 0) as u32,
+        rpd: get_u64(obj, "rpd", 0) as u32,
+        tpd: get_u64(obj, "tpd", 0) as u32,
+        price_in: get_f64(obj, "price_in", 0.0),
+        price_out: get_f64(obj, "price_out", 0.0),
+        keyless: obj.get("keyless").map(|v| flag_value(v, false)).unwrap_or(false),
+        context: get_u64(obj, "context", 0) as usize,
+        max_inflight: get_u64(obj, "max_inflight", 0) as usize,
+        account,
+        enabled: obj.get("enabled").map(|v| flag_value(v, true)).unwrap_or(true),
+        reasoning_levels,
+        catalog: obj.get("catalog").map(|v| flag_value(v, false)).unwrap_or(false),
+        auth_style: get_str(obj, "auth_style", "bearer"),
+        extra_headers,
+        models,
+    }
+}
+
+fn get_str(obj: &serde_json::Map<String, Value>, key: &str, default: &str) -> String {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or(default)
+        .to_string()
+}
+
+fn get_u64(obj: &serde_json::Map<String, Value>, key: &str, default: u64) -> u64 {
+    match obj.get(key) {
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .or_else(|| n.as_i64().filter(|i| *i >= 0).map(|i| i as u64))
+            .unwrap_or(default),
+        Some(Value::String(s)) => s.trim().parse().unwrap_or(default),
+        _ => default,
+    }
+}
+
+fn get_f64(obj: &serde_json::Map<String, Value>, key: &str, default: f64) -> f64 {
+    match obj.get(key) {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(default),
+        Some(Value::String(s)) => s.trim().parse().unwrap_or(default),
+        _ => default,
+    }
+}
+
+fn absolutize(p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::MapEnv;
+
+    #[test]
+    fn parses_yaml_with_string_flags_solus_names_and_key_expansion() {
+        let yaml = r#"
+telegram:
+  enabled: "on"
+  token_env: SOLUS_TG_TOKEN
+  allowed_users: [111]
+paths:
+  data: /tmp/stick-cfg-test
+providers:
+  - name: nim
+    base_url: https://example.com/v1
+    api_key_envs: [KEY_A, KEY_B]
+    model: m1
+    enabled: "yes"
+    keyless: "off"
+"#;
+        let env = MapEnv::from_pairs([
+            ("STICK_TG_TOKEN", "123456:ABCDEF"),
+            ("STICK_TG_ALLOWED_USERS", "222, 111, bad"),
+            ("KEY_A", "secret-key-a-12345"),
+            ("KEY_B", "secret-key-b-67890"),
+        ]);
+        let cfg = Config::parse_str(yaml, false, &env).expect("valid config");
+        assert!(cfg.telegram_on);
+        assert_eq!(cfg.telegram_token_env, "STICK_TG_TOKEN");
+        assert_eq!(cfg.allowed_users, vec![111, 222]);
+        assert_eq!(cfg.providers.len(), 2);
+        assert_eq!(cfg.providers[0].name, "nim");
+        assert_eq!(cfg.providers[0].account, "nim-k1");
+        assert_eq!(cfg.providers[1].name, "nim-k2");
+        assert_eq!(cfg.providers[1].account, "nim-k2");
+        assert!(cfg.providers[0].enabled);
+        assert!(!cfg.providers[0].keyless);
+        assert!(cfg.any_usable(&env));
+    }
+
+    #[test]
+    fn rejects_bad_base_url_and_empty_providers() {
+        let env = MapEnv::default();
+        assert!(Config::parse_str("providers: []\n", false, &env).is_err());
+        let bad_url = r#"
+telegram:
+  enabled: true
+providers:
+  - name: bad
+    base_url: ftp://nope
+    api_key_env: K
+    model: m
+"#;
+        assert!(Config::parse_str(bad_url, false, &env).is_err());
+    }
+}

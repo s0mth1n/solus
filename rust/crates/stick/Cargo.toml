@@ -1,0 +1,17 @@
+[package]
+name = "stick"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "stick"
+path = "src/main.rs"
+
+[dependencies]
+stick-agent.workspace = true
+stick-core.workspace = true
+stick-llm.workspace = true
+stick-store.workspace = true
+stick-telegram.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }

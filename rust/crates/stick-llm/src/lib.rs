@@ -1,0 +1,1214 @@
+//! OpenAI-compatible provider chain with failover, cooldown ladders,
+//! `Retry-After` & daily-cap detection, error classification, SSE body fallback,
+//! key parking, and persisted pool state matching `backend/stick/llm.py`.
+
+#![deny(unsafe_code)]
+
+use async_trait::async_trait;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use stick_core::clock::{Clock, SystemClock};
+use stick_core::env::{EnvSource, OsEnv};
+use stick_core::redact::redact_with_key;
+use stick_core::types::ToolCallFunction;
+use stick_core::{
+    ChatRequest, ChatResponse, Provider, ProviderConfig, ProviderError, Store, ToolCall, Usage,
+};
+
+pub const POOL_STATE_KEY: &str = "llm_pool_state";
+const REASONING_FLOOR: u32 = 1024;
+const CALL_GRACE_SECS: u64 = 30;
+const COOLDOWN_LADDER: [f64; 4] = [60.0, 300.0, 900.0, 3600.0];
+const BILLING_COOLDOWN_SECS: f64 = 4.0 * 3600.0;
+const RETIRED_BENCH_SECS: f64 = 86_400.0;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedPoolState {
+    #[serde(default)]
+    down_until: HashMap<String, f64>,
+    #[serde(default)]
+    setaside: HashMap<String, f64>,
+    #[serde(default)]
+    setaside_reason: HashMap<String, String>,
+    #[serde(default)]
+    fails: HashMap<String, (u32, f64)>,
+}
+
+#[derive(Debug, Default)]
+struct PoolState {
+    down_until: HashMap<String, f64>,
+    down_reason: HashMap<String, String>,
+    down_kind: HashMap<String, String>,
+    setaside: HashMap<String, f64>,
+    setaside_reason: HashMap<String, String>,
+    fails: HashMap<String, (u32, f64)>,
+    parked: HashMap<String, String>,
+    last_wait: HashMap<String, f64>,
+    last_served: Option<String>,
+    empties_seen: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderStatus {
+    pub name: String,
+    pub model: String,
+    pub state: &'static str,
+    pub reason: String,
+}
+
+pub struct ProviderChain {
+    providers: Vec<ProviderConfig>,
+    env_overrides: BTreeMap<String, String>,
+    env: Arc<dyn EnvSource>,
+    clock: Arc<dyn Clock>,
+    store: Option<Arc<dyn Store>>,
+    client: reqwest::Client,
+    state: Mutex<PoolState>,
+}
+
+impl ProviderChain {
+    pub fn new(
+        providers: Vec<ProviderConfig>,
+        env_overrides: BTreeMap<String, String>,
+        env: Arc<dyn EnvSource>,
+        clock: Arc<dyn Clock>,
+        store: Option<Arc<dyn Store>>,
+    ) -> Result<Self, ProviderError> {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(150))
+            .build()
+            .map_err(|e| ProviderError::BadResponse {
+                provider: "client".to_string(),
+                message: e.to_string(),
+            })?;
+        let chain = Self {
+            providers,
+            env_overrides,
+            env,
+            clock,
+            store,
+            client,
+            state: Mutex::new(PoolState::default()),
+        };
+        chain.load_pool_state();
+        Ok(chain)
+    }
+
+    pub fn from_config(
+        cfg: &stick_core::Config,
+        store: Option<Arc<dyn Store>>,
+    ) -> Result<Self, ProviderError> {
+        Self::new(
+            cfg.providers.clone(),
+            cfg.env_overrides.clone(),
+            Arc::new(OsEnv),
+            Arc::new(SystemClock),
+            store,
+        )
+    }
+
+    pub fn last_served(&self) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_served
+            .clone()
+    }
+
+    pub fn provider_states(&self) -> Vec<ProviderStatus> {
+        let now = self.clock.now_unix();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.providers
+            .iter()
+            .map(|p| {
+                let (state, reason) = if !p.enabled {
+                    ("disabled", "disabled in config".to_string())
+                } else if st.parked.contains_key(&p.name) {
+                    (
+                        "parked",
+                        st.parked.get(&p.name).cloned().unwrap_or_default(),
+                    )
+                } else if st.down_until.get(&p.name).copied().unwrap_or(0.0) > now {
+                    (
+                        "cooldown",
+                        st.down_reason
+                            .get(&p.name)
+                            .cloned()
+                            .unwrap_or_else(|| "cooling".to_string()),
+                    )
+                } else if st.setaside.get(&p.name).copied().unwrap_or(0.0) > now {
+                    (
+                        "cooldown",
+                        st.setaside_reason
+                            .get(&p.name)
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                } else if !p.has_usable_credential(&self.env_overrides, self.env.as_ref()) {
+                    ("no_key", format!("no key ({})", p.api_key_env))
+                } else {
+                    ("ready", String::new())
+                };
+                ProviderStatus {
+                    name: p.name.clone(),
+                    model: p.model.clone(),
+                    state,
+                    reason,
+                }
+            })
+            .collect()
+    }
+
+    fn load_pool_state(&self) {
+        let Some(store) = &self.store else { return };
+        let Ok(Some(raw)) = store.kv_get(POOL_STATE_KEY) else {
+            return;
+        };
+        let Ok(data) = serde_json::from_str::<PersistedPoolState>(&raw) else {
+            return;
+        };
+        let now = self.clock.now_unix();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, until) in data.down_until {
+            if self.has_provider(&name) && until.is_finite() && until > now {
+                st.down_until.insert(name, until);
+            }
+        }
+        for (name, until) in data.setaside {
+            if self.has_provider(&name) && until.is_finite() && until > now {
+                st.setaside.insert(name.clone(), until);
+                if let Some(why) = data.setaside_reason.get(&name) {
+                    st.setaside_reason.insert(name, why.clone());
+                }
+            }
+        }
+        for (name, (n, ts)) in data.fails {
+            if self.has_provider(&name) && n > 0 && ts.is_finite() && (now - ts) <= 86_400.0 {
+                st.fails.insert(name, (n, ts));
+            }
+        }
+    }
+
+    fn save_pool_state(&self, st: &PoolState) {
+        let Some(store) = &self.store else { return };
+        let payload = PersistedPoolState {
+            down_until: st.down_until.clone(),
+            setaside: st.setaside.clone(),
+            setaside_reason: st.setaside_reason.clone(),
+            fails: st.fails.clone(),
+        };
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let _ = store.kv_set(POOL_STATE_KEY, &json);
+        }
+    }
+
+    fn has_provider(&self, name: &str) -> bool {
+        self.providers.iter().any(|p| p.name == name)
+    }
+
+    fn available(&self, light: bool) -> Vec<ProviderConfig> {
+        let now = self.clock.now_unix();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<ProviderConfig> = self
+            .providers
+            .iter()
+            .filter(|p| p.enabled)
+            .filter(|p| st.down_until.get(&p.name).copied().unwrap_or(0.0) <= now)
+            .filter(|p| st.setaside.get(&p.name).copied().unwrap_or(0.0) <= now)
+            .filter(|p| !st.parked.contains_key(&p.name))
+            .filter(|p| p.has_usable_credential(&self.env_overrides, self.env.as_ref()))
+            .cloned()
+            .collect();
+        if light && out.iter().any(|p| p.light) {
+            out.sort_by_key(|p| !p.light);
+        }
+        out
+    }
+
+    fn others_can_serve(&self, current: &str, st: &PoolState, now: f64) -> bool {
+        self.providers.iter().any(|q| {
+            q.name != current
+                && q.enabled
+                && !st.parked.contains_key(&q.name)
+                && q.has_usable_credential(&self.env_overrides, self.env.as_ref())
+                && st.down_until.get(&q.name).copied().unwrap_or(0.0) <= now
+        })
+    }
+
+    fn record_failure(&self, p: &ProviderConfig, kind: &str, server_wait: f64) -> f64 {
+        let now = self.clock.now_unix();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let down_kind = if kind == "429" || kind == "billing" {
+            "quota"
+        } else {
+            "fault"
+        };
+        st.down_kind.insert(p.name.clone(), down_kind.to_string());
+
+        let (mut n, last) = st.fails.get(&p.name).copied().unwrap_or((0, 0.0));
+        if (now - last) > 86_400.0 {
+            n = 0;
+        }
+        n += 1;
+        st.fails.insert(p.name.clone(), (n, now));
+
+        let wait = if kind == "billing" {
+            BILLING_COOLDOWN_SECS
+        } else if server_wait > 0.0 && server_wait.is_finite() {
+            server_wait
+        } else {
+            let base = if kind == "429" {
+                p.cooldown_429 as f64
+            } else {
+                p.cooldown_5xx as f64
+            };
+            let rung = COOLDOWN_LADDER[(n.saturating_sub(1) as usize).min(3)];
+            base.max(rung)
+        };
+
+        if kind == "billing" || n >= 4 {
+            let why = if kind == "billing" {
+                "bad API key / quota".to_string()
+            } else {
+                format!("{kind} {n} times in a row")
+            };
+            st.parked.insert(p.name.clone(), why.clone());
+            st.down_reason.insert(p.name.clone(), format!("parked: {why}"));
+        }
+
+        if !self.others_can_serve(&p.name, &st, now) {
+            st.down_reason
+                .insert(p.name.clone(), format!("{kind} (only provider, not benched)"));
+            st.last_wait.insert(p.name.clone(), wait);
+            self.save_pool_state(&st);
+            return 0.0;
+        }
+        st.down_until.insert(p.name.clone(), now + wait);
+        self.save_pool_state(&st);
+        wait
+    }
+
+    fn record_success(&self, p: &ProviderConfig) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.empties_seen = 0;
+        let cleared = st.fails.remove(&p.name).is_some()
+            | st.setaside.remove(&p.name).is_some();
+        st.setaside_reason.remove(&p.name);
+        st.down_reason.remove(&p.name);
+        st.down_kind.remove(&p.name);
+        st.last_wait.remove(&p.name);
+        st.last_served = Some(p.name.clone());
+        if cleared {
+            self.save_pool_state(&st);
+        }
+    }
+
+    async fn call_once(
+        &self,
+        p: &ProviderConfig,
+        req: &ChatRequest,
+        max_tokens: u32,
+    ) -> Result<ChatResponse, ProviderError> {
+        let url = format!("{}/chat/completions", p.base_url.trim_end_matches('/'));
+        let key = p.api_key(&self.env_overrides, self.env.as_ref());
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        for (k, v) in p.auth_headers(&self.env_overrides, self.env.as_ref()) {
+            if let (Ok(hn), Ok(hv)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(&v),
+            ) {
+                headers.insert(hn, hv);
+            }
+        }
+
+        let messages: Vec<Value> = req
+            .messages
+            .iter()
+            .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
+            .collect();
+        let mut body = json!({
+            "model": p.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": req.temperature.unwrap_or(0.4),
+        });
+        if !req.tools.is_empty() {
+            let tools_json: Vec<Value> = req.tools.iter().map(|t| t.to_openai_json()).collect();
+            body["tools"] = Value::Array(tools_json);
+            body["tool_choice"] = Value::String("auto".to_string());
+        }
+
+        let resp = self
+            .client
+            .post(&url)
+            .headers(headers)
+            .timeout(Duration::from_secs(p.timeout + CALL_GRACE_SECS))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| ProviderError::Transport {
+                provider: p.name.clone(),
+                message: redact_with_key(&e.to_string(), &key),
+            })?;
+
+        let status = resp.status().as_u16();
+        let ctype = resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let retry_after_hdr = parse_retry_after_headers(resp.headers(), self.clock.now_unix());
+        let text = resp.text().await.map_err(|e| ProviderError::Transport {
+            provider: p.name.clone(),
+            message: redact_with_key(&e.to_string(), &key),
+        })?;
+
+        if status == 429 {
+            let dw = daily_cap_wait(&text, self.clock.now_unix());
+            return Err(ProviderError::RateLimited {
+                provider: p.name.clone(),
+                retry_after_secs: retry_after_hdr.max(dw),
+                message: err_words(&text, &key),
+                daily: dw > 0.0,
+            });
+        }
+        if status == 402 {
+            return Err(ProviderError::Billing {
+                provider: p.name.clone(),
+                message: "402 payment/credits".to_string(),
+            });
+        }
+        if status == 401 || status == 403 {
+            let low = text.to_ascii_lowercase();
+            if low.contains("insufficient") || low.contains("billing") || low.contains("quota") {
+                return Err(ProviderError::Billing {
+                    provider: p.name.clone(),
+                    message: format!("{status} quota/billing"),
+                });
+            }
+            return Err(ProviderError::Auth {
+                provider: p.name.clone(),
+            });
+        }
+        if matches!(status, 500 | 502 | 503 | 504) {
+            return Err(ProviderError::Server {
+                provider: p.name.clone(),
+                status,
+                retry_after_secs: retry_after_hdr,
+                message: err_words(&text, &key),
+            });
+        }
+        if status == 400 {
+            return Err(classify_400(&p.name, &redact_with_key(&text, &key)));
+        }
+        if matches!(status, 404 | 409 | 413 | 422) {
+            return Err(ProviderError::Request {
+                provider: p.name.clone(),
+                status,
+                body: truncate(&redact_with_key(&text, &key), 200),
+            });
+        }
+        if status != 200 {
+            return Err(ProviderError::BadResponse {
+                provider: p.name.clone(),
+                message: format!("HTTP {status}: {}", truncate(&redact_with_key(&text, &key), 200)),
+            });
+        }
+
+        if ctype.contains("text/event-stream") || text.trim_start().starts_with("data:") {
+            return parse_sse_completion(p, &text);
+        }
+        if text.trim().is_empty() {
+            return Err(ProviderError::Empty {
+                provider: p.name.clone(),
+                reasoning_only: false,
+            });
+        }
+
+        let data: Value = serde_json::from_str(&text).map_err(|_| {
+            let kind = if text.trim_start().starts_with('<') {
+                "an HTML page"
+            } else {
+                "a non-JSON body"
+            };
+            ProviderError::BadResponse {
+                provider: p.name.clone(),
+                message: format!("200 {kind}, not a completion"),
+            }
+        })?;
+
+        let no_choices = data
+            .get("choices")
+            .and_then(Value::as_array)
+            .map(|a| a.is_empty())
+            .unwrap_or(true);
+        if data.get("error").is_some() && no_choices {
+            return Err(classify_200_error(
+                &p.name,
+                &data,
+                &key,
+                self.clock.now_unix(),
+            ));
+        }
+
+        parse_openai_completion(p, &data)
+    }
+
+    fn all_down_error(&self, last_err: Option<&ProviderError>) -> ProviderError {
+        let now = self.clock.now_unix();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let soonest = self.providers.iter().min_by(|a, b| {
+            let ta = st.down_until.get(&a.name).copied().unwrap_or(0.0);
+            let tb = st.down_until.get(&b.name).copied().unwrap_or(0.0);
+            ta.partial_cmp(&tb).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut wait = soonest
+            .map(|p| (st.down_until.get(&p.name).copied().unwrap_or(0.0) - now).max(5.0))
+            .unwrap_or(30.0);
+        if let Some(p) = soonest {
+            if let Some(lw) = st.last_wait.get(&p.name) {
+                if *lw > wait {
+                    wait = *lw;
+                }
+            }
+        }
+        let (permanent, kind, reason) = match last_err {
+            Some(ProviderError::Request { body, .. }) => (true, "rejected", body.clone()),
+            Some(ProviderError::Empty { reasoning_only, .. }) => (
+                false,
+                "empty",
+                if *reasoning_only {
+                    "The model spent its whole budget thinking and never answered.".to_string()
+                } else {
+                    "The model answered nothing.".to_string()
+                },
+            ),
+            Some(ProviderError::RateLimited { message, .. }) => (
+                false,
+                "quota",
+                if message.is_empty() {
+                    "all usable providers rate limited".to_string()
+                } else {
+                    message.clone()
+                },
+            ),
+            _ => {
+                let any_fault = st.down_kind.values().any(|k| k == "fault");
+                let k = if !st.down_kind.is_empty() && !any_fault {
+                    "quota"
+                } else {
+                    "unavailable"
+                };
+                let summary: Vec<String> = self
+                    .providers
+                    .iter()
+                    .filter_map(|p| st.down_reason.get(&p.name).map(|r| format!("{}: {r}", p.name)))
+                    .collect();
+                (false, k, summary.join("; "))
+            }
+        };
+        ProviderError::AllDown {
+            retry_after_secs: if permanent { 0.0 } else { wait },
+            provider: soonest.map(|p| p.name.clone()).unwrap_or_default(),
+            model: soonest.map(|p| p.model.clone()).unwrap_or_default(),
+            reason,
+            permanent,
+            kind: kind.to_string(),
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for ProviderChain {
+    fn name(&self) -> &str {
+        "chain"
+    }
+
+    fn model(&self) -> &str {
+        self.providers
+            .first()
+            .map(|p| p.model.as_str())
+            .unwrap_or("")
+    }
+
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let cap0 = req.max_tokens.map(|m| m.max(REASONING_FLOOR));
+        let mut providers = self.available(req.light);
+        if providers.is_empty() {
+            let now = self.clock.now_unix();
+            let shortest_wait = {
+                let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                self.providers
+                    .iter()
+                    .map(|p| (st.down_until.get(&p.name).copied().unwrap_or(0.0) - now).max(5.0))
+                    .fold(f64::INFINITY, f64::min)
+            };
+            if shortest_wait.is_finite() && shortest_wait <= 25.0 {
+                self.clock
+                    .sleep(Duration::from_secs_f64(shortest_wait.max(0.0)))
+                    .await;
+                providers = self.available(req.light);
+            }
+            if providers.is_empty() {
+                return Err(self.all_down_error(None));
+            }
+        }
+
+        let mut last_err: Option<ProviderError> = None;
+        let single = providers.len() == 1;
+
+        for p in &providers {
+            let mut max_tokens = cap0.unwrap_or(p.max_tokens);
+            let mut boosted = false;
+            let max_attempts = if req.background { 1 } else { 2 };
+
+            for attempt in 0..max_attempts {
+                let started = self.clock.now_unix();
+                match self.call_once(p, req, max_tokens).await {
+                    Ok(out) => {
+                        self.record_success(p);
+                        return Ok(out);
+                    }
+                    Err(e @ ProviderError::ContextTooLong { .. }) => {
+                        return Err(e);
+                    }
+                    Err(ProviderError::RateLimited {
+                        retry_after_secs,
+                        message,
+                        daily,
+                        ..
+                    }) => {
+                        if req.background {
+                            last_err = Some(ProviderError::RateLimited {
+                                provider: p.name.clone(),
+                                retry_after_secs,
+                                message,
+                                daily,
+                            });
+                            break;
+                        }
+                        if attempt == 0 && single && retry_after_secs <= 5.0 {
+                            self.clock.sleep(Duration::from_secs(2)).await;
+                            continue;
+                        }
+                        let wait = self.record_failure(p, "429", retry_after_secs);
+                        let reason = if daily {
+                            "daily cap, back at UTC midnight".to_string()
+                        } else if message.is_empty() {
+                            format!("429 for {:.0}s", wait)
+                        } else {
+                            format!("429 for {:.0}s: {message}", wait)
+                        };
+                        self.state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .down_reason
+                            .insert(p.name.clone(), reason);
+                        last_err = Some(ProviderError::RateLimited {
+                            provider: p.name.clone(),
+                            retry_after_secs,
+                            message,
+                            daily,
+                        });
+                        break;
+                    }
+                    Err(e @ ProviderError::Billing { .. })
+                    | Err(e @ ProviderError::Auth { .. }) => {
+                        if !req.background {
+                            let _ = self.record_failure(p, "billing", 0.0);
+                            let msg = if matches!(e, ProviderError::Auth { .. }) {
+                                "bad API key, disabled"
+                            } else {
+                                "quota/billing, disabled 4h"
+                            };
+                            self.state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .down_reason
+                                .insert(p.name.clone(), msg.to_string());
+                        }
+                        last_err = Some(e);
+                        break;
+                    }
+                    Err(e @ ProviderError::Request { .. }) => {
+                        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let ProviderError::Request { status, ref body, .. } = e {
+                            if status == 404 && is_retired_model(body) {
+                                st.down_until
+                                    .insert(p.name.clone(), self.clock.now_unix() + RETIRED_BENCH_SECS);
+                                st.down_reason
+                                    .insert(p.name.clone(), "model retired/removed".to_string());
+                            } else {
+                                st.down_reason.insert(p.name.clone(), body.clone());
+                            }
+                        }
+                        drop(st);
+                        last_err = Some(e);
+                        break;
+                    }
+                    Err(e @ ProviderError::Empty { reasoning_only, .. }) => {
+                        if !boosted {
+                            boosted = true;
+                            max_tokens = (max_tokens * 2).min(8192);
+                            continue;
+                        }
+                        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        st.down_reason.insert(
+                            p.name.clone(),
+                            if reasoning_only {
+                                "empty answer (reasoning only)".to_string()
+                            } else {
+                                "empty answer".to_string()
+                            },
+                        );
+                        st.empties_seen += 1;
+                        let stop = st.empties_seen >= 2;
+                        if stop {
+                            st.empties_seen = 0;
+                        }
+                        drop(st);
+                        last_err = Some(e);
+                        if stop {
+                            return Err(self.all_down_error(last_err.as_ref()));
+                        }
+                        break;
+                    }
+                    Err(e @ ProviderError::Server { .. })
+                    | Err(e @ ProviderError::Transport { .. })
+                    | Err(e @ ProviderError::BadResponse { .. }) => {
+                        if req.background {
+                            last_err = Some(e);
+                            break;
+                        }
+                        let elapsed = self.clock.now_unix() - started;
+                        if attempt == 0 && !matches!(e, ProviderError::BadResponse { .. }) && elapsed < 20.0 {
+                            self.clock.sleep(Duration::from_secs(2)).await;
+                            continue;
+                        }
+                        let server_wait = match &e {
+                            ProviderError::Server {
+                                retry_after_secs, ..
+                            } => *retry_after_secs,
+                            _ => 0.0,
+                        };
+                        let _ = self.record_failure(p, "5xx", server_wait);
+                        self.state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .down_reason
+                            .insert(p.name.clone(), e.to_string());
+                        last_err = Some(e);
+                        break;
+                    }
+                    Err(e @ ProviderError::AllDown { .. }) => {
+                        last_err = Some(e);
+                        break;
+                    }
+                }
+            }
+        }
+
+        Err(self.all_down_error(last_err.as_ref()))
+    }
+}
+
+fn parse_openai_completion(p: &ProviderConfig, data: &Value) -> Result<ChatResponse, ProviderError> {
+    let choice = data
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .ok_or_else(|| ProviderError::BadResponse {
+            provider: p.name.clone(),
+            message: format!("malformed: {}", truncate(&data.to_string(), 200)),
+        })?;
+    let msg = choice
+        .get("message")
+        .ok_or_else(|| ProviderError::BadResponse {
+            provider: p.name.clone(),
+            message: "missing message in choice".to_string(),
+        })?;
+    let content = msg
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let tool_calls = msg
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|tc| serde_json::from_value::<ToolCall>(tc.clone()).ok())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let reasoning = msg
+        .get("reasoning_content")
+        .or_else(|| msg.get("reasoning"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string);
+    if content.trim().is_empty() && tool_calls.is_empty() {
+        return Err(ProviderError::Empty {
+            provider: p.name.clone(),
+            reasoning_only: reasoning.is_some(),
+        });
+    }
+    let truncated =
+        choice.get("finish_reason").and_then(Value::as_str) == Some("length") && tool_calls.is_empty();
+    let usage = parse_usage(data.get("usage"));
+    Ok(ChatResponse {
+        content,
+        tool_calls,
+        truncated,
+        usage,
+        reasoning,
+        provider: p.name.clone(),
+        model: p.model.clone(),
+    })
+}
+
+fn parse_sse_completion(p: &ProviderConfig, text: &str) -> Result<ChatResponse, ProviderError> {
+    let mut parts = Vec::new();
+    let mut thoughts = Vec::new();
+    let mut calls: BTreeMap<usize, ToolCall> = BTreeMap::new();
+    let mut usage = Usage::default();
+    let mut finish = String::new();
+    for line in text.lines() {
+        let Some(after) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let payload = after.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            continue;
+        }
+        let Ok(ev) = serde_json::from_str::<Value>(payload) else {
+            continue;
+        };
+        if let Some(u) = ev.get("usage") {
+            if !u.is_null() {
+                usage = parse_usage(Some(u));
+            }
+        }
+        let Some(choice) = ev.get("choices").and_then(Value::as_array).and_then(|a| a.first()) else {
+            continue;
+        };
+        if let Some(delta) = choice.get("delta").and_then(Value::as_object) {
+            if let Some(piece) = delta.get("content").and_then(Value::as_str) {
+                if !piece.is_empty() {
+                    parts.push(piece.to_string());
+                }
+            }
+            if let Some(th) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .and_then(Value::as_str)
+            {
+                if !th.is_empty() {
+                    thoughts.push(th.to_string());
+                }
+            }
+            if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
+                for tc in tcs {
+                    let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let slot = calls.entry(idx).or_insert_with(|| ToolCall {
+                        id: String::new(),
+                        kind: "function".to_string(),
+                        function: ToolCallFunction {
+                            name: String::new(),
+                            arguments: String::new(),
+                        },
+                    });
+                    if let Some(id) = tc.get("id").and_then(Value::as_str) {
+                        slot.id = id.to_string();
+                    }
+                    if let Some(fn_obj) = tc.get("function").and_then(Value::as_object) {
+                        if let Some(name) = fn_obj.get("name").and_then(Value::as_str) {
+                            slot.function.name.push_str(name);
+                        }
+                        if let Some(args) = fn_obj.get("arguments").and_then(Value::as_str) {
+                            slot.function.arguments.push_str(args);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str) {
+            finish = fr.to_string();
+        }
+    }
+    let content = parts.concat();
+    let tool_calls: Vec<ToolCall> = calls.into_values().collect();
+    let reasoning = (!thoughts.is_empty()).then(|| thoughts.concat());
+    if content.trim().is_empty() && tool_calls.is_empty() {
+        return Err(ProviderError::Empty {
+            provider: p.name.clone(),
+            reasoning_only: reasoning.is_some(),
+        });
+    }
+    Ok(ChatResponse {
+        content,
+        truncated: finish == "length" && tool_calls.is_empty(),
+        tool_calls,
+        usage,
+        reasoning,
+        provider: p.name.clone(),
+        model: p.model.clone(),
+    })
+}
+
+fn parse_usage(val: Option<&Value>) -> Usage {
+    let Some(u) = val.and_then(Value::as_object) else {
+        return Usage::default();
+    };
+    let prompt_tokens = u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let completion_tokens = u.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let total_tokens = u
+        .get("total_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(prompt_tokens + completion_tokens);
+    Usage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+    }
+}
+
+fn parse_retry_after_headers(headers: &HeaderMap, now: f64) -> f64 {
+    if let Some(raw) = headers.get("retry-after").and_then(|v| v.to_str().ok()) {
+        if let Ok(secs) = raw.trim().parse::<f64>() {
+            if secs.is_finite() {
+                return secs.max(0.0);
+            }
+        }
+    }
+    for key in ["x-ratelimit-reset-requests", "x-ratelimit-reset"] {
+        if let Some(raw) = headers.get(key).and_then(|v| v.to_str().ok()) {
+            if let Ok(v) = raw.trim().parse::<f64>() {
+                if v.is_finite() {
+                    return if v > 1e9 { (v - now).max(0.0) } else { v.max(0.0) };
+                }
+            }
+        }
+    }
+    0.0
+}
+
+fn daily_cap_wait(body: &str, now: f64) -> f64 {
+    if !body.contains("free-models-per-day") {
+        return 0.0;
+    }
+    let midnight = ((now as i64).div_euclid(86_400) + 1) * 86_400;
+    ((midnight as f64) - now).max(60.0)
+}
+
+fn classify_400(name: &str, body: &str) -> ProviderError {
+    let low = body.to_ascii_lowercase();
+    if low.contains("content_filter") || low.contains("content policy") {
+        return ProviderError::Request {
+            provider: name.to_string(),
+            status: 400,
+            body: format!("content filter: {}", truncate(body, 200)),
+        };
+    }
+    let talks_about_len = (low.contains("context")
+        && (low.contains("too long") || low.contains("maximum")))
+        || ((low.contains("token") || low.contains("length") || low.contains("window"))
+            && (low.contains("exceed")
+                || low.contains("reduce")
+                || low.contains("too long")
+                || low.contains("maximum")
+                || low.contains("limit")));
+    if talks_about_len {
+        ProviderError::ContextTooLong {
+            provider: name.to_string(),
+        }
+    } else {
+        ProviderError::Request {
+            provider: name.to_string(),
+            status: 400,
+            body: truncate(body, 200),
+        }
+    }
+}
+
+fn classify_200_error(name: &str, data: &Value, key: &str, now: f64) -> ProviderError {
+    let err = data.get("error").unwrap_or(&Value::Null);
+    let (msg_raw, code) = if let Some(s) = err.as_str() {
+        (s.to_string(), 0u16)
+    } else if let Some(o) = err.as_object() {
+        let m = o
+            .get("message")
+            .or_else(|| o.get("detail"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let c = o.get("code").and_then(Value::as_u64).unwrap_or(0) as u16;
+        (m, c)
+    } else {
+        (String::new(), 0u16)
+    };
+    let msg = truncate(&redact_with_key(&msg_raw, key), 200);
+    let low = msg.to_ascii_lowercase();
+    if code == 429 || low.contains("rate limit") || low.contains("rate-limit") || low.contains("too many requests") {
+        let dw = daily_cap_wait(&msg, now);
+        return ProviderError::RateLimited {
+            provider: name.to_string(),
+            retry_after_secs: dw,
+            message: msg,
+            daily: dw > 0.0,
+        };
+    }
+    if code == 401 || code == 403 || low.contains("api key") || low.contains("unauthor") {
+        if low.contains("quota") || low.contains("billing") || low.contains("insufficient") {
+            return ProviderError::Billing {
+                provider: name.to_string(),
+                message: msg,
+            };
+        }
+        return ProviderError::Auth {
+            provider: name.to_string(),
+        };
+    }
+    if low.contains("quota") || low.contains("billing") || low.contains("insufficient") {
+        return ProviderError::Billing {
+            provider: name.to_string(),
+            message: msg,
+        };
+    }
+    if matches!(code, 400 | 404 | 409 | 413 | 422) {
+        return ProviderError::Request {
+            provider: name.to_string(),
+            status: code,
+            body: msg,
+        };
+    }
+    ProviderError::Server {
+        provider: name.to_string(),
+        status: 200,
+        retry_after_secs: 0.0,
+        message: msg,
+    }
+}
+
+fn is_retired_model(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    (low.contains("model") && low.contains("not found"))
+        || low.contains("no such model")
+        || low.contains("retired")
+        || low.contains("decommissioned")
+        || low.contains("no provider serves")
+        || low.contains("no longer available")
+        || low.contains("no endpoints found")
+}
+
+fn err_words(body: &str, key: &str) -> String {
+    let Ok(data) = serde_json::from_str::<Value>(body) else {
+        return String::new();
+    };
+    let raw = if let Some(err) = data.get("error") {
+        if let Some(s) = err.as_str() {
+            s
+        } else {
+            err.get("message")
+                .or_else(|| err.get("detail"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        }
+    } else {
+        data.get("message")
+            .or_else(|| data.get("detail"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    truncate(&redact_with_key(raw, key), 200)
+}
+
+fn truncate(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use stick_core::env::MapEnv;
+    use stick_core::{FakeClock, Message};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn spawn_fake_openai(
+        responses: Vec<(u16, Vec<(&'static str, &'static str)>, String)>,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_c = Arc::clone(&hits);
+        let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(responses)));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits_c = Arc::clone(&hits_c);
+                let queue = Arc::clone(&queue);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 65536];
+                    let _ = sock.read(&mut buf).await;
+                    hits_c.fetch_add(1, Ordering::SeqCst);
+                    let (status, hdrs, body) = queue
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or((500, vec![], "{\"error\":\"exhausted\"}".to_string()));
+                    let mut resp = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                        body.len()
+                    );
+                    for (k, v) in hdrs {
+                        resp.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    resp.push_str("\r\n");
+                    resp.push_str(&body);
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        (format!("http://{addr}/v1"), hits)
+    }
+
+    fn mk_provider(name: &str, url: &str, key_env: &str, model: &str) -> ProviderConfig {
+        ProviderConfig {
+            name: name.to_string(),
+            base_url: url.to_string(),
+            api_key_env: key_env.to_string(),
+            model: model.to_string(),
+            max_tokens: 256,
+            vision: false,
+            cooldown_429: 60,
+            cooldown_5xx: 30,
+            timeout: 10,
+            first_byte_timeout: 5,
+            light: false,
+            rpm: 0,
+            tpm: 0,
+            rpd: 0,
+            tpd: 0,
+            price_in: 0.0,
+            price_out: 0.0,
+            keyless: false,
+            context: 0,
+            max_inflight: 0,
+            account: String::new(),
+            enabled: true,
+            reasoning_levels: vec![],
+            catalog: false,
+            auth_style: "bearer".to_string(),
+            extra_headers: BTreeMap::new(),
+            models: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn fails_over_on_429_and_skips_cooling_provider_until_expiry() {
+        let (u1, h1) = spawn_fake_openai(vec![
+            (
+                429,
+                vec![("Retry-After", "120")],
+                r#"{"error":{"message":"slow down"}}"#.to_string(),
+            ),
+            (
+                200,
+                vec![],
+                r#"{"choices":[{"message":{"content":"from p1 after cooldown"},"finish_reason":"stop"}]}"#.to_string(),
+            ),
+        ])
+        .await;
+        let (u2, h2) = spawn_fake_openai(vec![
+            (
+                200,
+                vec![],
+                r#"{"choices":[{"message":{"content":"from p2"},"finish_reason":"stop"}]}"#.to_string(),
+            ),
+            (
+                200,
+                vec![],
+                r#"{"choices":[{"message":{"content":"from p2 again"},"finish_reason":"stop"}]}"#.to_string(),
+            ),
+        ])
+        .await;
+
+        let clock = Arc::new(FakeClock::new(1_700_000_000.0));
+        let env = Arc::new(MapEnv::from_pairs([("K1", "key-one-1234"), ("K2", "key-two-5678")]));
+        let chain = ProviderChain::new(
+            vec![
+                mk_provider("p1", &u1, "K1", "m1"),
+                mk_provider("p2", &u2, "K2", "m2"),
+            ],
+            BTreeMap::new(),
+            env,
+            clock.clone(),
+            None,
+        )
+        .unwrap();
+
+        let req = ChatRequest {
+            messages: vec![Message::user("hi")],
+            ..Default::default()
+        };
+        let r1 = chain.chat(&req).await.unwrap();
+        assert_eq!(r1.content, "from p2");
+        assert_eq!(r1.provider, "p2");
+        assert_eq!(h1.load(Ordering::SeqCst), 1);
+        assert_eq!(h2.load(Ordering::SeqCst), 1);
+
+        // Within 120s cooldown: p1 must be skipped completely.
+        clock.advance(Duration::from_secs(60));
+        let r2 = chain.chat(&req).await.unwrap();
+        assert_eq!(r2.content, "from p2 again");
+        assert_eq!(h1.load(Ordering::SeqCst), 1);
+        assert_eq!(h2.load(Ordering::SeqCst), 2);
+
+        // After cooldown expires: p1 is retried and succeeds.
+        clock.advance(Duration::from_secs(65));
+        let r3 = chain.chat(&req).await.unwrap();
+        assert_eq!(r3.content, "from p1 after cooldown");
+        assert_eq!(h1.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn parses_sse_body_and_non_finite_retry_after() {
+        let p = mk_provider("p1", "http://127.0.0.1/v1", "K", "m1");
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n\
+                   data: [DONE]\n";
+        let out = parse_sse_completion(&p, sse).unwrap();
+        assert_eq!(out.content, "hello");
+
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert("retry-after", HeaderValue::from_static("nan"));
+        assert_eq!(parse_retry_after_headers(&hdrs, 100.0), 0.0);
+        hdrs.insert("retry-after", HeaderValue::from_static("inf"));
+        assert_eq!(parse_retry_after_headers(&hdrs, 100.0), 0.0);
+    }
+
+    #[test]
+    fn classifies_daily_cap_and_permanent_400() {
+        let wait = daily_cap_wait("free-models-per-day exceeded", 86_300.0);
+        assert!(wait >= 60.0);
+        assert!(matches!(
+            classify_400("p", "maximum context length exceeded"),
+            ProviderError::ContextTooLong { .. }
+        ));
+        assert!(matches!(
+            classify_400("p", "invalid parameter foo"),
+            ProviderError::Request { status: 400, .. }
+        ));
+    }
+}

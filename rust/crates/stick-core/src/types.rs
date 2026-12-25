@@ -1,0 +1,395 @@
+//! Shared domain types for providers, tools, channels, and the SQLite store.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::PathBuf;
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(rename = "type", default = "default_fn_type")]
+    pub kind: String,
+    pub function: ToolCallFunction,
+}
+
+fn default_fn_type() -> String {
+    "function".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCallFunction {
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub tool_calls: Vec<ToolCall>,
+}
+
+impl Message {
+    pub fn system(content: impl Into<String>) -> Self {
+        Self {
+            role: Role::System,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+        }
+    }
+
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: Role::User,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+        }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self {
+            role: Role::Assistant,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+        }
+    }
+
+    pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: Role::Tool,
+            content: content.into(),
+            tool_call_id: Some(tool_call_id.into()),
+            tool_calls: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+impl ToolSpec {
+    pub fn to_openai_json(&self) -> Value {
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            }
+        })
+    }
+}
+
+/// Every undeclared tool defaults to Write (matches Python #387 rule).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccessMode {
+    ReadOnly,
+    #[default]
+    Write,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolContext {
+    pub data_dir: PathBuf,
+    pub work_dir: PathBuf,
+    pub task_id: Option<i64>,
+    pub is_worker: bool,
+    pub read_only_task: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutput {
+    pub text: String,
+    pub ok: bool,
+}
+
+impl ToolOutput {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ok: true,
+        }
+    }
+
+    pub fn err(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ok: false,
+        }
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ToolError {
+    #[error("invalid arguments: {0}")]
+    InvalidArgs(String),
+    #[error("denied: {0}")]
+    Denied(String),
+    #[error("{0}")]
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatRequest {
+    pub messages: Vec<Message>,
+    pub tools: Vec<ToolSpec>,
+    pub max_tokens: Option<u32>,
+    pub temperature: Option<f32>,
+    pub needs_vision: bool,
+    pub light: bool,
+    pub background: bool,
+    pub reasoning_level: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatResponse {
+    pub content: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub truncated: bool,
+    pub usage: Usage,
+    pub reasoning: Option<String>,
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Error, Clone)]
+pub enum ProviderError {
+    #[error("{provider}: rate limited ({retry_after_secs:.0}s){}", format_suffix(.message))]
+    RateLimited {
+        provider: String,
+        retry_after_secs: f64,
+        message: String,
+        daily: bool,
+    },
+    #[error("{provider}: quota or billing error: {message}")]
+    Billing { provider: String, message: String },
+    #[error("{provider}: bad API key")]
+    Auth { provider: String },
+    #[error("{provider}: context too long")]
+    ContextTooLong { provider: String },
+    #[error("{provider}: permanent request error (HTTP {status}): {body}")]
+    Request {
+        provider: String,
+        status: u16,
+        body: String,
+    },
+    #[error("{provider}: server error (HTTP {status}): {message}")]
+    Server {
+        provider: String,
+        status: u16,
+        retry_after_secs: f64,
+        message: String,
+    },
+    #[error("{provider}: transport error: {message}")]
+    Transport { provider: String, message: String },
+    #[error("{provider}: empty completion{}", if *.reasoning_only { " (reasoning only)" } else { "" })]
+    Empty {
+        provider: String,
+        reasoning_only: bool,
+    },
+    #[error("{provider}: bad response: {message}")]
+    BadResponse { provider: String, message: String },
+    #[error("all providers unavailable, retry in {retry_after_secs:.0}s{}", format_suffix(.reason))]
+    AllDown {
+        retry_after_secs: f64,
+        provider: String,
+        model: String,
+        reason: String,
+        permanent: bool,
+        kind: String,
+    },
+}
+
+fn format_suffix(s: &str) -> String {
+    if s.trim().is_empty() {
+        String::new()
+    } else {
+        format!(": {s}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboundKind {
+    Message,
+    Callback {
+        callback_id: String,
+        data: String,
+    },
+    ChatMemberEvent {
+        event: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InboundEvent {
+    pub update_id: i64,
+    pub kind: InboundKind,
+    pub message_id: Option<i64>,
+    pub chat_id: i64,
+    pub chat_type: String,
+    pub chat_title: String,
+    pub from_id: i64,
+    pub from_name: String,
+    pub text: String,
+    pub edited: bool,
+    pub thread_id: Option<i64>,
+    pub reply_to_mid: Option<i64>,
+    pub reply_to_bot: bool,
+    /// Present when forwarded from someone else (never triggers stop/approvals).
+    pub forwarded_from: Option<String>,
+    pub forwarded_kind: Option<String>,
+    pub mentioned: bool,
+    pub ts: Option<f64>,
+}
+
+impl InboundEvent {
+    pub fn is_forwarded(&self) -> bool {
+        self.forwarded_from.is_some()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    pub label: String,
+    pub callback_data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundMessage {
+    pub chat_id: i64,
+    pub text: String,
+    pub reply_to: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub buttons: Vec<Button>,
+}
+
+impl OutboundMessage {
+    pub fn plain(chat_id: i64, text: impl Into<String>, reply_to: Option<i64>) -> Self {
+        Self {
+            chat_id,
+            text: text.into(),
+            reply_to,
+            thread_id: None,
+            buttons: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendReceipt {
+    pub message_id: Option<i64>,
+    pub ambiguous: bool,
+    pub chunks_sent: usize,
+    pub queued_tail: bool,
+}
+
+#[derive(Debug, Error)]
+pub enum ChannelError {
+    #[error("Telegram refused the bot token (HTTP {status}): check the token env")]
+    Unauthorized { status: u16 },
+    #[error("another process is polling this bot token (HTTP 409 Conflict)")]
+    Conflict,
+    #[error("transport error: {message}")]
+    Transport { message: String, never_left: bool },
+    #[error("API error (code={code:?}): {message}")]
+    Api { code: Option<u16>, message: String },
+    #[error("{0}")]
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryRow {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskRow {
+    pub id: i64,
+    pub origin_msg: Option<i64>,
+    pub depth: i64,
+    pub parent_id: Option<i64>,
+    pub title: String,
+    pub brief: String,
+    pub status: String,
+    pub files: String,
+    pub result: Option<String>,
+    pub result_kind: String,
+    pub created: f64,
+    pub finished: Option<f64>,
+    pub delivered: bool,
+    pub ack_sent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeliveryRow {
+    pub id: i64,
+    pub ts: f64,
+    pub transport: String,
+    pub kind: String,
+    pub summary: String,
+    pub state: String,
+    pub attempts: i64,
+    pub error: String,
+    pub error_kind: String,
+    pub wait_s: Option<f64>,
+    pub last_try: Option<f64>,
+    pub done_ts: Option<f64>,
+}
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("this database is at schema version {found}, and this build knows {known}. Open it with the build that wrote it, or restore a backup; this build will not touch it.")]
+    TooNew { found: i64, known: i64 },
+    #[error("schema migration {version} ({name}) failed: {error}. The store is still at version {} and nothing in it was changed by that migration.", .version - 1)]
+    MigrationFailed {
+        version: i64,
+        name: String,
+        error: String,
+    },
+    #[error("this store is missing {missing}, which this build needs and could not add on open.")]
+    SchemaIncomplete { missing: String },
+    #[error("there is no down path to schema version {to}: only the last migration can be undone. Restore the database instead{}.", format_backup_hint(.backup))]
+    NeedRestore { to: i64, backup: String },
+    #[error("store lock busy: {0}")]
+    Busy(String),
+    #[error("sqlite error: {0}")]
+    Sqlite(String),
+    #[error("io error: {0}")]
+    Io(String),
+}
+
+fn format_backup_hint(backup: &str) -> String {
+    if backup.is_empty() {
+        String::new()
+    } else {
+        format!(" (the newest pre-migration backup is {backup})")
+    }
+}

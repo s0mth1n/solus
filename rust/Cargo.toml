@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/stick-core",
+    "crates/stick-store",
+    "crates/stick-llm",
+    "crates/stick-telegram",
+    "crates/stick-agent",
+    "crates/stick",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.75"
+
+[workspace.dependencies]
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+thiserror = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "io-util"] }
+
+stick-core = { path = "crates/stick-core" }
+stick-store = { path = "crates/stick-store" }
+stick-llm = { path = "crates/stick-llm" }
+stick-telegram = { path = "crates/stick-telegram" }
+stick-agent = { path = "crates/stick-agent" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
