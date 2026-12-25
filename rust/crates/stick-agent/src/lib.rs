@@ -161,6 +161,8 @@ struct AgentShared {
     pending_approvals: Mutex<HashMap<String, PendingOwnerApproval>>,
     workers: Mutex<HashMap<i64, WorkerHandle>>,
     task_chats: Mutex<HashMap<i64, (i64, Option<i64>)>>,
+    /// What each worker's tools returned, for checking its answer.
+    task_evidence: Mutex<HashMap<i64, evidence::TurnEvidence>>,
     delivering: Mutex<HashSet<i64>>,
     worker_sem: Arc<Semaphore>,
     trust_state: Arc<Mutex<evidence::MemoryTrustState>>,
@@ -402,6 +404,7 @@ impl Agent {
             pending_approvals: Mutex::new(HashMap::new()),
             workers: Mutex::new(HashMap::new()),
             task_chats: Mutex::new(HashMap::new()),
+            task_evidence: Mutex::new(HashMap::new()),
             delivering: Mutex::new(HashSet::new()),
             worker_sem: Arc::new(Semaphore::new(DEFAULT_MAX_WORKERS)),
             trust_state,
@@ -3035,6 +3038,14 @@ async fn run_front_loop(
     );
     ctx.produced_files = Arc::clone(files);
 
+    let mut turn_ev = evidence::TurnEvidence {
+        user_text: plain_text.to_string(),
+        ..Default::default()
+    };
+    for m in &messages {
+        turn_ev.saw(&m.content);
+    }
+
     let mut repeat = RepeatGuard::new();
     let mut tools_called: Vec<String> = Vec::new();
     let mut any_tool_ok = false;
@@ -3169,7 +3180,7 @@ async fn run_front_loop(
             } else if let Some(why) = egress::inspect(name, &parsed_args, deny_cfg.as_ref()) {
                 Err(stick_core::ToolError::Denied(why))
             } else if let Some(t) = tool {
-                t.call(parsed_args, &ctx).await
+                t.call(parsed_args.clone(), &ctx).await
             } else {
                 Err(stick_core::ToolError::Failed(format!("unknown tool '{name}'")))
             };
@@ -3177,6 +3188,7 @@ async fn run_front_loop(
                 Ok(out) => (out.text, out.ok),
                 Err(e) => (format!("error: {e}"), false),
             };
+            turn_ev.observe(name, &parsed_args, ok, &out_text);
             repeat.record_outcome(name, raw_args, ok);
             if ok {
                 any_tool_ok = true;
@@ -3276,14 +3288,10 @@ async fn run_front_loop(
         return (reply, "answered");
     }
 
-    let turn_ev = evidence::TurnEvidence {
-        user_text: plain_text.to_string(),
-        running_titles: active_tasks(shared.store.as_ref())
-            .into_iter()
-            .map(|t| t.title)
-            .collect(),
-        ..Default::default()
-    };
+    turn_ev.running_titles = active_tasks(shared.store.as_ref())
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
 
     // VISION V12, V13, V14, V15, V16: bounce short empty/done/promise once.
     if let Some(reason) = needs_bounce(&reply) {
@@ -3425,6 +3433,13 @@ async fn run_worker(
         Message::system(WORKER_SYSTEM_PROMPT),
         Message::user(format!("Task: {title}\nBrief: {brief}")),
     ];
+    {
+        let mut all = shared.task_evidence.lock().unwrap_or_else(|e| e.into_inner());
+        let ev = all.entry(task_id).or_default();
+        for m in &messages {
+            ev.saw(&m.content);
+        }
+    }
 
     let mut repeat = RepeatGuard::new();
     let mut tools_called: Vec<String> = Vec::new();
@@ -3668,7 +3683,7 @@ async fn run_worker(
                 .unwrap_or_else(|e| e.into_inner())
                 .get(name);
             let res = if let Some(t) = tool {
-                t.call(parsed_args, &ctx).await
+                t.call(parsed_args.clone(), &ctx).await
             } else {
                 Err(stick_core::ToolError::Failed(format!("unknown tool '{name}'")))
             };
@@ -3677,6 +3692,13 @@ async fn run_worker(
                 Ok(out) => (out.text, out.ok),
                 Err(e) => (format!("error: {e}"), false),
             };
+            shared
+                .task_evidence
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(task_id)
+                .or_default()
+                .observe(name, &parsed_args, ok, &out_text);
             repeat.record_outcome(name, raw_args, ok);
             let _ = shared.store.task_event_add(
                 task_id,
@@ -4423,13 +4445,21 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
         let cleaned = clean_visible(raw_text, shared.store.data_dir(), &|n| {
             store_ref.task_get(n).ok().flatten().is_some()
         });
-        let del_ev = evidence::TurnEvidence {
-            running_titles: active_tasks(shared.store.as_ref())
-                .into_iter()
-                .map(|t| t.title)
-                .collect(),
-            ..Default::default()
-        };
+        let seen = shared
+            .task_evidence
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&task_id);
+        // After a restart there is nothing to judge links against.
+        let mut del_ev = seen.unwrap_or_else(|| {
+            let mut ev = evidence::TurnEvidence::default();
+            ev.saw(&cleaned);
+            ev
+        });
+        del_ev.running_titles = active_tasks(shared.store.as_ref())
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
         // VISION V39, V45: run the exact same 17-guard chain on delegated answers.
         evidence::run_evidence_chain(&cleaned, &del_ev, evidence::EvidenceWhere::Delegated)
     };

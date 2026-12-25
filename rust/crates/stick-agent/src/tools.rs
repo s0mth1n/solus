@@ -1631,15 +1631,14 @@ impl Tool for SetReminderTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "set_reminder".to_string(),
-            description: "Set a one-shot reminder using plain words (e.g. 'in 2 hours', 'tomorrow at 9am') or a unix timestamp.".to_string(),
+            description: "Set a one-shot reminder. 'when' is plain words: 'in 2 hours', 'tomorrow at 9am'.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "text": {"type": "string"},
-                    "when": {"type": "string"},
-                    "due": {"type": "number"}
+                    "when": {"type": "string"}
                 },
-                "required": ["text"]
+                "required": ["text", "when"]
             }),
         }
     }
@@ -1654,20 +1653,31 @@ impl Tool for SetReminderTool {
             return Err(ToolError::InvalidArgs("text is required".to_string()));
         }
         let now = self.clock.now_unix();
-        let due = if let Some(d) = args.get("due").and_then(Value::as_f64) {
-            d
-        } else if let Some(w) = args.get("when").and_then(Value::as_str) {
-            match stick_core::dates::parse_when_simple(w, now, &self.tz) {
-                Some(stick_core::dates::ParsedWhen::Once(ts)) => ts,
-                _ => {
-                    return Err(ToolError::InvalidArgs(format!(
-                        "could not read '{w}' as a one-shot time"
-                    )));
-                }
+        // His words decide the time. A bare number is used only if it is still
+        // ahead: models pass offsets like 7200 as if they were clock times.
+        let spoken = args
+            .get("when")
+            .and_then(Value::as_str)
+            .map(|w| (w, stick_core::dates::parse_when_simple(w, now, &self.tz)));
+        let due = match (spoken, args.get("due").and_then(Value::as_f64)) {
+            (Some((_, Some(stick_core::dates::ParsedWhen::Once(ts)))), _) => ts,
+            (_, Some(d)) if d > now => d,
+            (Some((w, _)), _) => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "could not read '{w}' as a one-shot time"
+                )));
             }
-        } else {
-            return Err(ToolError::InvalidArgs("when or due is required".to_string()));
+            _ => {
+                return Err(ToolError::InvalidArgs(
+                    "say when, in words: 'in 2 hours', 'tomorrow at 9am'".to_string(),
+                ));
+            }
         };
+        if due <= now {
+            return Err(ToolError::InvalidArgs(
+                "that time has already passed; ask for one that is ahead".to_string(),
+            ));
+        }
         self.store
             .reminder_add(due, text, ctx.origin_msg)
             .map_err(|e| ToolError::Failed(e.to_string()))?;

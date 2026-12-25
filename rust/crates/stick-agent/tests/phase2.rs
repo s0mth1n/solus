@@ -1369,3 +1369,31 @@ async fn test_v29_multi_step_worker_carries_through_to_done() {
     assert_eq!(store.recent_sent_files(1).unwrap()[0].name, "final.md");
     assert!(tg.lock().unwrap().texts()[0].contains("total 99"));
 }
+
+#[tokio::test]
+async fn test_true_claims_and_real_links_are_left_alone() {
+    let reply = "I've set a reminder. The number is at https://bank.example/contact\nSources: https://bank.example/contact";
+    let provider = Arc::new(FakeProvider::scripted(vec![
+        // A real model sent the offset as if it were a clock time.
+        ScriptAction::Reply(call_resp(vec![(
+            "r1",
+            "set_reminder",
+            json!({"text": "call the bank", "due": 7200, "when": "in 2 hours"}),
+        )])),
+        ScriptAction::Reply(text_resp(reply)),
+    ]));
+    let (_dir, store, tg, agent) = make_harness("trueclaims", Arc::clone(&provider)).await;
+
+    agent
+        .process_batch(vec![msg(
+            1,
+            "remind me in 2 hours to call the bank, see https://bank.example/contact",
+        )])
+        .await;
+
+    assert_eq!(store.reminders_upcoming(5).unwrap()[0].due, 1_700_007_200.0);
+    let sent = tg.lock().unwrap().texts().join("\n");
+    assert!(sent.contains("I've set a reminder."), "{sent}");
+    assert!(sent.contains("The number is at https://bank.example/contact"), "{sent}");
+    assert!(!sent.contains("No reminder was recorded"), "{sent}");
+}

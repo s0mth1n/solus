@@ -60,6 +60,58 @@ pub struct TurnEvidence {
     pub later_confirmed: bool,
 }
 
+impl TurnEvidence {
+    /// A link the model was shown is not one it made up.
+    pub fn saw(&mut self, text: &str) {
+        self.read_urls.extend(sources::extract_urls(text));
+    }
+
+    /// Records what one tool call did, so the guards judge the reply against it.
+    pub fn observe(&mut self, tool: &str, args: &serde_json::Value, ok: bool, out: &str) {
+        self.saw(out);
+        let url = args.get("url").and_then(serde_json::Value::as_str).unwrap_or("");
+        if tool == "web_fetch" && !url.is_empty() {
+            let host = host_of(url);
+            if ok {
+                self.read_urls.push(url.to_string());
+                self.source_ledger.note(url, "", "web_fetch");
+                self.unusable_pages.retain(|(u, _)| host_of(u) != host);
+                if !self.fetched_hosts.contains(&host) {
+                    self.fetched_hosts.push(host);
+                }
+            } else if !self.fetched_hosts.contains(&host) {
+                let why = out.lines().next().unwrap_or("").to_string();
+                self.unusable_pages.push((url.to_string(), why));
+            }
+        }
+        if !ok {
+            return;
+        }
+        self.counts_available += 1;
+        self.checked_confirmed = true;
+        match tool {
+            "web_fetch" | "web_research" => {
+                self.fetched_ok = true;
+                self.searched |= tool == "web_research";
+                self.page_texts.push(out.to_string());
+            }
+            "web_search" => self.searched = true,
+            "set_reminder" | "schedule_task" | "schedule_job" | "manage_schedule"
+            | "watch_add" => self.scheduled(),
+            "list_reminders" | "list_schedules" | "watch_list" if !out.starts_with("No ") => {
+                self.scheduled()
+            }
+            "delegate_task" => self.later_confirmed = true,
+            _ => {}
+        }
+    }
+
+    fn scheduled(&mut self) {
+        self.reminders_recorded += 1;
+        self.schedules_recorded += 1;
+    }
+}
+
 fn host_of(url: &str) -> String {
     let rest = url
         .trim()
@@ -407,7 +459,7 @@ fn guard_rule_clash(text: &str, ev: &TurnEvidence, where_: EvidenceWhere) -> Str
     if where_ == EvidenceWhere::Delegated {
         return text.to_string();
     }
-    if !ev.fetched_ok && text.to_ascii_lowercase().contains("i checked") {
+    if !ev.fetched_ok && !ev.checked_confirmed && text.to_ascii_lowercase().contains("i checked") {
         let mut out = text.replace("I checked and ", "");
         out = out.replace("I checked ", "");
         return out.trim().to_string();
