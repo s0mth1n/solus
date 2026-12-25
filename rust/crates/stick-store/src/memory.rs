@@ -5,6 +5,7 @@
 use crate::decay;
 use crate::ftsquery;
 use crate::memory_rules as mr;
+use crate::recall_people;
 use crate::provenance;
 use crate::SqliteStore;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -31,7 +32,7 @@ fn trust_weight(trust: Option<&str>, status: &str) -> f64 {
     }
 }
 
-fn map_memory_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRow> {
+pub(crate) fn map_memory_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRow> {
     Ok(MemoryRow {
         id: r.get(0)?,
         kind: r.get(1)?,
@@ -52,7 +53,7 @@ fn map_memory_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRow> {
     })
 }
 
-const MEM_COLS: &str = "id, kind, status, text, ts, source, last_used, pinned, trust, source_message_id, chat_id, words, superseded_by, valid_to, turn_seq, standing";
+pub(crate) const MEM_COLS: &str = "id, kind, status, text, ts, source, last_used, pinned, trust, source_message_id, chat_id, words, superseded_by, valid_to, turn_seq, standing";
 
 fn is_tombstoned(c: &Connection, text: &str) -> bool {
     let key = mr::fact_norm(text);
@@ -679,6 +680,19 @@ impl SqliteStore {
                 }
             }
 
+            // Only when no fact matched: a relation the people table holds
+            // ("who is the shopkeeper") reaches that person's facts.
+            if candidates.is_empty() {
+                for name in recall_people::by_relation(c, &kept) {
+                    for r in recall_people::facts_about(c, &name, opts.limit) {
+                        if !candidates.contains_key(&r.id) {
+                            order_seen.push(r.id);
+                            candidates.insert(r.id, (r, 0.5, "people".to_string()));
+                        }
+                    }
+                }
+            }
+
             if candidates.is_empty() {
                 explain.nothing = true;
                 return Ok((Vec::new(), Vec::new(), explain));
@@ -789,6 +803,24 @@ impl SqliteStore {
 
             let limit = opts.limit.max(1);
             rows_out.truncate(limit);
+            // One hop: up to three more facts about a person already reached,
+            // so a question that needs two of them gets both.
+            let mut extra = 0;
+            for name in recall_people::reached(c, query, &rows_out) {
+                for r in recall_people::facts_about(c, &name, 4) {
+                    let other_chat = opts
+                        .chat_id
+                        .as_ref()
+                        .is_some_and(|cid| r.chat_id.as_ref().is_some_and(|c| c != cid));
+                    let have = rows_out.iter().any(|x| x.id == r.id);
+                    let stale = replaced_ids.contains(&r.id)
+                        || rows_out.iter().any(|x| mr::is_slot_code_pair(&x.text, &r.text));
+                    if extra < 3 && !other_chat && !have && !stale {
+                        rows_out.push(r);
+                        extra += 1;
+                    }
+                }
+            }
             let mut lines = Vec::with_capacity(rows_out.len());
             for row in &rows_out {
                 let mut parts = Vec::new();

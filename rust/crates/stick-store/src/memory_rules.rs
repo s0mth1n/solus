@@ -159,7 +159,8 @@ const QUERY_BRIDGE: &[(&str, &[&str])] = &[
     ("doctor", &["dentist", "clinic", "appointment"]),
     ("dentist", &["appointment", "clinic", "checkup"]),
     ("eat", &["lunch", "dinner", "breakfast", "meal", "food"]),
-    // Note: never bridge to "ate" (porter stem collides with "at").
+    // "ate" is a source only: as a target porter would match every "at".
+    ("ate", &["dinner", "lunch", "breakfast", "restaurant", "eat", "food"]),
     ("meal", &["eat", "lunch", "dinner", "breakfast", "food"]),
     ("car", &["vehicle", "drive", "service"]),
     ("phone", &["mobile", "number", "call"]),

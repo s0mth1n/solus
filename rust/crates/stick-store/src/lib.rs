@@ -7,6 +7,7 @@ pub mod appstore;
 pub mod backup;
 pub mod budget;
 pub mod decay;
+mod recall_people;
 pub mod ftsquery;
 pub mod memory;
 pub mod memory_rules;
