@@ -61,6 +61,7 @@ use guard::{
     RepeatVerdict, ResumeMatch,
 };
 use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -187,6 +188,8 @@ struct AgentShared {
     goal_max_steps: usize,
     goal_max_minutes: u64,
     cfg_snapshot: Mutex<Option<stick_core::Config>>,
+    /// A stop cut off the turn in progress, so "nothing is running" would be wrong.
+    front_cancelled: AtomicBool,
 }
 
 impl AgentShared {
@@ -426,6 +429,7 @@ impl Agent {
             goal_max_steps: goals::DEFAULT_STEPS as usize,
             goal_max_minutes: goals::DEFAULT_MINUTES as u64,
             cfg_snapshot: Mutex::new(None),
+            front_cancelled: AtomicBool::new(false),
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -1737,17 +1741,9 @@ impl Agent {
     /// Handle one batch of inbound events and commit the channel offset only
     /// once every event in the batch has been processed.
     pub async fn process_batch(&self, events: Vec<InboundEvent>) {
-        let allowed = self.shared.channel.allowed_users();
         for ev in events {
-            if !allowed.is_empty() && !allowed.contains(&ev.from_id) {
-                continue;
-            }
-            match &ev.kind {
-                InboundKind::Message => self.handle_message(&ev).await,
-                InboundKind::Callback { callback_id, data } => {
-                    handle_callback(&self.shared, &ev, callback_id, data).await;
-                }
-                InboundKind::ChatMemberEvent { .. } => {}
+            if self.is_allowed_sender(&ev) {
+                self.handle_event(&ev).await;
             }
         }
         self.shared.channel.commit_offset();
@@ -1755,45 +1751,107 @@ impl Agent {
 
     /// Run long-poll loop until `shutdown` fires or the channel hits a fatal
     /// auth/conflict error.
+    ///
+    /// Telegram keeps being read while a turn runs: a stop or a button is
+    /// acted on at once, and ordinary messages wait their turn in order.
     pub async fn run_until(&self, shutdown: InterruptSignal) -> Result<(), ChannelError> {
-        let lost = bgjob::reconcile(self.shared.store.data_dir());
-        if !lost.is_empty() {
-            let names: Vec<String> = lost.iter().map(|(id, cmd)| format!("#{id} {cmd}")).collect();
-            let line = format!(
-                "I restarted, and this background command did not survive it: {}.",
-                names.join(", ")
-            );
-            let _ = autonomous_say_inner(&self.shared, &line, "job", None, None).await;
-        }
+        type Running<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
         self.deliver_pending_results().await;
         let mut backoff_secs = 2u64;
-        loop {
-            if shutdown.is_set() {
-                return Ok(());
+        let mut waiting: VecDeque<InboundEvent> = VecDeque::new();
+        let mut urgent: VecDeque<InboundEvent> = VecDeque::new();
+        let mut turn: Option<Running<'_>> = None;
+        let mut aside: Option<Running<'_>> = None;
+        let mut unconfirmed = false;
+        let mut poll = Box::pin(self.next_batch(0));
+        while !shutdown.is_set() {
+            if aside.is_none() {
+                if let Some(ev) = urgent.pop_front() {
+                    aside = Some(Box::pin(async move { self.handle_event(&ev).await }));
+                }
             }
-            let poll_res = tokio::select! {
-                _ = shutdown.notified() => return Ok(()),
-                res = self.shared.channel.poll() => res,
-            };
-            match poll_res {
-                Ok(events) => {
-                    backoff_secs = 2;
-                    if !events.is_empty() {
-                        self.process_batch(events).await;
+            if turn.is_none() {
+                if let Some(ev) = waiting.pop_front() {
+                    turn = Some(Box::pin(async move { self.handle_event(&ev).await }));
+                }
+            }
+            // The offset is stored once nothing read is still waiting.
+            if unconfirmed && turn.is_none() && aside.is_none() {
+                self.shared.channel.commit_offset();
+                unconfirmed = false;
+            }
+            tokio::select! {
+                _ = shutdown.notified() => break,
+                _ = async { if let Some(t) = turn.as_mut() { t.await } }, if turn.is_some() => turn = None,
+                _ = async { if let Some(a) = aside.as_mut() { a.await } }, if aside.is_some() => aside = None,
+                res = &mut poll => {
+                    match res {
+                        Ok(events) => {
+                            backoff_secs = 2;
+                            for ev in events {
+                                if !self.is_allowed_sender(&ev) {
+                                    continue;
+                                }
+                                unconfirmed = true;
+                                match &ev.kind {
+                                    InboundKind::Message
+                                        if match_stop_intent(ev.text.trim(), ev.is_forwarded()).is_some() =>
+                                    {
+                                        // The turn being worked on is one of the things he is stopping.
+                                        if turn.take().is_some() {
+                                            self.shared.front_cancelled.store(true, Ordering::SeqCst);
+                                        }
+                                        urgent.push_back(ev);
+                                    }
+                                    InboundKind::Message
+                                        if match_targeted_stop(ev.text.trim(), ev.is_forwarded()).is_some() =>
+                                    {
+                                        urgent.push_back(ev)
+                                    }
+                                    InboundKind::Callback { .. } => urgent.push_back(ev),
+                                    _ => waiting.push_back(ev),
+                                }
+                            }
+                            self.deliver_pending_results().await;
+                            poll = Box::pin(self.next_batch(0));
+                        }
+                        Err(e @ ChannelError::Unauthorized { .. }) | Err(e @ ChannelError::Conflict) => {
+                            return Err(e);
+                        }
+                        Err(_) => {
+                            poll = Box::pin(self.next_batch(backoff_secs));
+                            backoff_secs = (backoff_secs * 2).min(60);
+                        }
                     }
-                    self.deliver_pending_results().await;
-                }
-                Err(e @ ChannelError::Unauthorized { .. }) | Err(e @ ChannelError::Conflict) => {
-                    return Err(e);
-                }
-                Err(_) => {
-                    self.shared
-                        .clock
-                        .sleep(Duration::from_secs(backoff_secs))
-                        .await;
-                    backoff_secs = (backoff_secs * 2).min(60);
                 }
             }
+        }
+        // A reply already on its way is allowed to finish.
+        if let Some(t) = turn.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(8), t).await;
+        }
+        Ok(())
+    }
+
+    async fn next_batch(&self, delay_secs: u64) -> Result<Vec<InboundEvent>, ChannelError> {
+        if delay_secs > 0 {
+            self.shared.clock.sleep(Duration::from_secs(delay_secs)).await;
+        }
+        self.shared.channel.poll().await
+    }
+
+    fn is_allowed_sender(&self, ev: &InboundEvent) -> bool {
+        let allowed = self.shared.channel.allowed_users();
+        allowed.is_empty() || allowed.contains(&ev.from_id)
+    }
+
+    async fn handle_event(&self, ev: &InboundEvent) {
+        match &ev.kind {
+            InboundKind::Message => self.handle_message(ev).await,
+            InboundKind::Callback { callback_id, data } => {
+                handle_callback(&self.shared, ev, callback_id, data).await;
+            }
+            InboundKind::ChatMemberEvent { .. } => {}
         }
     }
 
@@ -1880,6 +1938,10 @@ impl Agent {
                     format!("Paused {n} running tasks: {}.", names.join(", "))
                 }
             };
+            let cut_short = self.shared.front_cancelled.swap(false, Ordering::SeqCst);
+            if cut_short && affected.is_empty() {
+                reply = "Stopped.".to_string();
+            }
             if !jobs.is_empty() {
                 let names: Vec<String> = jobs.iter().map(|(id, cmd)| format!("#{id} {cmd}")).collect();
                 let stopped = format!("Stopped the background command {}.", names.join(", "));
