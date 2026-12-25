@@ -2025,6 +2025,53 @@ pub trait ApprovalBroker: Send + Sync {
     async fn ask_approval(&self, req: ApprovalRequest) -> Result<String, String>;
 }
 
+/// Why a delete that cannot be undone cannot even be asked about, or `None`
+/// when the owner has both an authenticator and a page to type its code into.
+fn factor_refusal(data_dir: &std::path::Path) -> Option<String> {
+    let enrolled = secondfactor::enrolled(data_dir);
+    let has_page = !consent::base_url().is_empty();
+    if enrolled && has_page {
+        return None;
+    }
+    let lead = "denied: this deletes something that cannot be brought back,";
+    if enrolled {
+        return Some(format!(
+            "{lead} and the code has to be entered on its page. This box has no \
+public_base_url set, so it cannot issue that page - that is the thing to fix first. \
+Nothing was deleted."
+        ));
+    }
+    let mut line = format!(
+        "{lead} and I ask for a code from your authenticator before that. \
+No authenticator is set up yet."
+    );
+    let link = has_page
+        .then(|| {
+            consent::open_gate(
+                "factor_enrol",
+                "Set up the authenticator",
+                &consent::action_digest(&["factor_enrol"]),
+                "",
+                "",
+                "",
+                &[],
+                None,
+                false,
+            )
+            .ok()
+            .map(|opened| opened.gate.link)
+        })
+        .flatten();
+    match link {
+        Some(link) => line.push_str(&format!(" Set one up here, it takes a minute: {link}")),
+        None => line.push_str(
+            " Tell the owner plainly that nothing was deleted. This box has no \
+public_base_url set, so it cannot issue the set-up page - that is the thing to fix first.",
+        ),
+    }
+    Some(line)
+}
+
 /// Shared execution policy for `ShellTool` and `CodeExecTool`.
 #[derive(Clone, Debug)]
 pub struct ShellConfig {
@@ -2267,6 +2314,12 @@ impl Tool for ShellTool {
                 .unwrap_or_default()
                 .iter()
                 .any(|(k, _)| k == &action_key);
+        if !standing_ok && needs_factor {
+            // A card nobody can clear is worse than a refusal that says why.
+            if let Some(why) = factor_refusal(std::path::Path::new(&data_dir_s)) {
+                return Err(ToolError::Denied(why));
+            }
+        }
         if !standing_ok && (needs_factor || risk::needs_ask(tier, &self.cfg.approval_mode)) {
             let summary =
                 carddisplay::sanitize_command_for_display(&risk::plain(tier, cmd, &data_dir_s), true);
@@ -2965,5 +3018,18 @@ impl Tool for StandingRulesTool {
             "Revoked standing rule(s): {}.",
             removed.join(", ")
         )))
+    }
+}
+
+#[cfg(test)]
+mod factor_refusal_tests {
+    #[test]
+    fn no_authenticator_refuses_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("stick-factor-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let why = super::factor_refusal(&dir).expect("must refuse");
+        assert!(why.contains("No authenticator is set up yet"), "{why}");
+        assert!(why.contains("nothing was deleted") || why.contains("set-up page"), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

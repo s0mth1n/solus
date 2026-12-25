@@ -544,7 +544,14 @@ async fn test_approval_cards_standing_rules_secondfactor_and_revoke() {
     assert_eq!(rules[0].0, "git:push:origin:main");
     assert!(chan.texts().iter().any(|t| t.contains("git push origin main")));
 
-    // 2. Trigger second-factor gated rm -rf outside scratch.
+    // 2. Trigger second-factor gated rm -rf outside scratch. A card is only
+    // offered once it can be cleared: an authenticator and a page for the code.
+    stick_safety::secondfactor::enrol(store.data_dir()).unwrap();
+    stick_safety::consent::configure(
+        &store.data_dir().to_string_lossy(),
+        "https://box.example",
+        stick_safety::consent::DEFAULT_TTL,
+    );
     agent.process_batch(vec![msg_event(2, "clean that folder")]).await;
     let card2 = chan
         .messages()
