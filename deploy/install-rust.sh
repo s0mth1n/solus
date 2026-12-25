@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Deploy / upgrade / rollback / uninstall the single Rust `stick` binary.
+#
+#   sudo bash deploy/install-rust.sh --secrets /root/stick-secrets
+#   sudo bash deploy/install-rust.sh --binary ./target/release/stick --upgrade
+#   sudo bash deploy/install-rust.sh --rollback
+#   sudo bash deploy/install-rust.sh --uninstall [--purge]
+#
+# Python's deploy/install.sh and deploy/stick.service remain untouched as reference.
+# Supports STICK_DRY_RUN=1 and STICK_ROOT=/tmp/test-root for offline checks.
+set -euo pipefail
+
+MODE=install
+PURGE=0
+SEEN_SECRETS=""
+BINARY_SRC=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --secrets)
+      [ -n "${2:-}" ] || { echo "--secrets needs a file" >&2; exit 2; }
+      SEEN_SECRETS="$2"; shift 2 ;;
+    --secrets=*)
+      SEEN_SECRETS="${1#*=}"; shift ;;
+    --binary)
+      [ -n "${2:-}" ] || { echo "--binary needs a path" >&2; exit 2; }
+      BINARY_SRC="$2"; shift 2 ;;
+    --binary=*)
+      BINARY_SRC="${1#*=}"; shift ;;
+    --upgrade)   MODE=install; shift ;;
+    --rollback)  MODE=rollback; shift ;;
+    --uninstall) MODE=uninstall; shift ;;
+    --purge)     PURGE=1; shift ;;
+    *)
+      printf 'install-rust: unknown option "%s". Use --secrets FILE, --binary PATH, --upgrade, --rollback, --uninstall, or --purge.\n' "$1" >&2
+      exit 2 ;;
+  esac
+done
+
+if [ -n "$SEEN_SECRETS" ]; then
+  [ -r "$SEEN_SECRETS" ] || { echo "--secrets $SEEN_SECRETS is not readable" >&2; exit 2; }
+  set -a
+  # shellcheck disable=SC1090
+  . "$SEEN_SECRETS"
+  set +a
+fi
+
+# Legacy SOLUS_* -> STICK_* carry-over (matches deploy/install.sh and stick-core::env).
+for _v in $(env | sed -n 's/^SOLUS_\([A-Za-z0-9_]*\)=.*/\1/p'); do
+  if [ -z "$(eval "printf %s \"\${STICK_${_v}+x}\"")" ]; then
+    eval "export STICK_${_v}=\"\${SOLUS_${_v}}\""
+  fi
+  unset "SOLUS_${_v}"
+done
+
+ROOT="${STICK_ROOT:-}"
+PREFIX="${ROOT}${STICK_PREFIX:-/opt/stick}"
+BIN_HOME="$PREFIX/bin"
+ETC="${ROOT}${STICK_ETC:-/etc/stick}"
+DATA="${ROOT}${STICK_DATA:-/var/lib/stick}"
+DATADIR="$DATA/data"
+UNIT_DIR="${ROOT}/etc/systemd/system"
+CTL_DIR="${ROOT}/usr/local/bin"
+USER_NAME="${STICK_USER:-stick}"
+DRY="${STICK_DRY_RUN:-0}"
+MANIFEST="$ETC/install-manifest.txt"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+run() {
+  if [ "$DRY" = "1" ]; then
+    printf '  would run: %s\n' "$*"
+    return 0
+  fi
+  "$@"
+}
+
+record() {
+  [ "$DRY" = "1" ] && return 0
+  mkdir -p "$(dirname "$MANIFEST")"
+  if [ -f "$MANIFEST" ] && grep -qxF "$1" "$MANIFEST"; then
+    return 0
+  fi
+  printf '%s\n' "$1" >> "$MANIFEST"
+}
+
+[ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] || [ -n "$ROOT" ] \
+  || { echo "run as root (or set STICK_DRY_RUN=1 / STICK_ROOT=...)" >&2; exit 1; }
+
+if [ "$MODE" = "uninstall" ]; then
+  if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
+    systemctl stop stick 2>/dev/null || true
+    systemctl disable stick 2>/dev/null || true
+  fi
+  run rm -f "$UNIT_DIR/stick.service" "$CTL_DIR/stick-ctl" "$BIN_HOME/stick" "$BIN_HOME/stick.prev"
+  if [ "$PURGE" = "1" ]; then
+    run rm -rf "$DATA" "$ETC" "$PREFIX"
+    printf 'uninstalled and purged %s, %s, %s\n' "$DATA" "$ETC" "$PREFIX"
+  else
+    printf 'uninstalled binary and unit; kept %s and %s (pass --purge to remove)\n' "$DATA" "$ETC"
+  fi
+  exit 0
+fi
+
+if [ "$MODE" = "rollback" ]; then
+  [ -x "$BIN_HOME/stick.prev" ] || { echo "no previous binary at $BIN_HOME/stick.prev" >&2; exit 1; }
+  run mv -f "$BIN_HOME/stick.prev" "$BIN_HOME/stick"
+  run "$BIN_HOME/stick" --check "$ETC/config.yaml"
+  if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
+    systemctl daemon-reload
+    systemctl restart stick
+  fi
+  printf 'rolled back to previous stick binary\n'
+  exit 0
+fi
+
+# Locate or build release binary.
+if [ -z "$BINARY_SRC" ]; then
+  if [ "$DRY" = "1" ]; then
+    BINARY_SRC="$REPO_ROOT/rust/target/release/stick"
+    printf '  would build: cargo build --release --manifest-path %s/rust/Cargo.toml\n' "$REPO_ROOT"
+  else
+    SHA="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo dev)"
+    STICK_BUILD_SHA="$SHA" cargo build --release --manifest-path "$REPO_ROOT/rust/Cargo.toml"
+    BINARY_SRC="$REPO_ROOT/rust/target/release/stick"
+  fi
+fi
+
+if [ "$DRY" != "1" ] && [ ! -x "$BINARY_SRC" ]; then
+  echo "binary not found or not executable: $BINARY_SRC" >&2
+  exit 1
+fi
+
+if [ -z "$ROOT" ] && ! id -u "$USER_NAME" >/dev/null 2>&1; then
+  run useradd --system --home "$DATA" --shell /usr/sbin/nologin "$USER_NAME"
+fi
+
+run mkdir -p "$BIN_HOME" "$ETC" "$DATADIR/out" "$DATADIR/backups" "$UNIT_DIR" "$CTL_DIR"
+run chmod 0700 "$DATADIR"
+
+# Preserve previous binary for atomic rollback.
+if [ -x "$BIN_HOME/stick" ]; then
+  run cp -f "$BIN_HOME/stick" "$BIN_HOME/stick.prev"
+fi
+run install -m 0755 "$BINARY_SRC" "$BIN_HOME/stick.new"
+run mv -f "$BIN_HOME/stick.new" "$BIN_HOME/stick"
+record "$BIN_HOME/stick"
+
+# Seed config.yaml and stick.env only if absent (never overwrite owner config/keys).
+if [ ! -f "$ETC/config.yaml" ]; then
+  if [ "$DRY" = "1" ]; then
+    printf '  would write %s/config.yaml\n' "$ETC"
+  else
+    if [ -n "${STICK_TG_TOKEN:-}" ]; then TG_ON=true; else TG_ON=false; fi
+    cat > "$ETC/config.yaml" <<YAML
+deployment: "the owner's VPS (systemd, Rust binary)"
+paths:
+  data: $DATADIR
+telegram:
+  enabled: $TG_ON
+  token_env: STICK_TG_TOKEN
+  allowed_users: [${STICK_TG_USER_ID:-}]
+services:
+  app_api: false
+providers:
+  - name: openrouter-free
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    model: nvidia/nemotron-3-nano-30b-a3b:free
+YAML
+    chmod 0640 "$ETC/config.yaml"
+    record "$ETC/config.yaml"
+  fi
+fi
+
+if [ ! -f "$ETC/stick.env" ]; then
+  if [ "$DRY" = "1" ]; then
+    printf '  would write %s/stick.env (0600)\n' "$ETC"
+  else
+    install -m 0600 /dev/null "$ETC/stick.env"
+    for k in STICK_TG_TOKEN OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY ZAI_API_KEY; do
+      val="$(eval "printf %s \"\${${k}:-}\"")"
+      [ -n "$val" ] && printf '%s=%s\n' "$k" "$val" >> "$ETC/stick.env"
+    done
+    record "$ETC/stick.env"
+  fi
+fi
+
+# Install systemd unit and stick-ctl wrapper.
+run install -m 0644 "$REPO_ROOT/deploy/stick-rust.service" "$UNIT_DIR/stick.service"
+record "$UNIT_DIR/stick.service"
+
+if [ "$DRY" = "1" ]; then
+  printf '  would write %s/stick-ctl\n' "$CTL_DIR"
+else
+  cat > "$CTL_DIR/stick-ctl" <<CTL
+#!/usr/bin/env bash
+set -euo pipefail
+BIN="$BIN_HOME/stick"
+CFG="$ETC/config.yaml"
+cmd="\${1:-help}"; shift || true
+case "\$cmd" in
+  health|check|doctor|budget|backup-check|smoke|version|running-build)
+    exec "\$BIN" "\$cmd" "\$CFG" "\$@" ;;
+  start|stop|restart|status)
+    exec systemctl "\$cmd" stick ;;
+  logs)
+    exec journalctl -u stick -f ;;
+  *)
+    echo "usage: stick-ctl {health|check|doctor|budget|backup-check|smoke|version|running-build|start|stop|restart|status|logs}" >&2
+    exit 2 ;;
+esac
+CTL
+  chmod 0755 "$CTL_DIR/stick-ctl"
+  record "$CTL_DIR/stick-ctl"
+fi
+
+# Preflight before restarting so a broken config never replaces a live daemon.
+if [ -f "$ETC/config.yaml" ] && [ "$DRY" != "1" ]; then
+  "$BIN_HOME/stick" --check "$ETC/config.yaml"
+fi
+
+if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
+  systemctl daemon-reload
+  systemctl enable stick
+  systemctl restart stick
+  "$BIN_HOME/stick" --health "$ETC/config.yaml" || true
+fi
+
+printf 'installed stick binary to %s/stick\n' "$BIN_HOME"

@@ -1,0 +1,33 @@
+[Unit]
+Description=Stick agent (single Rust binary)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=stick
+WorkingDirectory=/var/lib/stick
+EnvironmentFile=/etc/stick/stick.env
+# Preflight before every start: config parses, usable provider exists,
+# front door enabled, data directory writable.
+ExecStartPre=/opt/stick/bin/stick --check /etc/stick/config.yaml
+ExecStart=/opt/stick/bin/stick /etc/stick/config.yaml
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=300
+StartLimitBurst=5
+TimeoutStopSec=30
+# Sized for the single Rust binary on a 1 core / 2 GB VPS (drop-in from Python 350M).
+MemoryMax=128M
+TasksMax=128
+# Allows dropping privileges to the separate shell user when bwrap/landlock runs.
+AmbientCapabilities=CAP_SETUID CAP_SETGID
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+NoNewPrivileges=false
+ProtectSystem=full
+ReadWritePaths=/var/lib/stick
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
