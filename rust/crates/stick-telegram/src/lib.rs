@@ -495,6 +495,66 @@ impl Channel for TelegramClient {
         Ok(out)
     }
 
+    async fn send_file(
+        &self,
+        chat_id: i64,
+        path: &std::path::Path,
+        reply_to: Option<i64>,
+        thread_id: Option<i64>,
+    ) -> Result<SendReceipt, ChannelError> {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string());
+        let bytes = std::fs::read(path).map_err(|e| ChannelError::Api {
+            code: None,
+            message: format!("could not read {name}: {e}"),
+        })?;
+        let (method, field) = if name.starts_with("voice-") && name.ends_with(".ogg") {
+            ("sendVoice", "voice")
+        } else {
+            ("sendDocument", "document")
+        };
+        let part = reqwest::multipart::Part::bytes(bytes).file_name(name);
+        let mut form = reqwest::multipart::Form::new()
+            .text("chat_id", chat_id.to_string())
+            .part(field, part);
+        if let Some(mid) = reply_to {
+            let value = json!({ "message_id": mid, "allow_sending_without_reply": true });
+            form = form.text("reply_parameters", value.to_string());
+        }
+        if let Some(thread) = thread_id {
+            form = form.text("message_thread_id", thread.to_string());
+        }
+        let failed = |e: reqwest::Error| ChannelError::Transport {
+            never_left: e.is_connect(),
+            message: redact_literals(&e.without_url().to_string()),
+        };
+        let resp = self
+            .client
+            .post(self.url(method))
+            .timeout(std::time::Duration::from_secs(180))
+            .multipart(form)
+            .send()
+            .await
+            .map_err(failed)?;
+        let status = resp.status().as_u16();
+        let data: Value = resp.json().await.map_err(failed)?;
+        if !data.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            let why = data.get("description").and_then(Value::as_str).unwrap_or("refused");
+            return Err(ChannelError::Api {
+                code: Some(status),
+                message: redact_literals(why),
+            });
+        }
+        Ok(SendReceipt {
+            message_id: data.pointer("/result/message_id").and_then(Value::as_i64),
+            ambiguous: false,
+            chunks_sent: 1,
+            queued_tail: false,
+        })
+    }
+
     async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
         let has_buttons = !msg.buttons.is_empty();
         let body = if has_buttons {

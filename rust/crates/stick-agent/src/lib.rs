@@ -27,6 +27,7 @@ pub mod compact;
 pub mod confinement;
 pub mod cron;
 pub mod delivery;
+mod doctools;
 pub mod editset;
 pub mod evidence;
 pub mod figures;
@@ -188,6 +189,24 @@ struct AgentShared {
 }
 
 impl AgentShared {
+    fn speech_config(&self) -> stick_media::tts::TtsConfig {
+        let mut out = stick_media::tts::TtsConfig::default();
+        let guard = self.cfg_snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cfg) = guard.as_ref() {
+            out.base_url = cfg.tts_base_url.clone();
+            if !cfg.tts_model.is_empty() {
+                out.model = cfg.tts_model.clone();
+            }
+            out.api_key = cfg
+                .env_overrides
+                .get(&cfg.tts_key_env)
+                .cloned()
+                .or_else(|| std::env::var(&cfg.tts_key_env).ok())
+                .unwrap_or_default();
+        }
+        out
+    }
+
     fn shell_config(&self) -> ShellConfig {
         ShellConfig {
             approval_mode: self.approval_mode.clone(),
@@ -413,10 +432,11 @@ impl Agent {
         let sh_cfg = shared.shell_config();
         let notice: Arc<dyn bgjob::JobNotice> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
         let job_tools = bgjob::JobTool::all(&sh_cfg, &shared.store, &notice);
+        let doc_tools = doctools::DocTool::all(shared.speech_config());
         {
             let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
             worker.with_deny_config(shared.deny_cfg.clone());
-            for t in &job_tools {
+            for t in job_tools.iter().chain(&doc_tools) {
                 worker.register(Arc::clone(t));
             }
             worker.register(Arc::new(ShellTool::new(
@@ -433,7 +453,7 @@ impl Agent {
         {
             let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
             front.with_deny_config(shared.deny_cfg.clone());
-            for t in &job_tools {
+            for t in job_tools.iter().chain(&doc_tools) {
                 front.register(Arc::clone(t));
             }
             front.register(Arc::new(ShellTool::new(
@@ -761,6 +781,14 @@ impl Agent {
             .cfg_snapshot
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(cfg);
+        // Speech is known only once the config is in.
+        let voiced = doctools::DocTool::all(self.shared.speech_config());
+        for tools in [&self.shared.front_tools, &self.shared.worker_tools] {
+            let mut tools = tools.lock().unwrap_or_else(|e| e.into_inner());
+            for t in &voiced {
+                tools.register(Arc::clone(t));
+            }
+        }
         self
     }
 
@@ -2336,8 +2364,9 @@ impl Agent {
             .store
             .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
 
+        let made: Arc<Mutex<Vec<String>>> = Arc::default();
         let (raw_reply, stage) =
-            run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref()).await;
+            run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref(), &made).await;
         let combined = match reading_prefix {
             Some(pfx) => format!("{pfx}\n{raw_reply}"),
             None => raw_reply,
@@ -2349,6 +2378,9 @@ impl Agent {
 
         let sent_ok =
             send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, stage == "answered").await;
+        let made: Vec<String> = made.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let folder = self.shared.store.data_dir().join("out");
+        send_produced(&self.shared, &folder, &made, ev.chat_id, ev.message_id, ev.thread_id, None).await;
         if let Some(ref sink) = self.shared.app_sink {
             let turn_ms = ((self.shared.clock.now_unix() - now).max(0.0) * 1000.0) as i64;
             sink.emit_event(
@@ -2719,6 +2751,7 @@ async fn run_front_loop(
     ev: &InboundEvent,
     plain_text: &str,
     reading_hint: Option<&str>,
+    files: &Arc<Mutex<Vec<String>>>,
 ) -> (String, &'static str) {
     let status_block = format_jobs_status(shared.store.as_ref());
     let mut sys = format!("{SYSTEM_PROMPT}\n\nCurrent jobs:\n{status_block}");
@@ -2835,13 +2868,17 @@ async fn run_front_loop(
         .front_tools
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .specs(false);
-    let ctx = ToolContext::front(
+        .specs(false)
+        .into_iter()
+        .filter(|s| s.name != "speak" || stick_media::tts::asks_for_voice(plain_text))
+        .collect();
+    let mut ctx = ToolContext::front(
         shared.store.data_dir().to_path_buf(),
         ev.chat_id,
         ev.message_id,
         ev.thread_id,
     );
+    ctx.produced_files = Arc::clone(files);
 
     let mut repeat = RepeatGuard::new();
     let mut tools_called: Vec<String> = Vec::new();
@@ -3529,6 +3566,9 @@ async fn run_worker(
         .filter(|s| !s.starts_with("__delegated__:"))
         .cloned()
         .collect();
+    if !produced.is_empty() {
+        let _ = shared.store.kv_set(&task_files_key(task_id), &json!(produced).to_string());
+    }
 
     let mut used_closing_turn = false;
     let mut raw_body = if let Some(text) = final_text {
@@ -4257,6 +4297,23 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
         }
     }
 
+    let names: Vec<String> = shared
+        .store
+        .kv_get(&task_files_key(task_id))
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    if !names.is_empty() && chat_id != 0 {
+        // Taken before sending, so a redelivery never sends a file twice.
+        let _ = shared.store.kv_del(&task_files_key(task_id));
+        let folder = shared.store.data_dir().join("out").join(format!("w{task_id}"));
+        send_produced(shared, &folder, &names, chat_id, task.origin_msg, thread_id, Some(task_id)).await;
+        if body.is_empty() {
+            let _ = shared.store.task_mark_delivered(task_id);
+        }
+    }
+
     shared
         .delivering
         .lock()
@@ -4389,6 +4446,61 @@ fn compose_stopped_line(
     match reason {
         Some(r) => format!("Could not produce a usable answer: {}.", r.description()),
         None => "Stopped without a result.".to_string(),
+    }
+}
+
+fn task_files_key(task_id: i64) -> String {
+    format!("task_files:{task_id}")
+}
+
+/// Send the files a turn or job made. Only what really sits inside its folder
+/// goes out, and a failure is said rather than swallowed (VISION V62).
+async fn send_produced(
+    shared: &AgentShared,
+    folder: &std::path::Path,
+    names: &[String],
+    chat_id: i64,
+    reply_to: Option<i64>,
+    thread_id: Option<i64>,
+    task_id: Option<i64>,
+) {
+    const MAX_SEND: u64 = 50 * 1024 * 1024;
+    let Ok(root) = folder.canonicalize() else {
+        return;
+    };
+    for name in names.iter().filter(|n| !n.starts_with("__delegated__:")) {
+        let checked = match root.join(name).canonicalize() {
+            Ok(path) if path.starts_with(&root) => match std::fs::metadata(&path) {
+                Ok(m) if !m.is_file() => Err("it is not a file".to_string()),
+                Ok(m) if m.len() == 0 => Err("it is empty".to_string()),
+                Ok(m) if m.len() > MAX_SEND => Err("it is over Telegram's 50 MB limit".to_string()),
+                Ok(_) => Ok(path),
+                Err(e) => Err(e.to_string()),
+            },
+            Ok(_) => Err("it points outside its folder".to_string()),
+            Err(_) => Err("it is no longer on disk".to_string()),
+        };
+        let (path, sent) = match checked {
+            Ok(path) => {
+                let sent = match shared.channel.send_file(chat_id, &path, reply_to, thread_id).await {
+                    Ok(r) => Ok(r.message_id.map(|m| m.to_string())),
+                    Err(e) => Err(e.to_string()),
+                };
+                (path, sent)
+            }
+            Err(why) => (root.join(name), Err(why)),
+        };
+        if let Err(line) = delivery::finalize_file_delivery(
+            shared.store.as_ref(),
+            "document",
+            name,
+            &path,
+            sent,
+            task_id,
+            shared.clock.now_unix(),
+        ) {
+            send_and_record(shared, chat_id, reply_to, thread_id, &format!("{line}."), true).await;
+        }
     }
 }
 
@@ -4563,10 +4675,11 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     let sh_cfg = shared.shell_config();
     let notice: Arc<dyn bgjob::JobNotice> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
     let job_tools = bgjob::JobTool::all(&sh_cfg, &shared.store, &notice);
+    let doc_tools = doctools::DocTool::all(shared.speech_config());
     {
         let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
         worker.with_deny_config(shared.deny_cfg.clone());
-        for t in &job_tools {
+        for t in job_tools.iter().chain(&doc_tools) {
             worker.register(Arc::clone(t));
         }
         worker.register(Arc::new(ShellTool::new(
@@ -4595,7 +4708,7 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     }
     let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
     front.with_deny_config(shared.deny_cfg.clone());
-    for t in &job_tools {
+    for t in job_tools.iter().chain(&doc_tools) {
         front.register(Arc::clone(t));
     }
     front.register(Arc::new(ShellTool::new(

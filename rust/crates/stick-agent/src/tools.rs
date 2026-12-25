@@ -237,7 +237,9 @@ fn is_text_ext(path: &Path) -> bool {
 
 pub fn record_produced_file(ctx: &ToolContext, path: &Path) {
     let name = path
-        .file_name()
+        .strip_prefix(&ctx.work_dir)
+        .ok()
+        .or_else(|| path.file_name().map(Path::new))
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     if name.is_empty() {

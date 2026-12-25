@@ -87,6 +87,19 @@ pub trait Channel: Send + Sync {
             message: "this channel cannot fetch files".to_string(),
         })
     }
+    /// Send a file from disk as a document, or as a voice note.
+    async fn send_file(
+        &self,
+        _chat_id: i64,
+        _path: &Path,
+        _reply_to: Option<i64>,
+        _thread_id: Option<i64>,
+    ) -> Result<SendReceipt, ChannelError> {
+        Err(ChannelError::Api {
+            code: None,
+            message: "this channel cannot send files".to_string(),
+        })
+    }
     fn commit_offset(&self);
     fn rollback_offset(&self);
     fn allowed_users(&self) -> Vec<i64>;
