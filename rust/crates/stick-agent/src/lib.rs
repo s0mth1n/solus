@@ -132,6 +132,7 @@ struct WorkerHandle {
 }
 
 struct PendingOwnerApproval {
+    asked_at: f64,
     task_id: Option<i64>,
     chat_id: i64,
     thread_id: Option<i64>,
@@ -4086,7 +4087,27 @@ async fn run_worker(
     remove_worker_handle(&shared, task_id);
 }
 
+/// A card for the same action is not sent again while the first is fresh.
+const CARD_FRESH_S: f64 = 600.0;
+
 async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> Result<String, String> {
+    let waiting = shared
+        .pending_approvals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .any(|p| {
+            p.chat_id == req.chat_id
+                && p.thread_id == req.thread_id
+                && p.task_id == req.task_id
+                && p.tool_name == req.tool_name
+                && p.command == req.command
+                && p.args == req.args
+                && shared.clock.now_unix() - p.asked_at < CARD_FRESH_S
+        });
+    if waiting {
+        return Ok("That is already waiting on his tap on the card above; do not ask again.".to_string());
+    }
     let seq = APPROVAL_SEQ.fetch_add(1, Ordering::Relaxed);
     let ap_id = if let Some(tid) = req.task_id {
         format!("ap-sh-{tid}-{seq}")
@@ -4157,6 +4178,7 @@ async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> R
         .insert(
             ap_id.clone(),
             PendingOwnerApproval {
+                asked_at: shared.clock.now_unix(),
                 task_id: req.task_id,
                 chat_id: req.chat_id,
                 thread_id: req.thread_id,
@@ -4241,6 +4263,7 @@ async fn run_handbacks(
                 .insert(
                     ap_id.clone(),
                     PendingOwnerApproval {
+                        asked_at: shared.clock.now_unix(),
                         task_id: Some(task_id),
                         chat_id,
                         thread_id,
