@@ -92,13 +92,13 @@ async def b_a_secret_request_with_a_public_link_creates_the_gate():
                     [("request_secret", {"name": "SHOP_PW",
                                          "hosts": ["shop.example"]})])
     async with Door(script) as d:
-        d.app.cfg.public_base_url = "https://solus.test"
-        consent.configure(d.app.cfg.data_dir, "https://solus.test", 900)
+        d.app.cfg.public_base_url = "https://stick.test"
+        consent.configure(d.app.cfg.data_dir, "https://stick.test", 900)
         await d.say("ask me for the shop password, not here")
         gates = [g for g in consent.open_gates()
                  if g.get("kind") == "secret"]
         assert len(gates) == 1 and gates[0]["secret_name"] == "SHOP_PW", gates
-        assert any("https://solus.test/s/" in t for t in d.texts()), \
+        assert any("https://stick.test/s/" in t for t in d.texts()), \
             d.texts()
         assert "one-time link" in d.last(), d.last()
 

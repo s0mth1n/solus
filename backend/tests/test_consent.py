@@ -29,7 +29,7 @@ CANARY2 = "s3cond-c4n4ry-11ab-22cd-33ef"
 @pytest.fixture(autouse=True)
 def _store(tmp_path):
     secrets.configure(str(tmp_path))
-    consent.configure(str(tmp_path), "https://solus.test", 900)
+    consent.configure(str(tmp_path), "https://stick.test", 900)
     R.register_secret(CANARY)
     R.register_secret(CANARY2)
     yield
@@ -75,7 +75,7 @@ def _only_in_the_secret_store(data_dir) -> None:
 def test_secret_link_saves_the_value_and_never_shows_it(tmp_path):
     g = consent.open_secret_request("SHOP_PW", ["shop.example"],
                                     "the checkout login")
-    assert g["link"].startswith("https://solus.test/s/")
+    assert g["link"].startswith("https://stick.test/s/")
     assert CANARY not in json.dumps(g)            # nothing to leak yet
 
     page = consent.by_token(g["token"])
@@ -199,7 +199,7 @@ def test_expired_gate_fails_closed():
 def test_the_agent_cannot_approve_its_own_gate():
     g = consent.open_gate("approve", "wipe ./cache",
                           digest=consent.action_digest("shell", "wipe"))
-    r = consent.resolve(g["token"], "approve", consent.Principal.agent("solus"))
+    r = consent.resolve(g["token"], "approve", consent.Principal.agent("stick"))
     assert r["outcome"] == "self_approval_refused"
     assert consent.state(g["id"]) == "open"       # still waiting for a person
     assert [row["kind"] for row in consent.ledger(g["id"])] == [
@@ -409,8 +409,8 @@ def test_consent_pages_do_not_open_the_rest_of_the_api(tmp_path):
 def test_the_card_carries_the_link_when_an_origin_is_set(tmp_path):
     from test_core import make_app, run
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
-    app.cfg.public_base_url = "https://solus.test"
-    consent.configure(app.cfg.data_dir, "https://solus.test", 900)
+    app.cfg.public_base_url = "https://stick.test"
+    consent.configure(app.cfg.data_dir, "https://stick.test", 900)
 
     async def go():
         task = asyncio.ensure_future(
@@ -420,8 +420,8 @@ def test_the_card_carries_the_link_when_an_origin_is_set(tmp_path):
                 break
             await asyncio.sleep(0.05)
         card = [b for _k, b in app.tg.sent if "Okay to run this" in b][0]
-        assert "https://solus.test/c/" in card
-        token = card.split("https://solus.test/c/")[1].split()[0]
+        assert "https://stick.test/c/" in card
+        token = card.split("https://stick.test/c/")[1].split()[0]
         gate = consent.by_token(token)
         assert gate["kind"] == "approve"
         # answering by button closes the gate in the same ledger
@@ -439,8 +439,8 @@ def test_request_secret_tool_asks_by_name_only(tmp_path):
     from test_core import make_app, run
     from stick import tools as T
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
-    app.cfg.public_base_url = "https://solus.test"
-    consent.configure(app.cfg.data_dir, "https://solus.test", 900)
+    app.cfg.public_base_url = "https://stick.test"
+    consent.configure(app.cfg.data_dir, "https://stick.test", 900)
     ctx = T.ToolContext(app.cfg, app.store)
 
     async def go():
@@ -449,7 +449,7 @@ def test_request_secret_tool_asks_by_name_only(tmp_path):
                                 "hosts": ["shop.example"]}, ctx, app)
         assert "asked the owner" in out
         assert "{{secret:SHOP_PW}}" in out
-        assert any("https://solus.test/s/" in b for _k, b in app.tg.sent)
+        assert any("https://stick.test/s/" in b for _k, b in app.tg.sent)
         # the same name is never asked for twice
         out2 = await T.run_tool("request_secret",
                                 {"name": "SHOP_PW",

@@ -22,7 +22,7 @@ from test_core import make_app, turns_called  # noqa: E402
 
 from stick.agent import CHAT_SESSION  # noqa: E402
 
-LINK = "https://solus.example/s/AbCdEf1234567890"
+LINK = "https://stick.example/s/AbCdEf1234567890"
 
 # the reply he was actually given: the tool result for a secret he saved
 WITH_LINK = (

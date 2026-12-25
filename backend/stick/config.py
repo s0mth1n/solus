@@ -292,7 +292,7 @@ class Config:
     # address space: an RLIMIT_AS cap is added only where this interpreter can
     # start under it, and on Termux/bionic a 384 MB cap aborted every worker
     # before it ran a line. The number here is enforced by the worker watching
-    # its own RSS; `solus doctor` says which of the two ceilings this box has.
+    # its own RSS; `stick doctor` says which of the two ceilings this box has.
     worker_mem_mb: int = 384
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
@@ -718,24 +718,6 @@ def _plugin_names(section) -> list:
     return [str(n).strip() for n in names if str(n).strip()]
 
 
-def _new_names(v):
-    """A config from before 12-22 names SOLUS_* settings; read them as STICK_*.
-
-    The project was called solus until then. The installer rewrites the file
-    when it moves an old install; a config it never touched (a checkout run by
-    hand, the app's JSON) still names token_env: SOLUS_TG_TOKEN and the like,
-    and those settings now live under STICK_* (stick.carry_old_env)."""
-    if isinstance(v, dict):
-        return {(k.replace("SOLUS_", "STICK_", 1) if isinstance(k, str)
-                 and k.startswith("SOLUS_") else k): _new_names(x)
-                for k, x in v.items()}
-    if isinstance(v, list):
-        return [_new_names(x) for x in v]
-    if isinstance(v, str) and v.startswith("SOLUS_"):
-        return "STICK_" + v[len("SOLUS_"):]
-    return v
-
-
 def load(path: str) -> Config:
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
@@ -745,7 +727,6 @@ def load(path: str) -> Config:
     else:
         import yaml
         raw = yaml.safe_load(text)
-    raw = _new_names(raw)
     # JSON config may carry secrets as an "env" map (the app stores them);
     # they go to the process environment, never into logs
     for k, v in (raw.get("env") or {}).items():
@@ -777,8 +758,6 @@ def load(path: str) -> Config:
         providerenv.ProviderEnv(
             (raw.get("paths") or {}).get("data", "./data"),
             extra_names=_envs).load_into_env()
-        from . import carry_old_env      # a key saved under its SOLUS_ name
-        carry_old_env()
     except ImportError:
         # only a missing module is survivable here: anything else means keys
         # were not registered, and swallowing that is the same fail-open

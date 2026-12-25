@@ -14,9 +14,9 @@ import os
 from stick import sandbox, shellrun
 
 HIS_ERRORS = (
-    "/bin/bash: line 1: /var/lib/stick/solus-probe-outside-13869: "
+    "/bin/bash: line 1: /var/lib/stick/stick-probe-outside-13869: "
     "No such file or directory /bin/bash: line 1: "
-    "/solus-sandbox-root-probe: Read-only file system")
+    "/stick-sandbox-root-probe: Read-only file system")
 
 
 def _run_with(monkeypatch, said, wrote=False, canary="unchanged"):
@@ -105,7 +105,7 @@ def test_markers_on_stdout_survive_a_precondition_on_stderr():
     rc, said, wrote, canary = sandbox._probe_run(
         ["/bin/sh", "-c",
          "echo p:inside=ok; echo p:canary=absent; echo p:done=1; "
-         "echo '/solus-sandbox-root-probe: Read-only file system' >&2"],
+         "echo '/stick-sandbox-root-probe: Read-only file system' >&2"],
         "/tmp", "/tmp/nonexistent-canary-xyz", "/tmp/nonexistent-inside", 10)
     assert "p:inside=ok" in said, said
     assert "p:canary=absent" in said, said

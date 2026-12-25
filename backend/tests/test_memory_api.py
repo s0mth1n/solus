@@ -229,7 +229,7 @@ def test_mem_review_fixes(tmp_path):
     # MEM-1: model forget skips pinned
     assert st.forget("cat Biscuit") == 1
     assert st.memory_get(pid) is not None
-    # MEM-11 CHANGED (solus/forget-real, register C7): a model-called forget
+    # MEM-11 CHANGED (stick/forget-real, register C7): a model-called forget
     # now leaves a tombstone, because a forgotten fact that a passive writer
     # puts back is the failure C7 records. His own words still lift it, so a
     # mistaken forget is recoverable by him.

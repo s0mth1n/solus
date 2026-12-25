@@ -30,7 +30,7 @@ def test_the_deploy_still_answers_after_the_real_soak():
     pytest.importorskip("httpx")
     src, branch, head, _dirty = rehearsal._source()
     tg = smoke.TelegramStub(initial=False)
-    tmp = tempfile.mkdtemp(prefix="solus-soak-")
+    tmp = tempfile.mkdtemp(prefix="stick-soak-")
     root = os.path.join(tmp, "root")
     os.makedirs(root)
     prefix = os.path.join(root, "opt/stick")

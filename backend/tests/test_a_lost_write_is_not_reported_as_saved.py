@@ -2,7 +2,7 @@
 
 Live 12-18: a store whose -wal was unlinked kept accepting writes it could not
 make durable. The store now raises StoreOrphaned for that, and every caller in
-solus/ is wrapped in `except Exception` somewhere above it, so a refusal is
+stick/ is wrapped in `except Exception` somewhere above it, so a refusal is
 very easy to turn into "carry on". Two things have to hold:
 
   - the store's own hook reaches him on the StoreOrphaned path, once, and not

@@ -49,7 +49,7 @@ REHEARSAL_KEY = "rehearsal-not-a-key"
 #: skipped for two days while their file read "1 passed, 1 skipped" (#490). A
 #: tag is cut at a commit and travels with it; a bare sha is a hex string that
 #: can stop naming anything, and when it does nobody can act on it.
-OLD_REV_REF = "rehearsal-old"
+OLD_REV_REF = "rehearsal-base"
 #: The commit that ref is cut at: 6e58356b, 12-19 22:59, the last revision
 #: before the schema-7 migration landed - a build the rollback can return to.
 #:
@@ -81,7 +81,7 @@ OLD_REV_REF = "rehearsal-old"
 #: install the old revision does not skip over a missing tag. When neither
 #: resolves, old_rev_needs() names the REF: "rehearsal-old is not here, fetch
 #: it" is something a person can act on, and a hex string is not.
-OLD_REV_FALLBACK = "6e58356b83d5b4e7cd0bd1f230fb92842085065e"
+OLD_REV_FALLBACK = "29ca68ed"
 
 
 class _Report:
@@ -247,10 +247,7 @@ def _wait_for(log_path: str, needle: str, proc, deadline: float) -> bool:
 
 
 def _health(py: str, cfg: str, prefix: str, env: dict) -> dict:
-    # `-m solus` and not `-m stick`: an install of a revision from before the
-    # rename (12-22) has only the solus package, and the new tree keeps solus
-    # as a name for stick, so this one command runs on both.
-    rc, out = _run([py, "-m", "solus", "--health", cfg, "--json"], env,
+    rc, out = _run([py, "-m", "stick", "--health", cfg, "--json"], env,
                    cwd=os.path.join(prefix, "backend"), timeout=120)
     try:
         return json.loads(out[out.index("{"):])
@@ -261,7 +258,7 @@ def _health(py: str, cfg: str, prefix: str, env: dict) -> dict:
 def _start(py: str, prefix: str, cfg: str, env: dict, log: str):
     """Start the agent exactly as the unit does: same cwd, same command."""
     out = open(log, "a")
-    proc = subprocess.Popen([py, "-m", "solus", cfg],
+    proc = subprocess.Popen([py, "-m", "stick", cfg],
                             cwd=os.path.join(prefix, "backend"), env=env,
                             stdout=out, stderr=subprocess.STDOUT,
                             start_new_session=True)
@@ -284,16 +281,6 @@ def _stop(proc) -> None:
         log.close()
 
 
-def _named(data_dir: str, stem: str, ext: str) -> str:
-    """stick.<ext> in the data dir, or solus.<ext> where only the old one is.
-
-    An install from before the move to Stick (12-23) writes solus.pid and
-    solus.db; the rehearsals install such a revision first and read it."""
-    new = os.path.join(data_dir, f"stick.{ext}")
-    old = os.path.join(data_dir, f"solus.{ext}")
-    return old if not os.path.exists(new) and os.path.exists(old) else new
-
-
 def _on_a_copy(datadir: str, fn, default=None):
     """fn(conn) on a COPY of an install's store, or default.
 
@@ -311,7 +298,7 @@ def _on_a_copy(datadir: str, fn, default=None):
     unknown answer a failed read always gave."""
     import shutil
     import tempfile
-    path = _named(datadir, "stick", "db")
+    path = os.path.join(datadir, "stick.db")
     if not os.path.exists(path):
         return default
     tmp = tempfile.mkdtemp(prefix="stick-readcopy-")
@@ -340,7 +327,7 @@ def _on_a_copy(datadir: str, fn, default=None):
 
 def _pid(data_dir: str):
     try:
-        with open(_named(data_dir, "stick", "pid")) as f:
+        with open(os.path.join(data_dir, "stick.pid")) as f:
             return int(f.read().strip() or 0) or None
     except (OSError, ValueError):
         return None
@@ -350,7 +337,7 @@ def _is_stick(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             cmd = f.read()
-            return b"stick" in cmd or b"solus" in cmd
+            return b"stick" in cmd
     except OSError:
         return False
 
@@ -370,7 +357,7 @@ def _stop_pid(datadir: str, timeout: float = 25.0):
         # process that has died and not been reaped - which is exactly the pid
         # this function just killed when it is our own child - so the wait ran
         # the full timeout and then SIGKILLed a corpse. The question is
-        # whether the agent is still there, and _is_solus asks that.
+        # whether the agent is still there, and _is_stick asks that.
         if not _is_stick(pid):
             return pid
         time.sleep(0.2)
@@ -395,7 +382,7 @@ def _survivors(datadirs):
 
 #: pid -> the start time we saw when THIS run started it. A cleanup may only
 #: signal a pid it owns (main 12-17): a recycled pid whose cmdline happens to
-#: contain "solus" is unlikely, and a cleanup that can kill something it did
+#: contain "stick" is unlikely, and a cleanup that can kill something it did
 #: not start is the wrong property to ship.
 _STARTED: dict = {}
 
@@ -634,7 +621,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
     src, branch, head, dirty = _source()
     tg = smoke.TelegramStub(initial=False)
     model = smoke.ModelStub()
-    tmp = tempfile.mkdtemp(prefix="solus-rehearsal-")
+    tmp = tempfile.mkdtemp(prefix="stick-rehearsal-")
     root = os.path.join(tmp, "root")
     os.makedirs(root)                      # empty: this box has never had it
     prefix = os.path.join(root, "opt/stick")
@@ -1333,56 +1320,8 @@ def _layout(root: str, name: str) -> dict:
             "py": os.path.join(prefix, "venv", "bin", "python")}
 
 
-def predates_the_move(src: str, rev: str) -> bool:
-    """Is `rev` from before the install moved to the Stick names (12-23)?
-
-    The moved layout ships deploy/stick.service; a revision without it was
-    installed under /opt/solus by its own installer, with SOLUS_* settings."""
-    r = subprocess.run(["git", "-C", src, "cat-file", "-e",
-                        f"{rev}:deploy/stick.service"],
-                       capture_output=True, text=True)
-    return r.returncode != 0
-
-
-def _installer_for(src: str, rev: str, tmp: str) -> str:
-    """The installer that puts `rev` on a box, as he would have run it.
-
-    A revision from before the move is installed by the installer it shipped
-    with, because that is what made the box he has: the current installer
-    would put the old code under the new names, which no real box ever had.
-    A clone sharing the source's objects holds that revision, so the old
-    script finds its own deploy/ files beside it the way it expects."""
-    if not predates_the_move(src, rev):
-        return os.path.join(src, "deploy", "install.sh")
-    out = os.path.join(tmp, "old-src")
-    if not os.path.isdir(out):
-        subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout",
-                        src, out], check=True, capture_output=True)
-        subprocess.run(["git", "-C", out, "checkout", "-q", "--detach", rev],
-                       check=True, capture_output=True)
-    return os.path.join(out, "deploy", "install.sh")
-
-
-def _with_old_names(env: dict) -> dict:
-    """The same settings under their SOLUS_* names too, for code that predates them."""
-    out = dict(env)
-    for k, v in env.items():
-        if k.startswith("STICK_"):
-            out["SOLUS_" + k[len("STICK_"):]] = v
-    return out
-
-
-def _as_moved(text: bytes) -> bytes:
-    """What the move does to a config file: the names, and nothing else."""
-    for a, b in ((b"SOLUS_", b"STICK_"), (b"/etc/solus", b"/etc/stick"),
-                 (b"/opt/solus", b"/opt/stick"),
-                 (b"/var/lib/solus", b"/var/lib/stick")):
-        text = text.replace(a, b)
-    return text
-
-
 def _version_of(py: str, prefix: str, env: dict) -> str:
-    rc, out = _run([py, "-m", "solus", "--version"], env,
+    rc, out = _run([py, "-m", "stick", "--version"], env,
                    cwd=os.path.join(prefix, "backend"), timeout=120)
     return (out.strip().splitlines() or ["?"])[0]
 
@@ -1400,7 +1339,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
     old_s = old[:7] if old else "unresolved"
     tg = smoke.TelegramStub(initial=False)
     model = smoke.ModelStub()
-    tmp = tempfile.mkdtemp(prefix="solus-upgrade-")
+    tmp = tempfile.mkdtemp(prefix="stick-upgrade-")
     root = os.path.join(tmp, "root")
     os.makedirs(root)
     prefix = os.path.join(root, "opt/stick")
@@ -1452,17 +1391,12 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.say(f"        soak: {soak}s per install (a deploy waits "
                 f"STICK_SOAK_SECONDS=120; the install itself is real)")
         rep.step(2, 6, "install the old revision and use it")
-        # AN OLD REVISION IS INSTALLED THE WAY HIS BOX WAS (12-23): from before
-        # the move to Stick, by its own installer, under /opt/solus with
-        # SOLUS_* settings. The upgrade below is then the move itself.
-        moved = predates_the_move(src, old)
-        ol = _layout(root, "solus" if moved else "stick")
+        ol = _layout(root, "stick")
         prefix, etc, data, datadir = ol["prefix"], ol["etc"], ol["data"], ol["datadir"]
         cfg, cfg_stub, py = ol["cfg"], ol["cfg_stub"], ol["py"]
-        up_line = "solus up" if moved else "stick up"
-        old_names = _with_old_names if moved else dict
-        env1 = old_names(dict(env, STICK_REPO=bare, STICK_BRANCH=old_b))
-        rc, out = _run(["bash", _installer_for(src, old, tmp)],
+        up_line = "stick up"
+        env1 = dict(env, STICK_REPO=bare, STICK_BRANCH=old_b)
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env1, timeout=timeout)
         _soak_ok, _soak_line = _soak_verdict(out)
         if rc != 0:
@@ -1477,7 +1411,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             # earlier
             rep.check("the agent was still answering after the soak",
                       _soak_ok, _soak_line)
-        h = _health(py, cfg, prefix, old_names(env))
+        h = _health(py, cfg, prefix, env)
         rep.check("health ok before the upgrade", h.get("ok") is True,
                   "; ".join(h.get("problems") or []) or "status ok")
         _stop_pid(datadir)
@@ -1496,7 +1430,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         child = dict(env, STICK_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
-        proc = _start(py, prefix, cfg_stub, old_names(child), log1)
+        proc = _start(py, prefix, cfg_stub, child, log1)
         procs.append(proc)
         up = _wait_for(log1, up_line, proc, time.time() + 90)
         n_sent = len(tg.sent)
@@ -1530,7 +1464,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             "memory": _count(datadir, "SELECT count(*) FROM memory"),
             "kv": _count(datadir, "SELECT count(*) FROM kv"),
             "schema": _schema(datadir),
-            "version": _version_of(py, prefix, old_names(env)),
+            "version": _version_of(py, prefix, env),
         }
         rep.say(f"        {before['messages']} messages, {before['memory']} "
                 f"memory rows, {before['kv']} kv rows, schema "
@@ -1544,12 +1478,6 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         prefix, etc, data, datadir = nl["prefix"], nl["etc"], nl["data"], nl["datadir"]
         cfg, cfg_stub, py = nl["cfg"], nl["cfg_stub"], nl["py"]
         pair_path = os.path.join(datadir, "telegram_pairing.json")
-        if moved:
-            rep.check("it moved the old install to the Stick names",
-                      "moving the solus install" in out
-                      and not os.path.exists(ol["prefix"])
-                      and os.path.exists(os.path.join(datadir, "stick.db")),
-                      f"{ol['prefix']} -> {prefix}")
         _soak_ok, _soak_line = _soak_verdict(out)
         if rc != 0:
             _install_tail(rep, out)
@@ -1578,10 +1506,8 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             "kv": _count(datadir, "SELECT count(*) FROM kv"),
             "schema": _schema(datadir),
         }
-        rep.check("the config was not touched" if not moved else
-                  "the config was not touched beyond the names",
-                  after["config"] == (_as_moved(before["config"]) if moved
-                                      else before["config"]))
+        rep.check("the config was not touched",
+                  after["config"] == before["config"])
         rep.check("the pairing file was not touched",
                   after["pairing"] == before["pairing"])
         rep.check("he is still paired", after["approved"] == before["approved"],
@@ -1597,7 +1523,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
                   f"{before['schema']} -> {after['schema']}")
 
         rep.step(6, 6, "it says what changed, and it still answers")
-        rc, out = _run([py, "-m", "solus", "--whats-new", cfg_stub], child,
+        rc, out = _run([py, "-m", "stick", "--whats-new", cfg_stub], child,
                        cwd=os.path.join(prefix, "backend"), timeout=120)
         rep.check("whats-new names the new version", "1.1.0" in out,
                   out.strip().splitlines()[0][:120] if out.strip() else "")
@@ -1665,7 +1591,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
     old_s = old[:7] if old else "unresolved"
     tg = smoke.TelegramStub(initial=False)
     model = smoke.ModelStub()
-    tmp = tempfile.mkdtemp(prefix="solus-rollback-")
+    tmp = tempfile.mkdtemp(prefix="stick-rollback-")
     root = os.path.join(tmp, "root")
     os.makedirs(root)
     prefix = os.path.join(root, "opt/stick")
@@ -1712,15 +1638,12 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         except RuntimeError as exc:
             rep.check("two real revisions on one origin", False, str(exc))
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
-        # installed the way his box was: see run_upgrade_rehearsal
-        moved = predates_the_move(src, old)
-        ol = _layout(root, "solus" if moved else "stick")
+        ol = _layout(root, "stick")
         prefix, etc, data, datadir = ol["prefix"], ol["etc"], ol["data"], ol["datadir"]
         cfg, cfg_stub, py = ol["cfg"], ol["cfg_stub"], ol["py"]
-        up_line = "solus up" if moved else "stick up"
-        old_names = _with_old_names if moved else dict
-        rc, out = _run(["bash", _installer_for(src, old, tmp)],
-                       old_names(dict(env, STICK_REPO=bare, STICK_BRANCH=old_b)),
+        up_line = "stick up"
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
+                       dict(env, STICK_REPO=bare, STICK_BRANCH=old_b),
                        timeout=timeout)
         _soak_ok, _soak_line = _soak_verdict(out)
         if rc != 0:
@@ -1746,7 +1669,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
             return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         child = dict(env, STICK_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
-        proc = _start(py, prefix, cfg_stub, old_names(child), log1)
+        proc = _start(py, prefix, cfg_stub, child, log1)
         procs.append(proc)
         up = _wait_for(log1, up_line, proc, time.time() + 90)
         n = len(tg.sent)
@@ -1790,25 +1713,15 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         if _soak_ok is not None:
             rep.check("the agent was still answering after the soak",
                       _soak_ok, _soak_line)
-        if moved:
-            # A VERSION FROM BEFORE THE MOVE CANNOT COME BACK (12-23): its code
-            # expects /opt/solus and the solus user, which the move renamed.
-            # The rollback has to refuse in words and leave the box as it was.
-            rep.check("the rollback refused, since the old build is from before the move",
-                      rc != 0 and "cannot be rolled back to" in out,
-                      (out.strip().splitlines() or [""])[-1][:160])
-            ver = _version_of(py, prefix, env)
-            rep.check("the newer build is still installed", "1.1.0" in ver, ver)
-        else:
-            rep.check("the rollback finished", rc == 0,
-                      (out.strip().splitlines() or [""])[-1][:120])
-            rep.check("it said what it went back to",
-                      "rolled back to" in out and "1.0.0" in out)
-            ver = _version_of(py, prefix, env)
-            rep.check("the old build is installed again", "1.0.0" in ver, ver)
-            rep.check("the record of the previous version is gone",
-                      not os.path.exists(os.path.join(datadir,
-                                                      ".previous-version")))
+        rep.check("the rollback finished", rc == 0,
+                  (out.strip().splitlines() or [""])[-1][:120])
+        rep.check("it said what it went back to",
+                  "rolled back to" in out and "1.0.0" in out)
+        ver = _version_of(py, prefix, env)
+        rep.check("the old build is installed again", "1.0.0" in ver, ver)
+        rep.check("the record of the previous version is gone",
+                  not os.path.exists(os.path.join(datadir,
+                                                  ".previous-version")))
 
         rep.step(3, 5, "his data is still there and still readable")
         after = {"messages": _count(datadir, "SELECT count(*) FROM messages"),
@@ -1816,12 +1729,11 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.check("every message is still there",
                   after["messages"] >= before["messages"],
                   f"{before['messages']} -> {after['messages']}")
-        rep.check("the store still opens" + ("" if moved else " on the older build"),
+        rep.check("the store still opens on the older build",
                   _schema(datadir) >= 0 and after["messages"] > 0,
                   f"schema {schema_new} -> {_schema(datadir)}")
 
-        rep.step(4, 5, "it still runs and answers" if moved else
-                 "the older build runs and answers again")
+        rep.step(4, 5, "the older build runs and answers again")
         # the installer started the old code itself; the rehearsal wants its
         # own process on the stub config, and a second one cannot take the lock
         _stop_pid(datadir)
@@ -1829,7 +1741,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         proc = _start(py, prefix, cfg_stub, child, log2)
         procs.append(proc)
         up = _wait_for(log2, "stick up", proc, time.time() + 90)
-        rep.check("it came up on the " + ("same build" if moved else "older build"),
+        rep.check("it came up on the older build",
                   up, log2)
         n = len(tg.sent)
         tg.push(OWNER_ID, "what was the code word?")

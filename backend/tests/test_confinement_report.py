@@ -111,7 +111,7 @@ def test_the_doctor_row_takes_the_report_level_and_words(tmp_path,
                                          "unknown": True, "reason": "x",
                                          "line": "The shell's confinement "
                                                  "could not be checked.",
-                                         "fix": "Run solus doctor again.",
+                                         "fix": "Run stick doctor again.",
                                          "facts": {}})
     app, srv = make_app(tmp_path, [])
     try:
@@ -253,13 +253,13 @@ def test_a_canary_left_by_a_killed_probe_is_swept_and_a_live_one_is_not(
     import time
     from stick import sandbox as sb
     stale = time.time() - 7200
-    old = tmp_path / "solus-probe-outside-4242"
+    old = tmp_path / "stick-probe-outside-4242"
     old.write_text("unchanged", encoding="utf-8")
     os.utime(old, (stale, stale))
-    olddir = tmp_path / "solus-sandbox-probe-1"
+    olddir = tmp_path / "stick-sandbox-probe-1"
     olddir.mkdir()
     os.utime(olddir, (stale, stale))
-    live = tmp_path / "solus-probe-outside-9999"
+    live = tmp_path / "stick-probe-outside-9999"
     live.write_text("unchanged", encoding="utf-8")
     gone = sb.sweep_leftovers(str(tmp_path), force=True)
     assert not old.exists() and not olddir.exists(), gone
@@ -272,7 +272,7 @@ def test_the_sweep_runs_once_per_process_unless_forced(tmp_path):
     sb._SWEPT.clear()
     assert sb.sweep_leftovers(str(tmp_path)) == []
     # the second call is a no-op: it sits on the probe's own path
-    stale = tmp_path / "solus-probe-outside-77"
+    stale = tmp_path / "stick-probe-outside-77"
     stale.write_text("x", encoding="utf-8")
     os.utime(stale, (1, 1))
     assert sb.sweep_leftovers(str(tmp_path)) == []

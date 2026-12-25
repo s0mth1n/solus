@@ -1,6 +1,6 @@
 """A fact past its shelf life is not served as current.
 
-The answer surface has said so since solus/memory-age. This row closes the
+The answer surface has said so since stick/memory-age. This row closes the
 other half: the block the reply reads beside it (memory_dump) listed the same
 stale price as a bare current fact, with no date and no warning, so the reply
 could serve it as though it were true today.

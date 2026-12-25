@@ -45,7 +45,7 @@ def test_it_finds_a_declared_package_that_is_not_there():
     """
     import importlib.metadata as md
 
-    absent = "solus-env-guard-absent-probe"
+    absent = "stick-env-guard-absent-probe"
     have = sorted({d.metadata["Name"] for d in md.distributions()
                    if d.metadata["Name"]})
     wanted = ([have[0]] if have else []) + [absent]
@@ -86,12 +86,12 @@ def test_a_complete_environment_says_nothing(tmp_path, capsys):
 def test_a_short_environment_fails_and_names_them(tmp_path, capsys):
     """The other direction, with a name that cannot exist."""
     req = tmp_path / "requirements.txt"
-    req.write_text("solus-env-guard-absent-probe\n")
+    req.write_text("stick-env-guard-absent-probe\n")
     rc = envcheck.main(["-", str(req), sys.executable])
     out = capsys.readouterr().out
     assert rc == 1, out
     assert "this install is missing 1 of 1 declared packages" in out, out
-    assert "solus-env-guard-absent-probe" in out, out
+    assert "stick-env-guard-absent-probe" in out, out
 
 
 def _env_guard_function():
@@ -123,14 +123,14 @@ def test_a_test_root_is_skipped_and_a_real_venv_is_judged(tmp_path):
     fn = _env_guard_function()
 
     bare, bare_req = _fake_prefix(tmp_path / "bare", False,
-                                  "solus-env-guard-absent-probe")
+                                  "stick-env-guard-absent-probe")
     r = subprocess.run(["bash", "-c", fn + '\nenv_guard "$1" "$2"', "_",
                         str(bare), str(bare_req)], capture_output=True, text=True)
     assert r.returncode == 0, (r.stdout, r.stderr)
     assert "not judged" in r.stdout, r.stdout
 
     real, real_req = _fake_prefix(tmp_path / "real", True,
-                                  "solus-env-guard-absent-probe")
+                                  "stick-env-guard-absent-probe")
     r = subprocess.run(["bash", "-c", fn + '\nenv_guard "$1" "$2"', "_",
                         str(real), str(real_req)], capture_output=True, text=True)
     assert r.returncode != 0, (r.stdout, r.stderr)

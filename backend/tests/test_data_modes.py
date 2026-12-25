@@ -5,7 +5,7 @@ folder 0750, so every other user on the device could read his memory and his
 conversations. The doctor said so, correctly, every time - which is a warning
 nobody can act on. The modes are now a property of the product: 0700 for every
 folder under the data folder, 0600 for every file, asserted at boot and by
-`solus doctor --fix`, so an older box is repaired the next time it runs.
+`stick doctor --fix`, so an older box is repaired the next time it runs.
 """
 import os
 

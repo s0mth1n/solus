@@ -17,7 +17,7 @@ What is asserted, and why that is the claim:
 - A quoted newline does not split a command past the guard: the wipe on the
   second line of a quoted script is still seen.
 
-The cases that do NOT hold are in solus/row48-gate with their fixes, because a
+The cases that do NOT hold are in stick/row48-gate with their fixes, because a
 proof branch that asserts a failure would be asserting the bug.
 """
 import pytest

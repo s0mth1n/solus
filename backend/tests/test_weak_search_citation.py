@@ -46,17 +46,17 @@ def test_an_answer_repeating_the_title_of_an_irrelevant_hit_is_refused(
     _patch_pages(monkeypatch, {})
     ctx = _ctx(["WEAK MATCH: the best result lacks: agent, android. IT IS "
                 "PROBABLY OFF-TOPIC. Do not state urls "
-                "https://solus.co.in/ https://getsol.us/"],
-               ["solus agent android"])
+                "https://stick.co.in/ https://getsol.us/"],
+               ["stick agent android"])
     # "Stick" is the ask's own subject, so naming it cites nothing
     assert _answer_cites_results("Top result: Stick | Home", ctx) is False
 
 
 def test_a_read_page_decides_over_its_title(monkeypatch):
     _patch_pages(monkeypatch,
-                 {"https://solus.co.in/": "This page is about paint shops."})
-    ctx = _ctx(["Stick | Home - https://solus.co.in/"],
-               ["find the solus agent"])
+                 {"https://stick.co.in/": "This page is about paint shops."})
+    ctx = _ctx(["Stick | Home - https://stick.co.in/"],
+               ["find the stick agent"])
     assert _answer_cites_results("Top result: Stick | Home", ctx) is False
     # the same page, and an answer that uses what the page actually says
     assert _answer_cites_results(

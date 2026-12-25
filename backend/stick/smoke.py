@@ -197,7 +197,7 @@ class TelegramStub:
 
     def _result(self, method: str, body: dict):
         if method == "getMe":
-            return {"id": 1, "is_bot": True, "username": "solus_smoke_bot",
+            return {"id": 1, "is_bot": True, "username": "stick_smoke_bot",
                     "first_name": "Stick smoke"}
         if method == "getUpdates":
             with self._lock:
@@ -280,7 +280,7 @@ def run_smoke(timeout: float = 120.0) -> dict:
     """Run the whole path once. Returns {"ok", "checks", "reply", "output"}."""
     tg = TelegramStub()
     model = ModelStub()
-    tmp = tempfile.mkdtemp(prefix="solus-smoke-")
+    tmp = tempfile.mkdtemp(prefix="stick-smoke-")
     data_dir = os.path.join(tmp, "data")
     cfg_path = os.path.join(tmp, "smoke.yaml")
     with open(cfg_path, "w") as f:

@@ -142,7 +142,7 @@ def _writable_by_others(real: str, real_base: str):
 
 
 def _import(name: str, path: str, pkg: bool):
-    modname = f"solus_plugin_{name}"
+    modname = f"stick_plugin_{name}"
     spec = importlib.util.spec_from_file_location(
         modname, path,
         submodule_search_locations=[os.path.dirname(path)] if pkg else None)

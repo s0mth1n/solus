@@ -38,7 +38,7 @@ def _connected(tmp_path):
 @pytest.fixture
 def ctx(tmp_path):
     # every Google tool now checks the credential before any call
-    # (solus/drive-docs, 12-16), so the wiring tests carry one: what they
+    # (stick/drive-docs, 12-16), so the wiring tests carry one: what they
     # check is the dispatch and the gate, not the setup refusal
     secrets.configure(str(tmp_path))
     for name in gauth.NAMES:

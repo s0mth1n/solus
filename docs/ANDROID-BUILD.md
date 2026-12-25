@@ -142,7 +142,7 @@ can only be proved on a phone:
 
 ```
 adb forward tcp:8787 tcp:8787
-T=$(adb shell run-as dev.stick.app cat files/solus/app_token)  # debug build
+T=$(adb shell run-as dev.stick.app cat files/stick/app_token)  # debug build
 adb shell dumpsys deviceidle whitelist | grep dev.stick.app   # empty = not exempt
 adb shell dumpsys battery unplug
 adb shell input keyevent KEYCODE_POWER                         # screen off

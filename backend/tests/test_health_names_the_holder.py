@@ -44,7 +44,7 @@ def _box(tmp_path):
 
     The pid file carries this process, because this process is the one whose
     descriptors point at the deleted files. The lock is held here because
-    health reads "up" from either the lock or a live solus process.
+    health reads "up" from either the lock or a live stick process.
     """
     os.environ["HEALTH_TEST_KEY"] = "sk-health-test-value"
     data = tmp_path / "data"

@@ -126,7 +126,7 @@ def start(config_path: str, wait: float = 20.0) -> dict:
                 _state["loop"] = None
 
         _state["config"] = os.path.abspath(str(config_path))
-        t = threading.Thread(target=target, name="solus-agent", daemon=True)
+        t = threading.Thread(target=target, name="stick-agent", daemon=True)
         _state["thread"] = t
         t.start()
     ready.wait(wait)

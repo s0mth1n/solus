@@ -523,7 +523,7 @@ async def _free_name(folder: str, name: str) -> tuple:
 def _multipart(meta: dict, data: bytes, mime: str) -> tuple:
     """(body, content type) for one multipart/related upload."""
     import json as _json
-    boundary = "solus-" + os.urandom(12).hex()
+    boundary = "stick-" + os.urandom(12).hex()
     head = (f"--{boundary}\r\n"
             f"Content-Type: application/json; charset=UTF-8\r\n\r\n"
             f"{_json.dumps(meta)}\r\n"

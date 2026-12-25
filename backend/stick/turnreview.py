@@ -1,7 +1,7 @@
 """A second look at the turn that just closed (COMPARISON row 17).
 
 Hermes forks a cheap review after every turn and asks whether a memory or a
-skill should be saved. solus extracts facts from his own words (auto-remember),
+skill should be saved. stick extracts facts from his own words (auto-remember),
 but nothing looks at the turn as a whole: a correction ("don't send me long
 answers"), a preference he showed rather than stated, a lesson worth keeping.
 

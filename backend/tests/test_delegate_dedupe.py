@@ -1102,7 +1102,7 @@ def test_urls_survive_the_path_scrubber(tmp_path):
         assert url in _clean_visible("Sources: " + url)
     # a real host path is still scrubbed
     assert "/home/sandbox/" not in _clean_visible(
-        "saved to /home/sandbox/solus/data/report.pdf")
+        "saved to /home/sandbox/stick/data/report.pdf")
 
 
 def test_routed_brief_carries_his_ruled_out_providers(tmp_path):
@@ -2783,11 +2783,11 @@ def test_an_acronym_is_not_an_origin():
 
 def test_a_reply_never_claims_the_phone_filesystem(tmp_path):
     from stick.agent import _no_invented_hardware
-    bad = ("I searched extensively for the file solus66.log across the "
+    bad = ("I searched extensively for the file stick66.log across the "
            "phone's filesystem and external storage but could not locate it.")
     out = _no_invented_hardware(bad)
     assert "phone" not in out.lower() and "external storage" not in out.lower()
-    assert "solus66.log" in out
+    assert "stick66.log" in out
     plain = "I searched the folder I work in and found nothing."
     assert _no_invented_hardware(plain) == plain
 
@@ -2866,10 +2866,10 @@ def test_the_three_research_loop_probes(tmp_path):
 def test_a_named_local_file_is_read_here_never_researched(tmp_path):
     d = tmp_path / "localfile"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "solus66.log").write_text("boot ok\nERROR disk full\n")
-    app = _drive(tmp_path, ["summarize the file solus66.log"], "localfile")
+    (d / "stick66.log").write_text("boot ok\nERROR disk full\n")
+    app = _drive(tmp_path, ["summarize the file stick66.log"], "localfile")
     out = " ".join(_texts(app))
-    assert "solus66.log is 2 lines" in out, out
+    assert "stick66.log is 2 lines" in out, out
     assert "ERROR disk full" in out, out
     assert "researching" not in out.lower(), out
     assert not app.store.tasks(), app.store.tasks()
@@ -2886,16 +2886,16 @@ def test_a_single_error_is_counted_in_the_singular(tmp_path):
 
 
 def test_a_missing_local_file_is_reported_not_researched(tmp_path):
-    app = _drive(tmp_path, ["summarize the file solus66.log"], "missingfile")
+    app = _drive(tmp_path, ["summarize the file stick66.log"], "missingfile")
     out = " ".join(_texts(app))
-    assert "I don't have solus66.log" in out, out
+    assert "I don't have stick66.log" in out, out
     assert "something broke" not in out.lower(), out
     assert not app.store.tasks(), app.store.tasks()
 
 
 def test_a_local_file_ask_is_never_fast_delegated(tmp_path):
     from stick.agent import _clear_work, _local_file_read
-    assert _local_file_read("summarize the file solus66.log") == "solus66.log"
+    assert _local_file_read("summarize the file stick66.log") == "stick66.log"
     assert _local_file_read("read notes.txt") == "notes.txt"
     assert _local_file_read("check the server.log for errors") == "server.log"
     # positive controls: a file to make, a page, and a plain ask stay out
@@ -2904,7 +2904,7 @@ def test_a_local_file_ask_is_never_fast_delegated(tmp_path):
     assert not _local_file_read("open https://example.com/a.json and tell me")
     assert not _local_file_read("compare the two plans")
     assert not _local_file_read("flights, send me a PDF")
-    assert not _clear_work("summarize the file solus66.log")
+    assert not _clear_work("summarize the file stick66.log")
     # a filename that happens to hold a write verb is still a file to read
     assert _local_file_read("read draft.md") == "draft.md"
     assert _local_file_read("explain build.log to me") == "build.log"
@@ -2914,13 +2914,13 @@ def test_a_local_file_ask_is_never_fast_delegated(tmp_path):
 
 def test_a_generic_failure_names_the_work_instead_of_a_shrug(tmp_path):
     app, srv = make_app(tmp_path, [])
-    tid = app.store.task_create("summarise the file solus66.log", "b",
+    tid = app.store.task_create("summarise the file stick66.log", "b",
                                 origin_msg=4)
     run(app._deliver({"task_id": tid, "ok": False, "text": "", "files": []}))
     srv.stop()
     out = " ".join(_texts(app))
     assert "something broke on my side" not in out.lower(), out
-    assert "summarise the file solus66.log" in out.lower(), out
+    assert "summarise the file stick66.log" in out.lower(), out
     assert "try it again" in out.lower(), out
 
 
@@ -3052,7 +3052,7 @@ def test_a_reminder_needs_his_own_reminder_words(tmp_path):
                               "check back with me tomorrow evening")
     assert _REMIND_CUE.search("nudge me at 6pm")
     assert not _REMIND_CUE.search("flights, send me a PDF")
-    assert not _REMIND_CUE.search("check the file solus66.log")
+    assert not _REMIND_CUE.search("check the file stick66.log")
 
 
 def test_a_reminder_he_asked_for_in_other_words_is_still_set(tmp_path):
@@ -3067,7 +3067,7 @@ def test_a_reminder_he_asked_for_in_other_words_is_still_set(tmp_path):
     # a work ask that happens to name a time is not a reminder, and a
     # question is never one: this is the side door that reopened the
     # invented reminder
-    for no in ("flights, send me a PDF", "check the file solus66.log",
+    for no in ("flights, send me a PDF", "check the file stick66.log",
                "compare the two plans", "send me a PDF tomorrow",
                "email the report tomorrow", "check the price at 9am",
                "tell me at 6 what the weather is",

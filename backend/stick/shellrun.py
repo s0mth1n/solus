@@ -839,7 +839,7 @@ def _identity_note(ident: dict) -> str:
     """What the result says about the identity the command really ran with.
 
     ONE SENTENCE, BOTH WAYS (12-17). The note already speaks about identity
-    when the drop works - "runs as solus" - so the case where it does not
+    when the drop works - "runs as stick" - so the case where it does not
     belongs in the same sentence in the same place, not in a channel of its
     own. On a box that can only confine without dropping, this rides EVERY
     result: that is correct, because it is true on every command, and it
@@ -1058,7 +1058,7 @@ def service_holds_caps(pid_file: str) -> bool | None:
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             cmd = f.read()
-            if b"stick" not in cmd and b"solus" not in cmd:
+            if b"stick" not in cmd:
                 return None
         with open(f"/proc/{pid}/status", encoding="utf-8") as f:
             for line in f:
@@ -1208,7 +1208,7 @@ def allow_traverse(path: str) -> None:
     """Let the shell user walk THROUGH a folder it may not read.
 
     THE SCRATCH LIVES UNDER THE DATA DIR (main 12-16). The data dir is 0750
-    solus:solus because the store is in it, and the shell user cannot traverse
+    stick:stick because the store is in it, and the shell user cannot traverse
     it at all, so bwrap cannot stat a scratch path beneath it even when the
     scratch itself is shared: "Can't find source path .../out/w1: Permission
     denied". 0751 keeps it unreadable and unlistable to everyone but the owner
@@ -1617,7 +1617,7 @@ def _pure_reader(cmd: str) -> bool:
 
 _RUN_PWD = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 _RUN_OLDPWD = re.compile(r"\$\{OLDPWD\}|\$OLDPWD(?![A-Za-z0-9_])")
-_OLDPWD_HOLD = "__solus_run_oldpwd__"
+_OLDPWD_HOLD = "__stick_run_oldpwd__"
 
 
 def _expand_run_vars(text: str, cwd: str) -> str:

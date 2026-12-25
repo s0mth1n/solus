@@ -246,7 +246,7 @@ def test_every_send_goes_through_the_funnel():
     has to be inside `_say` or one of the caption funnels, and the caption
     funnels have to come through `_caption`.
 
-    Every module under solus/ is scanned, so the claim the name makes is
+    Every module under stick/ is scanned, so the claim the name makes is
     about the package rather than about one file. It was about one file
     until now, and the send that went round the funnel lived in the other
     one (main 12-16). The scan also reads a local alias of self.tg, because

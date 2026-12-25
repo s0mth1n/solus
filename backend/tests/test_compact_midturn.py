@@ -34,7 +34,7 @@ SUMMARY = ("## Goal\nDelhi flight under Rs 9,000, invoice delhi-trip.pdf\n"
 def _worker_msgs(rounds=15, ckpt=4, big=3000):
     """The list _worker_run builds: system, the brief, tool rounds, and the
     plan checkpoint the loop appends every four steps."""
-    msgs = [{"role": "system", "content": "you are solus"},
+    msgs = [{"role": "system", "content": "you are stick"},
             {"role": "user", "content": f"Task #1: trip\n\n{BRIEF}"}]
     for i in range(rounds):
         if i and i % ckpt == 0:

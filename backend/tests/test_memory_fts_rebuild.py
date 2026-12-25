@@ -12,7 +12,7 @@ and a store opened on a drifted database has to repair it. FTS5 does both
 itself - 'integrity-check' with the 1 argument compares the index against the
 external content table, and 'rebuild' re-derives it - which is the pattern
 the document index already uses (rebuild_document_fts / document_fts_intact
-on solus/document-index).
+on stick/document-index).
 """
 
 from stick.store import Store

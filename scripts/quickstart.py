@@ -226,7 +226,7 @@ def step_failures(tmp: str) -> dict:
     cases.append({"case": "a second instance on the same data dir",
                   "prints": line.strip(),
                   "fix": "one process per data dir: stop the other one "
-                         "(`sudo systemctl stop solus`)"})
+                         "(`sudo systemctl stop stick`)"})
 
     # 4. the app api port taken by something else
     d4 = os.path.join(tmp, "f-port")

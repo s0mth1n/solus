@@ -2,7 +2,7 @@
 
     cd backend && python -m pytest
 
-Started at the repo root, the tests cannot import `solus` (it is
+Started at the repo root, the tests cannot import `stick` (it is
 backend/stick, and backend is not on sys.path), so the first eight modules
 fail to collect with a ModuleNotFoundError instead of one line naming where
 to run them.

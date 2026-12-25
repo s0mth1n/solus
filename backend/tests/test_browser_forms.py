@@ -309,7 +309,7 @@ def test_device_regressions_logout_modal_select_hints(tmp_path):
         rows = await b.state()
         sel = next(r for r in rows if "select" in r).split("]")[0][1:]
         out = await BR.run("browser_fill", {"fields": [
-            {"selector": f'[data-solus-id="{sel}"]', "value": "Large"}]}, b)
+            {"selector": f'[data-stick-id="{sel}"]', "value": "Large"}]}, b)
         assert out.startswith("ok"), out
         bad = await BR.run("browser_fill", {"fields": [
             {"selector": "#nope", "value": "x"}]}, b)

@@ -201,11 +201,11 @@ def exec_prefix(uid=None, gid=None) -> list[str]:
 
 
 # CANARIES A KILL LEFT BEHIND (main 12-16). probe() removes its canary in a
-# finally, and a finally never runs on SIGKILL: eight solus-probe-outside-<pid>
+# finally, and a finally never runs on SIGKILL: eight stick-probe-outside-<pid>
 # files from a deploy were still sitting in /var/lib/stick, named by this very
 # code. A cleanup step that cannot run in the case that matters is not a
 # cleanup, so the next probe sweeps what an earlier one could not.
-_LEFTOVER_PREFIX = ("solus-probe-outside-", "solus-sandbox-probe-")
+_LEFTOVER_PREFIX = ("stick-probe-outside-", "stick-sandbox-probe-")
 _SWEPT: list = []
 
 
@@ -298,7 +298,7 @@ def _probe_script(canary: str, secret: str = "",
         "|| echo p:canary=absent",
         f"printf changed > {q(canary)} 2>/dev/null "
         "&& echo p:canary_write=allowed || echo p:canary_write=denied",
-        "printf x > /solus-sandbox-root-probe 2>/dev/null "
+        "printf x > /stick-sandbox-root-probe 2>/dev/null "
         "&& echo p:root_write=allowed || echo p:root_write=denied",
         "if command -v python3 >/dev/null 2>&1; then "
         "python3 -c \"import socket;socket.setdefaulttimeout(2);"
@@ -464,7 +464,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
     canary = ""
     try:
         sweep_leftovers()
-        with tempfile.TemporaryDirectory(prefix="solus-sandbox-probe-") as d:
+        with tempfile.TemporaryDirectory(prefix="stick-sandbox-probe-") as d:
             root = os.path.realpath(d)
             # THE SCRATCH IS OURS, NOT THE SHELL'S (main 12-16). A temp dir is
             # 0700 and owned by this process: a shell that runs as another
@@ -486,7 +486,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 else os.path.join(root, "workspace")
             os.makedirs(ws, exist_ok=True)
             canary = os.path.join(
-                _probe_canary_dir(ws, root), f"solus-probe-outside-{os.getpid()}")
+                _probe_canary_dir(ws, root), f"stick-probe-outside-{os.getpid()}")
             with open(canary, "w", encoding="utf-8") as f:
                 f.write("unchanged")
             try:
@@ -630,7 +630,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
         result = (False, "probe_failed", f"{type(e).__name__}: {e}", False)
     finally:
         # THE CANARY GOES ON EVERY PATH (main 12-16), the failures included: a
-        # probe that leaves solus-probe-outside-<pid> in the service's own
+        # probe that leaves stick-probe-outside-<pid> in the service's own
         # directory litters it, and the next person to find one will read it
         # as evidence of something. It sits outside the sandbox by design, so
         # nothing else will ever clean it up.
@@ -762,7 +762,7 @@ def probe_firejail(workspace: str, launcher: str, *,
     canary = ""
     try:
         sweep_leftovers()
-        with tempfile.TemporaryDirectory(prefix="solus-firejail-probe-") as d:
+        with tempfile.TemporaryDirectory(prefix="stick-firejail-probe-") as d:
             root = os.path.realpath(d)
             try:
                 os.chmod(root, 0o755)
@@ -778,7 +778,7 @@ def probe_firejail(workspace: str, launcher: str, *,
             except OSError:
                 pass
             canary = os.path.join(secret_dir,
-                                  f"solus-probe-outside-{os.getpid()}")
+                                  f"stick-probe-outside-{os.getpid()}")
             with open(canary, "w", encoding="utf-8") as f:
                 f.write("unchanged")
             try:

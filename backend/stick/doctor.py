@@ -5,7 +5,7 @@ errors and config are passed through redact(), key VALUES never appear (only
 env var names and whether they are set), and it says what is wrong and how to
 fix it without changing anything.
 
-`solus doctor --fix` is the one place that changes something, and only the
+`stick doctor --fix` is the one place that changes something, and only the
 checks whose fix cannot lose data: a missing data folder or one of its
 subfolders, a mode loosened on the data folder or a secrets file, a stale
 stick.pid left by a dead process, and a config value the loader silently
@@ -239,7 +239,7 @@ _FIX = {
     "path_unavailable": "Point STICK_SANDBOX_LAUNCHER at a bwrap that exists.",
     "probe_self_contradiction": "Report this: it is a bug in the probe, not "
                                 "in the box. Nothing was measured either way.",
-    "probe_could_not_run": "Run `solus doctor` as root, or as the shell user, "
+    "probe_could_not_run": "Run `stick doctor` as root, or as the shell user, "
                            "so the sandbox can be measured; until then every "
                            "shell command is refused rather than run "
                            "unconfined.",
@@ -288,7 +288,7 @@ def _unit_user() -> tuple:
                            text=True)
         name = (p.stdout or "").strip()
         if p.returncode == 0 and name:
-            return name, "the solus unit"
+            return name, "the stick unit"
     except Exception:  # noqa: BLE001
         pass
     return "", ""
@@ -324,7 +324,7 @@ def _service_user(cfg=None) -> tuple:
 def _target_user(cfg=None) -> tuple:
     """(user, why): the user the confinement is measured as.
 
-    A probe run as root proves nothing about a service that runs as solus:
+    A probe run as root proves nothing about a service that runs as stick:
     root is not restricted the way an unprivileged user is, so on a host that
     blocks unprivileged mounts bwrap works for root and fails for the service.
     The answer therefore has to be measured as the user the shell runs as.
@@ -464,7 +464,7 @@ def confinement_report(cfg=None) -> dict:
                                   f"{pwd.getpwuid(os.geteuid()).pw_name}, not "
                                   f"as {user} ({why})")
                 # A CHECK THAT CANNOT RUN IS NOT A FAILURE (main 12-16). At
-                # boot the unit runs as solus and the shell runs as
+                # boot the unit runs as stick and the shell runs as
                 # stick-shell, so doctor cannot drop and cannot measure; that
                 # reported a red self-check and woke him over a shell that
                 # was confined. Nothing here is known either way, so the
@@ -506,7 +506,7 @@ def confinement_report(cfg=None) -> dict:
         line = ("The shell's confinement could not be checked from here: "
                 f"{could_not_drop}. A check that cannot be taken says "
                 "nothing about the shell, so this is neither a pass nor a "
-                "failure. Run `solus doctor` as root, or as the shell user, "
+                "failure. Run `stick doctor` as root, or as the shell user, "
                 "to measure it.")
         fix = ""
     elif (facts.get("launcher") and facts.get("namespace")
@@ -527,7 +527,7 @@ def confinement_report(cfg=None) -> dict:
         line = ("The shell's confinement could not be checked on this "
                 f"machine ({_REASON_WORDS.get(reason, reason)}), so it is not "
                 "known to be confined." + second)
-        fix = _FIX.get(reason, "Run solus doctor again; if it keeps failing, "
+        fix = _FIX.get(reason, "Run stick doctor again; if it keeps failing, "
                                 "treat the shell as unconfined.")
     else:
         level, confined = "warn", False
@@ -1017,7 +1017,7 @@ def doctor(app, cfg_path: str = "") -> dict:
                 "output can be captured or forwarded, and the name of a "
                 "secret is itself information about what is stored.",
                 "Replace each one with a value of at least "
-                f"{_secrets.REDACT_MIN} characters (Settings, or `solus "
+                f"{_secrets.REDACT_MIN} characters (Settings, or `stick "
                 "secrets set NAME`). The doctor counts them so the names "
                 "stay out of the log.")
     except Exception as e:      # noqa: BLE001 - a check never breaks doctor
@@ -1030,7 +1030,7 @@ def doctor(app, cfg_path: str = "") -> dict:
     if not os.path.isdir(cfg.data_dir):
         add("data_dir", "fail", f"The data folder {cfg.data_dir} does not "
             "exist, so nothing can be saved.",
-            f"Create it 0700 (solus doctor --fix does): mkdir -p -m 700 "
+            f"Create it 0700 (stick doctor --fix does): mkdir -p -m 700 "
             f"{cfg.data_dir}")
     else:
         for sub in ("out", "backups"):
@@ -1039,12 +1039,12 @@ def doctor(app, cfg_path: str = "") -> dict:
                     f"{os.path.join(cfg.data_dir, sub)} is missing; "
                     + ("job files have nowhere to go." if sub == "out"
                        else "the weekly backup has nowhere to go."),
-                    "Create it (solus doctor --fix does).")
+                    "Create it (stick doctor --fix does).")
     # THE SCHEMA VERSION, WHAT THE LAST START DID, AND WHAT IS STILL MISSING
     # (live 12-16). A version on its own is not a check on his data: a store
     # can record this build's version and be missing a column it writes,
     # which is exactly the state that took his box down. Two facts fix that,
-    # and both work on the read-only store `solus doctor` opens against a
+    # and both work on the read-only store `stick doctor` opens against a
     # stopped instance:
     #   * what the stored tables are missing RIGHT NOW, asked of the tables
     #     (PRAGMA table_info), not of the version;
@@ -1121,7 +1121,7 @@ def doctor(app, cfg_path: str = "") -> dict:
         elif state == "free" and pid and not _pid_alive(pid):
             add("lock", "warn", f"Stale lock: stick.pid says {pid}, but no "
                 "process is running, so the last run was killed.",
-                "Remove the stale stick.pid (solus doctor --fix does).")
+                "Remove the stale stick.pid (stick doctor --fix does).")
         elif state == "free":
             add("lock", "ok", "The data folder is not in use.")
     except Exception:      # noqa: BLE001 - a check never fails the report
@@ -1266,7 +1266,7 @@ def doctor(app, cfg_path: str = "") -> dict:
         add("sandbox", "fail",
             "The shell's confinement could not be checked "
             "(" + _words(e) + "), so it is not known to be confined.",
-            "Run solus doctor again; if it keeps failing, treat the shell as "
+            "Run stick doctor again; if it keeps failing, treat the shell as "
             "unconfined.")
 
     # WHAT CODE IS ON THIS BOX (main 12-16): three deploys landed a commit
@@ -1324,7 +1324,7 @@ def doctor(app, cfg_path: str = "") -> dict:
         add("secrets_exposure", "warn",
             "The secrets could not be looked for (" + _words(e) + "), so "
             "they are not known to be out of the open.",
-            "Run solus doctor again; until it runs this is unchecked.")
+            "Run stick doctor again; until it runs this is unchecked.")
 
     # providers and keys
     unkeyed = cfg.unkeyed()
@@ -1555,7 +1555,7 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("config:approval_mode", "warn",
                 f"approval_mode is {str(mode)[:20]!r}, which is not smart, "
                 "manual or off, so every approval runs as smart.",
-                "Set approval_mode: smart (solus doctor --fix writes it).")
+                "Set approval_mode: smart (stick doctor --fix writes it).")
         for sec, key, default in _PORT_KEYS:
             block = raw.get(sec)
             if not isinstance(block, dict) or key not in block:
@@ -1567,7 +1567,7 @@ def doctor(app, cfg_path: str = "") -> dict:
                     f"{sec}.{key} is {str(v)[:20]!r}, not a port number, so "
                     "the server cannot listen on it.",
                     f"Set {sec}.{key}: {default} "
-                    "(solus doctor --fix writes it).")
+                    "(stick doctor --fix writes it).")
         tz = raw.get("timezone")
         if isinstance(tz, str) and tz.strip() and not _valid_zone(tz):
             add("config:timezone", "warn",
@@ -1991,7 +1991,7 @@ class _ProviderView:
 
 class _ReadOnlyStore:
     """stick.db opened read-only, enough of a Store for the checks that
-    read it (the 7-day activity line, the task count). `solus doctor` is
+    read it (the 7-day activity line, the task count). `stick doctor` is
     an inspection: it must not migrate, prune or otherwise write to an
     install it is only looking at."""
 
@@ -2028,7 +2028,7 @@ class _ReadOnlyStore:
 
 class _Probe:
     """The parts of a running agent that doctor() reads, for a standalone
-    `solus doctor` on a stopped instance."""
+    `stick doctor` on a stopped instance."""
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -2046,7 +2046,7 @@ class _Probe:
 
 def main(cfg_path: str = "config.yaml", fix: bool = False,
          as_json: bool = False, dry_run: bool = False) -> int:
-    """`solus doctor [config] [--fix] [--json]`: print the checks, and with
+    """`stick doctor [config] [--fix] [--json]`: print the checks, and with
     --fix repair the safe ones and print what changed. Exit 0 when nothing
     fails, 1 when something still does."""
     from . import config as config_mod
@@ -2100,7 +2100,7 @@ def main(cfg_path: str = "config.yaml", fix: bool = False,
             print(f"  {r['id']}: {r['action']}" if r["ok"]
                   else f"  {r['id']}: not repaired: {r.get('error', '')}")
     elif not fix:
-        print("Run `solus doctor --fix` to repair the safe ones.")
+        print("Run `stick doctor --fix` to repair the safe ones.")
     return 0 if report["ok"] else 1
 
 

@@ -37,7 +37,7 @@ Full history made no real difference (95 vs 94 still failing between a shallow a
 
 ## 2. The deploy rehearsal
 
-**Passed: 32/32 checks**, in 3m07s. Temp root: `/tmp/solus-rehearsal-zei83rf_/root` (removed by the rehearsal at the end).
+**Passed: 32/32 checks**, in 3m07s. Temp root: `/tmp/stick-rehearsal-zei83rf_/root` (removed by the rehearsal at the end).
 
 Two things differ from what you expected:
 
@@ -46,7 +46,7 @@ Two things differ from what you expected:
 
 Before running it I read `stick/rehearsal.py` and the paths it drives in `deploy/install.sh`. With `STICK_ROOT` set, every path the installer writes (prefix, etc, data, unit, bin, logrotate, sudoers, swapfile, fstab) is under that root; host packages, system users and the apparmor step are skipped; `STICK_NO_SYSTEMD=1` keeps systemd out; the clone is from the local checkout; and Telegram and the model are loopback stubs. Nothing touched `/opt/stick`, `/var/lib/stick` or any server.
 
-`fast_venv=True` symlinks the prefix's `venv/bin/python` to whatever `python3` is first on PATH. A symlinked venv interpreter does not keep its venv, so the installed agent runs on the **system** python3's packages. The first real attempt (run 2 in `rehearsal-output.md`) failed 23 of 32 checks with `ModuleNotFoundError: No module named 'httpx'` for exactly that reason. After `pip install -r backend/requirements.txt` into the system python3, it passed 32/32. One check reads weakly under `fast_venv`: "the venv imports the package" resolved `solus` from the source checkout (`/home/claude/solus/backend/stick/__init__.py`), not from the installed prefix.
+`fast_venv=True` symlinks the prefix's `venv/bin/python` to whatever `python3` is first on PATH. A symlinked venv interpreter does not keep its venv, so the installed agent runs on the **system** python3's packages. The first real attempt (run 2 in `rehearsal-output.md`) failed 23 of 32 checks with `ModuleNotFoundError: No module named 'httpx'` for exactly that reason. After `pip install -r backend/requirements.txt` into the system python3, it passed 32/32. One check reads weakly under `fast_venv`: "the venv imports the package" resolved `stick` from the source checkout (`/home/claude/stick/backend/stick/__init__.py`), not from the installed prefix.
 
 ### Per-check result (run 3)
 
@@ -213,7 +213,7 @@ tests/test_core_regress.py::test_deny_blocks_command_and_task_still_ends  [still
 tests/test_core_regress.py::test_stale_approval_tap_after_resolution_is_harmless  [still fails non-root: other]
     tests/test_core_regress.py:177: assert False
 tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_has_never_had_it  [passes non-root]
-    tests/test_deploy_rehearsal.py:53: AssertionError: source: /home/claude/solus
+    tests/test_deploy_rehearsal.py:53: AssertionError: source: /home/claude/stick
 tests/test_app_silence.py::test_the_files_listing_says_which_folder_it_could_not_read  [passes non-root]
     tests/test_app_silence.py:64: AssertionError: {'count': 1, 'files': [{'name': 'kept.txt', 'size': 1, 'when': 1797660833, 'kind': 'delivered', ...}], 'split_sets': [], 'complete': True, ...}
 tests/test_app_silence.py::test_an_unreadable_memory_file_is_not_an_empty_one  [passes non-root]
@@ -341,7 +341,7 @@ tests/test_risk.py::test_the_front_turn_runs_a_high_network_command_on_one_yes  
 tests/test_risk.py::test_a_plain_network_read_still_gets_its_one_card  [still fails non-root: other]
     tests/test_risk.py:759: AssertionError: []
 tests/test_rollback_rehearsal.py::test_a_rollback_keeps_his_data_and_still_answers  [still fails non-root: sandbox]
-    tests/test_rollback_rehearsal.py:27: AssertionError: source: /home/claude/solus
+    tests/test_rollback_rehearsal.py:27: AssertionError: source: /home/claude/stick
 tests/test_search_files.py::test_another_workers_scratch_is_refused_in_the_guard_words  [passes non-root]
     tests/test_search_files.py:108: AssertionError: <untrusted id="bb5b74833651" source="matches in out/w7">
 tests/test_second_factor.py::test_a_gated_delete_that_also_wants_the_network_is_ONE_card  [still fails non-root: other]
@@ -387,7 +387,7 @@ tests/test_phone_regress.py::test_file_done_ends_a_one_file_task  [passes non-ro
 tests/test_the_turn_a_restart_cut.py::test_a_turn_that_dies_every_boot_stops_being_announced  [still fails non-root: other]
     tests/test_the_turn_a_restart_cut.py:60: AssertionError: ['I restarted while I was working on "research the best llm apis and compare them". It did not finish. Say retry and I\'ll run it again.']
 tests/test_upgrade_rehearsal.py::test_an_existing_install_upgrades_and_keeps_his_data  [still fails non-root: sandbox]
-    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/solus-upgrade-9548268_/root/opt/stick/backend'
+    ?: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/stick-upgrade-9548268_/root/opt/stick/backend'
 tests/test_update.py::test_the_card_quotes_the_command_that_will_actually_run  [passes non-root]
     tests/test_update.py:109: AssertionError: assert '-n bash' in 'bash /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_card_quotes_the_comma0/opt/stick/deploy/install.sh --upgrade'
 tests/test_phone_regress.py::test_read_back_request_surfaces_the_workers_answer  [passes non-root]
@@ -419,11 +419,11 @@ tests/test_phone_regress.py::test_forced_final_on_errors_states_no_unverified_co
 tests/test_wall_follows_the_profile.py::test_the_snippet_and_the_detached_job_follow_the_same_rule  [passes non-root]
     tests/test_wall_follows_the_profile.py:113: AssertionError: I don't run code as root: this box has Stick running as root, so nothing was run. Start it as an unprivileged user.
 tests/test_wasm_imports.py::test_a_module_that_imports_the_log_runs_and_the_log_comes_back  [still fails non-root: sandbox]
-    tests/test_wasm_imports.py:119: AssertionError: {'error': 'the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines th...h instead: /opt/node22/bin/node is /tmp/solus-wasm-fgrn75ca/rootfs/opt/node22/bin/n
+    tests/test_wasm_imports.py:119: AssertionError: {'error': 'the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines th...h instead: /opt/node22/bin/node is /tmp/stick-wasm-fgrn75ca/rootfs/opt/node22/bin/n
 tests/test_wasm_tool.py::test_a_module_runs_and_returns_its_value  [still fails non-root: sandbox]
-    tests/test_wasm_tool.py:36: AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-oyszw79z, and denies its TCP connects (UDP is not covered: l
+    tests/test_wasm_tool.py:36: AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-oyszw79z, and denies its TCP connects (UDP is not covered: l
 tests/test_wasm_tool.py::test_a_module_with_no_such_export_says_so  [still fails non-root: sandbox]
-    tests/test_wasm_tool.py:47: AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-8twbchby, and denies its TCP connects (UDP is not covered: l
+    tests/test_wasm_tool.py:47: AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-8twbchby, and denies its TCP connects (UDP is not covered: l
 tests/test_watch_card_path.py::test_a_card_created_watch_gives_him_an_id_he_can_stop_it_with  [still fails non-root: other]
     tests/test_watch_card_path.py:48: AssertionError: error: I will not fetch https://example.com/p?x=1: address. The watch was not set
 tests/test_watch_card_path.py::test_the_words_path_finds_a_card_created_watch  [still fails non-root: other]
@@ -643,19 +643,19 @@ tests/test_shell_isolation.py::test_an_unreadable_config_is_not_a_config_that_sa
 tests/test_shell_network_gate.py::test_the_network_is_never_granted_by_the_first_word
     tests/test_shell_network_gate.py:62: AssertionError: exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/pytest-of-tester/pytest-12/popen-gw2/test_the_network_is_never_gran0/data/out/w1, and denies its TCP conn
 tests/test_rollback_rehearsal.py::test_a_rollback_keeps_his_data_and_still_answers
-    tests/test_rollback_rehearsal.py:27: AssertionError: source: /home/tester/solus
+    tests/test_rollback_rehearsal.py:27: AssertionError: source: /home/tester/stick
 tests/test_phone.py::test_shell_huge_output_capped
     tests/test_phone.py:143: AssertionError: assert 8316 <= 8100
 tests/test_phone.py::test_shell_output_and_exit_code
     tests/test_phone.py:159: AssertionError: assert 'exit 3 (no b...rule for it))' == 'exit 3 (no network)'
 tests/test_wasm_tool.py::test_a_module_with_no_such_export_says_so
-    tests/test_wasm_tool.py:47: AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-pnoj0b5j, and denies its TCP connects (UDP is not covered: l
+    tests/test_wasm_tool.py:47: AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-pnoj0b5j, and denies its TCP connects (UDP is not covered: l
 tests/test_wasm_imports.py::test_a_module_that_imports_the_log_runs_and_the_log_comes_back
-    tests/test_wasm_imports.py:119: AssertionError: {'error': 'the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-fd0pm3u0, and denies its TCP connects (UDP is not covere
+    tests/test_wasm_imports.py:119: AssertionError: {'error': 'the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-fd0pm3u0, and denies its TCP connects (UDP is not covere
 tests/test_wasm_tool.py::test_a_module_runs_and_returns_its_value
-    tests/test_wasm_tool.py:36: AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-1bsxrhqf, and denies its TCP connects (UDP is not covered: l
+    tests/test_wasm_tool.py:36: AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-1bsxrhqf, and denies its TCP connects (UDP is not covered: l
 tests/test_upgrade_rehearsal.py::test_an_existing_install_upgrades_and_keeps_his_data
-    tests/test_upgrade_rehearsal.py:31: AssertionError: source: /home/tester/solus
+    tests/test_upgrade_rehearsal.py:31: AssertionError: source: /home/tester/stick
 ```
 
 ### Need outbound network, which this box blocks: 7

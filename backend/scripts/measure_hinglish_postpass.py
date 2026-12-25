@@ -4,7 +4,7 @@ it cannot reach the cloud's Hinglish quality.
 
     python3 backend/scripts/measure_hinglish_postpass.py
 
-This is a measurement, never a runtime path: nothing in solus/ imports it and
+This is a measurement, never a runtime path: nothing in stick/ imports it and
 nothing should. It exists because "the offline path could be fixed by a
 vocabulary rewrite" is the first idea anyone has, and the numbers that settle
 it should be one command away instead of a re-run of the same afternoon

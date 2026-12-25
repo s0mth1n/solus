@@ -52,4 +52,4 @@ def test_the_worker_is_told_the_journal_mode_the_app_is_using(tmp_path,
     assert seen["env"].get("STICK_JOURNAL_MODE") == "DELETE", (
         "the worker is not told the journal mode the app is using, so the two "
         "processes ask wanted_journal_mode() for different modes on one store: "
-        + str(sorted(k for k in seen["env"] if k.startswith("SOLUS"))))
+        + str(sorted(k for k in seen["env"] if k.startswith("STICK"))))

@@ -797,7 +797,7 @@ def test_weekly_backup_zero_llm_snapshot(tmp_path):
     a.trace = lambda *x, **k: None
     run(a._backup_run({"name": "weekly_backup"}))
     d = tmp_path / "backups"
-    dbs = list(d.glob("solus-*.db"))
+    dbs = list(d.glob("stick-*.db"))
     assert len(dbs) == 1
     import sqlite3
     con = sqlite3.connect(dbs[0])
@@ -808,7 +808,7 @@ def test_weekly_backup_zero_llm_snapshot(tmp_path):
     for i in range(4):
         time.sleep(1.1)
         run(a._backup_run({"name": "weekly_backup"}))
-    assert len(list(d.glob("solus-*.db"))) == 4
+    assert len(list(d.glob("stick-*.db"))) == 4
     assert len(list(d.glob("*-MEMORY.md"))) == 4
 
 
@@ -845,7 +845,7 @@ def test_pending_one_shot_refires_once_on_boot(tmp_path):
 def test_recurring_missed_beyond_grace_runs_once_late_with_one_note(
         tmp_path):
     """A slot missed by more than the grace window now runs once, late, and
-    says so (main 12-16, solus/back-online). It used to be skipped with a
+    says so (main 12-16, stick/back-online). It used to be skipped with a
     note, so a thing he set simply did not happen that day. The pin below
     was rewritten deliberately with that change."""
     app, srv = make_app(tmp_path, [])

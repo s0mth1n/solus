@@ -3,7 +3,7 @@
 WORKSPACE_DEFAULT was the hardcoded Android path /storage/emulated/0/Stick,
 and nothing on a Linux box sets STICK_WORKSPACE_ROOT - not the env file, not
 the unit, not config.yaml - so on the VPS the app's workspace WAS that path.
-The install created it as root:root 755 and the app runs as solus, so neither
+The install created it as root:root 755 and the app runs as stick, so neither
 the app nor the shell user can write it, and the probe measured that folder
 and reported could_not_run (main 12-16).
 

@@ -17,8 +17,8 @@ Run it from a checkout of this repo on the box. If the repo is not there yet,
 clone it once (the repo is private, so the clone needs the same PAT), then run
 the command above from inside it:
 
-    sudo git clone --branch solus/deploy-ready \
-      https://github.com/s0mth1n/solus.git /opt/stick-src
+    sudo git clone --branch main \
+      https://github.com/s0mth1n/stick.git /opt/stick-src
     cd /opt/stick-src && sudo STICK_GIT_TOKEN=<pat> STICK_TG_TOKEN=<token> \
       STICK_TG_USER_ID=<id> bash deploy/install.sh
 

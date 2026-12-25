@@ -21,7 +21,7 @@ SECRET = "s3cret"
 # HOOK_WINDOW + 1, written out rather than derived: a test that advances its own
 # clock by the constant it is testing cannot notice that constant being removed.
 LATER = 301
-BODY = b'{"event":"push","repository":{"full_name":"s0mth1n/solus"},' \
+BODY = b'{"event":"push","repository":{"full_name":"s0mth1n/stick"},' \
        b'"ref":"refs/heads/main","commits":[{"message":"one"}]}'
 
 

@@ -165,7 +165,7 @@ def test_a_member_asking_it_to_send_gets_a_conversational_no(tmp_path):
     before = _counts(app)
 
     async def go():
-        await app.handle({"text": "solus tell Suresh I'll be late",
+        await app.handle({"text": "stick tell Suresh I'll be late",
                           "message_id": 1, "chat_id": CHAT,
                           "chat_title": TITLE, "chat_type": "supergroup",
                           "from_id": RAHUL, "from_name": "Rahul",

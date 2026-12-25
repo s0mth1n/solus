@@ -311,7 +311,7 @@ def test_updating_himself_asks_first_and_runs_once(tmp_path, monkeypatch):
     from stick import update as update_mod
     monkeypatch.setattr(update_mod, "state", lambda: {
         "managed": True, "can_run": True,
-        "command": "git -C /srv/solus pull && /srv/solus/bin/stick-ctl restart"})
+        "command": "git -C /srv/stick pull && /srv/stick/bin/stick-ctl restart"})
     calls = []
     monkeypatch.setattr(update_mod, "run",
                         lambda: (calls.append(1), {"ok": True})[1])

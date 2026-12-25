@@ -19,7 +19,7 @@ SCRIPT = os.path.join(os.path.dirname(os.path.dirname(
 
 
 def _repo(tmp_path):
-    """A local repo shaped like solus, so the clone step is real."""
+    """A local repo shaped like stick, so the clone step is real."""
     src = tmp_path / "src"
     (src / "backend").mkdir(parents=True)
     (src / "deploy").mkdir()
@@ -289,7 +289,7 @@ def test_the_secrets_can_come_from_a_file_instead_of_the_command_line(
     """A secret on the command line is a secret in the journal (12-16)."""
     repo = _repo(tmp_path)
     fakebin, log = _fakebin(tmp_path)
-    secrets = tmp_path / "solus-secrets"
+    secrets = tmp_path / "stick-secrets"
     secrets.write_text("STICK_TG_TOKEN=999:from-file\nSTICK_TG_USER_ID=777\n"
                        "OPENROUTER_API_KEY=sk-or-from-file\n", encoding="utf-8")
     os.chmod(secrets, 0o600)

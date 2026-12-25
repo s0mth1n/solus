@@ -38,7 +38,7 @@ def _raises():
 
 def test_every_rate_limit_raise_carries_the_providers_message():
     calls = _raises()
-    assert calls, ("the walk found no raise _RateLimited in solus/: the class "
+    assert calls, ("the walk found no raise _RateLimited in stick/: the class "
                    "or the walk has been renamed, and this test now proves "
                    "nothing")
     missing = [(f, line) for f, line, kw in calls if "message" not in kw]

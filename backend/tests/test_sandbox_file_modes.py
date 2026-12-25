@@ -2,7 +2,7 @@
 
 The shell runs as a different user from the daemon (shellrun drops to the
 shell user before the shell starts), so the scratch folder is shared through
-a group: shellrun._share_with_shell makes it 2770 solus:<shell group>. Two
+a group: shellrun._share_with_shell makes it 2770 stick:<shell group>. Two
 directions cross that boundary and both were broken by the process umask of
 0077 that privatefs.harden() sets at boot:
 

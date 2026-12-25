@@ -56,7 +56,7 @@ def _read_rows(db_path: str, data_dir: str = "") -> list:
 
 def _scratch_copy(data_dir: str) -> tuple:
     """A throwaway directory holding the live database, copied consistently."""
-    tmp = tempfile.mkdtemp(prefix="solus-walimport-")
+    tmp = tempfile.mkdtemp(prefix="stick-walimport-")
     live = os.path.join(data_dir, "stick.db")
     copy = os.path.join(tmp, "stick.db")
     src = _live_connect(data_dir)

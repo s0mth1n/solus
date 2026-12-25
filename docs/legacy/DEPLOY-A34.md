@@ -7,7 +7,7 @@ Stick is a separate bot and process).
 ## 1. Code
 
 ```sh
-cd ~ && git clone https://github.com/s0mth1n/solus-agent.git solus && cd solus
+cd ~ && git clone https://github.com/s0mth1n/stick-agent.git stick && cd stick
 ```
 
 Private repo: use the vault GitHub PAT (vault write-file on the deploying

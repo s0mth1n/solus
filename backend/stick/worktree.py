@@ -8,7 +8,7 @@ corrupt packs, half-applied patches, a branch cut from a main that had moved.
 
 What we kept, because it is the part that is hard to get right:
 
-* ONE TREE PER LANE, at <repo>/.worktrees/<lane> on branch solus-worker/<lane>,
+* ONE TREE PER LANE, at <repo>/.worktrees/<lane> on branch stick-worker/<lane>,
   and .worktrees/ added to .gitignore so the parent's status stays clean.
 * A SILENT DOWNGRADE when it cannot be done - not a repo, an unborn HEAD, an
   add that fails - returns None and the caller carries on in the parent's
@@ -104,7 +104,7 @@ def create(repo: str, lane: str) -> dict | None:
     if not root or not _LANE.match(str(lane or "")):
         return None
     wt = os.path.join(root, ".worktrees", str(lane))
-    branch = f"solus-worker/{lane}"
+    branch = f"stick-worker/{lane}"
     base = _git(["rev-parse", "HEAD"], cwd=root)
     if base.returncode != 0 or not base.stdout.strip():
         return None                      # unborn HEAD: nothing to branch from

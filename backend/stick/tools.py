@@ -1021,7 +1021,7 @@ WORKER_TOOLS = [
     _fn("worktree",
         "A copy of a git checkout for this job, so your edits cannot touch "
         "the tree someone else is reading. op=create makes "
-        "<repo>/.worktrees/<lane> on branch solus-worker/<lane> and tells you "
+        "<repo>/.worktrees/<lane> on branch stick-worker/<lane> and tells you "
         "to work there; op=finish inspects it and removes it only when it "
         "provably has nothing in it. Call finish before you report.",
         {"op": {"type": "string", "enum": ["create", "finish"]},
@@ -1999,7 +1999,7 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # front's schema and impossible to call there (12-16): the front always runs
 # with the default groups, no group contains it, and the refusal pointed at
 # `use_toolsets` - advice that cannot work, because no group has it either.
-# speak is here for the same reason (solus/voice-replies, 12-16).
+# speak is here for the same reason (stick/voice-replies, 12-16).
 # ALWAYS-ALLOWED, UNGROUPED TOOLS (main 12-18). tool_search belongs here for
 # the reason use_toolsets does: it is the switch that finds the tools in groups
 # that are OFF, so putting it in a group would make it unreachable in exactly
@@ -2534,7 +2534,7 @@ _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
 # own thread and must carry the id its own context was given rather than
 # whichever turn happened to mint last.
 _BOUNDARY: "contextvars.ContextVar[str]" = contextvars.ContextVar(
-    "solus_untrusted_boundary", default="")
+    "stick_untrusted_boundary", default="")
 
 
 def new_untrusted_boundary() -> str:
@@ -2834,7 +2834,7 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
         # A MEMBER'S REQUEST IS CONVERSATION, NOT AN ACTION. Being allowed to
         # trigger it in a group grants nothing that changes state on his
         # account: only he acts, unless a named act grant says otherwise
-        # (solus/group-authority).
+        # (stick/group-authority).
         try:
             _store = getattr(ctx, "store", None)
             _owner_id = getattr(getattr(app, "tg", None), "owner_id", None)
@@ -3839,7 +3839,7 @@ def _recall_reads(args, ctx, app):
                 str(r.get("text") or "")[:160] for r in rows),
             "this group's notes")
     # the answer surface: a question with nothing behind it says so, and a
-    # near miss comes back as a question he can answer (solus/recall-nothing)
+    # near miss comes back as a question he can answer (stick/recall-nothing)
     # all=true unfolds a joined line: the answer says "ask me to list them
     # one by one", and this is how it does that
     hits = list(ctx.store.recall_answer(q, full=bool(args.get("all"))))
@@ -4907,7 +4907,7 @@ async def _export_patch(args, ctx, app):
                       "new": str(e.get("new") or "")})
     name = str(args.get("name") or "").strip()
     if not name:
-        name = "solus-%s.patch" % time.strftime("%Y%m%d-%H%M%S")
+        name = "stick-%s.patch" % time.strftime("%Y%m%d-%H%M%S")
     if not name.endswith(".patch"):
         name += ".patch"
     name = os.path.basename(name)          # never a path of his choosing
@@ -13536,7 +13536,7 @@ def _fires_in(row, start: float, end: float, tz) -> bool:
 #
 # Part A of the no-commands work.
 #
-# SOLUS HAS NO COMMANDS (docs/plans/no-commands.md, step 1). A control that
+# STICK HAS NO COMMANDS (docs/plans/no-commands.md, step 1). A control that
 # used to be a slash command needs a plain path, and for the readouts that
 # path is the front model calling this tool: "what are you doing" reaches the
 # same readers the command reached. Nothing here writes - no task row, no
@@ -14756,7 +14756,7 @@ async def _watch_add(args, ctx, app):
         # once by a watch armed on it while every other path refused it.
         try:
             resp = await egress.guarded_get(
-                url, timeout=20, headers={"User-Agent": "solus-watch/1.0"})
+                url, timeout=20, headers={"User-Agent": "stick-watch/1.0"})
         except egress.EgressRefused as refused:
             # THE SENTENCE, NOT THE LABEL (main 12-19): this put refused.why
             # here, which is the refusal's one-word TYPE ("address", "host",
@@ -14824,7 +14824,7 @@ def _watch_stop(args, ctx, app):
             return f"watch stopped: {where[:60]}"
         return ("error: give a watch_id or words from the watch - /watches "
                 "lists them with their ids")
-    # the topic counts too: "stop the solus topic watch" has to find a watch
+    # the topic counts too: "stop the stick topic watch" has to find a watch
     # whose url is empty
     hit = [w for w in ctx.store.watch_list()
            if any(x in f"{w['url']} {w['pattern'] or ''} "

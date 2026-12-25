@@ -377,7 +377,7 @@ def extract_text(path: str, cap: int = MAX_CHARS) -> str:
     child process.
 
     A DOCUMENT HE SENT IS PARSED IN A CHILD (review of
-    solus/code-exec-loop-order, 12-19). The readers in _extract ran inside the
+    stick/code-exec-loop-order, 12-19). The readers in _extract ran inside the
     agent's own process, so a malformed structure, a zip bomb or a page count
     in the millions took the agent down with it. stick/untrusted.py sniffs
     the shape, bounds the sizes and runs the parse in its own process with

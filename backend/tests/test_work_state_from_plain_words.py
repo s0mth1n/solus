@@ -216,11 +216,11 @@ def test_a_topic_watch_is_listed_with_the_page_ones(tmp_path, command_spy):
         app.store.watch_add("https://example.com/prices", "changed", None,
                             3600, due)
         app.store.watch_add("", "topic", None, 3600, due, kind="topic",
-                            topic="solus agent release")
+                            topic="stick agent release")
         run(app.handle({"text": "what are you watching", "message_id": 1}))
         got = _tool_text(srv)
         assert "changed" in got and "topic" in got, got
-        assert "solus agent release" in got, got
+        assert "stick agent release" in got, got
     finally:
         srv.stop()
     assert command_spy == [], command_spy

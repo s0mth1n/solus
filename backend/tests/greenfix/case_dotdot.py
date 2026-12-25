@@ -1,6 +1,6 @@
 """The same file imported under a path that is not string-equal to the
 declared one. Tests that put ".." on sys.path import the code under test as
-/backend/tests/../solus/x.py, and comparing raw filenames reported that the
+/backend/tests/../stick/x.py, and comparing raw filenames reported that the
 code never ran - which is this row's own failure mode, so it is pinned."""
 import os
 import sys

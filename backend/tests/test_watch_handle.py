@@ -28,7 +28,7 @@ def test_the_id_in_the_ack_survives_the_outgoing_guard(tmp_path):
     try:
         ctx = ToolContext(app.cfg, app.store)
         out = run(run_tool("watch", {"mode": "topic",
-                                     "topic": "solus agent release",
+                                     "topic": "stick agent release",
                                      "every_minutes": 30}, ctx, app=app))
         wid = app.store.watch_list()[0]["id"]
         seen, _changed = outgoing.apply(out)
@@ -42,10 +42,10 @@ def test_a_topic_watch_is_stopped_by_its_own_words(tmp_path):
     app, srv = _app(tmp_path)
     try:
         ctx = ToolContext(app.cfg, app.store)
-        run(run_tool("watch", {"mode": "topic", "topic": "solus agent release",
+        run(run_tool("watch", {"mode": "topic", "topic": "stick agent release",
                                "every_minutes": 30}, ctx, app=app))
         out = run(run_tool("watch_stop",
-                           {"query": "stop the solus agent release watch"},
+                           {"query": "stop the stick agent release watch"},
                            ctx, app=app))
         assert out.startswith("watch stopped"), out
         assert app.store.watch_list() == []

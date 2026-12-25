@@ -50,7 +50,7 @@ def _poll(app, updates):
             return {"message_id": 9}
         raise AssertionError(method)
     tg = Telegram("tok", [OWNER], app.store)
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     tg._post = post
     items = _run(tg.poll())
 
@@ -100,9 +100,9 @@ def test_nothing_happens_there_for_anyone(tmp_path):
     _poll(app, _joined())
     before = _counts(app)
     # a member asks it to do three things, and it is addressed directly
-    _poll(app, [_msg("solus remember the gate code is 8891", mid=2),
-                _msg("solus what did I miss here", mid=3),
-                _msg("solus tell Suresh I'll be late", mid=4)])
+    _poll(app, [_msg("stick remember the gate code is 8891", mid=2),
+                _msg("stick what did I miss here", mid=3),
+                _msg("stick tell Suresh I'll be late", mid=4)])
     after = _counts(app)
     assert after == before
     assert not [b for k, b in app.tg.sent if k == "text"][1:]
@@ -125,7 +125,7 @@ def test_his_word_leaves_it_and_afterwards_it_stays_silent(tmp_path):
     assert row["left_at"] and not row["enabled"]
     # and it does nothing there afterwards either
     before = _counts(app)
-    _poll(app, [_msg("solus remember the gate code is 8891", mid=5)])
+    _poll(app, [_msg("stick remember the gate code is 8891", mid=5)])
     assert _counts(app) == before
     srv.stop()
 
@@ -141,7 +141,7 @@ def test_a_group_he_is_in_but_has_not_enabled_says_why(tmp_path):
     assert "off. He has not enabled it" in state
     # a member's request there is still silence, not an answer
     before = _counts(app)
-    _poll(app, [_msg("solus what did I miss", mid=2)])
+    _poll(app, [_msg("stick what did I miss", mid=2)])
     assert _counts(app) == before
     srv.stop()
 

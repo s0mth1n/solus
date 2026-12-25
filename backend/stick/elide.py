@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-MARKER_PREFIX = "\u27eaSOLUS-ELISION:"
+MARKER_PREFIX = "\u27eaSTICK-ELISION:"
 MARKER_TEMPLATE = (
     MARKER_PREFIX
     + " {omitted:,} of {total:,} chars omitted here by Stick. This is NOT "

@@ -12,8 +12,8 @@ The line that did it was one `sys.path.insert` in one test file. This checks
 the shape, not the file.
 
 **It resolves the expression rather than matching spellings.** The first
-version of this guard recognised `'..'` plus `'solus'` and `parents[1]` plus
-`'solus'`, so `os.path.join(BACKEND, "solus")` and an f-string walked past it -
+version of this guard recognised `'..'` plus `'stick'` and `parents[1]` plus
+`'stick'`, so `os.path.join(BACKEND, "stick")` and an f-string walked past it -
 and a guard that passes on the shapes it does not understand is the defect it
 exists to prevent. So the argument is folded to a path where it is constant
 (strings, `os.path.join`, `/`, f-strings of constants, `__file__` and its
@@ -80,7 +80,7 @@ def _fold(node, file_dir, consts=None, depth=0):
         right = _fold(node.right, file_dir, consts, depth + 1)
         if left is None or right is None:
             return None
-        # `p / "solus"` and `p + "/solus"` are the same path spelled two ways
+        # `p / "stick"` and `p + "/stick"` are the same path spelled two ways
         return _join(left, right) if isinstance(node.op, ast.Div) else left + right
     if isinstance(node, ast.Call):
         name = ast.unparse(node.func)
@@ -95,7 +95,7 @@ def _fold(node, file_dir, consts=None, depth=0):
             return os.path.dirname(args[0]) if args else None
         if name in ("Path", "pathlib.Path", "PurePath", "pathlib.PurePath"):
             # Path(a, b) joins them, exactly like os.path.join: reading only
-            # the first argument folded Path(BACKEND, "solus") to backend and
+            # the first argument folded Path(BACKEND, "stick") to backend and
             # returned False instead of True - a silent pass in the fold
             return _join(*args) if args else None
         if isinstance(node.func, ast.Attribute) \

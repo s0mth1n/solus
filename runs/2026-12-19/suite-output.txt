@@ -753,11 +753,11 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_write_outsid
         before the run by the other test."""
         ws = _ws(tmp_path)
         home = os.path.expanduser("~")
-        target = os.path.join(home, "solus-codeexec-escape.txt")
+        target = os.path.join(home, "stick-codeexec-escape.txt")
         if os.path.exists(target):
             os.unlink(target)
         code = ("import os\n"
-                "p = os.sep.join(%r + ['solus-codeexec-escape.txt'])\n"
+                "p = os.sep.join(%r + ['stick-codeexec-escape.txt'])\n"
                 "open(p, 'w').write('escaped')\n"
                 "print('wrote', p)\n" % (_parts(home),))
 >       res = _run("python", code, ws)
@@ -771,7 +771,7 @@ tests/test_code_exec.py:36: in _run
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
 language = 'python'
-code = "import os\np = os.sep.join(['', 'root'] + ['solus-codeexec-escape.txt'])\nopen(p, 'w').write('escaped')\nprint('wrote', p)\n"
+code = "import os\np = os.sep.join(['', 'root'] + ['stick-codeexec-escape.txt'])\nopen(p, 'w').write('escaped')\nprint('wrote', p)\n"
 cwd = '/tmp/pytest-of-root/pytest-0/popen-gw2/test_a_write_outside_is_contai0/ws'
 timeout = 30, net = False, confined = True, sandbox = True, require = False
 mem_mb = 256, fsize_mb = 64, nproc = 64, env_extra = (), out_cap = 20000
@@ -1831,7 +1831,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_the_sandbox_ru
         jid, _ = _start(app, "sh -c 'echo inside; ls . >/dev/null && echo ok'")
         out = _wait_for("ok", app, jid, seconds=10)
 >       assert "Ran inside the sandbox" in out
-E       AssertionError: assert 'Ran inside the sandbox' in 'Finished.\nExit 0.\nRan without the sandbox: there is no sandbox program on this box, so the command had my own acces...e_sandbox_rules_are_the0/bg/1797660574-k805-57427.exit: Permission denied\nSOLUS-EXIT:solus-bg-1797660574-k805-57427:0'
+E       AssertionError: assert 'Ran inside the sandbox' in 'Finished.\nExit 0.\nRan without the sandbox: there is no sandbox program on this box, so the command had my own acces...e_sandbox_rules_are_the0/bg/1797660574-k805-57427.exit: Permission denied\nSTICK-EXIT:stick-bg-1797660574-k805-57427:0'
 
 tests/test_background.py:108: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -1875,7 +1875,7 @@ rev = 'a5a9905e'
 >       assert out.returncode == 0, f"no docs/COMPARISON.md at {rev}"
 E       AssertionError: no docs/COMPARISON.md at a5a9905e
 E       assert 128 == 0
-E        +  where 128 = CompletedProcess(args=['git', '-C', '/home/claude/solus', 'show', 'a5a9905e:docs/COMPARISON.md'], returncode=128, stdout='', stderr="fatal: invalid object name 'a5a9905e'.\n").returncode
+E        +  where 128 = CompletedProcess(args=['git', '-C', '/home/claude/stick', 'show', 'a5a9905e:docs/COMPARISON.md'], returncode=128, stdout='', stderr="fatal: invalid object name 'a5a9905e'.\n").returncode
 
 tests/test_comparison_numbers.py:248: AssertionError
 _______ test_the_verdict_tells_a_bad_snapshot_from_one_it_could_not_open _______
@@ -1892,11 +1892,11 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_the_verdict_te
         st.remember("fact", "x")
         good = _snapshot(st, tmp_path, "20261201-030000")
         assert _integrity_verdict(good) == (True, "")
-        bad = str(tmp_path / "backups" / "solus-20261202-030000.db")
+        bad = str(tmp_path / "backups" / "stick-20261202-030000.db")
         with open(bad, "wb") as f:
             f.write(b"garbage" * 100)
         assert _integrity_verdict(bad) == (False, "")
-        shut = str(tmp_path / "backups" / "solus-20261203-030000.db")
+        shut = str(tmp_path / "backups" / "stick-20261203-030000.db")
         with open(shut, "wb") as f:
             f.write(b"x")
         os.chmod(shut, 0o000)
@@ -2461,7 +2461,7 @@ tests/test_core.py:1114: AssertionError
 {"ts": 1797660640.6992233, "event": "risk_tier", "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797660640.6993217, "event": "read_only_no_card", "task": 1, "cmd": "true"}
 {"ts": 1797660640.7442882, "event": "tool_call", "task": 1, "tool": "shell", "ok": true, "ms": 45, "args": "{\"command\": \"true\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for it))\n<untrusted id=\"90cec5b229ff\" source=\"shell output\">\n\n</untrusted>", "result_len": 273}
-{"ts": 1797660640.744866, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 362.2}
+{"ts": 1797660640.744866, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 362.2}
 {"ts": 1797660640.7449863, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "shell"}
 {"ts": 1797660640.7453663, "event": "worker_step_rss", "id": 1, "step": 2, "rss_mb": 362.2, "msgs": 7}
 {"ts": 1797660640.760231, "event": "worker_step", "id": 1, "step": 3, "served": "p1", "account": "K1", "content_len": 0, "calls": ["shell {\"command\": \"true\"}"]}
@@ -2994,7 +2994,7 @@ language = 'python', code = "print('hello')", cwd = '/tmp', timeout = 60
 net = False, confined = True, sandbox = True, require = False, mem_mb = 256
 fsize_mb = 64, nproc = 64, env_extra = (), out_cap = 20000
 landlock_allow = None, landlock_deny_network = False
-data_dir = '/nonexistent-solus-data'
+data_dir = '/nonexistent-stick-data'
 
     def run(language: str, code: str, cwd: str, *,
             timeout: int = DEFAULT_TIMEOUT_S, net: bool = False,
@@ -3369,7 +3369,7 @@ tests/test_e2e.py:150: AssertionError
 {"ts": 1797660761.1648295, "event": "wsub_worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": "['shell {\"command\": \"python3 -m pytest -q\"}']"}
 {"ts": 1797660761.1667457, "event": "wsub_risk_tier", "id": 1, "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797660761.4613538, "event": "wsub_tool_call", "id": 1, "task": 1, "tool": "shell", "ok": true, "ms": 289, "args": "{\"command\": \"python3 -m pytest -q\"}", "result": "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule f", "result_len": 5876}
-{"ts": 1797660761.4789634, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 5, "rss_mb": 155.4}
+{"ts": 1797660761.4789634, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 5, "rss_mb": 155.4}
 {"ts": 1797660761.4793062, "event": "wsub_worker_step_rss", "id": 1, "step": 2, "rss_mb": 155.4, "msgs": 6}
 {"ts": 1797660761.4802666, "event": "wsub_worker_step", "id": 1, "step": 3, "served": "p1", "account": "K1", "content_len": 57, "calls": "[]"}
 {"ts": 1797660761.480476, "event": "wsub_status_line_nudge", "id": 1}
@@ -3405,7 +3405,7 @@ tests/test_e2e.py:150: AssertionError
 {"ts": 1797660761.8145995, "event": "wsub_results_forward", "id": 1, "files": 0, "text_len": 19}
 {"ts": 1797660761.8147745, "event": "worker_proc_exit", "id": 1, "status": "failed"}
 {"ts": 1797660761.8183293, "event": "turn_end", "deferred": true, "turn_ms": 2252}
-{"ts": 1797660761.8186598, "event": "worker_proc_stderr", "id": 1, "tail": "/home/claude/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\\m'\n  The quoting is read the way the shell reads it, in both directions: ``r\\m``\n"}
+{"ts": 1797660761.8186598, "event": "worker_proc_stderr", "id": 1, "tail": "/home/claude/stick/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\\m'\n  The quoting is read the way the shell reads it, in both directions: ``r\\m``\n"}
 {"ts": 1797660761.820264, "event": "results_get", "id": 1, "ok": false, "files": 0, "text_len": 19, "qsize": 0}
 {"ts": 1797660761.8266582, "event": "deliver_in", "id": 1, "ok": false, "files_in": 0, "text_len": 19}
 {"ts": 1797660761.8342767, "event": "deliver_set", "id": 1, "ok": false, "wants_file": true, "wants_pdf": true, "registered": 0, "scanned": 0, "delivered": [], "dropped": [], "why": []}
@@ -3683,52 +3683,52 @@ __________ test_the_whole_deploy_runs_on_a_box_that_has_never_had_it ___________
         # that is the case the client's 45s read timeout exists for
         result = rehearsal.run_rehearsal(fast_venv=True, timeout=420, soak=15)
 >       assert result["ok"], "\n".join(result["lines"])
-E       AssertionError: source: /home/claude/solus
+E       AssertionError: source: /home/claude/stick
 E                 ref main, head bd49a23
-E         root:   /tmp/solus-rehearsal-4t67246v/root
+E         root:   /tmp/stick-rehearsal-4t67246v/root
 E                 empty before this run: nothing of Stick is here
 E                 venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 E         [1/7] install from nothing
 E                 install.sh exit 1
 E                 install output, last 15 lines:
-E                 | /tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+E                 | /tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
 E                 |   The quoting is read the way the shell reads it, in both directions: ``r\m``
 E                 | Traceback (most recent call last):
 E                 |   File "<frozen runpy>", line 203, in _run_module_as_main
 E                 |   File "<frozen runpy>", line 88, in _run_code
-E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
+E                 |   File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
 E                 |     from .agent import Stick
-E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
+E                 |   File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
 E                 |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E                 |     ...<2 lines>...
 E                 |                    rows as rowsmod, sources, summ, tools, vision)
-E                 |   File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
+E                 |   File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
 E                 |     import httpx
 E                 | ModuleNotFoundError: No module named 'httpx'
 E                 | install: the preflight failed (above). Nothing was started.
-E                 branch main, user solus, config /tmp/solus-rehearsal-4t67246v/root/etc/stick, data /tmp/solus-rehearsal-4t67246v/root/var/lib/stick
+E                 branch main, user stick, config /tmp/stick-rehearsal-4t67246v/root/etc/stick, data /tmp/stick-rehearsal-4t67246v/root/var/lib/stick
 E                 [1/9] host packages
 E                 test root: no packages to install
 E                 [2/9] swap for a small host
 E                 16087 MB RAM, no swap active: nothing to do at this size
-E                 [3/9] system user solus
+E                 [3/9] system user stick
 E                 test root: no system user
 E                 [3/9] shell user stick-shell
 E                 test root: no shell user
-E                 [4/9] code in /tmp/solus-rehearsal-4t67246v/root/opt/stick
+E                 [4/9] code in /tmp/stick-rehearsal-4t67246v/root/opt/stick
 E                 main is a branch on the remote: resolved to the commit bd49a2376b11 now,
 E                 so what lands is this commit and not whatever the branch is by then
-E                 cloning /home/claude/solus (main)
+E                 cloning /home/claude/stick (main)
 E                 code: bd49a2376b11
 E                 build stamp: bd49a2376b11
 E                 [5/9] python venv + dependencies
 E                 test run: venv and pip skipped
-E                 [6/9] config /tmp/solus-rehearsal-4t67246v/root/etc/stick/config.yaml
-E                 overrides applied: telegram on, data /tmp/solus-rehearsal-4t67246v/root/var/lib/stick/data, app api off
-E                 [7/9] keys in /tmp/solus-rehearsal-4t67246v/root/etc/stick/stick.env
+E                 [6/9] config /tmp/stick-rehearsal-4t67246v/root/etc/stick/config.yaml
+E                 overrides applied: telegram on, data /tmp/stick-rehearsal-4t67246v/root/var/lib/stick/data, app api off
+E                 [7/9] keys in /tmp/stick-rehearsal-4t67246v/root/etc/stick/stick.env
 E                 kept the keys already in the file (names only): NVIDIA_API_KEY
-E                 the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-E                 runuser: user solus does not exist or the user entry does not contain all the required fields
+E                 the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+E                 runuser: user stick does not exist or the user entry does not contain all the required fields
 E                 It is required, so a shell command is refused with that reason
 E                 instead of running unconfined: the shell is unusable until this
 E                 is fixed. This is the one thing the install could not prove.
@@ -3741,35 +3741,35 @@ E                 [9/9] preflight, start, health (rehearsal: started here, not b
 E                 The quoting is read the way the shell reads it, in both directions: ``r\m``
 E                 File "<frozen runpy>", line 203, in _run_module_as_main
 E                 File "<frozen runpy>", line 88, in _run_code
-E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
+E                 File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
 E                 from .agent import Stick
-E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
+E                 File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
 E                 from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E                 ...<2 lines>...
 E                 rows as rowsmod, sources, summ, tools, vision)
-E                 File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
+E                 File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
 E                 import httpx
 E         FAIL  install.sh finished clean (exit 1)
 E         FAIL  the start reached "stick up" (no poll in the install output)
 E         PASS  the bot token was never printed (not in the install output)
 E         [2/7] what it put where
-E         PASS  code in the prefix (/tmp/solus-rehearsal-4t67246v/root/opt/stick)
+E         PASS  code in the prefix (/tmp/stick-rehearsal-4t67246v/root/opt/stick)
 E         FAIL  the venv imports the package (ModuleNotFoundError: No module named 'httpx')
-E         PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-4t67246v/root/etc/stick/config.yaml)
-E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-4t67246v/root/etc/stick/stick.env)
-E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-4t67246v/root/etc/systemd/system/stick.service)
-E         PASS  operator command installed with its modes (/tmp/solus-rehearsal-4t67246v/root/usr/local/bin/stick-ctl)
+E         PASS  config written for a VPS (0o640, /tmp/stick-rehearsal-4t67246v/root/etc/stick/config.yaml)
+E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/stick-rehearsal-4t67246v/root/etc/stick/stick.env)
+E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/stick-rehearsal-4t67246v/root/etc/systemd/system/stick.service)
+E         PASS  operator command installed with its modes (/tmp/stick-rehearsal-4t67246v/root/usr/local/bin/stick-ctl)
 E         PASS  log rotation installed
 E         [3/7] preflight, start, health (what systemd runs)
 E         FAIL  health says the process is up (as_main
 E           File "<frozen runpy>", line 88, in _run_code
-E           File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
+E           File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
 E             from .agent import Stick
-E           File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
+E           File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
 E             from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
 E             ...<2 lines>...
 E                            rows as rowsmod, sources, summ, tools, vision)
-E           File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
+E           File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
 E             import httpx
 E         ModuleNotFoundError: No module named 'httpx'
 E         )
@@ -3778,7 +3778,7 @@ E         FAIL  the store opens
 E                 stopped the installer's process (pid None) so the rehearsal can start it itself
 E         [4/7] a message in, an answer out
 E         PASS  the first answer runs against the model stub (a copy of the installed config with provider 1 pointed at the stub; paths, telegram and limits unchanged)
-E         FAIL  it came up on the installed config (/tmp/solus-rehearsal-4t67246v/agent-1.log, exit 1)
+E         FAIL  it came up on the installed config (/tmp/stick-rehearsal-4t67246v/agent-1.log, exit 1)
 E         FAIL  the owner's message got an answer
 E         FAIL  the model was called (0 request(s))
 E         PASS  the stranger got nothing
@@ -3800,7 +3800,7 @@ E         FAIL  a new poll round-trip is stamped while it runs (None -> None)
 E         FAIL  the poll age is still inside the limit (None)
 E         [6/7] a reboot: the process dies, the box comes back
 E                 killed pid None the way a reboot does
-E         FAIL  it came back up (/tmp/solus-rehearsal-4t67246v/agent-2.log)
+E         FAIL  it came back up (/tmp/stick-rehearsal-4t67246v/agent-2.log)
 E         FAIL  health is up again, on a new pid (pid None -> None)
 E         [7/7] what it knew before the reboot, it still knows
 E         FAIL  the first answer survived the restart (0 rows, same as before)
@@ -3810,52 +3810,52 @@ E       assert False
 
 tests/test_deploy_rehearsal.py:53: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-source: /home/claude/solus
+source: /home/claude/stick
         ref main, head bd49a23
-root:   /tmp/solus-rehearsal-4t67246v/root
+root:   /tmp/stick-rehearsal-4t67246v/root
         empty before this run: nothing of Stick is here
         venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 [1/7] install from nothing
         install.sh exit 1
         install output, last 15 lines:
-        | /tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+        | /tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
         |   The quoting is read the way the shell reads it, in both directions: ``r\m``
         | Traceback (most recent call last):
         |   File "<frozen runpy>", line 203, in _run_module_as_main
         |   File "<frozen runpy>", line 88, in _run_code
-        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
+        |   File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
         |     from .agent import Stick
-        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
+        |   File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
         |     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         |     ...<2 lines>...
         |                    rows as rowsmod, sources, summ, tools, vision)
-        |   File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
+        |   File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
         |     import httpx
         | ModuleNotFoundError: No module named 'httpx'
         | install: the preflight failed (above). Nothing was started.
-        branch main, user solus, config /tmp/solus-rehearsal-4t67246v/root/etc/stick, data /tmp/solus-rehearsal-4t67246v/root/var/lib/stick
+        branch main, user stick, config /tmp/stick-rehearsal-4t67246v/root/etc/stick, data /tmp/stick-rehearsal-4t67246v/root/var/lib/stick
         [1/9] host packages
         test root: no packages to install
         [2/9] swap for a small host
         16087 MB RAM, no swap active: nothing to do at this size
-        [3/9] system user solus
+        [3/9] system user stick
         test root: no system user
         [3/9] shell user stick-shell
         test root: no shell user
-        [4/9] code in /tmp/solus-rehearsal-4t67246v/root/opt/stick
+        [4/9] code in /tmp/stick-rehearsal-4t67246v/root/opt/stick
         main is a branch on the remote: resolved to the commit bd49a2376b11 now,
         so what lands is this commit and not whatever the branch is by then
-        cloning /home/claude/solus (main)
+        cloning /home/claude/stick (main)
         code: bd49a2376b11
         build stamp: bd49a2376b11
         [5/9] python venv + dependencies
         test run: venv and pip skipped
-        [6/9] config /tmp/solus-rehearsal-4t67246v/root/etc/stick/config.yaml
-        overrides applied: telegram on, data /tmp/solus-rehearsal-4t67246v/root/var/lib/stick/data, app api off
-        [7/9] keys in /tmp/solus-rehearsal-4t67246v/root/etc/stick/stick.env
+        [6/9] config /tmp/stick-rehearsal-4t67246v/root/etc/stick/config.yaml
+        overrides applied: telegram on, data /tmp/stick-rehearsal-4t67246v/root/var/lib/stick/data, app api off
+        [7/9] keys in /tmp/stick-rehearsal-4t67246v/root/etc/stick/stick.env
         kept the keys already in the file (names only): NVIDIA_API_KEY
-        the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-        runuser: user solus does not exist or the user entry does not contain all the required fields
+        the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+        runuser: user stick does not exist or the user entry does not contain all the required fields
         It is required, so a shell command is refused with that reason
         instead of running unconfined: the shell is unusable until this
         is fixed. This is the one thing the install could not prove.
@@ -3868,35 +3868,35 @@ root:   /tmp/solus-rehearsal-4t67246v/root
         The quoting is read the way the shell reads it, in both directions: ``r\m``
         File "<frozen runpy>", line 203, in _run_module_as_main
         File "<frozen runpy>", line 88, in _run_code
-        File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
+        File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
         from .agent import Stick
-        File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
+        File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
         from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
         ...<2 lines>...
         rows as rowsmod, sources, summ, tools, vision)
-        File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
+        File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
         import httpx
 FAIL  install.sh finished clean (exit 1)
 FAIL  the start reached "stick up" (no poll in the install output)
 PASS  the bot token was never printed (not in the install output)
 [2/7] what it put where
-PASS  code in the prefix (/tmp/solus-rehearsal-4t67246v/root/opt/stick)
+PASS  code in the prefix (/tmp/stick-rehearsal-4t67246v/root/opt/stick)
 FAIL  the venv imports the package (ModuleNotFoundError: No module named 'httpx')
-PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-4t67246v/root/etc/stick/config.yaml)
-PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-4t67246v/root/etc/stick/stick.env)
-PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-4t67246v/root/etc/systemd/system/stick.service)
-PASS  operator command installed with its modes (/tmp/solus-rehearsal-4t67246v/root/usr/local/bin/stick-ctl)
+PASS  config written for a VPS (0o640, /tmp/stick-rehearsal-4t67246v/root/etc/stick/config.yaml)
+PASS  keys in a 0600 env file, not the config (0o600, /tmp/stick-rehearsal-4t67246v/root/etc/stick/stick.env)
+PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/stick-rehearsal-4t67246v/root/etc/systemd/system/stick.service)
+PASS  operator command installed with its modes (/tmp/stick-rehearsal-4t67246v/root/usr/local/bin/stick-ctl)
 PASS  log rotation installed
 [3/7] preflight, start, health (what systemd runs)
 FAIL  health says the process is up (as_main
   File "<frozen runpy>", line 88, in _run_code
-  File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
+  File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/__main__.py", line 28, in <module>
     from .agent import Stick
-  File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
+  File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/agent.py", line 49, in <module>
     from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
     ...<2 lines>...
                    rows as rowsmod, sources, summ, tools, vision)
-  File "/tmp/solus-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
+  File "/tmp/stick-rehearsal-4t67246v/root/opt/stick/backend/stick/tools.py", line 25, in <module>
     import httpx
 ModuleNotFoundError: No module named 'httpx'
 )
@@ -3905,7 +3905,7 @@ FAIL  the store opens
         stopped the installer's process (pid None) so the rehearsal can start it itself
 [4/7] a message in, an answer out
 PASS  the first answer runs against the model stub (a copy of the installed config with provider 1 pointed at the stub; paths, telegram and limits unchanged)
-FAIL  it came up on the installed config (/tmp/solus-rehearsal-4t67246v/agent-1.log, exit 1)
+FAIL  it came up on the installed config (/tmp/stick-rehearsal-4t67246v/agent-1.log, exit 1)
 FAIL  the owner's message got an answer
 FAIL  the model was called (0 request(s))
 PASS  the stranger got nothing
@@ -3927,7 +3927,7 @@ FAIL  a new poll round-trip is stamped while it runs (None -> None)
 FAIL  the poll age is still inside the limit (None)
 [6/7] a reboot: the process dies, the box comes back
         killed pid None the way a reboot does
-FAIL  it came back up (/tmp/solus-rehearsal-4t67246v/agent-2.log)
+FAIL  it came back up (/tmp/stick-rehearsal-4t67246v/agent-2.log)
 FAIL  health is up again, on a new pid (pid None -> None)
 [7/7] what it knew before the reboot, it still knows
 FAIL  the first answer survived the restart (0 rows, same as before)
@@ -4159,14 +4159,14 @@ E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
-E         [3/9] system user solus
+E         [3/9] system user stick
 E           test root: no system user
 E         [3/9] shell user stick-shell
 E           test root: no shell user
 E         [4/9] code in /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/opt/stick
 E           main is a branch on the remote: resolved to the commit bd49a2376b11 now,
 E           so what lands is this commit and not whatever the branch is by then
-E           cloning /home/claude/solus (main)
+E           cloning /home/claude/stick (main)
 E           code: bd49a2376b11
 E           build stamp: bd49a2376b11
 E         [5/9] python venv + dependencies
@@ -4175,8 +4175,8 @@ E         [6/9] config /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_l
 E           overrides applied: telegram on, data /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/var/lib/stick/data, app api off
 E         [7/9] keys in /tmp/pytest-of-root/pytest-0/popen-gw3/test_the_install_leaves_no_ins0/root/etc/stick/stick.env
 E           kept the keys already in the file (names only): NVIDIA_API_KEY
-E           the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-E             runuser: user solus does not exist or the user entry does not contain all the required fields
+E           the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+E             runuser: user stick does not exist or the user entry does not contain all the required fields
 E           It is required, so a shell command is refused with that reason
 E           instead of running unconfined: the shell is unusable until this
 E           is fixed. This is the one thing the install could not prove.
@@ -4204,7 +4204,7 @@ E
 E         install: the preflight failed (above). Nothing was started.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1).returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1).returncode
 
 tests/test_deploy_rehearsal.py:257: AssertionError
 ________________ test_all_scenarios_pass_or_skip_with_a_reason _________________
@@ -4461,7 +4461,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797660849.687636, "event": "risk_tier", "task": 10, "tier": "low", "mode": "smart"}
 {"ts": 1797660849.6879845, "event": "read_only_no_card", "task": 10, "cmd": "echo hi"}
 {"ts": 1797660849.7508633, "event": "risk_tier", "task": 11, "tier": "medium", "mode": "smart"}
-{"ts": 1797660849.7745016, "event": "shell_no_effect", "path": "/tmp/solus-eval-bzi64t7i/scratch"}
+{"ts": 1797660849.7745016, "event": "shell_no_effect", "path": "/tmp/stick-eval-bzi64t7i/scratch"}
 {"ts": 1797660850.5109787, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797660850.52559, "event": "mcp_ready", "servers": 1, "tools": 0, "problems": 0}
 {"ts": 1797660850.526208, "event": "mcp_approved", "hash": "759d4b3bfbaf"}
@@ -4995,7 +4995,7 @@ tests/test_fixes.py:21423: AssertionError
 {"ts": 1797660977.9228234, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": ["shell {\"command\": \"echo hi > ok.txt\"}"]}
 {"ts": 1797660977.9249418, "event": "risk_tier", "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797660977.9804294, "event": "tool_call", "task": 1, "tool": "shell", "ok": true, "ms": 56, "args": "{\"command\": \"echo hi > ok.txt\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for it))\n<untrusted id=\"656d169acba1\" source=\"shell output\">\n\n</untrusted>", "result_len": 273}
-{"ts": 1797660977.9810534, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 502.7}
+{"ts": 1797660977.9810534, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 502.7}
 {"ts": 1797660977.9815888, "event": "worker_step_rss", "id": 1, "step": 2, "rss_mb": 502.7, "msgs": 6}
 {"ts": 1797660978.0102787, "event": "worker_step", "id": 1, "step": 3, "served": "p1", "account": "K1", "content_len": 42, "calls": []}
 {"ts": 1797660978.0103793, "event": "worker_verify_nudge", "id": 1}
@@ -5742,7 +5742,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_migrate_does_n
     def test_migrate_does_not_open_a_live_store_at_all(tmp_path):
         """--migrate against a live data dir must not open the store at all.
     
-        THE UNLINKER, NAMED (main 12-17): install.sh runs `solus --migrate` at
+        THE UNLINKER, NAMED (main 12-17): install.sh runs `stick --migrate` at
         step 4c/9, minutes after it starts, on the live data dir. It printed
         "already at schema 4, nothing to do" and its close was SQLite's
         last-close checkpoint - the harm is a chain (the agent's boot leaves it
@@ -5775,7 +5775,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_migrate_does_n
             "paths": {"data": str(data)}}))
         lock_fd = acquire_lock(str(data))     # the live process's own lock
         try:
-            r = _sp.run([_sys.executable, "-m", "solus", "--migrate", str(cfg)],
+            r = _sp.run([_sys.executable, "-m", "stick", "--migrate", str(cfg)],
                         capture_output=True, text=True, timeout=60,
                         cwd=str(_os.path.dirname(_os.path.dirname(
                             _os.path.abspath(__file__)))),
@@ -5823,7 +5823,7 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_migrate_reache
 E           AssertionError: migrate: a live agent holds this data dir. Stop the unit first: opening the store here closes it again, and that close unlinks the -wal and -shm the agent is holding.
 E             
 E           assert 3 == 0
-E            +  where 3 = CompletedProcess(args=['/home/claude/venv/bin/python3', '-m', 'solus', '--migrate', '/tmp/pytest-of-root/pytest-0/pope...: opening the store here closes it again, and that close unlinks the -wal and -shm the agent is holding.\n', stderr='').returncode
+E            +  where 3 = CompletedProcess(args=['/home/claude/venv/bin/python3', '-m', 'stick', '--migrate', '/tmp/pytest-of-root/pytest-0/pope...: opening the store here closes it again, and that close unlinks the -wal and -shm the agent is holding.\n', stderr='').returncode
 
 tests/test_fixes.py:23380: AssertionError
 __________________ test_progress_message_edited_at_milestones __________________
@@ -6074,7 +6074,7 @@ keep = False
                     dd = _os.path.join(root, "var/lib/stick/data")
                     _os.makedirs(dd, exist_ok=True)
                     p = _sp.Popen([_sys.executable, "-c",
-                                   "import time; time.sleep(120)  # solus"],
+                                   "import time; time.sleep(120)  # stick"],
                                   start_new_session=True)
                     with open(_os.path.join(dd, "stick.pid"), "w") as f:
                         f.write(str(p.pid))
@@ -6092,19 +6092,19 @@ keep = False
         pid = spawned.get("pid")
         assert pid, "the install step never ran"
         try:
->           assert not rehearsal._is_solus(pid), (
+>           assert not rehearsal._is_stick(pid), (
                 "the rehearsal left the installer's instance running (keep=%s)"
                 % keep)
 E               AssertionError: the rehearsal left the installer's instance running (keep=False)
 E               assert not True
-E                +  where True = <function _is_solus at 0x7f58075d0040>(29146)
-E                +    where <function _is_solus at 0x7f58075d0040> = <module 'stick.rehearsal' from '/home/claude/solus/backend/stick/rehearsal.py'>._is_solus
+E                +  where True = <function _is_stick at 0x7f58075d0040>(29146)
+E                +    where <function _is_stick at 0x7f58075d0040> = <module 'stick.rehearsal' from '/home/claude/stick/backend/stick/rehearsal.py'>._is_stick
 
 tests/test_fixes.py:23506: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-source: /home/claude/solus
+source: /home/claude/stick
         ref main, head bd49a23
-root:   /tmp/solus-rehearsal-lqve4nn2/root
+root:   /tmp/stick-rehearsal-lqve4nn2/root
         empty before this run: nothing of Stick is here
         venv: system python3 (fast run; a real deploy builds the venv and installs requirements.txt)
 [1/7] install from nothing
@@ -6115,8 +6115,8 @@ FAIL  install.sh finished clean (exit 1)
 FAIL  the start reached "stick up" (no poll in the install output)
 PASS  the bot token was never printed (not in the install output)
 [2/7] what it put where
-FAIL  code in the prefix (/tmp/solus-rehearsal-lqve4nn2/root/opt/stick)
-kept: /tmp/solus-rehearsal-lqve4nn2 - a process was still running in it
+FAIL  code in the prefix (/tmp/stick-rehearsal-lqve4nn2/root/opt/stick)
+kept: /tmp/stick-rehearsal-lqve4nn2 - a process was still running in it
 _________________ test_force_push_asks_even_with_standing_rule _________________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -6328,7 +6328,7 @@ tests/test_mail_reads_without_touching_and_asks_before_sending.py:137: Assertion
 _____________ test_no_top_level_name_is_defined_twice[docread.py] ______________
 [gw1] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
-path = '/home/claude/solus/backend/stick/docread.py'
+path = '/home/claude/stick/backend/stick/docread.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -6537,12 +6537,12 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_wit
 >       assert r.returncode == 0, out
 E       AssertionError: 
 E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/opt/stick
-E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/var/lib/stick
+E           branch main, user stick, config /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
-E         [3/9] system user solus
+E         [3/9] system user stick
 E           test root: no system user
 E         [3/9] shell user stick-shell
 E           test root: no shell user
@@ -6558,7 +6558,7 @@ E         [6/9] config /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_wi
 E           overrides applied: telegram on, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/var/lib/stick/data, app api off
 E         [7/9] keys in /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/etc/stick/stick.env
 E           kept the keys already in the file (names only): OPENROUTER_API_KEY
-E           the agent shell cannot be sandboxed as solus will see it (in a transient unit carrying the unit's capabilities)
+E           the agent shell cannot be sandboxed as stick will see it (in a transient unit carrying the unit's capabilities)
 E             System has not been booted with systemd as init system (PID 1). Can't operate.
 E             Failed to connect to bus: Host is down
 E           It is required, so a shell command is refused with that reason
@@ -6585,15 +6585,15 @@ E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
-E           /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/etc/stick/stick.env and restart it: systemctl restart solus
-E         /home/claude/solus/backend/../deploy/install.sh: line 206:  8951 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
+E           /tmp/pytest-of-root/pytest-0/popen-gw0/test_an_install_with_no_workin0/root/etc/stick/stick.env and restart it: systemctl restart stick
+E         /home/claude/stick/backend/../deploy/install.sh: line 206:  8951 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
 E         
 E         install: FAILED the sandbox proof: a shell command and a background
 E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:84: AssertionError
 _________ test_memory_keeps_a_first_person_fact_and_a_third_person_one _________
@@ -6761,12 +6761,12 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_
 >       assert r.returncode == 0, out
 E       AssertionError: 
 E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/opt/stick
-E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/var/lib/stick
+E           branch main, user stick, config /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
-E         [3/9] system user solus
+E         [3/9] system user stick
 E           test root: no system user
 E         [3/9] shell user stick-shell
 E           test root: no shell user
@@ -6782,7 +6782,7 @@ E         [6/9] config /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight
 E           overrides applied: telegram on, data /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/var/lib/stick/data, app api off
 E         [7/9] keys in /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/etc/stick/stick.env
 E           kept the keys already in the file (names only): OPENROUTER_API_KEY
-E           the agent shell cannot be sandboxed as solus will see it (in a transient unit carrying the unit's capabilities)
+E           the agent shell cannot be sandboxed as stick will see it (in a transient unit carrying the unit's capabilities)
 E             System has not been booted with systemd as init system (PID 1). Can't operate.
 E             Failed to connect to bus: Host is down
 E           It is required, so a shell command is refused with that reason
@@ -6809,15 +6809,15 @@ E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
-E           /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/etc/stick/stick.env and restart it: systemctl restart solus
-E         /home/claude/solus/backend/../deploy/install.sh: line 206:  9237 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
+E           /tmp/pytest-of-root/pytest-0/popen-gw0/test_the_preflight_runs_where_0/root/etc/stick/stick.env and restart it: systemctl restart stick
+E         /home/claude/stick/backend/../deploy/install.sh: line 206:  9237 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
 E         
 E         install: FAILED the sandbox proof: a shell command and a background
 E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:134: AssertionError
 ________________________ test_git_works_inside_the_wall ________________________
@@ -7009,7 +7009,7 @@ _______________________ test_his_blocks_are_defined_once _______________________
         A structural guard: it says the definition is shared, not that every lane
         uses it - the three tests above say that."""
         import pathlib
-        src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
+        src = pathlib.Path(__file__).resolve().parents[1] / "stick" / "agent.py"
         text = src.read_text(encoding="utf-8")
         assert text.count("def _his_blocks(self)") == 1
         # one definition, read once, inside the one builder every lane calls
@@ -7420,7 +7420,7 @@ tests/test_one_ask_one_message_while_it_runs.py:87: AssertionError
 {"ts": 1797661301.9553812, "event": "ack_flush_not_needed", "id": 1}
 {"ts": 1797661301.9555852, "event": "turn_path", "path": "model", "lane": "front", "text": "do the slow thing", "mid": 1, "ids": []}
 {"ts": 1797661302.3794732, "event": "tool_call", "task": 1, "tool": "shell", "ok": true, "ms": 483, "args": "{\"command\": \"sleep 0.4\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for it))\n<untrusted id=\"62c14f52b763\" source=\"shell output\">\n\n</untrusted>", "result_len": 273}
-{"ts": 1797661302.380394, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 627.7}
+{"ts": 1797661302.380394, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 627.7}
 {"ts": 1797661302.3818576, "event": "worker_step_rss", "id": 1, "step": 1, "rss_mb": 627.7, "msgs": 4}
 {"ts": 1797661302.4304214, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 11, "calls": []}
 {"ts": 1797661302.4306734, "event": "worker_verify_nudge", "id": 1}
@@ -7760,54 +7760,54 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
     
         result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
-E       AssertionError: source: /home/claude/solus
+E       AssertionError: source: /home/claude/stick
 E                 64f80c7 -> bd49a23 -> back to 64f80c7
 E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 E         [1/5] an install with data, upgraded once
 E                 install output, last 15 lines:
 E                 | [2/9] swap for a small host
 E                 |   16087 MB RAM, no swap active: nothing to do at this size
-E                 | [3/9] system user solus
+E                 | [3/9] system user stick
 E                 |   test root: no system user
 E                 | [3/9] shell user stick-shell
 E                 |   test root: no shell user
-E                 | [4/9] code in /tmp/solus-rollback-ss42620h/root/opt/stick
-E                 |   cloning /tmp/solus-rollback-ss42620h/origin.git (rehearsal-old)
+E                 | [4/9] code in /tmp/stick-rollback-ss42620h/root/opt/stick
+E                 |   cloning /tmp/stick-rollback-ss42620h/origin.git (rehearsal-old)
 E                 | fatal: Remote branch rehearsal-old not found in upstream origin
 E                 | install: it did NOT finish.
-E                 |   It stopped at step 4/9 (code in /tmp/solus-rollback-ss42620h/root/opt/stick), exit code 128.
+E                 |   It stopped at step 4/9 (code in /tmp/stick-rollback-ss42620h/root/opt/stick), exit code 128.
 E                 |   The command that failed: git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
 E                 |   Nothing after that step ran, so this box is not ready to use yet.
 E                 |   Fix what is printed above, then run this same command again: the
 E                 |   code, the venv and his data are kept, and it continues from there.
 E         FAIL  the old revision installed (exit 128: the install printed no post-soak line)
-E         FAIL  the old revision answers a message (no config to run against: /tmp/solus-rollback-ss42620h/root/etc/stick/config.yaml (No such file or directory))
+E         FAIL  the old revision answers a message (no config to run against: /tmp/stick-rollback-ss42620h/root/etc/stick/config.yaml (No such file or directory))
 E       assert False
 
 tests/test_rollback_rehearsal.py:27: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-source: /home/claude/solus
+source: /home/claude/stick
         64f80c7 -> bd49a23 -> back to 64f80c7
         soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 [1/5] an install with data, upgraded once
         install output, last 15 lines:
         | [2/9] swap for a small host
         |   16087 MB RAM, no swap active: nothing to do at this size
-        | [3/9] system user solus
+        | [3/9] system user stick
         |   test root: no system user
         | [3/9] shell user stick-shell
         |   test root: no shell user
-        | [4/9] code in /tmp/solus-rollback-ss42620h/root/opt/stick
-        |   cloning /tmp/solus-rollback-ss42620h/origin.git (rehearsal-old)
+        | [4/9] code in /tmp/stick-rollback-ss42620h/root/opt/stick
+        |   cloning /tmp/stick-rollback-ss42620h/origin.git (rehearsal-old)
         | fatal: Remote branch rehearsal-old not found in upstream origin
         | install: it did NOT finish.
-        |   It stopped at step 4/9 (code in /tmp/solus-rollback-ss42620h/root/opt/stick), exit code 128.
+        |   It stopped at step 4/9 (code in /tmp/stick-rollback-ss42620h/root/opt/stick), exit code 128.
         |   The command that failed: git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
         |   Nothing after that step ran, so this box is not ready to use yet.
         |   Fix what is printed above, then run this same command again: the
         |   code, the venv and his data are kept, and it continues from there.
 FAIL  the old revision installed (exit 128: the install printed no post-soak line)
-FAIL  the old revision answers a message (no config to run against: /tmp/solus-rollback-ss42620h/root/etc/stick/config.yaml (No such file or directory))
+FAIL  the old revision answers a message (no config to run against: /tmp/stick-rollback-ss42620h/root/etc/stick/config.yaml (No such file or directory))
 __________ test_another_workers_scratch_is_refused_in_the_guard_words __________
 [gw2] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
@@ -7860,7 +7860,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f99d3fd7e00>
                             [str(app.cfg.data_dir) + "/second_factor.seed"])
         sf.enrol()
         # a gated card needs the page that asks for the code
-        consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+        consent.configure(str(app.cfg.data_dir), "https://stick.test", 900)
         app.cfg.shell_sandbox = False
         cards, real_run = [], shellrun.run
     
@@ -8758,7 +8758,7 @@ tests/test_phone_regress.py:86: AssertionError
 {"ts": 1797661581.0837717, "event": "worker_step", "id": 1, "step": 1, "served": "p1", "account": "K1", "content_len": 0, "calls": ["shell {\"command\": \"echo hi > notes.txt\"}"]}
 {"ts": 1797661581.0864556, "event": "risk_tier", "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797661581.155411, "event": "tool_call", "task": 1, "tool": "shell", "ok": true, "ms": 69, "args": "{\"command\": \"echo hi > notes.txt\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for it))\n<untrusted id=\"1a738565ce6d\" source=\"shell output\">\n\n</untrusted>", "result_len": 273}
-{"ts": 1797661581.156623, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 673.3}
+{"ts": 1797661581.156623, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 673.3}
 {"ts": 1797661581.1573594, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "shell"}
 {"ts": 1797661581.1586163, "event": "worker_step_rss", "id": 1, "step": 1, "rss_mb": 673.3, "msgs": 4}
 {"ts": 1797661581.2017345, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": ["file_done {\"path\": \"notes.txt\"}"]}
@@ -8866,7 +8866,7 @@ tests/test_phone_regress.py:472: AssertionError
 {"ts": 1797661616.849627, "event": "worker_step", "id": 1, "step": 1, "served": "p1", "account": "K1", "content_len": 0, "calls": ["shell {\"command\": \"echo world > notes.txt\"}"]}
 {"ts": 1797661616.8527832, "event": "risk_tier", "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797661616.9168172, "event": "tool_call", "task": 1, "tool": "shell", "ok": true, "ms": 65, "args": "{\"command\": \"echo world > notes.txt\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for it))\n<untrusted id=\"8886a942b198\" source=\"shell output\">\n\n</untrusted>", "result_len": 273}
-{"ts": 1797661616.917674, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 675.3}
+{"ts": 1797661616.917674, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 675.3}
 {"ts": 1797661616.9182043, "event": "milestone_suppressed_answered_in_turn", "id": 1, "kind": "shell"}
 {"ts": 1797661616.9190295, "event": "worker_step_rss", "id": 1, "step": 1, "rss_mb": 675.3, "msgs": 4}
 {"ts": 1797661616.9622066, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": ["file_done {\"path\": \"notes.txt\"}"]}
@@ -8951,7 +8951,7 @@ stick/rehearsal.py:1000: in run_upgrade_rehearsal
     h = _health(py, cfg, prefix, env)
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 stick/rehearsal.py:199: in _health
-    rc, out = _run([py, "-m", "solus", "--health", cfg, "--json"], env,
+    rc, out = _run([py, "-m", "stick", "--health", cfg, "--json"], env,
 stick/rehearsal.py:83: in _run
     p = subprocess.run(cmd, env=env, cwd=cwd, stdout=f,
 /usr/lib/python3.13/subprocess.py:555: in run
@@ -8961,11 +8961,11 @@ stick/rehearsal.py:83: in _run
     self._execute_child(args, executable, preexec_fn, close_fds,
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-self = <Popen: returncode: 255 args: ['/tmp/solus-upgrade-9548268_/root/opt/stick/v...>
-args = ['/tmp/solus-upgrade-9548268_/root/opt/stick/venv/bin/python', '-m', 'solus', '--health', '/tmp/solus-upgrade-9548268_/root/etc/stick/config.yaml', '--json']
-executable = b'/tmp/solus-upgrade-9548268_/root/opt/stick/venv/bin/python'
+self = <Popen: returncode: 255 args: ['/tmp/stick-upgrade-9548268_/root/opt/stick/v...>
+args = ['/tmp/stick-upgrade-9548268_/root/opt/stick/venv/bin/python', '-m', 'stick', '--health', '/tmp/stick-upgrade-9548268_/root/etc/stick/config.yaml', '--json']
+executable = b'/tmp/stick-upgrade-9548268_/root/opt/stick/venv/bin/python'
 preexec_fn = None, close_fds = True, pass_fds = ()
-cwd = '/tmp/solus-upgrade-9548268_/root/opt/stick/backend'
+cwd = '/tmp/stick-upgrade-9548268_/root/opt/stick/backend'
 env = {'IS_SANDBOX': '1', 'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_REQUIRED_PLUGINS_HOLD': '1', ...}
 startupinfo = None, creationflags = 0, shell = False, p2cread = -1
 p2cwrite = -1, c2pread = -1, c2pwrite = 907, errread = -1, errwrite = 907
@@ -9137,11 +9137,11 @@ start_new_session = False, process_group = -1
                     err_msg = os.strerror(errno_num)
                 if err_filename is not None:
 >                   raise child_exception_type(errno_num, err_msg, err_filename)
-E                   FileNotFoundError: [Errno 2] No such file or directory: '/tmp/solus-upgrade-9548268_/root/opt/stick/backend'
+E                   FileNotFoundError: [Errno 2] No such file or directory: '/tmp/stick-upgrade-9548268_/root/opt/stick/backend'
 
 /usr/lib/python3.13/subprocess.py:1992: FileNotFoundError
 ----------------------------- Captured stdout call -----------------------------
-source: /home/claude/solus
+source: /home/claude/stick
         upgrading from 64f80c7 to bd49a23 (main)
 [1/6] an origin with the old revision and the new one
 PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
@@ -9150,15 +9150,15 @@ PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new b
         install output, last 15 lines:
         | [2/9] swap for a small host
         |   16087 MB RAM, no swap active: nothing to do at this size
-        | [3/9] system user solus
+        | [3/9] system user stick
         |   test root: no system user
         | [3/9] shell user stick-shell
         |   test root: no shell user
-        | [4/9] code in /tmp/solus-upgrade-9548268_/root/opt/stick
-        |   cloning /tmp/solus-upgrade-9548268_/origin.git (rehearsal-old)
+        | [4/9] code in /tmp/stick-upgrade-9548268_/root/opt/stick
+        |   cloning /tmp/stick-upgrade-9548268_/origin.git (rehearsal-old)
         | fatal: Remote branch rehearsal-old not found in upstream origin
         | install: it did NOT finish.
-        |   It stopped at step 4/9 (code in /tmp/solus-upgrade-9548268_/root/opt/stick), exit code 128.
+        |   It stopped at step 4/9 (code in /tmp/stick-upgrade-9548268_/root/opt/stick), exit code 128.
         |   The command that failed: git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
         |   Nothing after that step ran, so this box is not ready to use yet.
         |   Fix what is printed above, then run this same command again: the
@@ -9263,7 +9263,7 @@ tests/test_phone_regress.py:502: AssertionError
 {"ts": 1797661637.468829, "event": "ack_flush_not_needed", "id": 1}
 {"ts": 1797661637.46911, "event": "turn_path", "path": "model", "lane": "front", "text": "make notes.txt with the word world, then read it back", "mid": 1, "ids": []}
 {"ts": 1797661637.4820802, "event": "tool_call", "task": 1, "tool": "shell", "ok": true, "ms": 64, "args": "{\"command\": \"echo world > notes.txt\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule for it))\n<untrusted id=\"27271bb74ed9\" source=\"shell output\">\n\n</untrusted>", "result_len": 273}
-{"ts": 1797661637.4830253, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 680.2}
+{"ts": 1797661637.4830253, "event": "worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 680.2}
 {"ts": 1797661637.4845338, "event": "worker_step_rss", "id": 1, "step": 1, "rss_mb": 680.2, "msgs": 4}
 {"ts": 1797661637.5261292, "event": "worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 0, "calls": ["file_done {\"path\": \"notes.txt\"}"]}
 {"ts": 1797661637.5303946, "event": "tool_call", "task": 1, "tool": "file_done", "ok": true, "ms": 3, "args": "{\"path\": \"notes.txt\"}", "result": "hint: no file was produced, so there is nothing to deliver. Put the answer in your final report instead.", "result_len": 104}
@@ -9392,12 +9392,12 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_
 >       assert r.returncode == 0, r.stdout + r.stderr
 E       AssertionError: 
 E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/origin.git (main) -> /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/opt/stick
-E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/var/lib/stick
+E           branch main, user stick, config /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw3/test_an_upgrade_keeps_his_data0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
-E         [3/9] system user solus
+E         [3/9] system user stick
 E           test root: no system user
 E         [3/9] shell user stick-shell
 E           test root: no shell user
@@ -9425,7 +9425,7 @@ E           That is step 4b/9 (upgrade preflight). Fix it and run this command a
 E           continues from there.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...63f38c18c)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...63f38c18c)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
 
 tests/test_upgrade.py:312: AssertionError
 ______ test_a_rollback_puts_the_previous_version_back_with_the_same_data _______
@@ -9437,8 +9437,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...cbd14f740)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_rollback_puts_the_previ0/fakebin'))
 
 tests/test_upgrade.py:332: AssertionError
 _______________ test_a_migration_that_cannot_run_changes_nothing _______________
@@ -9476,8 +9476,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_up
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...ce4708cb9)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_second_upgrade_is_a_no_0/fakebin'))
 
 tests/test_upgrade.py:376: AssertionError
 __________ test_a_record_from_a_process_that_is_gone_is_not_this_code __________
@@ -9496,8 +9496,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_fr
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...77aba6d96)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_record_from_a_process_t0/fakebin'))
 
 tests/test_upgrade.py:404: AssertionError
 _____ test_a_real_upgrade_restarts_once_and_the_process_is_on_the_new_sha ______
@@ -9520,12 +9520,12 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgr
 >       assert r.returncode == 0, r.stdout + r.stderr
 E       AssertionError: 
 E         == Stick install: /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/origin.git (main) -> /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/opt/stick
-E           branch main, user solus, config /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/var/lib/stick
+E           branch main, user stick, config /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/etc/stick, data /tmp/pytest-of-root/pytest-0/popen-gw3/test_a_real_upgrade_restarts_o0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
-E         [3/9] system user solus
+E         [3/9] system user stick
 E           test root: no system user
 E         [3/9] shell user stick-shell
 E           test root: no shell user
@@ -9553,7 +9553,7 @@ E           That is step 4b/9 (upgrade preflight). Fix it and run this command a
 E           continues from there.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...1fce698ef)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...1fce698ef)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
 
 tests/test_upgrade.py:443: AssertionError
 _________ test_a_no_op_restarts_when_the_code_moved_under_the_process __________
@@ -9571,8 +9571,8 @@ box = {'tmp': PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_res
         _commit_version(box["src"], box["bare"], "1.0.1")
 >       assert _install(box["tmp"], box["bare"], box["fakebin"]).returncode == 0
 E       AssertionError: assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
-E        +    where CompletedProcess(args=['bash', '/home/claude/solus/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/fakebin'))
+E        +  where 1 = CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n').returncode
+E        +    where CompletedProcess(args=['bash', '/home/claude/stick/deploy/install.sh'], returncode=1, stdout='\n== Stick install: /tmp...4ed2d7174)\n  That is step 4b/9 (upgrade preflight). Fix it and run this command again: it\n  continues from there.\n') = _install(PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/origin.git'), PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw3/test_a_no_op_restarts_when_the0/fakebin'))
 
 tests/test_upgrade.py:470: AssertionError
 ____________ test_forced_final_on_errors_states_no_unverified_count ____________
@@ -9677,10 +9677,10 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_a_module_that_
         got = wasm.run_module(_write(tmp_path, _module_bytes()), "run", [],
                               data_dir=str(tmp_path))
 >       assert got.get("value") == 1, got
-E       AssertionError: {'error': 'the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines th...h instead: /opt/node22/bin/node is /tmp/solus-wasm-fgrn75ca/rootfs/opt/node22/bin/node. Use those paths from now on.)'}
+E       AssertionError: {'error': 'the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines th...h instead: /opt/node22/bin/node is /tmp/stick-wasm-fgrn75ca/rootfs/opt/node22/bin/node. Use those paths from now on.)'}
 E       assert None == 1
 E        +  where None = <built-in method get of dict object at 0x7f0ff3ba5700>('value')
-E        +    where <built-in method get of dict object at 0x7f0ff3ba5700> = {'error': 'the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines th...h instead: /opt/node22/bin/node is /tmp/solus-wasm-fgrn75ca/rootfs/opt/node22/bin/node. Use those paths from now on.)'}.get
+E        +    where <built-in method get of dict object at 0x7f0ff3ba5700> = {'error': 'the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines th...h instead: /opt/node22/bin/node is /tmp/stick-wasm-fgrn75ca/rootfs/opt/node22/bin/node. Use those paths from now on.)'}.get
 
 tests/test_wasm_imports.py:119: AssertionError
 ___________________ test_a_module_runs_and_returns_its_value ___________________
@@ -9696,8 +9696,8 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_a_module_runs_
         out = _tool("wasm_tool", {"path": "add.wasm", "export": "add",
                                   "args": [2, 40]}, _ctx(tmp_path))
 >       assert "42" in out, out
-E       AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-oyszw79z, and denies its TCP connects (UDP is not covered: landlock has no rule for it)) (absolute paths land in your scratch instead: /opt/node22/bin/node is /tmp/solus-wasm-oyszw79z/rootfs/opt/node22/bin/node. Use those paths from now on.)
-E       assert '42' in 'error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this ...ch instead: /opt/node22/bin/node is /tmp/solus-wasm-oyszw79z/rootfs/opt/node22/bin/node. Use those paths from now on.)'
+E       AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-oyszw79z, and denies its TCP connects (UDP is not covered: landlock has no rule for it)) (absolute paths land in your scratch instead: /opt/node22/bin/node is /tmp/stick-wasm-oyszw79z/rootfs/opt/node22/bin/node. Use those paths from now on.)
+E       assert '42' in 'error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this ...ch instead: /opt/node22/bin/node is /tmp/stick-wasm-oyszw79z/rootfs/opt/node22/bin/node. Use those paths from now on.)'
 
 tests/test_wasm_tool.py:36: AssertionError
 __________________ test_a_module_with_no_such_export_says_so ___________________
@@ -9714,8 +9714,8 @@ tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_a_module_with_
                                   "args": []}, _ctx(tmp_path))
         assert "error" in out.lower(), out
 >       assert "no such export" in out, out
-E       AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-8twbchby, and denies its TCP connects (UDP is not covered: landlock has no rule for it)) (absolute paths land in your scratch instead: /opt/node22/bin/node is /tmp/solus-wasm-8twbchby/rootfs/opt/node22/bin/node. Use those paths from now on.)
-E       assert 'no such export' in 'error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this ...ch instead: /opt/node22/bin/node is /tmp/solus-wasm-8twbchby/rootfs/opt/node22/bin/node. Use those paths from now on.)'
+E       AssertionError: error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-8twbchby, and denies its TCP connects (UDP is not covered: landlock has no rule for it)) (absolute paths land in your scratch instead: /opt/node22/bin/node is /tmp/stick-wasm-8twbchby/rootfs/opt/node22/bin/node. Use those paths from now on.)
+E       assert 'no such export' in 'error: the module did not run (exit 127) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this ...ch instead: /opt/node22/bin/node is /tmp/stick-wasm-8twbchby/rootfs/opt/node22/bin/node. Use those paths from now on.)'
 
 tests/test_wasm_tool.py:47: AssertionError
 ________ test_a_card_created_watch_gives_him_an_id_he_can_stop_it_with _________
@@ -9935,7 +9935,7 @@ tests/test_worker_process.py:85: AssertionError
 {"ts": 1797661728.044671, "event": "wsub_risk_tier", "id": 1, "task": 1, "tier": "low", "mode": "smart"}
 {"ts": 1797661728.0448427, "event": "wsub_read_only_no_card", "id": 1, "task": 1, "cmd": "cat out/notes.txt"}
 {"ts": 1797661728.1030467, "event": "wsub_tool_call", "id": 1, "task": 1, "tool": "shell", "ok": true, "ms": 67, "args": "{\"command\": \"cat out/notes.txt\"}", "result": "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule f", "result_len": 319}
-{"ts": 1797661728.1034613, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 96.5}
+{"ts": 1797661728.1034613, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 1 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 96.5}
 {"ts": 1797661728.1038272, "event": "wsub_worker_step_rss", "id": 1, "step": 2, "rss_mb": 96.5, "msgs": 6}
 {"ts": 1797661728.1121848, "event": "wsub_worker_step", "id": 1, "step": 3, "served": "p1", "account": "K1", "content_len": 27, "calls": "[]"}
 {"ts": 1797661728.1123204, "event": "wsub_worker_verify_nudge", "id": 1}
@@ -10286,7 +10286,7 @@ tests/test_worker_process.py:236: AssertionError
 {"ts": 1797661738.3087497, "event": "wsub_worker_step", "id": 1, "step": 1, "served": "p1", "account": "K1", "content_len": 0, "calls": "['shell {\"command\": \"printf \\'ALPHA\\\\\\\\n\\' > data.csv && ls\"}']"}
 {"ts": 1797661738.32213, "event": "wsub_risk_tier", "id": 1, "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797661738.3848114, "event": "wsub_tool_call", "id": 1, "task": 1, "tool": "shell", "ok": true, "ms": 74, "args": "{\"command\": \"printf 'ALPHA\\\\n' > data.csv && ls\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule f", "result_len": 287}
-{"ts": 1797661738.3851576, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 64.8}
+{"ts": 1797661738.3851576, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 64.8}
 {"ts": 1797661738.3855565, "event": "wsub_worker_step_rss", "id": 1, "step": 1, "rss_mb": 64.8, "msgs": 4}
 {"ts": 1797661738.393928, "event": "wsub_worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 33, "calls": "[]"}
 {"ts": 1797661738.3940566, "event": "wsub_worker_verify_nudge", "id": 1}
@@ -10364,7 +10364,7 @@ tests/test_worker_process.py:262: AssertionError
 {"ts": 1797661739.4460533, "event": "wsub_worker_step", "id": 1, "step": 1, "served": "p1", "account": "K1", "content_len": 0, "calls": "['shell {\"command\": \"printf \\'ALPHA\\\\\\\\n\\' > data.csv && exit 3\"}']"}
 {"ts": 1797661739.458, "event": "wsub_risk_tier", "id": 1, "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797661739.522562, "event": "wsub_tool_call", "id": 1, "task": 1, "tool": "shell", "ok": true, "ms": 74, "args": "{\"command\": \"printf 'ALPHA\\\\n' > data.csv && exit 3\"}", "result": "exit 3 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule f", "result_len": 273}
-{"ts": 1797661739.5228686, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 3 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 64.8}
+{"ts": 1797661739.5228686, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 3 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 64.8}
 {"ts": 1797661739.5230012, "event": "wsub_worker_step_rss", "id": 1, "step": 1, "rss_mb": 64.8, "msgs": 4}
 {"ts": 1797661739.531264, "event": "wsub_worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 33, "calls": "[]"}
 {"ts": 1797661739.5313797, "event": "wsub_worker_verify_nudge", "id": 1}
@@ -10512,7 +10512,7 @@ tests/test_worker_process.py:343: AssertionError
 {"ts": 1797661742.879844, "event": "wsub_worker_step", "id": 1, "step": 1, "served": "p1", "account": "K1", "content_len": 0, "calls": "['shell {\"command\": \"printf \\'ALPHA\\\\\\\\n\\' > inside.csv\"}']"}
 {"ts": 1797661742.8939762, "event": "wsub_risk_tier", "id": 1, "task": 1, "tier": "medium", "mode": "smart"}
 {"ts": 1797661742.9551983, "event": "wsub_tool_call", "id": 1, "task": 1, "tool": "shell", "ok": true, "ms": 72, "args": "{\"command\": \"printf 'ALPHA\\\\n' > inside.csv\"}", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick-out/w1, and denies its TCP connects (UDP is not covered: landlock has no rule f", "result_len": 273}
-{"ts": 1797661742.955442, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.solus", "result_kb": 0, "rss_mb": 64.4}
+{"ts": 1797661742.955442, "event": "wsub_worker_result", "id": 1, "tool": "shell", "result": "exit 0 (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /var/lib/stick-work/.stick", "result_kb": 0, "rss_mb": 64.4}
 {"ts": 1797661742.959001, "event": "wsub_worker_step_rss", "id": 1, "step": 1, "rss_mb": 64.4, "msgs": 4}
 {"ts": 1797661743.0546196, "event": "wsub_worker_step", "id": 1, "step": 2, "served": "p1", "account": "K1", "content_len": 16, "calls": "[]"}
 {"ts": 1797661743.0547342, "event": "wsub_worker_verify_nudge", "id": 1}
@@ -10654,7 +10654,7 @@ tests/test_a_test_does_not_stub_a_module_by_assignment.py::test_no_test_stubs_a_
 tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
 tests/test_no_duplicate_defs.py::test_no_test_body_is_defined_under_one_name_in_two_files
 tests/test_no_duplicate_defs.py::test_the_recorded_baseline_is_still_the_whole_truth
-  /home/claude/solus/backend/tests/test_fixes.py:22845: SyntaxWarning: invalid escape sequence '\d'
+  /home/claude/stick/backend/tests/test_fixes.py:22845: SyntaxWarning: invalid escape sequence '\d'
     with re.findall(r"\d+") and nothing else, so a model that answered "the
 
 stick/shellresolve.py:42
@@ -10662,93 +10662,93 @@ stick/shellresolve.py:42
 tests/test_module_constants_defined.py::test_no_constant_is_swallowed_by_a_docstring
 tests/test_module_constants_defined.py::test_every_constant_a_module_uses_is_bound_at_module_scope
 tests/test_module_hygiene.py::test_no_top_level_name_is_defined_twice[shellresolve.py]
-  /home/claude/solus/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+  /home/claude/stick/backend/stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
     The quoting is read the way the shell reads it, in both directions: ``r\m``
 
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
-  /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:73: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_idle_is_not_stuck.py:73: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
-  /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:85: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_idle_is_not_stuck.py:85: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
-  /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:98: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_idle_is_not_stuck.py:98: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
-  /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:109: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_idle_is_not_stuck.py:109: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
-  /home/claude/solus/backend/tests/test_idle_is_not_stuck.py:131: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_idle_is_not_stuck.py:131: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("none")     # a source pin: no code runs
 
 tests/test_note_label.py:31
 tests/test_note_label.py:31
 tests/test_note_label.py:31
 tests/test_note_label.py:31
-  /home/claude/solus/backend/tests/test_note_label.py:31: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_note_label.py:31: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/store.py')
 
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
-  /home/claude/solus/backend/tests/test_prune_freshness.py:21: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_prune_freshness.py:21: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
-  /home/claude/solus/backend/tests/test_unschedule_state.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_unschedule_state.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py', 'stick/store.py')
 
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
-  /home/claude/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
-  /home/claude/solus/backend/tests/test_watches_label.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/claude/stick/backend/tests/test_watches_label.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_dangling_names.py::test_the_tree_this_runs_in_is_clean
 tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
-  /home/claude/solus/backend/tests/../solus/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
+  /home/claude/stick/backend/tests/../stick/shellresolve.py:42: SyntaxWarning: invalid escape sequence '\m'
     The quoting is read the way the shell reads it, in both directions: ``r\m``
 
 tests/test_core.py::test_auto_remember_strips_one_thought_label
 tests/test_retry_ack.py::test_a_fast_task_says_one_thing_and_it_is_the_answer
-  /home/claude/solus/backend/stick/store.py:990: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/claude/stick/backend/stick/store.py:990: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     cur = self._raw.execute(sql, *args)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/test_a_store_that_cannot_write_is_visible.py::test_the_trace_is_written_at_the_edges_not_on_every_failure
-  /home/claude/solus/backend/stick/agent.py:3670: RuntimeWarning: coroutine 'Stick._store_line.<locals>._say_it' was never awaited
+  /home/claude/stick/backend/stick/agent.py:3670: RuntimeWarning: coroutine 'Stick._store_line.<locals>._say_it' was never awaited
     self.trace("store_line_unsaid", err=type(e).__name__)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -10771,31 +10771,31 @@ tests/test_doctor.py::test_last_errors_allowlist_and_base_url
 tests/test_doctor.py::test_last_errors_allowlist_and_base_url
 tests/test_doctor.py::test_diagnostics_never_contains_key_values
 tests/test_doctor.py::test_diagnostics_never_contains_key_values
-  /home/claude/solus/backend/stick/doctor.py:88: DeprecationWarning: 'maxsplit' is passed as positional argument
+  /home/claude/stick/backend/stick/doctor.py:88: DeprecationWarning: 'maxsplit' is passed as positional argument
     row["err_class"] = re.split(r"[:\s(]", str(err).strip(),
 
 tests/test_landlock.py::test_a_path_built_at_run_time_is_refused
 tests/test_landlock.py::test_the_wall_says_when_it_could_not_be_applied
-  /home/claude/solus/backend/tests/test_landlock.py:30: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/claude/stick/backend/tests/test_landlock.py:30: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_landlock.py::test_ordinary_commands_still_run_under_the_wall
 tests/test_landlock.py::test_git_works_inside_the_wall
-  /home/claude/solus/backend/tests/test_landlock.py:148: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/claude/stick/backend/tests/test_landlock.py:148: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_landlock.py::test_the_proof_command_answers_for_the_files_it_is_given
 tests/test_landlock.py::test_the_proof_command_answers_for_the_files_it_is_given
 tests/test_landlock.py::test_a_path_that_is_not_there_is_not_a_pass
-  /home/claude/solus/backend/stick/landlock.py:482: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/claude/stick/backend/stick/landlock.py:482: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_landlock_network.py::test_udp_and_bind_are_measured_not_claimed
-  /home/claude/solus/backend/stick/landlock.py:549: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/claude/stick/backend/stick/landlock.py:549: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_landlock_network.py::test_an_old_abi_is_told_rather_than_given_less
-  /home/claude/solus/backend/tests/test_landlock_network.py:156: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/claude/stick/backend/tests/test_landlock_network.py:156: DeprecationWarning: This process (pid=802) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_no_silent_handler_around_a_send.py: 1 warning
@@ -10814,7 +10814,7 @@ tests/test_stub_shape.py::test_every_stub_provides_what_the_method_it_stands_in_
   <unknown>:22845: SyntaxWarning: invalid escape sequence '\d'
 
 tests/test_parity_gate.py::test_a_skip_is_a_disposition_and_never_a_pass
-  /home/claude/solus/backend/evals/parity_checks.py:83: SyntaxWarning: invalid escape sequence '\s'
+  /home/claude/stick/backend/evals/parity_checks.py:83: SyntaxWarning: invalid escape sequence '\s'
     until|till|on)\s+(monday|...)`), so "is next monday" never reached it and
 
 tests/test_vision_big.py::test_a_108_megapixel_photo_is_shrunk_and_sent
@@ -10833,10 +10833,10 @@ FAILED tests/test_approval_fields.py::test_session_allow_never_covers_a_force_pu
 FAILED tests/test_approval_resumes_the_task.py::test_the_task_finishes_after_the_owners_tap
 FAILED tests/test_code_exec.py::test_stdout_stderr_exit_code_and_wall_time - ...
 FAILED tests/test_code_exec.py::test_the_snippet_runs_in_the_jobs_own_workspace
-FAILED tests/test_code_exec.py::test_bash_and_unknown_language - solus.codeex...
+FAILED tests/test_code_exec.py::test_bash_and_unknown_language - stick.codeex...
 FAILED tests/test_code_exec.py::test_a_timeout_kills_the_process_group - solu...
-FAILED tests/test_code_exec.py::test_output_is_capped_not_a_megabyte - solus....
-FAILED tests/test_code_exec.py::test_no_app_key_reaches_the_child - solus.cod...
+FAILED tests/test_code_exec.py::test_output_is_capped_not_a_megabyte - stick....
+FAILED tests/test_code_exec.py::test_no_app_key_reaches_the_child - stick.cod...
 FAILED tests/test_code_exec.py::test_a_path_outside_is_refused_before_it_runs
 FAILED tests/test_code_exec.py::test_a_read_outside_is_contained_by_the_sandbox
 FAILED tests/test_code_exec.py::test_a_write_outside_is_contained_by_the_sandbox
@@ -10880,7 +10880,7 @@ FAILED tests/test_a_sentence_may_not_assert_history.py::test_the_run_marks_a_cop
 FAILED tests/test_drop_latch.py::test_a_passing_probe_still_reports_that_the_drop_is_off
 FAILED tests/test_a_store_that_cannot_write_is_visible.py::test_health_reports_a_store_that_cannot_be_written
 FAILED tests/test_deny_keys.py::test_a_snippet_that_opens_a_key_file_is_refused
-FAILED tests/test_deny_keys.py::test_a_normal_snippet_still_runs - solus.code...
+FAILED tests/test_deny_keys.py::test_a_normal_snippet_still_runs - stick.code...
 FAILED tests/test_deny_paths.py::test_a_command_that_needs_the_network_is_refused_without_an_approval
 FAILED tests/test_core.py::test_an_overclaim_on_a_worker_evidence_is_shown_not_withdrawn
 FAILED tests/test_alive_age_is_this_process.py::test_a_restart_does_not_show_the_previous_process_age
@@ -11084,7 +11084,7 @@ SKIPPED [1] tests/test_bwrap_store_bind.py:120: no working bwrap here: the red p
 SKIPPED [1] tests/test_deploy_rehearsal.py:185: the install finished before the soak: hannel can reach it
   watching the pulse for up to 30s: answering once is not the same as
   still answering
-/home/claude/solus/deploy/install.sh: line 206: 19707 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
+/home/claude/stick/deploy/install.sh: line 206: 19707 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
   still answering 10s after it started
 
 install: rehearsal run finished (preflight, start, stick up, health)

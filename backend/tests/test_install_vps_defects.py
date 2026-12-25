@@ -194,7 +194,7 @@ def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
     bin_dir.mkdir()
     _venv_shim(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
-    # a journal with nothing about solus, which is what the box had
+    # a journal with nothing about stick, which is what the box had
     _shim(bin_dir, "journalctl", "#!/bin/sh\nexit 0\n")
     _shim(bin_dir, "runuser", "#!/bin/sh\n"
           'while [ "$1" != "--" ]; do shift; done\n'
@@ -584,7 +584,7 @@ def test_the_options_it_knows_work_in_any_order(tmp_path):
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
     _venv_shim(bin_dir)
-    secrets = tmp_path / "solus-secrets"
+    secrets = tmp_path / "stick-secrets"
     secrets.write_text("STICK_TG_TOKEN=999:from-file\nSTICK_TG_USER_ID=777\n")
     os.chmod(secrets, 0o600)
     env = _env(tmp_path, repo, bin_dir)

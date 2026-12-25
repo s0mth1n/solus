@@ -78,7 +78,7 @@ def _mem_total_mb() -> int:
 # A Chromium profile carries the cookies of everything it has visited, so one
 # shared profile means a login made on one site is present on the next site the
 # agent opens. The jar is keyed by the site's registrable domain, which comes
-# from the public suffix list shipped as data (solus/data/
+# from the public suffix list shipped as data (stick/data/
 # vendor/public_suffix_list.dat, MPL 2.0, pulled from
 # https://publicsuffix.org/list/public_suffix_list.dat). The list is the only
 # thing that makes the keying correct rather than approximately safe: a login
@@ -1450,7 +1450,7 @@ async def _settle(b: Browser, wait: float = 0.6):
 
 def _by_id(v) -> str:
     try:
-        return f'[data-solus-id="{int(v)}"]'
+        return f'[data-stick-id="{int(v)}"]'
     except (TypeError, ValueError):
         return ""
 

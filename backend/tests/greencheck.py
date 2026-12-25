@@ -138,7 +138,7 @@ def _tracer(files, sink):
 
     Filenames are compared after realpath: a test module that puts ".." on
     sys.path imports the same file under a path that is not string-equal to
-    the declared one ("/x/tests/../solus/agent.py"), and comparing raw
+    the declared one ("/x/tests/../stick/agent.py"), and comparing raw
     strings silently reported that the code under test never ran. That is
     the same failure this whole row is about, so it is fixed rather than
     documented away.

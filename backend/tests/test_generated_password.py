@@ -23,7 +23,7 @@ import pytest
 
 from stick import consent, secrets
 
-PUBLIC = "https://solus.test"
+PUBLIC = "https://stick.test"
 
 
 @pytest.fixture(autouse=True)

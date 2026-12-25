@@ -281,8 +281,8 @@ def run(language: str, code: str, cwd: str, *,
         except (KeyError, AttributeError, OSError):     # noqa: BLE001
             pass
         cmd = f"{shlex.quote(interp)} {shlex.quote(script)}"
-        with tempfile.TemporaryFile(prefix="solus-code-out-") as fo, \
-                tempfile.TemporaryFile(prefix="solus-code-err-") as fe:
+        with tempfile.TemporaryFile(prefix="stick-code-out-") as fo, \
+                tempfile.TemporaryFile(prefix="stick-code-err-") as fe:
             t0 = time.monotonic()
             rc, note = shellrun.run(
                 cmd, cwd, timeout, fo, err_file=fe, env_extra=env_extra,

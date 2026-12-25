@@ -39,7 +39,7 @@ def _menu(tg):
         if method == "setMyCommands":
             sent.update(kwargs["json"])
             return True
-        return {"username": "solus_bot"}
+        return {"username": "stick_bot"}
 
     tg._post = _post
     run(tg.setup())

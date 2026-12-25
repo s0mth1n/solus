@@ -234,12 +234,12 @@ def _group_updates(cid=500):
 
 def test_group_observe_buffers_unmentioned_and_context_on_mention():
     tg = Telegram("tok", [42])
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     msg = _group_updates()
     updates = [msg(1, "anyone up for badminton sunday?"),
                msg(2, "court 3 is free at 5"),
                msg(3, "bring the good racket"),
-               msg(4, "@solusbot remind me saturday to book it")]
+               msg(4, "@stickbot remind me saturday to book it")]
 
     async def post(method, **kw):
         if method == "getUpdates":
@@ -258,7 +258,7 @@ def test_group_observe_buffers_unmentioned_and_context_on_mention():
     assert "badminton sunday" in ctx[0] and ctx[0].startswith("Ann: ")
     assert "court 3 is free at 5" in ctx[1]
     # the buffer drained with the turn: the next mention starts clean
-    updates.append(msg(5, "@solusbot and again"))
+    updates.append(msg(5, "@stickbot and again"))
     got2 = run(tg.poll())
     assert "group_context" not in got2[0]
     run(tg.close())
@@ -266,7 +266,7 @@ def test_group_observe_buffers_unmentioned_and_context_on_mention():
 
 def test_group_observe_reply_to_bot_also_gets_context():
     tg = Telegram("tok", [42])
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     msg = _group_updates()
     updates = [msg(1, "the invoice finally came"),
                msg(2, "how much was it?", reply_bot=True)]
@@ -287,7 +287,7 @@ def test_group_observe_never_persisted_and_dm_unchanged(tmp_path):
     from stick.store import Store
     st = Store(str(tmp_path))
     tg = Telegram("tok", [42], st)
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     msg = _group_updates()
     updates = [msg(1, "secret group chatter"),
                msg(2, "plain dm text", uid=42)]
@@ -321,14 +321,14 @@ def test_group_observe_never_persisted_and_dm_unchanged(tmp_path):
 
 def test_forum_thread_id_rides_inbound_to_outbound():
     tg = Telegram("tok", [42])
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     tg.chat_id = 500
     sent = []
 
     async def post(method, **kw):
         if method == "getUpdates":
             return [{"update_id": 1, "message": {
-                "message_id": 9, "text": "@solusbot ping",
+                "message_id": 9, "text": "@stickbot ping",
                 "from": {"id": 42, "first_name": "Ann"},
                 "chat": {"id": 500, "type": "supergroup"},
                 "message_thread_id": 7}}]

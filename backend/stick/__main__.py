@@ -33,7 +33,7 @@ from .telegram import Telegram
 
 
 def acquire_lock(data_dir: str):
-    """One process per data dir: a second solus against the same db
+    """One process per data dir: a second stick against the same db
     corrupts state and double-answers. Where fcntl is missing the lock is
     skipped (embedded hosts run one agent per app anyway)."""
     os.makedirs(data_dir, exist_ok=True)
@@ -390,7 +390,7 @@ async def amain() -> None:
     if _note:
         print(_note, flush=True)
 
-    # one process per data dir: a second solus against the same db corrupts
+    # one process per data dir: a second stick against the same db corrupts
     # state and double-answers messages (seen during a deploy restart)
     lock_fd = acquire_lock(cfg.data_dir)  # noqa: F841 (held for life)
     try:                       # health reads it; the lock is the real proof
@@ -541,7 +541,7 @@ if __name__ == "__main__":
     # not change the umask of a process this program does not own.
     privatefs.harden()
     if sys.argv[1:2] == ["doctor"] or "--doctor" in sys.argv:
-        # solus doctor [config] [--fix] [--json]: the checks, and the safe
+        # stick doctor [config] [--fix] [--json]: the checks, and the safe
         # repairs. Never starts the agent.
         from . import doctor as doctor_mod
         _a = [a for a in sys.argv[1:]

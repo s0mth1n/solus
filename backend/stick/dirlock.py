@@ -6,7 +6,7 @@ did not stop a second process from opening the same database: a root-side loop
 calling a tier explain against /var/lib/stick/data opened the store read-write
 every five to ten seconds, replaced the WAL under the running service, and left
 three orphan WALs on disk with nothing said about any of them. A lock only
-binds the code that takes it, and the only code taking it was `solus` itself.
+binds the code that takes it, and the only code taking it was `stick` itself.
 
 So the claim moves to where every writer has to pass: the Store. It takes an
 exclusive claim before it opens the database, and a second writable Store -
@@ -49,7 +49,7 @@ except ImportError:                  # not a POSIX host: no lock to take
     fcntl = None
 
 #: the sentence that was already true, and that operators already understand
-BUSY = ("another solus process already holds {path}; refusing to start")
+BUSY = ("another stick process already holds {path}; refusing to start")
 
 #: errno names that mean "this filesystem cannot do flock", not "busy"
 _NO_LOCK_ERRNOS = {"ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"}

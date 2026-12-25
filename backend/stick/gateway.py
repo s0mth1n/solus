@@ -979,7 +979,7 @@ class Gateway:
                 "object": "list",
                 "data": [{"id": m, "object": "model",
                           "created": int(time.time()),
-                          "owned_by": "solus-gateway"}
+                          "owned_by": "stick-gateway"}
                          for m in self.pool.known_models()]})
             return
         if method == "POST" and path in ("/v1/chat/completions",

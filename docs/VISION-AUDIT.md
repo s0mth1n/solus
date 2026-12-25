@@ -24,7 +24,7 @@ The five partials and three absences are filed as issues; the stale "not built" 
 
 ## The worst gaps
 
-1. **VISION.md has no guard at all** (issue #23, carried over from the archive's #119 during the rebuild). 86 bullets, zero claim markers, and `docs_truth.py` does not open the file. Every other doc the owner judges solus by is checked; the spec they are all measured against is not.
+1. **VISION.md has no guard at all** (issue #23, carried over from the archive's #119 during the rebuild). 86 bullets, zero claim markers, and `docs_truth.py` does not open the file. Every other doc the owner judges stick by is checked; the spec they are all measured against is not.
 2. **"Nothing streams" is false** (rule 63). `agent.py:24345` streams model deltas to the app on every ordinary turn, and `tests/test_stream_text_display.py` pins that it does. The chat channel still sends one whole answer, so the rule is half true and stated as whole.
 3. **"Never a phone app" is false** (rule 78). The tree ships `android/` (78 files, `MainActivity.kt`, `AgentApi.kt`), `stick/phone.py`, and two open PRs on it. The file also says the app is a front door (rule 02) and that phone control is left out (rule 05): three bullets that cannot all be true.
 4. **"A row is done only when its text holds something the ask can use"** (rule 09) is implemented as "not empty and not a bare done". No figure and no completed action are checked; a long paragraph that answers nothing passes.
@@ -163,7 +163,7 @@ The five partials and three absences are filed as issues; the stale "not built" 
 | # | item | state | evidence |
 |---|---|---|---|
 | 84 | A secret is asked for through a secure form, its own message, one link per login | **built - the doc is stale** | `agent.py:5525` `request_secret_link`, called from `tools.py:12197`; `consent.py` (one-time secret-entry links); `tests/test_secret_link_needs_a_public_origin.py` |
-| 85 | A job needing a power its role lacks produces its part and hands off | not built | no roles exist in solus; no code, no test |
+| 85 | A job needing a power its role lacks produces its part and hands off | not built | no roles exist in stick; no code, no test |
 | 86 | When a shared key is exhausted, the report names the key, what each job loses, the reset time and the fallback | not built | the only line is "All my models are rate-limited right now" (`agent.py:26052`); `llm.py:3743` parses the reset but nothing composes a report from it |
 
 ## Checks that cannot fail, and checks that pass because they found nothing

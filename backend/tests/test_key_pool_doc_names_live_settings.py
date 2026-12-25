@@ -2,7 +2,7 @@
 
 The doc told him to set key_setaside_minutes, a Config field nothing read: he
 could follow the doc exactly and change nothing. This holds the doc to the
-code: a Config field named in it must be read somewhere in solus/ besides
+code: a Config field named in it must be read somewhere in stick/ besides
 config.py.
 """
 

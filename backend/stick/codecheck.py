@@ -129,7 +129,7 @@ def run_check(path: str, *, timeout: int = CHECK_TIMEOUT, sandbox: bool = True,
     except OSError:
         code = ""
     out["deps"] = deps_of(code, path)
-    work = tempfile.mkdtemp(prefix="solus-check-")
+    work = tempfile.mkdtemp(prefix="stick-check-")
     try:
         _copy_tree(os.path.dirname(path), work)
         target = os.path.join(work, os.path.basename(path))

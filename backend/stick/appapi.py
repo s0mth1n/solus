@@ -252,7 +252,7 @@ def _consent_page(title: str, body: str) -> bytes:
             f"<title>{_h.escape(title)}</title>"
             f"<style>{_CONSENT_CSS}</style></head><body>"
             f"<h1>{_h.escape(title)}</h1>"
-            f"<p class=\"muted\">solus {_h.escape(_releases.version())}"
+            f"<p class=\"muted\">stick {_h.escape(_releases.version())}"
             f" ({_h.escape(buildinfo.sha())})</p>{body}"
             "<p class=\"muted\">This page works once.</p>"
             "</body></html>").encode()
@@ -816,12 +816,12 @@ class AppAPI:
                 "initial-scale=1\">"
                 "<meta name=\"referrer\" content=\"no-referrer\">"
                 "<meta name=\"robots\" content=\"noindex,nofollow\">"
-                "<title>solus</title>"
+                "<title>stick</title>"
                 f"<style>{_CONSENT_CSS}body{{max-width:60rem}}"
                 "table{border-collapse:collapse;margin:.5rem 0}"
                 "td,th{border:1px solid #8884;padding:.25rem .5rem;"
                 "text-align:left;vertical-align:top;font-size:.9rem}</style>"
-                "</head><body><h1>solus</h1>"
+                "</head><body><h1>stick</h1>"
                 "<p class=\"muted\">Read-only. Every figure is the answer of "
                 "the route named above it.</p>"
                 + "".join(parts) + "</body></html>").encode()

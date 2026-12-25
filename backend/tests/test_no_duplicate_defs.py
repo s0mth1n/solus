@@ -1,6 +1,6 @@
 """No module defines one name twice, and no class does either.
 
-IT WALKS tests/ AS WELL AS solus/ (main 12-17): a test file can define the
+IT WALKS tests/ AS WELL AS stick/ (main 12-17): a test file can define the
 same test twice, Python binds the later one, the earlier stays in the file
 looking alive, and pytest reports one test where the file has two. Found by
 gate 2 in test_fixes.py (test_bare_resume_resumes_the_only_parked_task) with

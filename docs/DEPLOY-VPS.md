@@ -13,7 +13,7 @@ sudo STICK_GIT_TOKEN=<pat> STICK_TG_TOKEN=<bot token> STICK_TG_USER_ID=<your id>
 ```
 
 Run it from a checkout of this repo (`git clone` it anywhere first, for
-example `/root/solus`). `STICK_GIT_TOKEN` is the classic PAT with `repo`; it
+example `/root/stick`). `STICK_GIT_TOKEN` is the classic PAT with `repo`; it
 is used only for the clone and is never written into the tree or passed in
 argv.
 
@@ -28,12 +28,12 @@ What it does, printing a step line for each:
 2. a 1 GB swapfile if the box has under 1.5 GB of RAM and no swap
    (`fallocate` + `mkswap` + `swapon`, and the fstab line, because on 512 MB
    a pip install or a memory spike otherwise takes the agent down with it)
-3. the `solus` system user (nologin, home `/var/lib/stick`)
+3. the `stick` system user (nologin, home `/var/lib/stick`)
 4. the code in `/opt/stick`
 5. the venv and `backend/requirements.txt`
-6. `/etc/stick/config.yaml` (0640, group `solus`) and the data dirs
+6. `/etc/stick/config.yaml` (0640, group `stick`) and the data dirs
    (`/var/lib/stick` 0750)
-7. `/etc/stick/stick.env` (0600, owner `solus`) with the keys from the
+7. `/etc/stick/stick.env` (0600, owner `stick`) with the keys from the
    environment
 8. the logrotate rule `/etc/logrotate.d/stick`
 9. the unit `/etc/systemd/system/stick.service`, `enable` + `restart`, then
@@ -69,7 +69,7 @@ naming the missing browser. Do not install Chromium here.
 
 ## 2. The unit
 
-`User=solus`, `Restart=always`, `RestartSec=5`, `WantedBy=multi-user.target`:
+`User=stick`, `Restart=always`, `RestartSec=5`, `WantedBy=multi-user.target`:
 it comes back after a reboot (enable), after a crash and after a `kill`
 (restart), and it never runs as root. `ExecStartPre` runs `--check`, so a
 config that does not load fails the start instead of half-starting.
@@ -77,8 +77,8 @@ config that does not load fails the start instead of half-starting.
 idles around 150-250 MB.
 
 ```sh
-systemctl status solus
-journalctl -u solus -f          # logs; "stick up" means polling started
+systemctl status stick
+journalctl -u stick -f          # logs; "stick up" means polling started
 sudo stick-ctl restart          # also: start, stop, status
 sudo stick-ctl logs             # journalctl follow
 ```
@@ -121,7 +121,7 @@ and fails if they disagree.
 
 ```sh
 sudo stick-ctl health
-sudo -u solus /opt/stick/venv/bin/python -m stick --health /etc/stick/config.yaml --json
+sudo -u stick /opt/stick/venv/bin/python -m stick --health /etc/stick/config.yaml --json
 ```
 
 It answers four things and exits non-zero if any is wrong:
@@ -199,7 +199,7 @@ not touched. docs/UNINSTALL.md has the detail.
 ## 7. If something goes wrong
 
 ```sh
-journalctl -u solus -n 100 --no-pager
+journalctl -u stick -n 100 --no-pager
 sudo stick-ctl check
 sudo stick-ctl health
 ```
@@ -225,7 +225,7 @@ app refuses to start unsandboxed when this is set.
 Secrets at rest: data/secrets.json is encrypted with data/secrets.key
 (0600). Back the key up with the data dir or the stored secrets are
 unreadable after a restore; never copy the key into the repo, a chat or a
-snapshot you share. `solus doctor` flags either file if its mode loosens; `python -m stick doctor /etc/stick/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `stick.pid` left by a killed process.
+snapshot you share. `stick doctor` flags either file if its mode loosens; `python -m stick doctor /etc/stick/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `stick.pid` left by a killed process.
 
 ## Recompute after the merge, never before
 

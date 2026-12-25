@@ -1,1 +1,1 @@
-solus-env-guard-absent-probe
+stick-env-guard-absent-probe

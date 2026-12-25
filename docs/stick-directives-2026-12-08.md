@@ -9,7 +9,7 @@
 
 Stick should become as capable and useful as Instinct. The target is capability parity across chat and memory, background workers, research, reminders, notes and files, history import, and steering work already in progress. Treat this as the north star, not a claim that the current implementation already matches it.
 
-For backend work, run Stick in the development sandbox and test the real behavior there rather than stopping at research or code inspection. Keep iterating: test each change, probe edge cases, and cover everything specified in `solus/DESIGN.md`, including long-chat memory over hundreds of messages. Research, edge-test, and improve until no better change is apparent, then implement the best-supported outcome. Continue making decisions and saving them to Notes as they land.
+For backend work, run Stick in the development sandbox and test the real behavior there rather than stopping at research or code inspection. Keep iterating: test each change, probe edge cases, and cover everything specified in `stick/DESIGN.md`, including long-chat memory over hundreds of messages. Research, edge-test, and improve until no better change is apparent, then implement the best-supported outcome. Continue making decisions and saving them to Notes as they land.
 
 The user specifically shifted work away from phone control and toward other Stick features, including long-chat optimization and memory; phone control is paused unless he resumes it.
 

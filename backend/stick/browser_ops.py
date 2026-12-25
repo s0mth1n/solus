@@ -172,11 +172,11 @@ _STATE = r"""(()=>{
 const vis=e=>{const r=e.getBoundingClientRect();const st=getComputedStyle(e);
  return r.width>0&&r.height>0&&st.visibility!=='hidden'&&st.display!=='none'};
 const sel='a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[role=checkbox],[role=tab],[onclick],[contenteditable=true],summary';
-document.querySelectorAll('[data-solus-id]').forEach(e=>e.removeAttribute('data-solus-id'));
+document.querySelectorAll('[data-stick-id]').forEach(e=>e.removeAttribute('data-stick-id'));
 const out=[];let n=0;
 for(const e of document.querySelectorAll(sel)){
  if(!vis(e))continue; n++; if(n>MAXN)break;
- e.setAttribute('data-solus-id',String(n));
+ e.setAttribute('data-stick-id',String(n));
  const tag=e.tagName.toLowerCase(),ty=(e.type||'').toLowerCase();
  const isf=tag==='input'||tag==='select'||tag==='textarea';
  const btn=ty==='submit'||ty==='button'||ty==='reset';
@@ -321,7 +321,7 @@ class FormOps:
         return done
 
     async def state(self, limit: int = 60) -> list[str]:
-        """Number the visible interactive elements (data-solus-id) and list
+        """Number the visible interactive elements (data-stick-id) and list
         them, so the model can say "click 7" instead of guessing selectors."""
         raw = await self._js(_STATE.replace("MAXN", str(int(limit))))
         try:

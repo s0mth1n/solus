@@ -557,7 +557,7 @@ def _doctor_schema_line(app):
 
 
 def _probe_over(data):
-    """`solus doctor` on a stopped instance: the read-only probe, which adds
+    """`stick doctor` on a stopped instance: the read-only probe, which adds
     nothing, so what the store is missing stays missing."""
     from stick.doctor import _Probe
     from tests.test_core import make_cfg
@@ -568,7 +568,7 @@ def _probe_over(data):
 
 def test_the_doctor_names_a_column_the_store_is_missing(tmp_path):
     """Acceptance's construction: a store that predates the column, opened
-    read-only the way `solus doctor` opens a stopped instance - so nothing
+    read-only the way `stick doctor` opens a stopped instance - so nothing
     adds it - and the line has to name it."""
     data = _copy_old_store(tmp_path)
     probe = _probe_over(data)

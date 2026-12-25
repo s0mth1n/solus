@@ -30,7 +30,7 @@ def _trace(app, event):
 
 
 def _report(message="the shell sandbox did not answer its probe.",
-            fix="Run: solus doctor --fix"):
+            fix="Run: stick doctor --fix"):
     return {"checks": [{"id": "sandbox", "level": "fail",
                         "message": message, "fix": fix},
                        {"id": "data_modes", "level": "ok",

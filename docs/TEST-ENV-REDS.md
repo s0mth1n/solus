@@ -76,7 +76,7 @@ The fix is one command, not a hand-install:
     pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
 `tests/test_gate_env.py::test_every_third_party_import_is_declared` is the
-check: it walks every import in solus/, tests/ and scripts/, and fails naming
+check: it walks every import in stick/, tests/ and scripts/, and fails naming
 the file and the package when one is undeclared. It went green on 12-16 by
 declaring the two genuinely missing test-only packages (uvicorn, pydantic) and
 teaching it the two spellings that were already declared - PIL for Pillow, and

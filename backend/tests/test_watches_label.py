@@ -35,11 +35,11 @@ def test_a_topic_watch_is_listed_by_its_words(tmp_path):
     try:
         wid = app.store.watch_add("", "topic", None, 3600,
                                   time.time() + 60, kind="topic",
-                                  topic="solus agent release")
+                                  topic="stick agent release")
         run(app._command("/watches", {"message_id": 1}))
         said = _said(app)
         assert f"#{wid}" in said, said
-        assert "topic 'solus agent release'" in said, said
+        assert "topic 'stick agent release'" in said, said
         assert not said.rstrip().endswith(":"), said
     finally:
         srv.stop()

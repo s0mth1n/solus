@@ -47,7 +47,7 @@ def test_the_live_geometry_is_the_geometry():
     assert REPLY.find(CLAIM) == 50 and REPLY.find(CLAIM, 100) == 122
     for ch in "?,|":
         assert ch not in REPLY, ch
-    assert "you:" not in REPLY and "solus:" not in REPLY
+    assert "you:" not in REPLY and "stick:" not in REPLY
     assert "." not in REPLY[:41], "the first 41 characters are one run"
 
 

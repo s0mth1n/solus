@@ -310,7 +310,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw2/test_the_sandbox
         jid, _ = _start(app, "sh -c 'echo inside; ls . >/dev/null && echo ok'")
         out = _wait_for("ok", app, jid, seconds=10)
 >       assert "Ran inside the sandbox" in out
-E       AssertionError: assert 'Ran inside the sandbox' in 'Finished.\nExit 0.\nRan without the sandbox: there is no sandbox program on this box, so the command had my own acces...ndbox_rules_are_the0/bg/1797663043-k30362-37190.exit: Permission denied\nSOLUS-EXIT:solus-bg-1797663043-k30362-37190:0'
+E       AssertionError: assert 'Ran inside the sandbox' in 'Finished.\nExit 0.\nRan without the sandbox: there is no sandbox program on this box, so the command had my own acces...ndbox_rules_are_the0/bg/1797663043-k30362-37190.exit: Permission denied\nSTICK-EXIT:stick-bg-1797663043-k30362-37190:0'
 
 tests/test_background.py:108: AssertionError
 ----------------------------- Captured stdout call -----------------------------
@@ -1590,7 +1590,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_doe
     def test_migrate_does_not_open_a_live_store_at_all(tmp_path):
         """--migrate against a live data dir must not open the store at all.
     
-        THE UNLINKER, NAMED (main 12-17): install.sh runs `solus --migrate` at
+        THE UNLINKER, NAMED (main 12-17): install.sh runs `stick --migrate` at
         step 4c/9, minutes after it starts, on the live data dir. It printed
         "already at schema 4, nothing to do" and its close was SQLite's
         last-close checkpoint - the harm is a chain (the agent's boot leaves it
@@ -1623,7 +1623,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_doe
             "paths": {"data": str(data)}}))
         lock_fd = acquire_lock(str(data))     # the live process's own lock
         try:
-            r = _sp.run([_sys.executable, "-m", "solus", "--migrate", str(cfg)],
+            r = _sp.run([_sys.executable, "-m", "stick", "--migrate", str(cfg)],
                         capture_output=True, text=True, timeout=60,
                         cwd=str(_os.path.dirname(_os.path.dirname(
                             _os.path.abspath(__file__)))),
@@ -1671,7 +1671,7 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_migrate_rea
 E           AssertionError: migrate: a live agent holds this data dir. Stop the unit first: opening the store here closes it again, and that close unlinks the -wal and -shm the agent is holding.
 E             
 E           assert 3 == 0
-E            +  where 3 = CompletedProcess(args=['/home/claude/venv/bin/python3', '-m', 'solus', '--migrate', '/tmp/pytest-of-tester/pytest-12/p...: opening the store here closes it again, and that close unlinks the -wal and -shm the agent is holding.\n', stderr='').returncode
+E            +  where 3 = CompletedProcess(args=['/home/claude/venv/bin/python3', '-m', 'stick', '--migrate', '/tmp/pytest-of-tester/pytest-12/p...: opening the store here closes it again, and that close unlinks the -wal and -shm the agent is holding.\n', stderr='').returncode
 
 tests/test_fixes.py:23380: AssertionError
 ___________ test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_pdf ____________
@@ -2027,7 +2027,7 @@ tests/test_eval_harness.py:15: AssertionError
 {"ts": 1797663074.642117, "event": "risk_tier", "task": 10, "tier": "low", "mode": "smart"}
 {"ts": 1797663074.6422539, "event": "read_only_no_card", "task": 10, "cmd": "echo hi"}
 {"ts": 1797663074.688975, "event": "risk_tier", "task": 11, "tier": "medium", "mode": "smart"}
-{"ts": 1797663074.7009897, "event": "shell_no_effect", "path": "/tmp/solus-eval-ectyhzd6/scratch"}
+{"ts": 1797663074.7009897, "event": "shell_no_effect", "path": "/tmp/stick-eval-ectyhzd6/scratch"}
 {"ts": 1797663075.1403494, "event": "backup_boot", "line": "backup: none has been taken yet - the weekly job makes the first one, or run `stick-ctl backups` after it has."}
 {"ts": 1797663075.1466224, "event": "mcp_ready", "servers": 1, "tools": 0, "problems": 0}
 {"ts": 1797663075.146723, "event": "mcp_approved", "hash": "759d4b3bfbaf"}
@@ -2293,12 +2293,12 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_
 >       assert r.returncode == 0, out
 E       AssertionError: 
 E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/opt/stick
-E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/stick
+E           branch main, user stick, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
-E         [3/9] system user solus
+E         [3/9] system user stick
 E           test root: no system user
 E         [3/9] shell user stick-shell
 E           test root: no shell user
@@ -2314,7 +2314,7 @@ E         [6/9] config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install
 E           overrides applied: telegram on, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/var/lib/stick/data, app api off
 E         [7/9] keys in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick/stick.env
 E           kept the keys already in the file (names only): OPENROUTER_API_KEY
-E           the agent shell cannot be sandboxed as solus will see it (in a transient unit carrying the unit's capabilities)
+E           the agent shell cannot be sandboxed as stick will see it (in a transient unit carrying the unit's capabilities)
 E             System has not been booted with systemd as init system (PID 1). Can't operate.
 E             Failed to connect to bus: Host is down
 E           It is required, so a shell command is refused with that reason
@@ -2341,15 +2341,15 @@ E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
-E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick/stick.env and restart it: systemctl restart solus
-E         /home/tester/solus/backend/../deploy/install.sh: line 206: 31896 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
+E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_an_install_with_no_workin0/root/etc/stick/stick.env and restart it: systemctl restart stick
+E         /home/tester/stick/backend/../deploy/install.sh: line 206: 31896 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
 E         
 E         install: FAILED the sandbox proof: a shell command and a background
 E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/stick/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:84: AssertionError
 _________ test_memory_keeps_a_first_person_fact_and_a_third_person_one _________
@@ -2517,12 +2517,12 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflig
 >       assert r.returncode == 0, out
 E       AssertionError: 
 E         == Stick install: /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/src (main) -> /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/opt/stick
-E           branch main, user solus, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/stick
+E           branch main, user stick, config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/stick
 E         [1/9] host packages
 E           test root: no packages to install
 E         [2/9] swap for a small host
 E           16087 MB RAM, no swap active: nothing to do at this size
-E         [3/9] system user solus
+E         [3/9] system user stick
 E           test root: no system user
 E         [3/9] shell user stick-shell
 E           test root: no shell user
@@ -2538,7 +2538,7 @@ E         [6/9] config /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_prefli
 E           overrides applied: telegram on, data /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/var/lib/stick/data, app api off
 E         [7/9] keys in /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick/stick.env
 E           kept the keys already in the file (names only): OPENROUTER_API_KEY
-E           the agent shell cannot be sandboxed as solus will see it (in a transient unit carrying the unit's capabilities)
+E           the agent shell cannot be sandboxed as stick will see it (in a transient unit carrying the unit's capabilities)
 E             System has not been booted with systemd as init system (PID 1). Can't operate.
 E             Failed to connect to bus: Host is down
 E           It is required, so a shell command is refused with that reason
@@ -2565,15 +2565,15 @@ E         == Stick is running
 E         install: done. The agent is up and its store opens, but no channel can
 E         reach it yet:
 E           A bot token Telegram rejects is the usual cause. Put a working one in
-E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick/stick.env and restart it: systemctl restart solus
-E         /home/tester/solus/backend/../deploy/install.sh: line 206: 32113 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
+E           /tmp/pytest-of-tester/pytest-12/popen-gw3/test_the_preflight_runs_where_0/root/etc/stick/stick.env and restart it: systemctl restart stick
+E         /home/tester/stick/backend/../deploy/install.sh: line 206: 32113 Killed                  ( exec 9>&-; sleep "$_ht" 2> /dev/null; kill -9 -- "-$_hp" 2> /dev/null || kill -9 "$_hp" 2> /dev/null )
 E         
 E         install: FAILED the sandbox proof: a shell command and a background
 E         job are both refused on this box until it is fixed. Everything else
 E         is installed and the service is running.
 E         
 E       assert 1 == 0
-E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/solus/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
+E        +  where 1 = CompletedProcess(args=['bash', '/home/tester/stick/backend/../deploy/install.sh'], returncode=1, stdout="\n== Stick in...ound\njob are both refused on this box until it is fixed. Everything else\nis installed and the service is running.\n').returncode
 
 tests/test_install_vps_no_channel.py:134: AssertionError
 _________ test_a_socket_the_floor_cannot_see_is_refused_by_the_kernel __________
@@ -2732,7 +2732,7 @@ _______________________ test_his_blocks_are_defined_once _______________________
         A structural guard: it says the definition is shared, not that every lane
         uses it - the three tests above say that."""
         import pathlib
-        src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
+        src = pathlib.Path(__file__).resolve().parents[1] / "stick" / "agent.py"
         text = src.read_text(encoding="utf-8")
         assert text.count("def _his_blocks(self)") == 1
         # one definition, read once, inside the one builder every lane calls
@@ -3888,7 +3888,7 @@ tests/test_mail_reads_without_touching_and_asks_before_sending.py:137: Assertion
 _____________ test_no_top_level_name_is_defined_twice[docread.py] ______________
 [gw0] linux -- Python 3.13.18 /home/claude/venv/bin/python3
 
-path = '/home/tester/solus/backend/stick/docread.py'
+path = '/home/tester/stick/backend/stick/docread.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -4327,13 +4327,13 @@ _______________ test_a_rollback_keeps_his_data_and_still_answers _______________
     
         result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
-E       AssertionError: source: /home/tester/solus
+E       AssertionError: source: /home/tester/stick
 E                 64f80c7 -> bd49a23 -> back to 64f80c7
 E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 E         [1/5] an install with data, upgraded once
 E                 install output, last 15 lines:
-E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-E                 |     /home/tester/solus/deploy/install.sh: line 1675: runuser: command not found
+E                 |   the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+E                 |     /home/tester/stick/deploy/install.sh: line 1675: runuser: command not found
 E                 |   It is required, so a shell command is refused with that reason
 E                 |   instead of running unconfined: the shell is unusable until this
 E                 |   is fixed. This is the one thing the install could not prove.
@@ -4348,21 +4348,21 @@ E                 | note: no sandbox in force (bubblewrap is not installed), she
 E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed (exit 1: the install printed no post-soak line)
-E         PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/stick/config.rehearsal.yaml)
+E         PASS  the old revision answers a message (/tmp/stick-rollback-6b22zyjw/root/etc/stick/config.rehearsal.yaml)
 E         PASS  it answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the f)
 E         PASS  the upgrade went through (exit 0)
 E         PASS  the agent was still answering after the soak (still answering 5s after it started)
-E         PASS  the newer build is what is installed now (solus 1.1.0 (build 1d43ac849b95), released 2026-12-19)
+E         PASS  the newer build is what is installed now (stick 1.1.0 (build 1d43ac849b95), released 2026-12-19)
 E         [2/5] the rollback
 E         PASS  the rollback finished (  rolled back to 1.0.0 (64f80c7f5931); config and keys were not touched)
 E         PASS  it said what it went back to
-E         PASS  the old build is installed again (solus 1.0.0 (build 1d43ac849b95), released 2026-12-16)
+E         PASS  the old build is installed again (stick 1.0.0 (build 1d43ac849b95), released 2026-12-16)
 E         PASS  the record of the previous version is gone
 E         [3/5] his data is still there and still readable
 E         PASS  every message is still there (0 -> 1)
 E         PASS  the store still opens on the older build (schema 6 -> 3)
 E         [4/5] the older build runs and answers again
-E         PASS  it came up on the older build (/tmp/solus-rollback-6b22zyjw/rolled-back.log)
+E         PASS  it came up on the older build (/tmp/stick-rollback-6b22zyjw/rolled-back.log)
 E         PASS  it answers after the rollback (Stick smoke test: reply out.)
 E         [5/5] what is left to look at
 E                 (kept: no)
@@ -4370,13 +4370,13 @@ E       assert False
 
 tests/test_rollback_rehearsal.py:27: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-source: /home/tester/solus
+source: /home/tester/stick
         64f80c7 -> bd49a23 -> back to 64f80c7
         soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 [1/5] an install with data, upgraded once
         install output, last 15 lines:
-        |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-        |     /home/tester/solus/deploy/install.sh: line 1675: runuser: command not found
+        |   the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+        |     /home/tester/stick/deploy/install.sh: line 1675: runuser: command not found
         |   It is required, so a shell command is refused with that reason
         |   instead of running unconfined: the shell is unusable until this
         |   is fixed. This is the one thing the install could not prove.
@@ -4391,21 +4391,21 @@ source: /home/tester/solus
         | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: refusing to run the shell without a sandbox
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed (exit 1: the install printed no post-soak line)
-PASS  the old revision answers a message (/tmp/solus-rollback-6b22zyjw/root/etc/stick/config.rehearsal.yaml)
+PASS  the old revision answers a message (/tmp/stick-rollback-6b22zyjw/root/etc/stick/config.rehearsal.yaml)
 PASS  it answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the f)
 PASS  the upgrade went through (exit 0)
 PASS  the agent was still answering after the soak (still answering 5s after it started)
-PASS  the newer build is what is installed now (solus 1.1.0 (build 1d43ac849b95), released 2026-12-19)
+PASS  the newer build is what is installed now (stick 1.1.0 (build 1d43ac849b95), released 2026-12-19)
 [2/5] the rollback
 PASS  the rollback finished (  rolled back to 1.0.0 (64f80c7f5931); config and keys were not touched)
 PASS  it said what it went back to
-PASS  the old build is installed again (solus 1.0.0 (build 1d43ac849b95), released 2026-12-16)
+PASS  the old build is installed again (stick 1.0.0 (build 1d43ac849b95), released 2026-12-16)
 PASS  the record of the previous version is gone
 [3/5] his data is still there and still readable
 PASS  every message is still there (0 -> 1)
 PASS  the store still opens on the older build (schema 6 -> 3)
 [4/5] the older build runs and answers again
-PASS  it came up on the older build (/tmp/solus-rollback-6b22zyjw/rolled-back.log)
+PASS  it came up on the older build (/tmp/stick-rollback-6b22zyjw/rolled-back.log)
 PASS  it answers after the rollback (Stick smoke test: reply out.)
 [5/5] what is left to look at
         (kept: no)
@@ -4431,7 +4431,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fddbb5cfa10>
                             [str(app.cfg.data_dir) + "/second_factor.seed"])
         sf.enrol()
         # a gated card needs the page that asks for the code
-        consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+        consent.configure(str(app.cfg.data_dir), "https://stick.test", 900)
         app.cfg.shell_sandbox = False
         cards, real_run = [], shellrun.run
     
@@ -4712,8 +4712,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw0/test_a_module_wi
                                   "args": []}, _ctx(tmp_path))
         assert "error" in out.lower(), out
 >       assert "no such export" in out, out
-E       AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-pnoj0b5j, and denies its TCP connects (UDP is not covered: landlock has no rule for it))
-E       assert 'no such export' in 'error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-pnoj0b5j, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'
+E       AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-pnoj0b5j, and denies its TCP connects (UDP is not covered: landlock has no rule for it))
+E       assert 'no such export' in 'error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-pnoj0b5j, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'
 
 tests/test_wasm_tool.py:47: AssertionError
 ________ test_a_card_created_watch_gives_him_an_id_he_can_stop_it_with _________
@@ -4844,10 +4844,10 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_a_module_th
         got = wasm.run_module(_write(tmp_path, _module_bytes()), "run", [],
                               data_dir=str(tmp_path))
 >       assert got.get("value") == 1, got
-E       AssertionError: {'error': 'the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-fd0pm3u0, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'}
+E       AssertionError: {'error': 'the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-fd0pm3u0, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'}
 E       assert None == 1
 E        +  where None = <built-in method get of dict object at 0x7fddafa8c300>('value')
-E        +    where <built-in method get of dict object at 0x7fddafa8c300> = {'error': 'the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-fd0pm3u0, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'}.get
+E        +    where <built-in method get of dict object at 0x7fddafa8c300> = {'error': 'the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-fd0pm3u0, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'}.get
 
 tests/test_wasm_imports.py:119: AssertionError
 ___________________ test_a_module_runs_and_returns_its_value ___________________
@@ -4863,8 +4863,8 @@ tmp_path = PosixPath('/tmp/pytest-of-tester/pytest-12/popen-gw3/test_a_module_ru
         out = _tool("wasm_tool", {"path": "add.wasm", "export": "add",
                                   "args": [2, 40]}, _ctx(tmp_path))
 >       assert "42" in out, out
-E       AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-1bsxrhqf, and denies its TCP connects (UDP is not covered: landlock has no rule for it))
-E       assert '42' in 'error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/solus-wasm-1bsxrhqf, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'
+E       AssertionError: error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-1bsxrhqf, and denies its TCP connects (UDP is not covered: landlock has no rule for it))
+E       assert '42' in 'error: the module did not run (exit 126) (no bubblewrap sandbox: bubblewrap is not installed; landlock confines this command to /tmp/stick-wasm-1bsxrhqf, and denies its TCP connects (UDP is not covered: landlock has no rule for it))'
 
 tests/test_wasm_tool.py:36: AssertionError
 ___________ test_a_bare_pronoun_with_two_watches_says_where_to_look ____________
@@ -4976,15 +4976,15 @@ _____________ test_an_existing_install_upgrades_and_keeps_his_data _____________
     
         result = rehearsal.run_upgrade_rehearsal(fast_venv=True, timeout=300)
 >       assert result["ok"], "\n".join(result["lines"])
-E       AssertionError: source: /home/tester/solus
+E       AssertionError: source: /home/tester/stick
 E                 upgrading from 64f80c7 to bd49a23 (main)
 E         [1/6] an origin with the old revision and the new one
 E         PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
 E                 soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 E         [2/6] install the old revision and use it
 E                 install output, last 15 lines:
-E                 |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-E                 |     /home/tester/solus/deploy/install.sh: line 1675: runuser: command not found
+E                 |   the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+E                 |     /home/tester/stick/deploy/install.sh: line 1675: runuser: command not found
 E                 |   It is required, so a shell command is refused with that reason
 E                 |   instead of running unconfined: the shell is unusable until this
 E                 |   is fixed. This is the one thing the install could not prove.
@@ -5000,18 +5000,18 @@ E                 | bubblewrap unavailable and STICK_REQUIRE_SANDBOX is set: ref
 E                 | install: the preflight failed (above). Nothing was started.
 E         FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 E         FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))
-E         PASS  the old revision answers a message (/tmp/solus-upgrade-ei9l6q9s/root/etc/stick/config.rehearsal.yaml)
+E         PASS  the old revision answers a message (/tmp/stick-upgrade-ei9l6q9s/root/etc/stick/config.rehearsal.yaml)
 E         PASS  the old revision answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the first one, or run <co)
 E         PASS  a pairing exists before the upgrade (approved [424242])
 E         [3/6] what he has before the upgrade
-E                 0 messages, 0 memory rows, 10 kv rows, schema 3, solus 1.0.0 (build 64f80c7f5931), released 2026-12-16
+E                 0 messages, 0 memory rows, 10 kv rows, schema 3, stick 1.0.0 (build 64f80c7f5931), released 2026-12-16
 E         [4/6] the upgrade: the same command, the new revision
 E         PASS  the upgrade finished (exit 0)
 E         PASS  the agent was still answering after the soak (still answering 5s after it started)
 E         PASS  it fetched the new revision rather than recloning
 E         PASS  it ran the migration preflight on a copy
 E         PASS  it recorded what it replaced
-E         PASS  the new revision is what is installed (solus 1.1.0 (build 92d82052e7bb), released 2026-12-19)
+E         PASS  the new revision is what is installed (stick 1.1.0 (build 92d82052e7bb), released 2026-12-19)
 E         [5/6] his data, his config and his pairing are still there
 E         PASS  the config was not touched
 E         PASS  the pairing file was not touched
@@ -5020,7 +5020,7 @@ E         PASS  every message is still there (0 -> 1)
 E         PASS  his memory is still there (0 -> 0)
 E         PASS  the store still opens and the schema did not go backwards (3 -> 6)
 E         [6/6] it says what changed, and it still answers
-E         PASS  whats-new names the new version (solus 1.1.0 (92d82052e7bb), new since 0.0.0:)
+E         PASS  whats-new names the new version (stick 1.1.0 (92d82052e7bb), new since 0.0.0:)
 E         PASS  whats-new says what changed (the 1.1.0 entry)
 E         PASS  it answers after the upgrade (Stick smoke test: reply out.)
 E         PASS  health ok after the upgrade
@@ -5028,15 +5028,15 @@ E       assert False
 
 tests/test_upgrade_rehearsal.py:31: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-source: /home/tester/solus
+source: /home/tester/stick
         upgrading from 64f80c7 to bd49a23 (main)
 [1/6] an origin with the old revision and the new one
 PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new bd49a23 + a release commit)
         soak: 5s per install (a deploy waits STICK_SOAK_SECONDS=120; the install itself is real)
 [2/6] install the old revision and use it
         install output, last 15 lines:
-        |   the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-        |     /home/tester/solus/deploy/install.sh: line 1675: runuser: command not found
+        |   the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+        |     /home/tester/stick/deploy/install.sh: line 1675: runuser: command not found
         |   It is required, so a shell command is refused with that reason
         |   instead of running unconfined: the shell is unusable until this
         |   is fixed. This is the one thing the install could not prove.
@@ -5052,18 +5052,18 @@ PASS  two real revisions on one origin (rehearsal-old 64f80c7 -> rehearsal-new b
         | install: the preflight failed (above). Nothing was started.
 FAIL  the old revision installed and came up (exit 1: the install printed no post-soak line)
 FAIL  health ok before the upgrade (process is not running (data-dir lock missing); store will not open: no database yet (never started))
-PASS  the old revision answers a message (/tmp/solus-upgrade-ei9l6q9s/root/etc/stick/config.rehearsal.yaml)
+PASS  the old revision answers a message (/tmp/stick-upgrade-ei9l6q9s/root/etc/stick/config.rehearsal.yaml)
 PASS  the old revision answered, so there is data to lose (Backup: none has been taken yet - the weekly job makes the first one, or run <co)
 PASS  a pairing exists before the upgrade (approved [424242])
 [3/6] what he has before the upgrade
-        0 messages, 0 memory rows, 10 kv rows, schema 3, solus 1.0.0 (build 64f80c7f5931), released 2026-12-16
+        0 messages, 0 memory rows, 10 kv rows, schema 3, stick 1.0.0 (build 64f80c7f5931), released 2026-12-16
 [4/6] the upgrade: the same command, the new revision
 PASS  the upgrade finished (exit 0)
 PASS  the agent was still answering after the soak (still answering 5s after it started)
 PASS  it fetched the new revision rather than recloning
 PASS  it ran the migration preflight on a copy
 PASS  it recorded what it replaced
-PASS  the new revision is what is installed (solus 1.1.0 (build 92d82052e7bb), released 2026-12-19)
+PASS  the new revision is what is installed (stick 1.1.0 (build 92d82052e7bb), released 2026-12-19)
 [5/6] his data, his config and his pairing are still there
 PASS  the config was not touched
 PASS  the pairing file was not touched
@@ -5072,7 +5072,7 @@ PASS  every message is still there (0 -> 1)
 PASS  his memory is still there (0 -> 0)
 PASS  the store still opens and the schema did not go backwards (3 -> 6)
 [6/6] it says what changed, and it still answers
-PASS  whats-new names the new version (solus 1.1.0 (92d82052e7bb), new since 0.0.0:)
+PASS  whats-new names the new version (stick 1.1.0 (92d82052e7bb), new since 0.0.0:)
 PASS  whats-new says what changed (the 1.1.0 entry)
 PASS  it answers after the upgrade (Stick smoke test: reply out.)
 PASS  health ok after the upgrade
@@ -5081,11 +5081,11 @@ tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
-  /home/tester/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/tester/stick/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_landlock.py::test_git_works_inside_the_wall
-  /home/tester/solus/backend/tests/test_landlock.py:148: DeprecationWarning: This process (pid=30365) is multi-threaded, use of fork() may lead to deadlocks in the child.
+  /home/tester/stick/backend/tests/test_landlock.py:148: DeprecationWarning: This process (pid=30365) is multi-threaded, use of fork() may lead to deadlocks in the child.
     pid = os.fork()
 
 tests/test_gate_env.py::test_every_third_party_import_is_declared

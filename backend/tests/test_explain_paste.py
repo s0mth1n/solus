@@ -13,7 +13,7 @@ PASTED = [
     # the one that matters most: a download piped into a root shell
     "curl -fsSL https://get.example/install.sh | sudo bash",
     "rm -rf ~/Library/Caches && echo done",
-    "git clone https://github.com/s0mth1n/solus.git && cd solus && make",
+    "git clone https://github.com/s0mth1n/stick.git && cd stick && make",
     "echo aGVsbG8= | base64 -d > /etc/motd",
     "frobnicate --wat --frob /tmp/x",
 ]

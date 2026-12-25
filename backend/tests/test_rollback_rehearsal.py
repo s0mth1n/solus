@@ -32,25 +32,14 @@ def test_a_rollback_keeps_his_data_and_still_answers():
         pytest.skip("cannot install the old revision here: " + "; ".join(needs))
     result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
     assert result["ok"], "\n".join(result["lines"])
-    # A VERSION FROM BEFORE THE MOVE TO STICK CANNOT COME BACK (12-23): the
-    # rollback refuses in words and the box keeps running the newer build
-    if rehearsal.predates_the_move(REPO, rehearsal.old_rev(REPO)):
-        names = ("the upgrade went through",
-                 "the rollback refused, since the old build is from before the move",
-                 "the newer build is still installed",
-                 "every message is still there",
-                 "the store still opens",
-                 "it came up on the same build",
-                 "it answers after the rollback")
-    else:
-        names = ("the upgrade went through",
-                 "the rollback finished",
-                 "the old build is installed again",
-                 "the record of the previous version is gone",
-                 "every message is still there",
-                 "the store still opens on the older build",
-                 "it came up on the older build",
-                 "it answers after the rollback")
+    names = ("the upgrade went through",
+             "the rollback finished",
+             "the old build is installed again",
+             "the record of the previous version is gone",
+             "every message is still there",
+             "the store still opens on the older build",
+             "it came up on the older build",
+             "it answers after the rollback")
     for name in names:
         assert result["checks"].get(name), f"not checked: {name}"
 

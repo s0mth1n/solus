@@ -121,7 +121,7 @@ def test_a_lost_jobs_row_is_not_left_claiming_an_output(tmp_path):
             "log": str(bg / "x.log"), "exit_file": str(bg / "x.exit"),
             "task": tid, "started": time.time() - 9, "status": "running",
             "start_mark": True,
-            "token": "solus-bg-1797788318-k12413-47927",
+            "token": "stick-bg-1797788318-k12413-47927",
             "sandboxed": False, "confinement": "", "sandbox_reason": "off"}
         bgjob._write_registry(str(tmp_path), rows)
 

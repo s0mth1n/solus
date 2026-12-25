@@ -147,7 +147,7 @@ def test_a_missing_marker_with_no_needle_is_about_the_file_itself(tmp_path):
     assert res[0]["status"] == "stale"
     assert "exists now" in res[0]["detail"]
     doc = _doc(tmp_path, "a line <!--claim: gap | "
-                         "missing=solus/no_such_file_xyz.py:: -->" + NL, name="B.md")
+                         "missing=stick/no_such_file_xyz.py:: -->" + NL, name="B.md")
     assert _statuses(list(DT.check([doc]))) == {"gap": "checked"}
 
 

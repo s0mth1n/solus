@@ -214,7 +214,7 @@ def test_no_start_mark_means_not_complete():
     try:
         time.sleep(0.2)
         sessions, complete = bgjob._sessions_of(
-            parent.pid, "/nonexistent/solus-no-log", 0.2)
+            parent.pid, "/nonexistent/stick-no-log", 0.2)
         assert complete is False, (
             "a settle window with no start mark reported complete: "
             + repr(complete))

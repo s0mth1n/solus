@@ -244,7 +244,7 @@ def build_pdf(title: str, body: str, out_path: str,
     body = strip_worker_marks(body or "")
     # the page footer must never leak into body text (copied from a PDF the
     # worker read back)
-    body = re.sub(r"(?im)^.*\b(?:stick|solus)\s*-\s*\d{4}-\d{2}-\d{2}\s*-\s*page\s*\d+.*$\n?",
+    body = re.sub(r"(?im)^.*\bstick\s*-\s*\d{4}-\d{2}-\d{2}\s*-\s*page\s*\d+.*$\n?",
                   "", body)
     if sources:
         # the sources list is rendered once, at the end: drop any

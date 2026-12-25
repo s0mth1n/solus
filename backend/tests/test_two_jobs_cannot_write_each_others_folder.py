@@ -46,7 +46,7 @@ def _job(data, cwd, cmd, task):
             text = open(log, encoding="utf-8", errors="replace").read()
         except OSError:
             text = ""
-        if "SOLUS-EXIT" in text:
+        if "STICK-EXIT" in text:
             return rec, text
         time.sleep(0.05)
     raise AssertionError("the job never reached its last line: "

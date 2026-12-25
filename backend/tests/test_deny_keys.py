@@ -13,7 +13,7 @@ import os
 
 # a data folder that is not under /tmp: the working folder here IS /tmp, and a
 # folder inside the working folder is covered by it
-_APP_DATA = os.path.join(os.sep, "nonexistent-solus-data")
+_APP_DATA = os.path.join(os.sep, "nonexistent-stick-data")
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

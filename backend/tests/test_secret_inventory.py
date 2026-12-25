@@ -16,7 +16,7 @@ PHONE = "+91 90000 00001"
 KEY = "sk-ant-api03-" + "A" * 24
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123DEFghi"
 SSN = "123-45-6789"
-CONN = "postgres://admin:hunter2@db.internal:5432/solus"
+CONN = "postgres://admin:hunter2@db.internal:5432/stick"
 PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----"
 
 

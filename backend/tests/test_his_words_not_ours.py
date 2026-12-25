@@ -231,7 +231,7 @@ def test_a_backup_that_will_not_open_is_not_told_a_type_name(tmp_path):
 
     bdir = tmp_path / "backups"
     bdir.mkdir()
-    (bdir / "solus-20261216-090000.db").write_bytes(b"this is not a database")
+    (bdir / "stick-20261216-090000.db").write_bytes(b"this is not a database")
     verdict = backupcheck.verify(str(tmp_path))
     assert not verdict["ok"], verdict
     line = backupcheck.line(verdict)

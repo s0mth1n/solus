@@ -150,11 +150,11 @@ def test_a_write_outside_is_contained_by_the_sandbox(tmp_path):
     before the run by the other test."""
     ws = _ws(tmp_path)
     home = os.path.expanduser("~")
-    target = os.path.join(home, "solus-codeexec-escape.txt")
+    target = os.path.join(home, "stick-codeexec-escape.txt")
     if os.path.exists(target):
         os.unlink(target)
     code = ("import os\n"
-            "p = os.sep.join(%r + ['solus-codeexec-escape.txt'])\n"
+            "p = os.sep.join(%r + ['stick-codeexec-escape.txt'])\n"
             "open(p, 'w').write('escaped')\n"
             "print('wrote', p)\n" % (_parts(home),))
     res = _run("python", code, ws)
@@ -183,12 +183,12 @@ def test_the_sandbox_tmp_is_private_and_never_his(tmp_path):
                     "host's and this rule cannot be observed"
                     % (state.get("state"), state.get("reason") or "no reason"))
     code = ("import os\n"
-            "p = os.sep.join(['', 'tmp', 'solus-codeexec-tmp-probe.txt'])\n"
+            "p = os.sep.join(['', 'tmp', 'stick-codeexec-tmp-probe.txt'])\n"
             "open(p, 'w').write('inside')\n"
             "print('wrote', p)\n")
     res = _run("python", code, ws)
     assert res["exit_code"] == 0, res["stderr"]
-    assert not os.path.exists("/tmp/solus-codeexec-tmp-probe.txt")
+    assert not os.path.exists("/tmp/stick-codeexec-tmp-probe.txt")
 
 
 def test_a_write_to_the_sandbox_root_is_read_only(tmp_path):

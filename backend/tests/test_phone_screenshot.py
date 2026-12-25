@@ -220,7 +220,7 @@ def test_an_unwritable_dir_at_the_old_shared_name_does_not_break_it(
     # what a root run (or another user) leaves behind: the old fixed name,
     # owned by someone else. It used to raise PermissionError here.
     _private_fallback(tmp_path, monkeypatch)
-    old = tmp_path / "solus-phone-shots"
+    old = tmp_path / "stick-phone-shots"
     old.mkdir()
     old.chmod(0o500)
     try:
@@ -239,7 +239,7 @@ def test_a_symlink_planted_at_the_old_name_does_not_get_the_pixels(
     _private_fallback(tmp_path, monkeypatch)
     theirs = tmp_path / "theirs"
     theirs.mkdir()
-    (tmp_path / "solus-phone-shots").symlink_to(theirs)
+    (tmp_path / "stick-phone-shots").symlink_to(theirs)
     out = shot({"png": base64.b64encode(png()).decode()})
     assert out.startswith("screenshot: "), out
     assert list(theirs.iterdir()) == [], "a planted link got his screen"
@@ -255,4 +255,4 @@ def test_the_fallback_dir_is_this_processs_own_and_private(
     st = os.stat(d)
     assert st.st_mode & 0o777 == 0o700, oct(st.st_mode)
     assert st.st_uid == os.getuid()
-    assert os.path.basename(d) != "solus-phone-shots", d
+    assert os.path.basename(d) != "stick-phone-shots", d

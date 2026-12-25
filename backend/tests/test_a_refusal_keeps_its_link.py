@@ -24,7 +24,7 @@ def _denial_line(text):
     from stick.agent import _denial_link_line
     return _denial_link_line(text)
 
-LINK = "https://solus.example/f/AbCdEf1234567890"
+LINK = "https://stick.example/f/AbCdEf1234567890"
 DENIAL = ("denied: this deletes something that cannot be brought back, and I "
           "ask for a code from your authenticator before that. No "
           "authenticator is set up yet. Set one up here, it takes a minute: "

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The deploy proof, on a box that has never had Solus, as root.
+# The deploy proof, on a box that has never had Stick, as root.
 #
 # One block. Nothing here is interactive, nothing needs the network, and a
 # failing check does not stop the run: every step still happens, so one paste
@@ -19,11 +19,11 @@
 #   6. an uninstall that removes what the manifest names and keeps his data
 #      and config, then --purge, which is the only path that deletes them
 #
-# Needs: /root/solus.bundle, a git bundle holding both branches below.
-#   git bundle create /root/solus.bundle --all
+# Needs: /root/stick.bundle, a git bundle holding both branches below.
+#   git bundle create /root/stick.bundle --all
 # or, smaller, from a clone that has them:
-#   git bundle create /root/solus.bundle \
-#       refs/heads/solus/proof-old refs/heads/solus/deploy-proof
+#   git bundle create /root/stick.bundle \
+#       refs/heads/stick/proof-old refs/heads/stick/deploy-proof
 #
 # Run: bash /root/stick-src/docs/deploy-proof.sh
 set -u
@@ -35,7 +35,7 @@ if [ "$(readlink -f "$0")" != "/root/deploy-proof.sh" ]; then
   exec bash /root/deploy-proof.sh
 fi
 
-BUNDLE=${BUNDLE:-/root/solus.bundle}
+BUNDLE=${BUNDLE:-/root/stick.bundle}
 SRC=/root/stick-src
 OLD_BR=stick/proof-old          # 8518334: the first install that keeps a manifest
 NEW_BR=stick/deploy-proof       # this build
@@ -93,7 +93,7 @@ rm -rf "$SRC"
 git init -q "$SRC" || exit 1
 cd "$SRC" || exit 1
 git fetch -q "$BUNDLE" 'refs/heads/*:refs/remotes/origin/*' \
-  || { echo "cannot read $BUNDLE (was it copied to /root/solus.bundle?)"; exit 1; }
+  || { echo "cannot read $BUNDLE (was it copied to /root/stick.bundle?)"; exit 1; }
 for b in "$OLD_BR" "$NEW_BR"; do
   git rev-parse --verify -q "origin/$b" >/dev/null \
     || { echo "the bundle has no $b. Rebuild it with --all, or list both refs."; exit 1; }
@@ -126,7 +126,7 @@ grep -q "no channel can reach it" /root/proof-1-install.log \
   || bad "it did not say the channel is unreachable (a fake token should make it say so)"
 # on a box that already has this revision the installer says so instead of
 # installing again, and that is a finished step, not a failure
-if grep -q "Solus is running" /root/proof-1-install.log; then
+if grep -q "Stick is running" /root/proof-1-install.log; then
   ok "the install finished"
 elif grep -q "already current" /root/proof-1-install.log; then
   ok "the box already had the old revision, and the run said so instead of reinstalling"
@@ -221,8 +221,8 @@ say "STEP 3: put real data and a pairing on the old install ($OLD)"
 runuser -u stick -- $PREFIX/venv/bin/python - <<'PY' 2>&1
 import sys
 sys.path.insert(0, "/opt/stick/backend")
-from solus.store import Store
-from solus.pairing import Pairing
+from stick.store import Store
+from stick.pairing import Pairing
 d = "/var/lib/stick/data"
 s = Store(d)
 s.add_message("chat", "user", "the code word is heron")
@@ -293,7 +293,7 @@ echo "after:  $AFTER_MSG messages, config $AFTER_CFG, pairing $AFTER_PAIR, code 
 need "systemctl is-active --quiet stick" "the service is active after the upgrade"
 runuser -u stick -- $PREFIX/venv/bin/python -c "
 import sys;sys.path.insert(0,'$PREFIX/backend')
-from solus.pairing import Pairing
+from stick.pairing import Pairing
 print(sorted(Pairing('$DATADIR/telegram_pairing.json').approved()))" 2>/dev/null | grep -q 424242 \
   && ok "he is still paired" || bad "the pairing did not survive"
 H2=$(health); echo "$H2"

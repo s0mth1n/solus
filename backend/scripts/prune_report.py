@@ -37,7 +37,7 @@ def _data_dir(explicit: str = "") -> str:
     env = os.environ.get("STICK_DATA_DIR") or os.environ.get("STICK_HOME")
     if env:
         return os.path.abspath(os.path.expanduser(env))
-    return os.path.join(os.path.expanduser("~"), ".solus")
+    return os.path.join(os.path.expanduser("~"), ".stick")
 
 
 def stored_report(data_dir: str):

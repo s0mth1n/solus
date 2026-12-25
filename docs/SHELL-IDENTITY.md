@@ -20,7 +20,7 @@ without one (his VPS today) it is the whole exposure.
 
 - `stick-shell`, a system user with no login shell and no home, in its own
   group, in no group that reads the config, the env file or the data dir
-- `/var/lib/stick-work`, owned by `solus` with group `stick-shell`, mode 2770:
+- `/var/lib/stick-work`, owned by `stick` with group `stick-shell`, mode 2770:
   his user and the shell user can both write there, and nobody else can
 - `STICK_SHELL_USER=stick-shell` in `/etc/stick/stick.env`, which the unit
   loads, so the agent knows which user to drop to
@@ -83,7 +83,7 @@ bwrap works it is the sandbox. The deny list is one wall, not the only one.
 
 ```
 [ok  ] shell: runs as stick-shell
-[BAD ] shell: runs as solus; no separate shell user is set, so a command runs
+[BAD ] shell: runs as stick; no separate shell user is set, so a command runs
         as the user that holds the keys and can read the store
 ```
 

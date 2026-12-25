@@ -4370,7 +4370,7 @@ def test_oversize_file_is_explained_not_dropped(tmp_path):
                       "text": "done, file attached", "files": [str(big)]}))
     srv.stop()
     # the contract changed when a file over the cap started arriving in parts
-    # (solus/oversize): what must hold now is that he is told the size and the
+    # (stick/oversize): what must hold now is that he is told the size and the
     # cap, that the file arrives as parts rather than nowhere, and that the
     # parts are scratch rather than a second copy on his disk
     assert any("50MB" in t and "51MB" in t for t, _ in sent), sent
@@ -5293,7 +5293,7 @@ def test_prune_drops_old_history_keeps_memory(tmp_path):
     app.store.db.execute("UPDATE messages SET ts=?", (old,))
     # the rule this test checks is "a prune drops old history and keeps
     # memory", not "a prune drops messages no checkpoint covers": the prune
-    # report refuses to delete uncovered messages (solus/ops, 12-16), so the
+    # report refuses to delete uncovered messages (stick/ops, 12-16), so the
     # old message needs the checkpoint a real prune would have
     app.store.chat_summary_set("old chat", old_id)
     app.store.remember("fact", "he likes short answers")
@@ -5831,7 +5831,7 @@ def test_three_denials_stop_the_worker(tmp_path):
 
 def _json_cfg(tmp_path, users=(1,)):
     import json as _j
-    p = tmp_path / "solus.json"
+    p = tmp_path / "stick.json"
     p.write_text(_j.dumps({
         "telegram": {"enabled": True, "token_env": "STICK_T_EMB", "allowed_users": list(users)},
         "providers": [{"name": "p", "base_url": "http://127.0.0.1:1/v1",
@@ -6689,14 +6689,14 @@ def test_every_tool_call_is_logged_with_truncated_result(tmp_path):
 
 _PHONE_RESULTS = [
     "- Login: https://webattendance.asianpaints.com/",
-    "- Stick | Home: https://solus.co.in/",
+    "- Stick | Home: https://stick.co.in/",
     "- Stick: https://getsol.us/",
-    "- SOLUS - AI Marketing Tools: https://solus.example/ai",
+    "- STICK - AI Marketing Tools: https://stick.example/ai",
 ]
 
 
 def test_rank_results_drops_generic_login_and_flags_weak_match():
-    kept, note = tools.rank_results("solus agent android", _PHONE_RESULTS)
+    kept, note = tools.rank_results("stick agent android", _PHONE_RESULTS)
     assert not any("Login" in k for k in kept)
     assert kept[0].startswith("- Stick")
     assert "WEAK MATCH" in note and "android" in note
@@ -6740,26 +6740,26 @@ def test_web_search_returns_note_with_results(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
     monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
     _lift_the_address_rule(monkeypatch)
-    out = run(tools._web_search({"query": "solus agent android"}, None, None))
+    out = run(tools._web_search({"query": "stick agent android"}, None, None))
     srv.shutdown()
     assert "Login" not in out and out.startswith("WEAK MATCH")
 
 
-_PHONE2 = ["- Stick | Home: https://solus.co.in/",
+_PHONE2 = ["- Stick | Home: https://stick.co.in/",
            "- Stick: https://getsol.us/",
-           "- Stick AI: https://solus.ai/"]
+           "- Stick AI: https://stick.ai/"]
 
 
 def test_engine_words_are_ignored_and_note_is_first_and_loud():
-    kept, note = tools.rank_results("solus agent android duckduckgo", _PHONE2)
+    kept, note = tools.rank_results("stick agent android duckduckgo", _PHONE2)
     assert note.startswith("WEAK MATCH") and "android" in note \
         and "agent" in note
     assert "duckduckgo" not in note.split("lacks:")[1].split(".")[0]
 
 
 def test_named_engine_detection_and_query_cleanup():
-    assert tools.named_engine("solus agent android duckduckgo") == (
-        "duckduckgo", "solus agent android")
+    assert tools.named_engine("stick agent android duckduckgo") == (
+        "duckduckgo", "stick agent android")
     assert tools.named_engine("search on google for rust")[0] == "google"
     assert tools.named_engine("capital of australia") == (
         "", "capital of australia")
@@ -6810,7 +6810,7 @@ def _patched_engine(monkeypatch, lines):
     # THE CONFIGURED CHAIN RUNS BEFORE THESE ENGINES, SO IT IS OFF HERE
     # (main 12-20). _search_attempt asks the chain (ddgs / searxng) first and
     # falls back to _ENGINES only when it raises SearchDown. On a box with a
-    # live provider the chain answered with real results, which for "solus
+    # live provider the chain answered with real results, which for "stick
     # agent android" are STRONG, so no weak note was written and the gate had
     # nothing to act on: test_front_answer_from_weak_search_is_replaced got
     # the model's own "Top result: Stick | Home" back and failed on CI while
@@ -6835,11 +6835,11 @@ def test_named_engine_blocked_falls_back_and_says_so(tmp_path, monkeypatch):
         return "BLOCKED: this looks like a bot wall"
     app.browser_run = browser_run
     ctx = tools.ToolContext(app.cfg, app.store)
-    out = run(tools._web_search({"query": "solus agent android duckduckgo"},
+    out = run(tools._web_search({"query": "stick agent android duckduckgo"},
                                 ctx, app))
     srv.shutdown()
     llm.stop()
-    assert seen and seen[0].startswith("https://duckduckgo.com/?q=solus")
+    assert seen and seen[0].startswith("https://duckduckgo.com/?q=stick")
     assert out.startswith("DuckDuckGo blocked the browser, results are "
                           "from the fallback search.")
     assert "WEAK MATCH" in out and "duckduckgo" not in out.lower().split(
@@ -6865,7 +6865,7 @@ def test_named_engine_without_browser_says_so(tmp_path, monkeypatch):
     srv = _patched_engine(monkeypatch, _PHONE2)
     app, llm = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
-    out = run(tools._web_search({"query": "solus duckduckgo"}, ctx, app))
+    out = run(tools._web_search({"query": "stick duckduckgo"}, ctx, app))
     srv.shutdown()
     llm.stop()
     assert "no browser" in out.split("\n")[0]
@@ -6874,7 +6874,7 @@ def test_named_engine_without_browser_says_so(tmp_path, monkeypatch):
 # ---- round 47: weak-search delivery gate ----
 
 
-def _ws(q="solus agent android"):
+def _ws(q="stick agent android"):
     return {"tool_calls": [("web_search", {"query": q})]}
 
 
@@ -6883,7 +6883,7 @@ def test_worker_answer_from_weak_search_is_not_delivered(tmp_path,
     eng = _patched_engine(monkeypatch, _PHONE2)
     _fake_open(monkeypatch, "This page is about paint shops.")
     script = {"front": [{"tool_calls": [("delegate_task", {
-                  "title": "find solus", "brief": "search"})]},
+                  "title": "find stick", "brief": "search"})]},
                         {"content": "On it."}],
               "worker": [_ws(), {"content": "Top result: Stick | Home"}]}
     app, srv = make_app(tmp_path, script)
@@ -6891,7 +6891,7 @@ def test_worker_answer_from_weak_search_is_not_delivered(tmp_path,
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())
         try:
-            await app.handle({"text": "find the solus agent android thing",
+            await app.handle({"text": "find the stick agent android thing",
                               "message_id": 1})
             for _ in range(400):
                 if any("couldn't find a reliable" in b
@@ -6906,7 +6906,7 @@ def test_worker_answer_from_weak_search_is_not_delivered(tmp_path,
     srv.stop()
     res = " ".join(b for k, b in app.tg.sent if k == "text")
     assert "couldn't find a reliable answer" in res
-    assert "Top result" not in res and "solus agent android" in res
+    assert "Top result" not in res and "stick agent android" in res
 
 
 def _fake_open(monkeypatch, page):
@@ -6925,7 +6925,7 @@ def test_front_answer_from_weak_search_is_replaced(tmp_path, monkeypatch):
         _ws(), {"content": "Top result: Stick | Home"}]})
     app._delegated_this_turn = app._seen_this_turn = False
     app._current_msg_id = None
-    out = run(app._front_loop("quick: solus agent android?", False))
+    out = run(app._front_loop("quick: stick agent android?", False))
     eng.shutdown()
     srv.stop()
     # the refusal itself was the bug: a weak note now hands the ask to a
@@ -6946,7 +6946,7 @@ def test_good_search_is_delivered_untouched(tmp_path, monkeypatch):
         _ws(), {"content": "It is at s.dev."}]})
     app._delegated_this_turn = app._seen_this_turn = False
     app._current_msg_id = None
-    out = run(app._front_loop("quick: solus agent android?", False))
+    out = run(app._front_loop("quick: stick agent android?", False))
     eng.shutdown()
     srv.stop()
     assert out == "It is at s.dev."
@@ -6961,13 +6961,13 @@ def test_a_weak_note_never_refuses_before_reading_the_best_hit(
     _fake_open(monkeypatch, "Stick agent for Android phones: the app "
                             "answers on the phone.")
     app, srv = make_app(tmp_path, {"front": [
-        _ws(), {"content": "It is at solus.co.in."}]})
+        _ws(), {"content": "It is at stick.co.in."}]})
     app._delegated_this_turn = app._seen_this_turn = False
     app._current_msg_id = None
-    out = run(app._front_loop("quick: solus agent android?", False))
+    out = run(app._front_loop("quick: stick agent android?", False))
     eng.shutdown()
     srv.stop()
-    assert out == "It is at solus.co.in."
+    assert out == "It is at stick.co.in."
 
 
 def test_a_note_on_distinctive_terms_is_no_note():
@@ -7148,7 +7148,7 @@ def test_a_two_worker_ask_delivers_once(tmp_path):
         tasks                              # both workers finished
     delivered = [b for k, b in app.tg.sent if k == "text"]
     # THE ANSWER IS DELIVERED ONCE. It is no longer the only text: each ask
-    # carries its own authored ack now (solus/never-silent, 12-16), so the
+    # carries its own authored ack now (stick/never-silent, 12-16), so the
     # duplicate this test exists for is the ANSWER appearing twice, not the
     # ack that precedes it. The looser form it replaced ("one answer once the
     # status lines are filtered out") was main's 12-13 gate fail, so the
@@ -11242,7 +11242,7 @@ def test_a_path_scope_failure_is_not_reported_as_a_number_that_would_not_parse(t
     from stick import tools
 
     said = tools._tool_refusal(
-        "read_document", {"path": "/home/sandbox/solus/data/f.pdf"},
+        "read_document", {"path": "/home/sandbox/stick/data/f.pdf"},
         ValueError("path outside data directory"), None)
     assert "path-scope refusal" in said, said
     assert "could not read as a number" not in said, said
@@ -13809,7 +13809,7 @@ def test_a_whole_device_action_is_never_offered_as_a_card():
     action may only touch what the ask named, and the working folder when the
     ask named nothing."""
     from stick import risk
-    work = "/home/sandbox/solus-new/backend/data"
+    work = "/home/sandbox/stick-new/backend/data"
     assert risk.outside_the_ask('find / -name "*.csv"', "order the usual",
                                 work)
     assert risk.outside_the_ask("find / -name '*.csv'", "", work)
@@ -21116,7 +21116,7 @@ def test_a_delete_in_his_folder_really_happens_through_the_sandbox(tmp_path, mon
     # OUTSIDE /tmp on purpose: /tmp is in the reroute's safe-read list and the
     # sandbox mounts a fresh tmpfs there, so a root under it cannot show the
     # reroute bug that made the mount unreachable by design.
-    root = _pathlib.Path(_tempfile.mkdtemp(prefix="solus-ws-",
+    root = _pathlib.Path(_tempfile.mkdtemp(prefix="stick-ws-",
                                            dir=_os.path.expanduser("~")))
     f = root / "notes.txt"
     f.write_text("his")
@@ -22649,7 +22649,7 @@ def test_a_milestone_line_shows_his_words_not_a_clipped_fragment(tmp_path):
         # pieces, so the singularised "three LLM provider," must not reach him
         joined = " ".join(texts + edits)
         assert "three LLM provider," not in joined, joined
-        # but the milestone line is no longer a title at all (solus/
+        # but the milestone line is no longer a title at all (stick/
         # never-silent, 12-16): the ack is the app's own words, and the
         # progress line is an EDIT of that same message rather than a second
         # message carrying a fragment of our title
@@ -22657,7 +22657,7 @@ def test_a_milestone_line_shows_his_words_not_a_clipped_fragment(tmp_path):
         # read startswith("Checking that now."), the app's own ack, and it
         # passed on 83a58d62 because that ack went out as a SECOND promise
         # line under the route's "Checking which one is best." - the double
-        # promise solus/one-promise-per-ask removed. One ask, one promise
+        # promise stick/one-promise-per-ask removed. One ask, one promise
         # line, and the promise is the route's; the close is an edit of that
         # same message (see the exact edit in the route's own test).
         assert texts[0] == "Checking which one is best.", texts
@@ -23301,7 +23301,7 @@ def test_a_semantic_row_scores_on_its_cosine_share():
 def test_migrate_does_not_open_a_live_store_at_all(tmp_path):
     """--migrate against a live data dir must not open the store at all.
 
-    THE UNLINKER, NAMED (main 12-17): install.sh runs `solus --migrate` at
+    THE UNLINKER, NAMED (main 12-17): install.sh runs `stick --migrate` at
     step 4c/9, minutes after it starts, on the live data dir. It printed
     "already at schema 4, nothing to do" and its close was SQLite's
     last-close checkpoint - the harm is a chain (the agent's boot leaves it
@@ -23609,7 +23609,7 @@ def test_rehearsal_does_not_remove_a_root_under_a_live_instance(tmp_path):
     datadir.mkdir(parents=True)
     (datadir / "stick.db").write_bytes(b"")
     proc = _sp.Popen([_sys.executable, "-c",
-                      "import time; time.sleep(60)  # solus"],
+                      "import time; time.sleep(60)  # stick"],
                      start_new_session=True)
     (datadir / "stick.pid").write_text(str(proc.pid))
     rehearsal._note_started(str(datadir))
@@ -23644,7 +23644,7 @@ def test_rehearsal_keeps_the_root_when_the_stop_does_not_take(tmp_path,
     datadir = root / "var/lib/stick/data"
     datadir.mkdir(parents=True)
     proc = _sp.Popen([_sys.executable, "-c",
-                      "import time; time.sleep(60)  # solus"],
+                      "import time; time.sleep(60)  # stick"],
                      start_new_session=True)
     (datadir / "stick.pid").write_text(str(proc.pid))
     for _ in range(100):               # the fake has to be really running
@@ -23690,7 +23690,7 @@ def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch, keep)
                 dd = _os.path.join(root, "var/lib/stick/data")
                 _os.makedirs(dd, exist_ok=True)
                 p = _sp.Popen([_sys.executable, "-c",
-                               "import time; time.sleep(120)  # solus"],
+                               "import time; time.sleep(120)  # stick"],
                               start_new_session=True)
                 with open(_os.path.join(dd, "stick.pid"), "w") as f:
                     f.write(str(p.pid))
@@ -23729,7 +23729,7 @@ def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
     """A cleanup may only kill what this run started.
 
     THE OWNERSHIP CHECK (main 12-17): _stop_datadirs used to signal whatever
-    the pid file named as long as /proc/<pid>/cmdline contained "solus". A
+    the pid file named as long as /proc/<pid>/cmdline contained "stick". A
     recycled pid that happened to match would have been killed by a cleanup
     that never started it. Now a pid is signalled only when its start time is
     the one recorded when this run launched the installer; with no record it
@@ -23744,7 +23744,7 @@ def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
     datadir = root / "var/lib/stick/data"
     datadir.mkdir(parents=True)
     proc = _sp.Popen([_sys.executable, "-c",
-                      "import time; time.sleep(60)  # solus"],
+                      "import time; time.sleep(60)  # stick"],
                      start_new_session=True)
     (datadir / "stick.pid").write_text(str(proc.pid))     # no record taken
     try:

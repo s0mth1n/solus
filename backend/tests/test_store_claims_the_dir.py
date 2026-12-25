@@ -4,7 +4,7 @@ The service has taken data_dir/stick.lock with flock since early on and it did
 not stop a root-side loop from opening the same database read-write every five
 to ten seconds, replacing the WAL under the running service and leaving three
 orphan WALs with nothing said. A lock only binds the code that takes it, and
-the only code taking it was `solus` itself. The claim lives on the Store now,
+the only code taking it was `stick` itself. The claim lives on the Store now,
 so every writer passes it (main 12-19).
 """
 import errno
@@ -62,7 +62,7 @@ def test_a_second_process_is_refused_and_the_refusal_names_the_holder(tmp_path):
             "print('OPENED')\n" % str(tmp_path))
         assert out.returncode != 0, out.stdout
         text = out.stdout + out.stderr
-        assert "another solus process already holds" in text, text
+        assert "another stick process already holds" in text, text
         assert str(os.getpid()) in text, (
             "the refusal does not name the holder's pid: " + text)
         # the refusal must not cost the holder its store: it is still the

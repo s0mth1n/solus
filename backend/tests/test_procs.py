@@ -36,7 +36,7 @@ def _row(d, jid="7-1-1", pid=999999, exit_code=None, status="running",
     if exit_code is not None:
         with open(exit_file, "w", encoding="utf-8") as f:
             f.write(str(exit_code))
-    return {"id": jid, "pid": pid, "token": "solus-bg-" + jid, "log": log,
+    return {"id": jid, "pid": pid, "token": "stick-bg-" + jid, "log": log,
             "exit_file": exit_file,
             "started": started if started is not None else time.time() - 125,
             "command": cmd, "status": status, "sandboxed": True}
@@ -89,7 +89,7 @@ def test_the_summary_says_what_runs_and_what_died(tmp_path, monkeypatch):
     d = _registry(tmp_path, {"1-1-1": live, "2-1-1": dead})
     real = bgjob._alive
     monkeypatch.setattr(bgjob, "_alive",
-                        lambda pid, token: token == "solus-bg-1-1-1")
+                        lambda pid, token: token == "stick-bg-1-1-1")
     text = procs.summary(d)
     assert "1 running" in text, text
     assert "make build" in text and "curl slow" in text, text

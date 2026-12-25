@@ -167,7 +167,7 @@ def sweep_stale(older_than_s: float = 3600.0) -> int:
     """
     gone = 0
     now = time.time()
-    for path in glob.glob(os.path.join(tempfile.gettempdir(), "solus-proof-*")):
+    for path in glob.glob(os.path.join(tempfile.gettempdir(), "stick-proof-*")):
         try:
             if now - os.path.getmtime(path) < older_than_s:
                 continue

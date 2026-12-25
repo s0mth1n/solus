@@ -178,7 +178,7 @@ def test_nothing_crosses_two_groups_and_the_private_store(tmp_path):
     before = _counts(app)
     # a whole turn in the second group, and one in his own chat
     _turn(app, "chess club is cancelled", B, mid=3)
-    _turn(app, "solus what is the net for", B, mid=4)
+    _turn(app, "stick what is the net for", B, mid=4)
     ctx = tools.ToolContext(app.cfg, app.store)
 
     async def private():

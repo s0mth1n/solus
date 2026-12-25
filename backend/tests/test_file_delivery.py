@@ -262,7 +262,7 @@ def test_a_network_failure_does_not_read_as_a_channel_refusal():
 
 
 def test_a_spoken_line_never_carries_a_path():
-    assert _no_paths("saved /home/sandbox/solus/out/w3/report.pdf ok") == \
+    assert _no_paths("saved /home/sandbox/stick/out/w3/report.pdf ok") == \
         "saved report.pdf ok"
     assert _no_paths("file:///tmp/a/b.pdf") == "b.pdf"
     # a URL is not a file path and must survive

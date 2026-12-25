@@ -116,7 +116,7 @@ def test_the_stemmer_is_not_imported_until_a_search_runs():
     import subprocess
     import sys
     # THE ROOT COMES FROM THIS FILE, NOT FROM ONE MACHINE'S PATH (main 12-18):
-    # a hardcoded /workspace/solus/backend passed only in the clone it was
+    # a hardcoded /workspace/stick/backend passed only in the clone it was
     # written in, so the test was green for its author and red everywhere else.
     root = str(pathlib.Path(__file__).resolve().parents[1])
     code = ("import sys; sys.path.insert(0, %r);"

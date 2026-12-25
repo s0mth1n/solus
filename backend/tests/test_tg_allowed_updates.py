@@ -37,7 +37,7 @@ def _poll_through_a_filtering_api(updates):
         return [u for u in updates if _kind(u) in allowed]
 
     tg = Telegram("tok", [OWNER], None)
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     tg._post = post
     items = asyncio.run(asyncio.wait_for(tg.poll(), timeout=10))
     return items, asked

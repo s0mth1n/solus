@@ -152,6 +152,6 @@ providers:
 def test_the_web_page_header_carries_the_version():
     from stick import appapi
     page = appapi._consent_page("Approve", "<p>body</p>").decode()
-    assert f"solus {R.version()}" in page
-    assert page.index(f"solus {R.version()}") < page.index("body</p>")
-    assert page.index("solus ") > page.index("<h1>")
+    assert f"stick {R.version()}" in page
+    assert page.index(f"stick {R.version()}") < page.index("body</p>")
+    assert page.index("stick ") > page.index("<h1>")

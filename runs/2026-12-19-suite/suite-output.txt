@@ -35,7 +35,7 @@ Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540
 Complete job name: tests
 ##[group]Run actions/checkout@v4
 with:
-  repository: s0mth1n/solus
+  repository: s0mth1n/stick
   token: ***
   ssh-strict: true
   ssh-user: git
@@ -50,18 +50,18 @@ with:
   set-safe-directory: true
   allow-unsafe-pr-checkout: false
 ##[endgroup]
-Syncing repository: s0mth1n/solus
+Syncing repository: s0mth1n/stick
 ##[group]Getting Git version info
-Working directory is '/home/runner/work/solus/solus'
+Working directory is '/home/runner/work/stick/stick'
 [command]/usr/bin/git version
 git version 2.56.1
 ##[endgroup]
 Temporarily overriding HOME='/home/runner/work/_temp/6acd8fbe-657d-4e9e-b612-26b311491ac1' before making global git config changes
 Adding repository directory to the temporary git global config as a safe directory
-[command]/usr/bin/git config --global --add safe.directory /home/runner/work/solus/solus
-Deleting the contents of '/home/runner/work/solus/solus'
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/stick/stick
+Deleting the contents of '/home/runner/work/stick/stick'
 ##[group]Initializing the repository
-[command]/usr/bin/git init /home/runner/work/solus/solus
+[command]/usr/bin/git init /home/runner/work/stick/stick
 hint: Using 'master' as the name for the initial branch. This default branch name
 hint: will change to "main" in Git 3.0. To configure the initial branch name
 hint: to use in all of your new repositories, which will suppress this warning,
@@ -75,8 +75,8 @@ hint:
 hint: 	git branch -m <name>
 hint:
 hint: Disable this message with "git config set advice.defaultBranchName false"
-Initialized empty Git repository in /home/runner/work/solus/solus/.git/
-[command]/usr/bin/git remote add origin https://github.com/s0mth1n/solus
+Initialized empty Git repository in /home/runner/work/stick/stick/.git/
+[command]/usr/bin/git remote add origin https://github.com/s0mth1n/stick
 ##[endgroup]
 ##[group]Disabling automatic garbage collection
 [command]/usr/bin/git config --local gc.auto 0
@@ -92,7 +92,7 @@ Initialized empty Git repository in /home/runner/work/solus/solus/.git/
 ##[endgroup]
 ##[group]Fetching the repository
 [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa:refs/remotes/pull/139/merge
-From https://github.com/s0mth1n/solus
+From https://github.com/s0mth1n/stick
  * [new ref]         77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa -> pull/139/merge
 ##[endgroup]
 ##[group]Determining the checkout info
@@ -1046,7 +1046,7 @@ rev = '1682d282'
 >       assert out.returncode == 0, f"no docs/COMPARISON.md at {rev}"
 E       AssertionError: no docs/COMPARISON.md at 1682d282
 E       assert 128 == 0
-E        +  where 128 = CompletedProcess(args=['git', '-C', '/home/runner/work/solus/solus', 'show', '1682d282:docs/COMPARISON.md'], returncode=128, stdout='', stderr="fatal: invalid object name '1682d282'.\n").returncode
+E        +  where 128 = CompletedProcess(args=['git', '-C', '/home/runner/work/stick/stick', 'show', '1682d282:docs/COMPARISON.md'], returncode=128, stdout='', stderr="fatal: invalid object name '1682d282'.\n").returncode
 
 tests/test_comparison_numbers.py:278: AssertionError
 ____________________ test_the_live_retry_never_reaches_him _____________________
@@ -1179,37 +1179,37 @@ __________ test_the_whole_deploy_runs_on_a_box_that_has_never_had_it ___________
         # that is the case the client's 45s read timeout exists for
         result = rehearsal.run_rehearsal(fast_venv=True, timeout=420, soak=15)
 >       assert result["ok"], "\n".join(result["lines"])
-E       AssertionError: source: /home/runner/work/solus/solus
+E       AssertionError: source: /home/runner/work/stick/stick
 E                 ref 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, head 77f7d95
-E         root:   /tmp/solus-rehearsal-7gafxjey/root
+E         root:   /tmp/stick-rehearsal-7gafxjey/root
 E                 empty before this run: nothing of Stick is here
 E                 venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
 E         [1/7] install from nothing
 E                 install.sh exit 0
-E                 branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/stick, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick
+E                 branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user stick, config /tmp/stick-rehearsal-7gafxjey/root/etc/stick, data /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick
 E                 pinned to the commit 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa: what lands will be checked against it
 E                 [1/9] host packages
 E                 test root: no packages to install
 E                 [2/9] swap for a small host
 E                 15983 MB RAM, 3071 MB swap active: nothing to do
-E                 [3/9] system user solus
+E                 [3/9] system user stick
 E                 test root: no system user
 E                 [3/9] shell user stick-shell
 E                 test root: no shell user
-E                 [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/stick
-E                 cloning /home/runner/work/solus/solus (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
+E                 [4/9] code in /tmp/stick-rehearsal-7gafxjey/root/opt/stick
+E                 cloning /home/runner/work/stick/stick (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
 E                 git switch -c <new-branch-name>
 E                 git switch -
 E                 code: 77f7d95bfb80
 E                 build stamp: 77f7d95bfb80
 E                 [5/9] python venv + dependencies
 E                 test run: venv and pip skipped
-E                 [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml
-E                 overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
-E                 [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env
+E                 [6/9] config /tmp/stick-rehearsal-7gafxjey/root/etc/stick/config.yaml
+E                 overrides applied: telegram on, data /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
+E                 [7/9] keys in /tmp/stick-rehearsal-7gafxjey/root/etc/stick/stick.env
 E                 kept the keys already in the file (names only): NVIDIA_API_KEY
-E                 the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-E                 runuser: user solus does not exist or the user entry does not contain all the required fields
+E                 the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+E                 runuser: user stick does not exist or the user entry does not contain all the required fields
 E                 It is required, so a shell command is refused with that reason
 E                 instead of running unconfined: the shell is unusable until this
 E                 is fixed. This is the one thing the install could not prove.
@@ -1220,7 +1220,7 @@ E                 rehearsal: systemd is not called here; the unit above is what 
 E                 [9/9] preflight, start, health
 E                 [9/9] preflight, start, health (rehearsal: started here, not by systemd)
 E                 preflight ok; starting it the way the unit does
-E                 stick up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
+E                 stick up (pid 16096), log /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
 E                 and a channel can reach it
 E                 watching the pulse for up to 120s: answering once is not the same as
 E                 still answering
@@ -1229,12 +1229,12 @@ E         PASS  install.sh finished clean (9 steps)
 E         PASS  the start reached "stick up" (the process polled)
 E         PASS  the bot token was never printed (not in the install output)
 E         [2/7] what it put where
-E         PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/stick)
-E         PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
-E         PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml)
-E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env)
-E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
-E         PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
+E         PASS  code in the prefix (/tmp/stick-rehearsal-7gafxjey/root/opt/stick)
+E         PASS  the venv imports the package (/home/runner/work/stick/stick/backend/stick/__init__.py)
+E         PASS  config written for a VPS (0o640, /tmp/stick-rehearsal-7gafxjey/root/etc/stick/config.yaml)
+E         PASS  keys in a 0600 env file, not the config (0o600, /tmp/stick-rehearsal-7gafxjey/root/etc/stick/stick.env)
+E         PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/stick-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
+E         PASS  operator command installed with its modes (/tmp/stick-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
 E         PASS  log rotation installed
 E         [3/7] preflight, start, health (what systemd runs)
 E         FAIL  health says the process is up (process is not running (data-dir lock free, pid 16096 is gone))
@@ -1243,7 +1243,7 @@ E         PASS  the store opens
 E                 stopped the installer's process (pid None) so the rehearsal can start it itself
 E         [4/7] a message in, an answer out
 E         PASS  the first answer runs against the model stub (a copy of the installed config with provider 1 pointed at the stub; paths, telegram and limits unchanged)
-E         PASS  it came up on the installed config (/tmp/solus-rehearsal-7gafxjey/agent-1.log)
+E         PASS  it came up on the installed config (/tmp/stick-rehearsal-7gafxjey/agent-1.log)
 E         FAIL  the owner's message got an answer (I restarted after the process exited with status 0 without running my shutdown, so nothing was saved on the way out. The)
 E         FAIL  the model was called (0 request(s))
 E         PASS  the stranger got nothing
@@ -1264,7 +1264,7 @@ E         PASS  a new poll round-trip is stamped while it runs (1797694661.624 -
 E         PASS  the poll age is still inside the limit (0.9798243045806885)
 E         [6/7] a reboot: the process dies, the box comes back
 E                 killed pid None the way a reboot does
-E         PASS  it came back up (/tmp/solus-rehearsal-7gafxjey/agent-2.log)
+E         PASS  it came back up (/tmp/stick-rehearsal-7gafxjey/agent-2.log)
 E         PASS  health is up again, on a new pid (pid None -> 21264)
 E         [7/7] what it knew before the reboot, it still knows
 E         PASS  the first answer survived the restart (8 rows, same as before)
@@ -1274,37 +1274,37 @@ E       assert False
 
 tests/test_deploy_rehearsal.py:53: AssertionError
 ----------------------------- Captured stdout call -----------------------------
-source: /home/runner/work/solus/solus
+source: /home/runner/work/stick/stick
         ref 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, head 77f7d95
-root:   /tmp/solus-rehearsal-7gafxjey/root
+root:   /tmp/stick-rehearsal-7gafxjey/root
         empty before this run: nothing of Stick is here
         venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
 [1/7] install from nothing
         install.sh exit 0
-        branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/stick, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick
+        branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user stick, config /tmp/stick-rehearsal-7gafxjey/root/etc/stick, data /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick
         pinned to the commit 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa: what lands will be checked against it
         [1/9] host packages
         test root: no packages to install
         [2/9] swap for a small host
         15983 MB RAM, 3071 MB swap active: nothing to do
-        [3/9] system user solus
+        [3/9] system user stick
         test root: no system user
         [3/9] shell user stick-shell
         test root: no shell user
-        [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/stick
-        cloning /home/runner/work/solus/solus (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
+        [4/9] code in /tmp/stick-rehearsal-7gafxjey/root/opt/stick
+        cloning /home/runner/work/stick/stick (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
         git switch -c <new-branch-name>
         git switch -
         code: 77f7d95bfb80
         build stamp: 77f7d95bfb80
         [5/9] python venv + dependencies
         test run: venv and pip skipped
-        [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml
-        overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
-        [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env
+        [6/9] config /tmp/stick-rehearsal-7gafxjey/root/etc/stick/config.yaml
+        overrides applied: telegram on, data /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
+        [7/9] keys in /tmp/stick-rehearsal-7gafxjey/root/etc/stick/stick.env
         kept the keys already in the file (names only): NVIDIA_API_KEY
-        the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-        runuser: user solus does not exist or the user entry does not contain all the required fields
+        the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+        runuser: user stick does not exist or the user entry does not contain all the required fields
         It is required, so a shell command is refused with that reason
         instead of running unconfined: the shell is unusable until this
         is fixed. This is the one thing the install could not prove.
@@ -1315,7 +1315,7 @@ root:   /tmp/solus-rehearsal-7gafxjey/root
         [9/9] preflight, start, health
         [9/9] preflight, start, health (rehearsal: started here, not by systemd)
         preflight ok; starting it the way the unit does
-        stick up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
+        stick up (pid 16096), log /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
         and a channel can reach it
         watching the pulse for up to 120s: answering once is not the same as
         still answering
@@ -1324,12 +1324,12 @@ PASS  install.sh finished clean (9 steps)
 PASS  the start reached "stick up" (the process polled)
 PASS  the bot token was never printed (not in the install output)
 [2/7] what it put where
-PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/stick)
-PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
-PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml)
-PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env)
-PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
-PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
+PASS  code in the prefix (/tmp/stick-rehearsal-7gafxjey/root/opt/stick)
+PASS  the venv imports the package (/home/runner/work/stick/stick/backend/stick/__init__.py)
+PASS  config written for a VPS (0o640, /tmp/stick-rehearsal-7gafxjey/root/etc/stick/config.yaml)
+PASS  keys in a 0600 env file, not the config (0o600, /tmp/stick-rehearsal-7gafxjey/root/etc/stick/stick.env)
+PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/stick-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
+PASS  operator command installed with its modes (/tmp/stick-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
 PASS  log rotation installed
 [3/7] preflight, start, health (what systemd runs)
 FAIL  health says the process is up (process is not running (data-dir lock free, pid 16096 is gone))
@@ -1338,7 +1338,7 @@ PASS  the store opens
         stopped the installer's process (pid None) so the rehearsal can start it itself
 [4/7] a message in, an answer out
 PASS  the first answer runs against the model stub (a copy of the installed config with provider 1 pointed at the stub; paths, telegram and limits unchanged)
-PASS  it came up on the installed config (/tmp/solus-rehearsal-7gafxjey/agent-1.log)
+PASS  it came up on the installed config (/tmp/stick-rehearsal-7gafxjey/agent-1.log)
 FAIL  the owner's message got an answer (I restarted after the process exited with status 0 without running my shutdown, so nothing was saved on the way out. The)
 FAIL  the model was called (0 request(s))
 PASS  the stranger got nothing
@@ -1359,7 +1359,7 @@ PASS  a new poll round-trip is stamped while it runs (1797694661.624 -> 17976947
 PASS  the poll age is still inside the limit (0.9798243045806885)
 [6/7] a reboot: the process dies, the box comes back
         killed pid None the way a reboot does
-PASS  it came back up (/tmp/solus-rehearsal-7gafxjey/agent-2.log)
+PASS  it came back up (/tmp/stick-rehearsal-7gafxjey/agent-2.log)
 PASS  health is up again, on a new pid (pid None -> 21264)
 [7/7] what it knew before the reboot, it still knows
 PASS  the first answer survived the restart (8 rows, same as before)
@@ -3959,7 +3959,7 @@ tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/popen-gw1/test_sources_once
         from stick import docgen
         out = str(tmp_path / "s.pdf")
         body = ("## Specs\n- a\n\n**Sources**\n1. http://x.test\n\n"
-                "solus - 2026-12-06 - page 1\n\nSources:\n- http://y.test\n"
+                "stick - 2026-12-06 - page 1\n\nSources:\n- http://y.test\n"
                 "\n## End\ntext\n")
         docgen.build_pdf("T", body, out, sources=["http://x.test"])
 >       txt = subprocess.run(["pdftotext", "-layout", out, "-"],
@@ -5477,7 +5477,7 @@ tests/test_git_global_options.py:178: AssertionError
 ______________ test_no_top_level_name_is_defined_twice[agent.py] _______________
 [gw0] linux -- Python 3.11.18 /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
 
-path = '/home/runner/work/solus/solus/backend/stick/agent.py'
+path = '/home/runner/work/stick/stick/backend/stick/agent.py'
 
     @pytest.mark.parametrize(
         "path", sorted(os.path.join(PKG, f) for f in os.listdir(PKG)
@@ -5924,90 +5924,90 @@ tests/test_a_test_does_not_stub_a_module_by_assignment.py::test_no_test_stubs_a_
 tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
 tests/test_no_duplicate_defs.py::test_no_test_body_is_defined_under_one_name_in_two_files
 tests/test_no_duplicate_defs.py::test_the_recorded_baseline_is_still_the_whole_truth
-  /home/runner/work/solus/solus/backend/tests/test_fixes.py:22932: DeprecationWarning: invalid escape sequence '\d'
+  /home/runner/work/stick/stick/backend/tests/test_fixes.py:22932: DeprecationWarning: invalid escape sequence '\d'
     """THE PARSE TABLE (main 12-13). The supersede answer used to be parsed
 
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
 tests/test_idle_is_not_stuck.py:73
-  /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:73: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_idle_is_not_stuck.py:73: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
 tests/test_idle_is_not_stuck.py:85
-  /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:85: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_idle_is_not_stuck.py:85: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
 tests/test_idle_is_not_stuck.py:98
-  /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:98: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_idle_is_not_stuck.py:98: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
 tests/test_idle_is_not_stuck.py:109
-  /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:109: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_idle_is_not_stuck.py:109: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("stick/agent.py")
 
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
 tests/test_idle_is_not_stuck.py:131
-  /home/runner/work/solus/solus/backend/tests/test_idle_is_not_stuck.py:131: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_idle_is_not_stuck.py:131: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     @pytest.mark.greencheck_targets("none")     # a source pin: no code runs
 
 tests/test_note_label.py:31
 tests/test_note_label.py:31
 tests/test_note_label.py:31
 tests/test_note_label.py:31
-  /home/runner/work/solus/solus/backend/tests/test_note_label.py:31: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_note_label.py:31: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/store.py')
 
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
 tests/test_prune_freshness.py:21
-  /home/runner/work/solus/solus/backend/tests/test_prune_freshness.py:21: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_prune_freshness.py:21: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
 tests/test_unschedule_state.py:23
-  /home/runner/work/solus/solus/backend/tests/test_unschedule_state.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_unschedule_state.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py', 'stick/store.py')
 
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
 tests/test_update_card.py:17
-  /home/runner/work/solus/solus/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_update_card.py:17: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
 tests/test_watches_label.py:23
-  /home/runner/work/solus/solus/backend/tests/test_watches_label.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+  /home/runner/work/stick/stick/backend/tests/test_watches_label.py:23: PytestUnknownMarkWarning: Unknown pytest.mark.greencheck_targets - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
     pytestmark = pytest.mark.greencheck_targets('stick/agent.py')
 
 stick/shellresolve.py:1
 tests/test_module_constants_defined.py::test_no_constant_is_swallowed_by_a_docstring
 tests/test_module_constants_defined.py::test_every_constant_a_module_uses_is_bound_at_module_scope
 tests/test_module_hygiene.py::test_no_top_level_name_is_defined_twice[shellresolve.py]
-  /home/runner/work/solus/solus/backend/stick/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
+  /home/runner/work/stick/stick/backend/stick/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
     """Resolve a shell command to the binary each simple command actually runs.
 
 tests/test_core.py::test_pdf_comparison_requires_one_pick
 tests/test_access_manifest.py::test_stall_notice_names_the_work
 tests/test_diskfull.py::test_a_message_that_cannot_be_written_is_held_not_lost
-  /home/runner/work/solus/solus/backend/stick/store.py:1031: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/runner/work/stick/stick/backend/stick/store.py:1031: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     cur = self._raw.execute(sql, *args)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6025,11 +6025,11 @@ tests/test_vision_surface.py: 4 warnings
 
 tests/test_dangling_names.py::test_the_tree_this_runs_in_is_clean
 tests/test_no_duplicate_defs.py::test_no_module_or_class_defines_one_name_twice
-  /home/runner/work/solus/solus/backend/tests/../solus/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
+  /home/runner/work/stick/stick/backend/tests/../stick/shellresolve.py:1: DeprecationWarning: invalid escape sequence '\m'
     """Resolve a shell command to the binary each simple command actually runs.
 
 tests/test_a_store_that_cannot_write_is_visible.py::test_the_trace_is_written_at_the_edges_not_on_every_failure
-  /home/runner/work/solus/solus/backend/stick/agent.py:3725: RuntimeWarning: coroutine 'Stick._store_line.<locals>._say_it' was never awaited
+  /home/runner/work/stick/stick/backend/stick/agent.py:3725: RuntimeWarning: coroutine 'Stick._store_line.<locals>._say_it' was never awaited
     self.trace("store_line_unsaid", err=type(e).__name__)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6040,7 +6040,7 @@ tests/test_failure_paths.py::test_fast_blip_still_retries_in_place
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/test_dg3_fixes.py::test_overlapping_work_request_stays_serial
-  /home/runner/work/solus/solus/backend/stick/generations.py:39: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
+  /home/runner/work/stick/stick/backend/stick/generations.py:39: RuntimeWarning: coroutine 'connect_tcp.<locals>.try_connect' was never awaited
     values = {k: getattr(cfg, k, None) for k in _POLICY_KEYS}
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
@@ -6051,7 +6051,7 @@ tests/test_stub_shape.py::test_every_stub_provides_what_the_method_it_stands_in_
   <unknown>:22932: DeprecationWarning: invalid escape sequence '\d'
 
 tests/test_parity_gate.py::test_a_skip_is_a_disposition_and_never_a_pass
-  /home/runner/work/solus/solus/backend/evals/parity_checks.py:77: DeprecationWarning: invalid escape sequence '\s'
+  /home/runner/work/stick/stick/backend/evals/parity_checks.py:77: DeprecationWarning: invalid escape sequence '\s'
     """C9: a day he names is stored with a real, computed date.
 
 tests/test_vision_big.py::test_a_108_megapixel_photo_is_shrunk_and_sent
@@ -6124,7 +6124,7 @@ FAILED tests/test_comparison_numbers.py::test_a_row_that_gains_a_test_moves_the_
  +  where 229 = sum(<generator object test_a_row_that_gains_a_test_moves_the_completion_count.<locals>.<genexpr> at 0x7fc613014040>)
 FAILED tests/test_comparison_numbers.py::test_the_completion_sentence_names_the_head_it_was_computed_at - AssertionError: no docs/COMPARISON.md at 1682d282
 assert 128 == 0
- +  where 128 = CompletedProcess(args=['git', '-C', '/home/runner/work/solus/solus', 'show', '1682d282:docs/COMPARISON.md'], returncode=128, stdout='', stderr="fatal: invalid object name '1682d282'.\n").returncode
+ +  where 128 = CompletedProcess(args=['git', '-C', '/home/runner/work/stick/stick', 'show', '1682d282:docs/COMPARISON.md'], returncode=128, stdout='', stderr="fatal: invalid object name '1682d282'.\n").returncode
 FAILED tests/test_a_job_state_with_no_call_never_reaches_him.py::test_the_live_retry_never_reaches_him - AssertionError: ['I did not call a tool because the ask was a one-off background job that I can handle from my own state. I am not des...d there is no job for this, and I have not started it. Say the word and I will start it now and give you its real id.']
 assert 'job is active' not in 'I did not c...its real id.'
   
@@ -6145,37 +6145,37 @@ FAILED tests/test_a_test_does_not_stub_a_module_by_assignment.py::test_no_test_s
     tests/test_promises_never_raise.py:15 assigns egress._LOG_BROKEN
     tests/test_promises_never_raise.py:31 assigns egress._LOG_BROKEN
 assert not ['tests/test_promises_never_raise.py:15 assigns egress._LOG_BROKEN', 'tests/test_promises_never_raise.py:31 assigns egress._LOG_BROKEN']
-FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_has_never_had_it - AssertionError: source: /home/runner/work/solus/solus
+FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_has_never_had_it - AssertionError: source: /home/runner/work/stick/stick
           ref 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, head 77f7d95
-  root:   /tmp/solus-rehearsal-7gafxjey/root
+  root:   /tmp/stick-rehearsal-7gafxjey/root
           empty before this run: nothing of Stick is here
           venv: /opt/hostedtoolcache/Python/3.11.18/x64/bin/python (fast run: no venv is built, so requirements.txt must already be installed for it; a real deploy builds the venv)
   [1/7] install from nothing
           install.sh exit 0
-          branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user solus, config /tmp/solus-rehearsal-7gafxjey/root/etc/stick, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick
+          branch 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa, user stick, config /tmp/stick-rehearsal-7gafxjey/root/etc/stick, data /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick
           pinned to the commit 77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa: what lands will be checked against it
           [1/9] host packages
           test root: no packages to install
           [2/9] swap for a small host
           15983 MB RAM, 3071 MB swap active: nothing to do
-          [3/9] system user solus
+          [3/9] system user stick
           test root: no system user
           [3/9] shell user stick-shell
           test root: no shell user
-          [4/9] code in /tmp/solus-rehearsal-7gafxjey/root/opt/stick
-          cloning /home/runner/work/solus/solus (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
+          [4/9] code in /tmp/stick-rehearsal-7gafxjey/root/opt/stick
+          cloning /home/runner/work/stick/stick (77f7d95bfb80e0d01acfa95cf4efc91ddbf46afa)
           git switch -c <new-branch-name>
           git switch -
           code: 77f7d95bfb80
           build stamp: 77f7d95bfb80
           [5/9] python venv + dependencies
           test run: venv and pip skipped
-          [6/9] config /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml
-          overrides applied: telegram on, data /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
-          [7/9] keys in /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env
+          [6/9] config /tmp/stick-rehearsal-7gafxjey/root/etc/stick/config.yaml
+          overrides applied: telegram on, data /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick/data, app api off
+          [7/9] keys in /tmp/stick-rehearsal-7gafxjey/root/etc/stick/stick.env
           kept the keys already in the file (names only): NVIDIA_API_KEY
-          the agent shell cannot be sandboxed as solus will see it (without the unit's capabilities: systemd-run is not on this box)
-          runuser: user solus does not exist or the user entry does not contain all the required fields
+          the agent shell cannot be sandboxed as stick will see it (without the unit's capabilities: systemd-run is not on this box)
+          runuser: user stick does not exist or the user entry does not contain all the required fields
           It is required, so a shell command is refused with that reason
           instead of running unconfined: the shell is unusable until this
           is fixed. This is the one thing the install could not prove.
@@ -6186,7 +6186,7 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
           [9/9] preflight, start, health
           [9/9] preflight, start, health (rehearsal: started here, not by systemd)
           preflight ok; starting it the way the unit does
-          stick up (pid 16096), log /tmp/solus-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
+          stick up (pid 16096), log /tmp/stick-rehearsal-7gafxjey/root/var/lib/stick/install-start.log
           and a channel can reach it
           watching the pulse for up to 120s: answering once is not the same as
           still answering
@@ -6195,12 +6195,12 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
   PASS  the start reached "stick up" (the process polled)
   PASS  the bot token was never printed (not in the install output)
   [2/7] what it put where
-  PASS  code in the prefix (/tmp/solus-rehearsal-7gafxjey/root/opt/stick)
-  PASS  the venv imports the package (/home/runner/work/solus/solus/backend/stick/__init__.py)
-  PASS  config written for a VPS (0o640, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/config.yaml)
-  PASS  keys in a 0600 env file, not the config (0o600, /tmp/solus-rehearsal-7gafxjey/root/etc/stick/stick.env)
-  PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/solus-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
-  PASS  operator command installed with its modes (/tmp/solus-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
+  PASS  code in the prefix (/tmp/stick-rehearsal-7gafxjey/root/opt/stick)
+  PASS  the venv imports the package (/home/runner/work/stick/stick/backend/stick/__init__.py)
+  PASS  config written for a VPS (0o640, /tmp/stick-rehearsal-7gafxjey/root/etc/stick/config.yaml)
+  PASS  keys in a 0600 env file, not the config (0o600, /tmp/stick-rehearsal-7gafxjey/root/etc/stick/stick.env)
+  PASS  unit: restarts always, starts on boot, not root, preflight first (/tmp/stick-rehearsal-7gafxjey/root/etc/systemd/system/stick.service)
+  PASS  operator command installed with its modes (/tmp/stick-rehearsal-7gafxjey/root/usr/local/bin/stick-ctl)
   PASS  log rotation installed
   [3/7] preflight, start, health (what systemd runs)
   FAIL  health says the process is up (process is not running (data-dir lock free, pid 16096 is gone))
@@ -6209,7 +6209,7 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
           stopped the installer's process (pid None) so the rehearsal can start it itself
   [4/7] a message in, an answer out
   PASS  the first answer runs against the model stub (a copy of the installed config with provider 1 pointed at the stub; paths, telegram and limits unchanged)
-  PASS  it came up on the installed config (/tmp/solus-rehearsal-7gafxjey/agent-1.log)
+  PASS  it came up on the installed config (/tmp/stick-rehearsal-7gafxjey/agent-1.log)
   FAIL  the owner's message got an answer (I restarted after the process exited with status 0 without running my shutdown, so nothing was saved on the way out. The)
   FAIL  the model was called (0 request(s))
   PASS  the stranger got nothing
@@ -6230,7 +6230,7 @@ FAILED tests/test_deploy_rehearsal.py::test_the_whole_deploy_runs_on_a_box_that_
   PASS  the poll age is still inside the limit (0.9798243045806885)
   [6/7] a reboot: the process dies, the box comes back
           killed pid None the way a reboot does
-  PASS  it came back up (/tmp/solus-rehearsal-7gafxjey/agent-2.log)
+  PASS  it came back up (/tmp/stick-rehearsal-7gafxjey/agent-2.log)
   PASS  health is up again, on a new pid (pid None -> 21264)
   [7/7] what it knew before the reboot, it still knows
   PASS  the first answer survived the restart (8 rows, same as before)
@@ -6460,13 +6460,13 @@ SHA256 digest of uploaded artifact zip is 5fc65358c56a432ae6d1b618b9e9fb2558aa66
 Finalizing artifact upload
 Artifact junit.zip successfully finalized. Artifact ID 17317905842
 Artifact junit has been successfully uploaded! Final size is 279925 bytes. Artifact ID is 17317905842
-Artifact download URL: https://github.com/s0mth1n/solus/actions/runs/50505193418/artifacts/17317905842
+Artifact download URL: https://github.com/s0mth1n/stick/actions/runs/50505193418/artifacts/17317905842
 Post job cleanup.
 [command]/usr/bin/git version
 git version 2.56.1
 Temporarily overriding HOME='/home/runner/work/_temp/b4b9f9bc-133e-47c5-86f9-334ed68fddfe' before making global git config changes
 Adding repository directory to the temporary git global config as a safe directory
-[command]/usr/bin/git config --global --add safe.directory /home/runner/work/solus/solus
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/stick/stick
 [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
 [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
 [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader

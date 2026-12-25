@@ -33,7 +33,7 @@ indic-transliteration>=2.3.117   # Devanagari to Latin on the way into the
                          # lazily, so a box without it still boots - but
                          # every voice note then stays in Devanagari and
                          # the Latin parsers behind the turn go quiet, and
-                         # solus doctor says so. This is a declared
+                         # stick doctor says so. This is a declared
                          # dependency, not an optional one: without it the
                          # Hinglish path does not work
 croniter>=2.0            # cron expressions for schedules (stick/cron.py;

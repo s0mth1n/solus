@@ -556,7 +556,7 @@ def test_a_two_fare_cell_is_accepted_and_prints_both(tmp_path):
 def test_the_rows_guard_reads_today_from_the_agents_own_clock():
     """The guard's "today" is the owner's day, not the process's.
 
-    solus/day-timezone changed this line from time.strftime("%Y-%m-%d") to
+    stick/day-timezone changed this line from time.strftime("%Y-%m-%d") to
     self._local_now(): the live box runs UTC, so a reply sent at 00:30 IST
     was checked against yesterday and a row gathered that morning was
     called stale. This pins the mechanism rather than the wording - the

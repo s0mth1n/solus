@@ -11,7 +11,7 @@ box and useless when the box is a VPS and he is not, so `/update` exists.
 ## What it says
 
 ```
-Installed: 8518334 on solus/self-update in /opt/stick.
+Installed: 8518334 on stick/self-update in /opt/stick.
 An update runs exactly this:
 bash /opt/stick/deploy/install.sh --upgrade
 Say `/update now` and I will show it for approval first. It fetches the branch,
@@ -68,7 +68,7 @@ writes one sudoers rule, for exactly one command and nothing else:
 
 ```
 # /etc/sudoers.d/stick-update, 0440, validated with visudo before it is written
-solus ALL=(root) NOPASSWD: /bin/bash /opt/stick/deploy/install.sh --upgrade
+stick ALL=(root) NOPASSWD: /bin/bash /opt/stick/deploy/install.sh --upgrade
 ```
 
 `/update` then runs `sudo -n`, which never prompts: a missing rule fails at
@@ -76,7 +76,7 @@ once instead of leaving a card nobody can complete. When there is no rule and
 the process is not root, `/update` says so and raises no card at all:
 
 ```
-Installed: 8518334 on solus/self-update in /opt/stick.
+Installed: 8518334 on stick/self-update in /opt/stick.
 I cannot update this box yet: the installer needs root, and this account has no
 sudo rule for it: run the installer once to add /etc/sudoers.d/stick-update, or
 update from a shell on the box.

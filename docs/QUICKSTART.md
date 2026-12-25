@@ -17,7 +17,7 @@ Measured on this box, 2026-12-16:
 
 ```
 [ok           ] install    0.07s  unit, config and data dir under /tmp/quickstart-dp718jk9/root
-                note: the real script into a temp root; packages and the system user need a host, and this box has no init, so systemctl is a stand-in that recorded: daemon-reload enable solus restart solus
+                note: the real script into a temp root; packages and the system user need a host, and this box has no init, so systemctl is a stand-in that recorded: daemon-reload enable stick restart stick
 [ok           ] health     0.72s  version:   1.0.0 (ab08d8f)
 [ok           ] answer     6.69s  Stick smoke test: reply out.
                 note: a real process with a message in and a reply out; the model is a local stub, because this box has no model key
@@ -30,8 +30,8 @@ failures a fresh box hits, reproduced:
       prints: missing env STICK_TG_TOKEN (Telegram token)
       fix:    set STICK_TG_TOKEN (BotFather) in /etc/stick/stick.env
   - a second instance on the same data dir
-      prints: another solus process already holds .../stick.lock; refusing to start
-      fix:    one process per data dir: stop the other one (`sudo systemctl stop solus`)
+      prints: another stick process already holds .../stick.lock; refusing to start
+      fix:    one process per data dir: stop the other one (`sudo systemctl stop stick`)
   - the app api port already in use
       prints: channel:   reachable (app api listening on 35559), data dir ...
       fix:    change app_port in the config, or stop whatever holds it. Health only connects, so a foreign listener on that port looks like your own
@@ -52,7 +52,7 @@ is minutes rather than seconds and is the one number this box cannot measure.
 
 | step | how it ran here | what needs a host |
 | --- | --- | --- |
-| install | the real `deploy/install.sh` into a temp root, clone from a local origin, `systemctl` a stand-in that recorded `daemon-reload`, `enable solus`, `restart solus` | `apt-get`, the `solus` system user, a real systemd, `pip install` |
+| install | the real `deploy/install.sh` into a temp root, clone from a local origin, `systemctl` a stand-in that recorded `daemon-reload`, `enable stick`, `restart stick` | `apt-get`, the `stick` system user, a real systemd, `pip install` |
 | health | real: `python -m stick --health` on the config install wrote | nothing |
 | answer | real process, real long poll, message in, reply out | the model: a local stub, because this box has no model key. The step says `mocked`, it is not implied |
 | failures | each reproduced for real, and the line shown is the line printed | the port case is real on any box |

@@ -76,7 +76,7 @@ def test_the_telegram_menu_is_start_and_help():
     async def _post(method, **kw):
         calls.append((method, kw.get("json") or {}))
         if method == "getMe":
-            return {"id": 1, "is_bot": True, "username": "solus_bot"}
+            return {"id": 1, "is_bot": True, "username": "stick_bot"}
         return True
 
     tg._post = _post

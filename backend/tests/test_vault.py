@@ -10,7 +10,7 @@ def test_render_and_parse_roundtrip(tmp_path):
     text = vault.render("asha", "people", "Asha", [
         ("sister, lives in Pune", 41, "2026-12-08"),
         "taller claim without a source",
-        "works on [[solus]]",
+        "works on [[stick]]",
     ], aliases=["ash"])
     p = vault.parse(text)
     assert p["id"] == "asha" and p["kind"] == "people"
@@ -18,7 +18,7 @@ def test_render_and_parse_roundtrip(tmp_path):
     assert p["title"] == "Asha"
     assert p["facts"][0] == "sister, lives in Pune (src:41,2026-12-08)"
     assert p["facts"][1] == "taller claim without a source"
-    assert p["links"] == ["solus"]
+    assert p["links"] == ["stick"]
 
 
 def test_write_read_and_list(tmp_path):
@@ -31,10 +31,10 @@ def test_write_read_and_list(tmp_path):
     assert p["title"] == "Asha" and p["revision"] == w["revision"]
     assert vault.read(d, "people", "nobody") is None
     assert vault.list_pages(d) == [("people", "asha-rao")]
-    vault.write(d, "projects", "solus", "solus", "Stick", ["phone agent"])
+    vault.write(d, "projects", "stick", "stick", "Stick", ["phone agent"])
     assert vault.list_pages(d) == [("people", "asha-rao"),
-                                   ("projects", "solus")]
-    assert vault.list_pages(d, "projects") == [("projects", "solus")]
+                                   ("projects", "stick")]
+    assert vault.list_pages(d, "projects") == [("projects", "stick")]
 
 
 def test_cas_conflict_on_stale_revision(tmp_path):
@@ -120,7 +120,7 @@ def test_remember_dual_writes_to_pages(tmp_path):
     st.remember("preference", "likes filter coffee", source="chat")
     assert any("filter coffee" in f for f in
                vault.read(str(tmp_path), "preferences", "general")["facts"])
-    st.remember("project", "solus ships the vault", source="chat")
+    st.remember("project", "stick ships the vault", source="chat")
     assert any("ships the vault" in f for f in
                vault.read(str(tmp_path), "projects", "general")["facts"])
     st.remember("fact", "the gate code is 4417", source="chat")

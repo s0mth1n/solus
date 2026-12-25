@@ -44,7 +44,7 @@ def _model_dir(data_dir: str | None = None) -> str | None:
         cands.append(os.path.join(data_dir, "models",
                                   "all-MiniLM-L6-v2"))
     cands.append(os.path.expanduser(
-        "~/.local/share/solus/models/all-MiniLM-L6-v2"))
+        "~/.local/share/stick/models/all-MiniLM-L6-v2"))
     for d in cands:
         if os.path.isfile(os.path.join(d, "model.onnx")) and \
                 os.path.isfile(os.path.join(d, "tokenizer.json")):

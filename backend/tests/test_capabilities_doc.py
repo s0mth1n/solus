@@ -23,7 +23,7 @@ def _doc():
 
 
 def _modules():
-    """Every importable module directly under solus/: a .py file, or a
+    """Every importable module directly under stick/: a .py file, or a
     directory with an __init__.py."""
     out = set()
     for name in os.listdir(PKG):

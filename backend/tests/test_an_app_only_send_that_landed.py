@@ -157,13 +157,13 @@ def test_a_secret_link_the_app_took_is_traced_as_sent(tmp_path):
     from stick import consent
     app, srv = _app(tmp_path)
     app.tg = NullTG()
-    app.cfg.public_base_url = "https://solus.test"
-    consent.configure(app.cfg.data_dir, "https://solus.test", 900)
+    app.cfg.public_base_url = "https://stick.test"
+    consent.configure(app.cfg.data_dir, "https://stick.test", 900)
     seen = _traced(app)
     try:
         link = run(asyncio.wait_for(
             app.request_secret_link("SHOP_PW", ["shop.example"], "to buy"), 30))
-        assert "https://solus.test/s/" in link, link
+        assert "https://stick.test/s/" in link, link
         assert "secret_link_sent" in seen, seen[-8:]
         assert "secret_link_not_sent" not in seen, seen[-8:]
     finally:

@@ -71,7 +71,7 @@ def test_a_named_engine_search_waits_for_the_lease(tmp_path):
             app._browser_call("browser_fill", {"fields": []}))
         await asyncio.sleep(0.02)
         out = await tools._web_search_inner(
-            {"query": "solus agent", "engine": "bing"}, None, app)
+            {"query": "stick agent", "engine": "bing"}, None, app)
         await worker
         return out
     out = run(go())

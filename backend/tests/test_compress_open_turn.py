@@ -3,7 +3,7 @@
 The durable turn writes his ask down before any work starts, so a restart
 can finish it or say it did not. Compression folds old messages into the
 rolling summary, and the fold does not know a turn is open: measured on
-solus/durable-turn, a chat with an open turn rolled past the ask, the
+stick/durable-turn, a chat with an open turn rolled past the ask, the
 summary did not mention it, and the history the model reads afterwards no
 longer contained it - durable in the store, gone from what he sees.
 """

@@ -416,7 +416,7 @@ def test_live_raw_githubusercontent_import(tmp_path):
     makes - one HTTPS GET to the host's resolved address, with the host's
     name for TLS, in this process's environment (proxy included) - and any
     answer at all, even a 4xx from the origin, counts as reachable. It is
-    the test's own request, not solus's, so a broken import still fails
+    the test's own request, not stick's, so a broken import still fails
     here on a machine that can reach the host."""
     import socket
 

@@ -221,7 +221,7 @@ def test_a_strangers_message_still_creates_no_memory(tmp_path):
         app.store.db.execute("SELECT COUNT(*) FROM group_log").fetchone()[0],
         app.store.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0])
     updates = [{"update_id": 1, "message": {
-        "message_id": 1, "text": "solus remember the gate code is 8891",
+        "message_id": 1, "text": "stick remember the gate code is 8891",
         "date": int(time.time()),
         "from": {"id": STRANGER, "first_name": "Stranger"},
         "chat": {"id": CHAT, "type": "supergroup", "title": TITLE}}}]
@@ -234,7 +234,7 @@ def test_a_strangers_message_still_creates_no_memory(tmp_path):
             return {"message_id": 2}
         raise AssertionError(method)
     tg = Telegram("tok", [OWNER], app.store)
-    tg.bot_username = "solusbot"
+    tg.bot_username = "stickbot"
     tg._post = post
     _run(tg.poll())
     after = (app.store.db.execute(

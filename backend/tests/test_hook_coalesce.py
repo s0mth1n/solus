@@ -49,7 +49,7 @@ def _sig(body: bytes, secret: str = SECRET) -> dict:
 def _push(message="one thing changed") -> bytes:
     return json.dumps({
         "ref": "refs/heads/main",
-        "repository": {"full_name": "s0mth1n/solus"},
+        "repository": {"full_name": "s0mth1n/stick"},
         "pusher": {"name": "tester"},
         "commits": [{"message": message}],
     }).encode()

@@ -75,10 +75,10 @@ _TURN_HIST_EVENTS = ("turn_start", "turn_end", "tool_call", "reasoning")
 # True inside a turn that holds the handle lock: child tasks (wait_for
 # wrappers around tool calls) inherit it, so a gate parking several
 # frames down still knows its turn owns the lock
-_LOCK_HELD = contextvars.ContextVar("solus_lock_held", default=None)
+_LOCK_HELD = contextvars.ContextVar("stick_lock_held", default=None)
 # per-turn cell: set when a parked approval card released front_lock, so
 # the turn's own final release is skipped (the lock is no longer its)
-_PARK_CELL = contextvars.ContextVar("solus_park_cell", default=None)
+_PARK_CELL = contextvars.ContextVar("stick_park_cell", default=None)
 _TURN_TEXT: contextvars.ContextVar = contextvars.ContextVar(
     "stick_turn_text", default="")
 _TURN_MSG: contextvars.ContextVar = contextvars.ContextVar(
@@ -2640,7 +2640,7 @@ class Stick:
         # reported by _task_stopped, by name, so not traced twice (bgtasks)
         task.stick_report = False
         # THE START AND THE END ARE WRITTEN DOWN, NOT ONLY TRACED (main 12-17):
-        # health is a separate process (solus --health, the doctor, the box
+        # health is a separate process (stick --health, the doctor, the box
         # report) and it cannot see this registry, which is memory inside the
         # running agent. So the one fact only this process knows - which loops
         # are running, and which ended, when and why - goes to the store where
@@ -5789,7 +5789,7 @@ class Stick:
         from . import shellrun
         cwd = os.path.join(self.cfg.data_dir, "out")
         os.makedirs(cwd, exist_ok=True)
-        with tempfile.TemporaryFile(prefix="solus-pre-") as tf:
+        with tempfile.TemporaryFile(prefix="stick-pre-") as tf:
             # data_dir IS REQUIRED (12-17): shellrun.run grew it as a
             # keyword-only argument with no default, and this call site did
             # not follow - so every precheck raised TypeError and the gate
@@ -6505,7 +6505,7 @@ class Stick:
             d = os.path.join(self.cfg.data_dir, "backups")
             os.makedirs(d, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            dst = os.path.join(d, f"solus-{stamp}.db")
+            dst = os.path.join(d, f"stick-{stamp}.db")
             # READ-ONLY SOURCE (main 12-17): a read-write connection from a
             # live -wal/-shm have been unlinked under the running agent, which
             # leaves it writing into a deleted inode nobody else can see. Who
@@ -6563,9 +6563,9 @@ class Stick:
                 if os.path.isfile(p):
                     shutil.copy2(p, os.path.join(d, f"{stamp}-{f}"))
             dbs = sorted(f for f in os.listdir(d)
-                         if f.startswith("solus-") and f.endswith(".db"))
+                         if f.startswith("stick-") and f.endswith(".db"))
             for old in dbs[:-4]:
-                stem = old[len("solus-"):-len(".db")]
+                stem = old[len("stick-"):-len(".db")]
                 os.unlink(os.path.join(d, old))
                 for f in os.listdir(d):
                     if f.startswith(stem + "-"):   # its memory files too
@@ -6576,7 +6576,7 @@ class Stick:
             # with a trace line when it outgrows the bot upload limit
             size = os.path.getsize(dst)
             kept = sum(1 for f in os.listdir(d)
-                       if f.startswith("solus-") and f.endswith(".db"))
+                       if f.startswith("stick-") and f.endswith(".db"))
             if size > 45 * 1024 * 1024:
                 self.trace("backup_offhost_skip", size_mb=size // 1048576)
             else:
@@ -7246,7 +7246,7 @@ class Stick:
             # memory was moved aside and whether it still works, so the line
             # says that and nothing about the filesystem.
             if snap:
-                date = snap[len("solus-"):-len(".db")]
+                date = snap[len("stick-"):-len(".db")]
                 text = (f"My database was damaged. I restored the backup from "
                         f"{date}, so my memory is back to that point. ")
             else:
@@ -9869,7 +9869,7 @@ class Stick:
             from . import egress
             resp = await egress.guarded_get(
                 w["url"], timeout=30,
-                headers={"User-Agent": "solus-watch/1.0"})
+                headers={"User-Agent": "stick-watch/1.0"})
             status = int(getattr(resp, "status_code", 200) or 200)
             body = resp.text
         except EgressRefused as e:
@@ -18023,7 +18023,7 @@ class Stick:
         st.side_auto_title(sid, text)     # named even if the model fails
         summ = st.chat_summary(sess)
         # the block the reply reads from: facts, or one line saying there
-        # are none, or the nearest fact as a question (solus/recall-nothing)
+        # are none, or the nearest fact as a question (stick/recall-nothing)
         system = self._system_parts(
             text, lane="side", sess=sess, summ=summ,
             note=("\nThis is a side chat, a separate thread from the "
@@ -20391,7 +20391,7 @@ class Stick:
             _in_setup = False
         # during setup the text may BE a key: the trace never carries it
         # the door he just came through: every interface lands here, so this
-        # is the one place that knows it (solus/one-conversation)
+        # is the one place that knows it (stick/one-conversation)
         self._note_channel(item.get("source") or "telegram")
         self.trace("inbound", text=("[setup]" if _in_setup else t[:60]),
                    cb=bool(item.get("callback_id")),
@@ -22700,7 +22700,7 @@ class Stick:
             if (any(_rp == r or _rp.startswith(r + os.sep) for r in _roots)
                     or shellrun.is_folder_path(_p)):
                 named.append(_p)
-        says = re.search(r"(?i)\b(?:my |the )?(?:stick|solus) folder\b", text)
+        says = re.search(r"(?i)\b(?:my |the )?stick folder\b", text)
         if not says and not named:
             return False
         mid = item.get("message_id")
@@ -24752,7 +24752,7 @@ class Stick:
         try:
             # A GROUP GETS TEXT UNLESS THE GROUP'S OWN SETTING SAYS VOICE.
             # Speaking into a room of friends is not the same as answering
-            # him in kind (solus/group-voice).
+            # him in kind (stick/group-voice).
             try:
                 from . import groups as _grp
                 _g = _grp.current()
@@ -26425,7 +26425,7 @@ class Stick:
         A card is answered by the owner. The chat path carries no sender
         field (the channel only hands this path his own messages), so a
         missing one is his; a group message says who sent it, and anyone
-        else is refused rather than answered (solus/group-authority).
+        else is refused rather than answered (stick/group-authority).
         """
         who = (item or {}).get("from_id")
         if who is None:
@@ -26763,7 +26763,7 @@ class Stick:
                 # WHAT A PERSON SAYS IN A GROUP IS NOT A PROFILE. Nothing a
                 # member says there becomes a fact about them in his private
                 # people record, so nothing follows them into another group
-                # or into an answer he gets alone (solus/group-isolation).
+                # or into an answer he gets alone (stick/group-isolation).
                 self.trace("people_skipped_in_group",
                            chat=(_grp.current() or {}).get("chat_id"))
                 return
@@ -27267,7 +27267,7 @@ class Stick:
             return False
         # A MEMBER'S "yes" IN A GROUP IS CONVERSATION. Without this, anyone
         # in a group could answer his waiting card by typing, and the card's
-        # own text would leak to them on the way (solus/group-authority).
+        # own text would leak to them on the way (stick/group-authority).
         try:
             from . import groups as _grp
             _g = _grp.current()
@@ -29599,7 +29599,7 @@ class Stick:
     async def _photo_bytes(self, pid: str) -> bytes:
         """The bytes behind a photo reference.
 
-        An app attachment arrives as a path ("app:/home/solus/work/shot.png")
+        An app attachment arrives as a path ("app:/home/stick/work/shot.png")
         and is read from disk; a Telegram photo is a file id and is fetched.
         The app path used to go straight to Telegram's getFile, which failed
         and left the turn text-only - an app screenshot was never read."""
@@ -38937,7 +38937,7 @@ class Stick:
                         "won't list or count anything from it. I can try "
                         "again.")
             # the brief as first written: retry notes ("a text file is
-            # not a PDF") must not turn the ask into a text ask (solus52)
+            # not a PDF") must not turn the ask into a text ask (stick52)
             _b0 = _original_brief(f"{title} {brief}")
             allow_text = bool(_text_ok(_b0))
             delivered = getattr(ctx, "delivered", None) or set()
@@ -40393,7 +40393,7 @@ class Stick:
             # draft is not the work. Checked BEFORE the model call: a
             # finished deliverable needs no more words and burns no call.
             # the brief as first written: retry notes ("a text file is
-            # not a PDF") must not turn the ask into a text ask (solus52)
+            # not a PDF") must not turn the ask into a text ask (stick52)
             _b = _original_brief(getattr(ctx, "brief_text", "") or "")
             _fileask = (_wants_file("", _b)
                         or bool(_OUT_PATH_ASK.search(_b))) \
@@ -45648,7 +45648,7 @@ def _cut_unbacked_contacts(text: str, evidence: str = "",
 
 
 _DELEGABLE_WORK = re.compile(
-    r"(?i)^\s*(?:(?:please|pls|plz|hey|hi|solus|can you|could you|"
+    r"(?i)^\s*(?:(?:please|pls|plz|hey|hi|stick|can you|could you|"
     r"would you|i need you to|i want you to)\s+[:,]?)*"
     r"(?:write|draft|make|build|create|generate|prepare|put together|"
     r"research|compare|plan|summari[sz]e|analy[sz]e|translate|convert|"
@@ -45912,7 +45912,7 @@ def _local_file_read(text: str) -> str:
     """The name of a local file the owner asked to have read, or "".
     A named file plus a read verb is answered here from the file itself:
     it is never research, and a missing file is reported as missing (live
-    12-09: "summarize the file solus66.log" went to a research worker,
+    12-09: "summarize the file stick66.log" went to a research worker,
     which searched the web and came back "something broke on my side")."""
     t = (text or "").strip()
     if not t or "://" in t or "www." in t.lower():
@@ -51086,7 +51086,7 @@ def _answer_cites_results(answer: str, ctx) -> bool:
             label = dom.split(".")[0] if dom else ""
             # naming the source counts only when the ask did not already
             # name it: an answer that repeats "Stick" for an ask about
-            # solus cites the ask, not the hit (test_fixes 12-11)
+            # stick cites the ask, not the hit (test_fixes 12-11)
             if label and label not in asked and (dom in a or label in a):
                 return True
     return False
@@ -51731,8 +51731,8 @@ def _names_something_else(rest: str) -> bool:
     """Whether what is left of an ask, once its vague phrase is taken out,
     names an object of its own. The verb it acts on and the clock words it
     points at are not objects, so "move my thing to tomorrow" names
-    nothing; any other word is, so "find the solus agent android thing"
-    names the solus agent android and "thing" is only the word on the end
+    nothing; any other word is, so "find the stick agent android thing"
+    names the stick agent android and "thing" is only the word on the end
     (live 12-10, B-51: the phrase decided the ask instead of the ask
     deciding the phrase, so a searchable ask was answered with a shrug)."""
     for w in re.findall(r"[A-Za-z][A-Za-z']*", rest):
@@ -51765,7 +51765,7 @@ def _names_something_else(rest: str) -> bool:
 # thing" is a placeholder with a clock word on it; "the tablecraft shoot" is a
 # name. A name is what makes the row answerable later, so a placeholder asks
 # which thing instead. It is the same line _names_something_else draws for
-# asks: "find the solus agent android thing" names the solus agent android,
+# asks: "find the stick agent android thing" names the stick agent android,
 # and "my evening thing" names nothing.
 _PLACEHOLDER_HEAD = re.compile(
     r"(?i)\b(?:things?|stuff|junk|ones?|usual|regular)\b")

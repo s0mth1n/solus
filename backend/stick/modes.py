@@ -1,6 +1,6 @@
 """What the files that hold his words are created with, and the repair.
 
-Measured on his VPS (12-16): the store was 0644 solus:solus, the log was 0644,
+Measured on his VPS (12-16): the store was 0644 stick:stick, the log was 0644,
 and the data folder was 0750 - so every other user on the device could read
 his memory, his conversations and the job log. The doctor said so correctly
 and said it every time, which is a warning nobody can act on: a warning that
@@ -9,7 +9,7 @@ that never fires.
 
 So the modes are a property of the product, not of the install: 0700 for every
 folder under the data folder and 0600 for every file, asserted at start-up and
-by `solus doctor --fix`, so a box installed before this is repaired the next
+by `stick doctor --fix`, so a box installed before this is repaired the next
 time it runs. The install makes them right in the first place; this makes them
 stay right.
 """

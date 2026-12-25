@@ -544,7 +544,7 @@ def test_a_search_engine_on_a_private_address_is_refused(monkeypatch):
     followed and parsed into the results he reads. Without the guard this
     server is hit and its lines come back as search results.
     """
-    lines = ["- Stick | Home: https://solus.co.in/",
+    lines = ["- Stick | Home: https://stick.co.in/",
              "- Stick: https://getsol.us/"]
     hits = []
 
@@ -568,7 +568,7 @@ def test_a_search_engine_on_a_private_address_is_refused(monkeypatch):
     monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
     monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
     try:
-        out = run(tools._web_search({"query": "solus agent android"},
+        out = run(tools._web_search({"query": "stick agent android"},
                                     None, None))
     finally:
         srv.shutdown()

@@ -22,7 +22,7 @@ together.
 WHAT IT MUST NOT BREAK (accepted on his box, 12-17). The shape that was
 working before this module existed, and which the wall must not take away:
 sandbox_state reads passed with no_proc and bwrap, workspace_root is
-/var/lib/stick-work, and through shellrun.run as solus a bare `echo ok`, a
+/var/lib/stick-work, and through shellrun.run as stick a bare `echo ok`, a
 write to /tmp, and a mkdir plus a write in the working folder all return rc 0,
 with /proc absent inside the namespace by design. That is the acceptance the
 next change is measured against: a wall that makes any of those three fail is

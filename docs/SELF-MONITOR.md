@@ -1,7 +1,7 @@
 # Self-monitor
 
 `stick/watch.py` watches the box's own health and tells him when the answer
-changes. Health (`solus --health`) answers when someone asks; nothing was
+changes. Health (`stick --health`) answers when someone asks; nothing was
 watching it. This runs every `selfmon_minutes` (default 10, 0 turns it off),
 beside the heartbeat and off the turn path.
 
@@ -34,8 +34,8 @@ because it lives in that database and would be the same failure said twice.
 One line, with the one thing to do:
 
 ```
-solus: the store will not open (DatabaseError: file is not a database) - run `stick-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
-solus: the store opens. Nothing to do.
+stick: the store will not open (DatabaseError: file is not a database) - run `stick-ctl doctor --fix`; if it stays broken, restore last week's backup from data/backups.
+stick: the store opens. Nothing to do.
 ```
 
 The fix per signal is the `FIX` table at the top of `watch.py`.

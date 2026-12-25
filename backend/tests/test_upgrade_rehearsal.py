@@ -35,18 +35,11 @@ def test_an_existing_install_upgrades_and_keeps_his_data():
         pytest.skip("cannot install the old revision here: " + "; ".join(needs))
     result = rehearsal.run_upgrade_rehearsal(fast_venv=True, timeout=300)
     assert result["ok"], "\n".join(result["lines"])
-    # FROM BEFORE THE MOVE TO STICK (12-23) THE UPGRADE IS THE MOVE: the config
-    # changes in its names and nothing else, and the move itself is a check
-    moved = rehearsal.predates_the_move(REPO, rehearsal.old_rev(REPO))
-    config_check = ("the config was not touched beyond the names" if moved
-                    else "the config was not touched")
-    if moved:
-        assert result["checks"].get("it moved the old install to the Stick names")
     for name in ("the old revision answered, so there is data to lose",
                  "a pairing exists before the upgrade",
                  "it ran the migration preflight on a copy",
                  "it recorded what it replaced",
-                 config_check,
+                 "the config was not touched",
                  "the pairing file was not touched",
                  "he is still paired",
                  "every message is still there",

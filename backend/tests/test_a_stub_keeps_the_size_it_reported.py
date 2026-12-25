@@ -6,7 +6,7 @@ result the model never saw whole, so it has to come from that marker and not
 from measuring the stub: re-measuring rewrites "20000 chars" as the size of
 the stub and the one record of what was thrown away is gone.
 
-PINNED AGAINST solus/in-turn-tool-prune. `_prune_to_budget` first exists on
+PINNED AGAINST stick/in-turn-tool-prune. `_prune_to_budget` first exists on
 that branch, so on main this test cannot run at all (AttributeError) and its
 red there would only say the function is absent. The proof that it tests the
 behaviour is the mutation described in the PR: with the marker path replaced
