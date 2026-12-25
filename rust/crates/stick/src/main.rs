@@ -824,6 +824,14 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                             }
                             let _ = stick_safety::consent::sweep(Some(ts));
                             let _ = stick_agent::checkpoints::prune(&data_dir, stick_agent::checkpoints::BUDGET_BYTES);
+                            let _ = stick_media::photocache::sweep(sqlite.as_ref(), ts);
+                            if sunday {
+                                // Says where a secret is still sitting in the database, never what it is.
+                                match sqlite.with_conn(|c| Ok(stick_safety::audit::secret_audit(c, false))) {
+                                    Ok(report) => eprintln!("[stick] secret audit: {report:?}"),
+                                    Err(e) => eprintln!("[stick] secret audit failed: {e}"),
+                                }
+                            }
                             if sunday && sqlite.kv_get("weekly_digest").ok().flatten().as_deref() != Some(day.as_str()) {
                                 let _ = sqlite.kv_set("weekly_digest", &day);
                                 let text = stick_store::usage::weekly_digest(sqlite.as_ref(), &tz_name, ts);

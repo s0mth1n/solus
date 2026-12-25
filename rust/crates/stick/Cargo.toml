@@ -16,6 +16,7 @@ stick-core.workspace = true
 stick-integrations.workspace = true
 stick-llm.workspace = true
 stick-safety.workspace = true
+stick-media.workspace = true
 stick-store.workspace = true
 stick-telegram.workspace = true
 stick-upkeep.workspace = true

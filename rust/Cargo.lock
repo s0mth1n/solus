@@ -1149,6 +1149,7 @@ dependencies = [
  "stick-core",
  "stick-integrations",
  "stick-llm",
+ "stick-media",
  "stick-safety",
  "stick-store",
  "stick-telegram",
