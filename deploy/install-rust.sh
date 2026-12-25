@@ -178,6 +178,18 @@ if [ ! -f "$ETC/config.yaml" ]; then
     printf '  would write %s/config.yaml\n' "$ETC"
   else
     if [ -n "${STICK_TG_TOKEN:-}" ]; then TG_ON=true; else TG_ON=false; fi
+    # NVIDIA goes first when there is a key for it: it is the model this build
+    # was tried against.
+    NIM=""
+    if [ -n "${NVIDIA_API_KEY:-}" ]; then
+      NIM="  - name: nvidia
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    vision: true
+    context: 65536
+"
+    fi
     cat > "$ETC/config.yaml" <<YAML
 deployment: "the owner's VPS (systemd, Rust binary)"
 paths:
@@ -189,10 +201,11 @@ telegram:
 services:
   app_api: false
 providers:
-  - name: openrouter-free
+${NIM}  - name: openrouter-free
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY
     model: nvidia/nemotron-3-nano-30b-a3b:free
+    context: 65536
 YAML
     chmod 0640 "$ETC/config.yaml"
     [ -n "$ROOT" ] || chgrp "$USER_NAME" "$ETC/config.yaml"
@@ -234,9 +247,19 @@ set -euo pipefail
 BIN="$BIN_HOME/stick"
 CFG="$ETC/config.yaml"
 cmd="\${1:-help}"; shift || true
+# The keys live in stick.env and the files belong to $USER_NAME, so a check
+# loads the one and runs as the other, as the service does.
+as_stick() {
+  if [ -r "$ETC/stick.env" ]; then set -a; . "$ETC/stick.env"; set +a; fi
+  if [ "\$(id -u)" = "0" ] && id -u "$USER_NAME" >/dev/null 2>&1 \\
+     && command -v runuser >/dev/null 2>&1; then
+    exec runuser -u "$USER_NAME" -- "\$BIN" "\$@"
+  fi
+  exec "\$BIN" "\$@"
+}
 case "\$cmd" in
   health|check|doctor|budget|backup-check|smoke|version|running-build)
-    exec "\$BIN" "\$cmd" "\$CFG" "\$@" ;;
+    as_stick "\$cmd" "\$CFG" "\$@" ;;
   start|stop|restart|status)
     exec systemctl "\$cmd" stick ;;
   logs)
