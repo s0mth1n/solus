@@ -218,7 +218,7 @@ impl Config {
                 serde_yaml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
             serde_json::to_value(y).map_err(|e| ConfigError::Parse(e.to_string()))?
         };
-        let raw = rewrite_solus_names(raw_val);
+        let raw = raw_val;
         let obj = raw
             .as_object()
             .ok_or_else(|| ConfigError::Invalid("config root must be a mapping".to_string()))?;
@@ -672,32 +672,6 @@ pub fn flag_value(v: &Value, default: bool) -> bool {
     }
 }
 
-fn rewrite_solus_names(v: Value) -> Value {
-    match v {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(k, val)| {
-                    let nk = if let Some(rest) = k.strip_prefix("SOLUS_") {
-                        format!("STICK_{rest}")
-                    } else {
-                        k
-                    };
-                    (nk, rewrite_solus_names(val))
-                })
-                .collect(),
-        ),
-        Value::Array(arr) => Value::Array(arr.into_iter().map(rewrite_solus_names).collect()),
-        Value::String(s) => {
-            if let Some(rest) = s.strip_prefix("SOLUS_") {
-                Value::String(format!("STICK_{rest}"))
-            } else {
-                Value::String(s)
-            }
-        }
-        other => other,
-    }
-}
-
 fn parse_allowed_users(tg: Option<&serde_json::Map<String, Value>>, env: &dyn EnvSource) -> Vec<i64> {
     let mut ids = Vec::new();
     if let Some(arr) = tg.and_then(|m| m.get("allowed_users")).and_then(Value::as_array) {
@@ -898,11 +872,11 @@ mod tests {
     use crate::env::MapEnv;
 
     #[test]
-    fn parses_yaml_with_string_flags_solus_names_and_key_expansion() {
+    fn parses_yaml_with_string_flags_and_key_expansion() {
         let yaml = r#"
 telegram:
   enabled: "on"
-  token_env: SOLUS_TG_TOKEN
+  token_env: STICK_TG_TOKEN
   allowed_users: [111]
 paths:
   data: /tmp/stick-cfg-test

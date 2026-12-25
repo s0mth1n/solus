@@ -1,4 +1,4 @@
-# Stick (formerly Solus) — Rust Port Architecture & Module Map
+# Stick — Rust Port Architecture & Module Map
 
 This document plans the full Rust port of Stick (`backend/stick/`, ~242 modules,
 ~186k lines) as a drop-in replacement for the Python implementation. Python
@@ -7,7 +7,7 @@ stays untouched as the reference.
 **Hard constraints (from owner + `docs/VISION.md`):**
 - One Cargo workspace under `rust/`, producing one binary: `stick`.
 - Drop-in replacement: same `config.yaml` (and JSON config), same env vars
-  (including `SOLUS_* -> STICK_*` carry-over), same `data_dir`, and the **same
+ , same `data_dir`, and the **same
   SQLite schema** (`PRAGMA user_version = 7`, WAL, FTS5).
 - Lean for a **1 core / 2 GB VPS**: `tokio`, `rusqlite` (`bundled`, FTS5),
   `reqwest` (`rustls-tls`, no OpenSSL), minimal dependencies, single binary.
@@ -28,12 +28,12 @@ feature compilation saves memory and build time on a small VPS.
 
 | Crate | Role | Phase |
 |---|---|---|
-| `crates/stick-core` | Pure core types, traits (`Provider`, `Tool`, `Channel`, `Store`, `Clock`), `config.yaml`/JSON loader + validator, `SOLUS_* -> STICK_*` env carry-over, `InterruptSignal` + `SoftInterruptQueue`, deterministic stop/pause matcher, literal secret redactor, JSONL logger. No DB or network deps. | 0 (now) |
+| `crates/stick-core` | Pure core types, traits (`Provider`, `Tool`, `Channel`, `Store`, `Clock`), `config.yaml`/JSON loader + validator, `InterruptSignal` + `SoftInterruptQueue`, deterministic stop/pause matcher, literal secret redactor, JSONL logger. No DB or network deps. | 0 (now) |
 | `crates/stick-store` | `rusqlite` (`bundled`, FTS5) drop-in store: exact Python `SCHEMA` (56 tables + 3 FTS5 virtual tables), triggers, numbered migrations `1..=7`, `TooNew`/`MigrationError`/`SchemaError`, backup-before-migration, idempotent `add_missing_columns`, post-adoption indexes, `kv`, `messages`, `tasks`, `turns`, `delivery`, `memory` (Phase 1+), `schedules`/`watches` (Phase 2+). | 0 (now) |
 | `crates/stick-llm` | OpenAI-compatible `/chat/completions` client over `reqwest` (`rustls-tls`), key expansion (`api_key_envs`), failover chain, per-provider cooldown ladder (`60s -> 300s -> 900s -> 3600s`), `Retry-After` parsing with finite-float guard, `free-models-per-day` UTC-midnight detection, error classification (429/402/401/403/5xx/400-context/permanent 4xx/retired-model 24h bench/200-error envelope), SSE fallback assembly, single-provider bounded retry, key parking, error redaction, persisted pool state (`llm_pool_state`). Phase 2 adds hedging, first-byte timeout, streaming deltas (app only), Anthropic/Gemini native APIs. | 0 (now) |
 | `crates/stick-telegram` | Telegram Bot API long-poller over `reqwest` (`rustls-tls`), honours `STICK_TG_API`, `allowed_updates`, persisted `tg_offset` committed only after batch handling, allowlist gating (strangers logged by id/time only, never text), `401`/`404` fatal vs `409` grace window (`POLL_CONFLICT_GRACE = 4`), `forward_origin` tagging, UTF-16 chunk splitting (`<= 4000` units), HTML-escape with plain fallback, `delivery` obligation rows, `may_have_landed` vs `never_left` classification, `outgoing_text` cleanup, `setMyCommands` registering only `start` and `help`. | 0 (now) |
 | `crates/stick-agent` | Orchestrator implementing the front chat loop, pre-model stop/pause interception, `/start` + `/help` + slash-stripping, offset commit discipline, message dedupe, and (Phase 1+) worker pool, soft-interrupt steering, `EVIDENCE_ORDER` reply-check chain, approval gate, background loops. | 0 (now) |
-| `crates/stick` | Single binary `stick` (`src/main.rs`): CLI/env config discovery, `SOLUS_*` carry-over, exclusive dirlock (Phase 1 upgrades to `flock`), boot wiring, graceful shutdown on Ctrl-C/SIGTERM. | 0 (now) |
+| `crates/stick` | Single binary `stick` (`src/main.rs`): CLI/env config discovery, `STICK_*` carry-over, exclusive dirlock (Phase 1 upgrades to `flock`), boot wiring, graceful shutdown on Ctrl-C/SIGTERM. | 0 (now) |
 | `crates/stick-safety` *(Phase 1)* | Full `redact` issuer/entropy table, `threatscan` injection guard, `risk`, `shellgate` (tree-sitter-bash behind feature flag or pure Rust parser), `shellmask`, `shelllex`/`shellresolve`/`shellshape`, `deny`, `protect`, `egress`, `secrets`, `consent`, `secondfactor`, `leakguard`, `visible`, `privatefs`. | 1 |
 | `crates/stick-tools` *(Phase 1-2)* | Tool registry, `READ_ONLY_TOOLS`/`WRITE_TOOLS` (undeclared defaults to write), `tools.policy.deny` globs, `shellrun` + confinement (bwrap/landlock/unconfined refusal), file tools + checkpoints, `search`/`webread`/`research`/`pagewatch`, `dates`/`world`. | 1-2 |
 | `crates/stick-media` *(Phase 3, optional features)* | Document parsing/generation (`docread`, `docgen`, `docindex`, `sheetwrite`, `slidewrite`, `photo_pdf`, `receipt`), vision prep, ASR/TTS HTTP + optional local engines. Heavy deps stay off by default for 1c/2GB VPS. | 3 |
@@ -248,7 +248,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 
 | Python module (`backend/stick/`) | Rust home | Phase | Status | Notes |
 |---|---|---|---|---|
-| `__init__` | `stick-core::env` | 0 | implemented | `carry_old_env` (`SOLUS_* -> STICK_*`) |
+| `__init__` | `stick-core::env` | 0 | implemented | environment lookup |
 | `__main__` | `stick` (`src/main.rs`) | 0, 5, 7 | partial | Boot/run + `version`/`check`/`running-build`/`smoke`/`health`/`doctor [--fix] [--dry-run] [--json]`/`budget [--enforce] [--dry-run]`/`backup-check`, daemon upkeep loops (incl. `tick_goals`), app-only mode (`NoopChannel`), and loopback `AppApi` listener; `--soak`/`--migrations` still planned |
 | `a2a` | `stick-integrations::a2a` | 4 | deferred | Off by default (`a2a.enabled`) |
 | `agent` | `stick-agent` | 0 | partial | Stop/allowlist/turn/reply slice done; full 54k-line loop, workers, steering, 17-guard chain in Phases 1-2 |
@@ -258,7 +258,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `atomicwrite` | `stick-core::atomicwrite` | 7 | implemented (pending cargo test) | Sibling `pid + nanos + seq` temp file, optional Unix mode, `sync_all`, atomic `rename`, cleanup on error (no external RNG) |
 | `audit` | `stick-safety::audit` | 4 | implemented (pending cargo test) | Store secret audit, inventory, and FTS5-consistent purge (reuses `redact::luhn_ok`) |
 | `backonline` | `stick-agent::backonline` | 5 | implemented (pending cargo test) | Downtime range (clean exact vs kill `[gap-period, gap]`), implausible/future pulse check, catch-up window & plain lines |
-| `backupcheck` | `stick-store::backup` | 5 | implemented (pending cargo test) | Recognizes `solus-*.db`, `stick-*.db`, `pre-migration-*.db`; UTC stamps; 3-state verdicts; read-only verify; online snapshots, rotation, auto-restore & undoable named restore |
+| `backupcheck` | `stick-store::backup` | 5 | implemented (pending cargo test) | Recognizes `stick-*.db`, `stick-*.db`, `pre-migration-*.db`; UTC stamps; 3-state verdicts; read-only verify; online snapshots, rotation, auto-restore & undoable named restore |
 | `bgjob` | `stick-tools::bgjob` | 2 | planned | Detached shell jobs surviving turns |
 | `bgtasks` | `stick-agent::bgtasks` | 1 | planned | JoinSet/task supervision replacing asyncio retrieval guard |
 | `boxreport` | `stick::ops::boxreport` | 3 | planned | One-screen box status |
@@ -278,7 +278,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `codeexec` | `stick-agent::codeexec` | 4 | implemented (pending cargo test) | python/node/bash snippet runner via `shellrun::run` (refuses root, >64 KB, network, outside paths, deny paths) |
 | `codepatch` | `stick-agent::codepatch` | 4 | implemented (pending cargo test) | Exact-unique single-file patch with diff, syntax check/revert, checkpoint snapshot, and git-write-refusing test runner |
 | `compact` | `stick-agent::compact` | 2 | planned | Structured compaction + cache-edge idle fold |
-| `config` | `stick-core::config` | 0 | partial | YAML/JSON load, `SOLUS_*` rewrite, `api_key_envs` expansion, validation done; `services.json`/onboarding/providerenv overlays in Phase 1 |
+| `config` | `stick-core::config` | 0 | partial | YAML/JSON load, `STICK_*` rewrite, `api_key_envs` expansion, validation done; `services.json`/onboarding/providerenv overlays in Phase 1 |
 | `configguard` | `stick::ops::configguard` | 3 | planned | Last-good config snapshot & rollback |
 | `confinement` | `stick-agent::confinement` | 4 | implemented (pending cargo test) | `bwrap` -> `landlock` -> `firejail` -> unconfined refusal ladder |
 | `consent` | `stick-safety::consent` | 4 | implemented (pending cargo test) | One-time approval, secret-entry, factor-enrolment, and reveal links in 0600 `consent.db` (SHA-256 hashed tokens) |
@@ -307,7 +307,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `dream` | `stick-agent::dream` | 2 | planned | Nightly memory curation with evidence quotes |
 | `editset` | `stick-agent::editset` | 4 | implemented (pending cargo test) | Atomic journalled multi-file edits (up to 12 files) with all-or-none rollback |
 | `effect` | `stick-safety::effect` | 4 | implemented (pending cargo test) | Draft finished and declared; command effect descriptions reused by `explain.rs` and `risk.rs` |
-| `elide` | `stick-core::elide` | 7 | implemented (pending cargo test) | Un-imitatable `⟪SOLUS-ELISION: ...⟫` head/middle truncation marker and detector (no regex) |
+| `elide` | `stick-core::elide` | 7 | implemented (pending cargo test) | Un-imitatable `⟪STICK-ELISION: ...⟫` head/middle truncation marker and detector (no regex) |
 | `embed` | `stick-integrations::embed` | 4 | deferred | Android embedded host (VISION rule 78: app last) |
 | `embedding` | `stick-store::embedding` | 4 | deferred | Optional local ONNX MiniLM feature (off by default for 1c/2GB VPS) |
 | `envcheck` | `stick::ops::envcheck` | 3 | planned | Runtime environment verification |
@@ -626,8 +626,8 @@ existing `config.yaml` and `stick.db`:
    `stick-agent/tests/phase5.rs::cron_names_aliases_clamping_dst_and_cadence_words`,
    `stick-agent/tests/phase5.rs::quiet_hours_hold_flush_urgent_and_missing_clock`.
 4. **Backup naming, UTC stamps, and read-only verification (`stick_store::backup`)**:
-   Python `backupcheck.py` only recognized `solus-*.db` and parsed stamps with
-   local `mktime`. Rust recognizes `solus-*.db`, `stick-*.db`, and
+   Python `backupcheck.py` only recognized `stick-*.db` and parsed stamps with
+   local `mktime`. Rust recognizes `stick-*.db`, `stick-*.db`, and
    `pre-migration-<tag>-<stamp>.db`, parses stamps in UTC, checks snapshots
    strictly read-only without copying multi-GB DBs into `/tmp`, and uses SQLite's
    online Backup API.
@@ -745,7 +745,7 @@ existing `config.yaml` and `stick.db`:
     `stick-agent/tests/phase7.rs::settings_firstrun_offline_and_access_v53_v76_v77_v78_v79`.
 22. **Phase 7 `deploy/install-rust.sh` atomic binary swap + preflight**:
     Swaps `stick.new -> stick` keeping `stick.prev` for `--rollback`, runs
-    `stick --check` before restarting systemd, handles `SOLUS_* -> STICK_*`,
+    `stick --check` before restarting systemd, handles `STICK_* -> STICK_*`,
     and fixes unset `STICK_TG_TOKEN` emitting empty YAML (`enabled: false`).
 
 ---

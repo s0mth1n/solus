@@ -25,7 +25,7 @@ pub fn pid_alive(pid: u32) -> bool {
         return false;
     };
     let cmd = String::from_utf8_lossy(&raw);
-    cmd.contains("stick") || cmd.contains("solus")
+    cmd.contains("stick")
 }
 
 /// Inspect `stick.lock` state by asking the kernel via `dirlock::state`.

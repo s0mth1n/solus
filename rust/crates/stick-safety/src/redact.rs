@@ -1917,7 +1917,7 @@ mod tests {
             "md5 d41d8cd98f00b204e9800998ecf8427e",
             "your order #112-3456789-1234567 shipped, tracking 1Z999AA10123456784",
             "ULID 01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            "https://github.com/s0mth1n/solus/blob/main/backend/stick/redact.py",
+            "https://github.com/s0mth1n/stick/blob/main/backend/stick/redact.py",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             "class ThisIsAVeryLongJavaClassNameFactoryBean2 extends Base",
             "saved IMG_20241219_143022_HDR_Portrait_Mode2.jpg to the folder",
@@ -1928,7 +1928,7 @@ mod tests {
             "glc_config_default_values_for_all and r8_register_allocation_table_x",
             "cache key-d41d8cd98f00b204e9800998ecf8427e was evicted",
             "pinned to QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG on ipfs",
-            "android/app/src/main/java/com/solus/app/MainActivity2.kt",
+            "android/app/src/main/java/com/stick/app/MainActivity2.kt",
             "\"integrity\": \"sha512-9tGbwB5h1Kp3mXq2Zr7sYv4nLd8cFe0aHj6iUo+PwQ/xRgTkMlNzVyCbE1sD2fA3gH4jK5lM6nO7pQ8rS9tU0vW==\"",
             "the meeting is at 4pm and the room code is on the door",
         ];

@@ -14,7 +14,7 @@ use stick_safety::shlexutil;
 
 pub const PROBE_TIMEOUT_S: u64 = 10;
 pub const DEFPATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-const LEFTOVER_PREFIXES: &[&str] = &["solus-probe-outside-", "solus-sandbox-probe-"];
+const LEFTOVER_PREFIXES: &[&str] = &["stick-probe-outside-", "stick-sandbox-probe-"];
 const DROP_WORDS: &[&str] = &["setpriv", "setresuid", "setresgid", "setgroups", "setuid"];
 
 #[derive(Clone, Debug)]
@@ -485,7 +485,7 @@ fn probe_script(canary: &str, secret: &str, inside: &str) -> String {
             "printf changed > {} 2>/dev/null && echo p:canary_write=allowed || echo p:canary_write=denied",
             q(canary)
         ),
-        "printf x > /solus-sandbox-root-probe 2>/dev/null && echo p:root_write=allowed || echo p:root_write=denied".to_string(),
+        "printf x > /stick-sandbox-root-probe 2>/dev/null && echo p:root_write=allowed || echo p:root_write=denied".to_string(),
         "if command -v python3 >/dev/null 2>&1; then python3 -c \"import socket;socket.setdefaulttimeout(2);socket.create_connection(('1.1.1.1',443))\" >/dev/null 2>&1 && echo p:net=open || echo p:net=blocked; else echo p:net=untested; fi".to_string(),
     ];
     if !secret.is_empty() {
@@ -638,7 +638,7 @@ pub fn probe(
     }
 
     let _ = sweep_leftovers(None, 3600, false);
-    let root = unique_temp_dir("solus-sandbox-probe-");
+    let root = unique_temp_dir("stick-sandbox-probe-");
     let _ = fs::create_dir_all(&root);
     #[cfg(unix)]
     {
@@ -653,7 +653,7 @@ pub fn probe(
         fallback
     };
     let canary_dir = probe_canary_dir(&ws, &root);
-    let canary = canary_dir.join(format!("solus-probe-outside-{}", std::process::id()));
+    let canary = canary_dir.join(format!("stick-probe-outside-{}", std::process::id()));
     let _ = fs::write(&canary, "unchanged");
     #[cfg(unix)]
     {
@@ -804,7 +804,7 @@ pub fn probe_firejail(workspace: &str, launcher: &str, timeout_s: u64, use_cache
         }
     }
     let _ = sweep_leftovers(None, 3600, false);
-    let root = unique_temp_dir("solus-firejail-probe-");
+    let root = unique_temp_dir("stick-firejail-probe-");
     let ws = root.join("workspace");
     let secret_dir = root.join("private");
     let _ = fs::create_dir_all(&ws);
@@ -816,7 +816,7 @@ pub fn probe_firejail(workspace: &str, launcher: &str, timeout_s: u64, use_cache
         let _ = fs::set_permissions(&ws, fs::Permissions::from_mode(0o777));
         let _ = fs::set_permissions(&secret_dir, fs::Permissions::from_mode(0o755));
     }
-    let canary = secret_dir.join(format!("solus-probe-outside-{}", std::process::id()));
+    let canary = secret_dir.join(format!("stick-probe-outside-{}", std::process::id()));
     let _ = fs::write(&canary, "unchanged");
     #[cfg(unix)]
     {

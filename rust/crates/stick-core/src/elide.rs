@@ -1,7 +1,7 @@
 //! Un-imitatable truncation marker mirroring `backend/stick/elide.py`
 //! (adapted from NousResearch/hermes-agent `agent/compression_marker.py`, MIT).
 
-pub const MARKER_PREFIX: &str = "\u{27ea}SOLUS-ELISION:";
+pub const MARKER_PREFIX: &str = "\u{27ea}STICK-ELISION:";
 pub const MARKER_CLOSE: char = '\u{27eb}';
 
 fn fmt_commas(n: usize) -> String {

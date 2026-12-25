@@ -37,24 +37,6 @@ use stick_core::{
 
 const WAL_AUTOCHECKPOINT_PAGES: i64 = 1000;
 
-/// Move legacy `solus.db` (plus `-wal` and `-shm`) to `stick.db` when only the
-/// old name exists. Never overwrites an existing `stick.db`.
-pub fn carry_old_db(data_dir: &Path) -> Result<bool, StoreError> {
-    let old = data_dir.join("solus.db");
-    let new = data_dir.join("stick.db");
-    if new.exists() || !old.exists() {
-        return Ok(false);
-    }
-    for suf in ["", "-wal", "-shm"] {
-        let src = PathBuf::from(format!("{}{}", old.display(), suf));
-        let dst = PathBuf::from(format!("{}{}", new.display(), suf));
-        if src.exists() {
-            fs::rename(&src, &dst).map_err(|e| StoreError::Io(e.to_string()))?;
-        }
-    }
-    Ok(true)
-}
-
 pub struct SqliteStore {
     data_dir: PathBuf,
     db_path: PathBuf,
@@ -77,7 +59,6 @@ impl SqliteStore {
         let data_dir = data_dir.as_ref().to_path_buf();
         fs::create_dir_all(&data_dir).map_err(|e| StoreError::Io(e.to_string()))?;
         fs::create_dir_all(data_dir.join("out")).map_err(|e| StoreError::Io(e.to_string()))?;
-        let _ = carry_old_db(&data_dir)?;
 
         let db_path = data_dir.join("stick.db");
         let mut recovered_from: Option<String> = None;
@@ -1935,9 +1916,9 @@ mod tests {
     }
 
     #[test]
-    fn carries_solus_db_and_dedupes_messages_and_delivery() {
-        let dir = TempDir::new("carry");
-        let old = dir.path().join("solus.db");
+    fn dedupes_messages_and_delivery_on_a_store_that_already_had_rows() {
+        let dir = TempDir::new("dedupe");
+        let old = dir.path().join("stick.db");
         let con = Connection::open(&old).unwrap();
         con.execute_batch(
             "CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL); INSERT INTO kv VALUES ('k1','v1');",
@@ -1946,7 +1927,6 @@ mod tests {
         drop(con);
 
         let st = SqliteStore::open(dir.path()).unwrap();
-        assert!(!old.exists());
         assert_eq!(st.kv_get("k1").unwrap().as_deref(), Some("v1"));
 
         let u1 = st.add_message("chat", "user", "hello", Some(42), 100.0).unwrap();

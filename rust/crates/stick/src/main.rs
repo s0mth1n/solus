@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 use stick_agent::{loops, mempressure, Agent};
 use stick_core::buildinfo;
 use stick_core::clock::{Clock, SystemClock};
-use stick_core::env::{carry_old_env, OsEnv};
+use stick_core::env::OsEnv;
 use stick_core::signals::new_soft_interrupt_queue;
 use stick_core::{
     AppEventSink, Channel, ChannelError, Config, InboundEvent, InterruptSignal, OutboundMessage,
@@ -32,8 +32,6 @@ use stick_upkeep::{
 use stick_web::{Egress, Policy};
 
 fn main() {
-    // Carry over legacy SOLUS_* variables before starting Tokio worker threads.
-    carry_old_env();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("");

@@ -5,7 +5,7 @@
 //! - Budget enforcement (dry-run non-mutating, rollups, memory protecting BOTH
 //!   `pinned=1` AND `standing=1` + unindexing `memory_fts`, dir sweep, log rotation)
 //! - Daily activity rollup (reading tokens from `usage` without double counting)
-//! - Backups (`solus-*.db` + `stick-*.db` + `pre-migration-*.db`, 3-state verdicts,
+//! - Backups (`stick-*.db` + `pre-migration-*.db`, 3-state verdicts,
 //!   online snapshot verification/deletion/rotation, 45 MiB upload cap, auto-restore
 //!   skipping bad snapshots max 4, undoable named restore with safety copy, boot line)
 
@@ -397,9 +397,6 @@ fn backups_classify_verdicts_rotate_restore_and_boot_line() {
     fs::create_dir_all(&bdir).unwrap();
     let premig = bdir.join("pre-migration-v6-20251201-000000.db");
     fs::copy(st.db_path(), &premig).unwrap();
-    // Legacy solus-* snapshot name is also recognized.
-    let legacy = bdir.join("solus-20251210-000000.db");
-    fs::copy(st.db_path(), &legacy).unwrap();
 
     let mut last_name = String::new();
     for i in 0..5 {

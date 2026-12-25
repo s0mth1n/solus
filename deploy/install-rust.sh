@@ -45,14 +45,6 @@ if [ -n "$SEEN_SECRETS" ]; then
   set +a
 fi
 
-# Legacy SOLUS_* -> STICK_* carry-over (matches deploy/install.sh and stick-core::env).
-for _v in $(env | sed -n 's/^SOLUS_\([A-Za-z0-9_]*\)=.*/\1/p'); do
-  if [ -z "$(eval "printf %s \"\${STICK_${_v}+x}\"")" ]; then
-    eval "export STICK_${_v}=\"\${SOLUS_${_v}}\""
-  fi
-  unset "SOLUS_${_v}"
-done
-
 ROOT="${STICK_ROOT:-}"
 PREFIX="${ROOT}${STICK_PREFIX:-/opt/stick}"
 BIN_HOME="$PREFIX/bin"
@@ -213,11 +205,11 @@ if [ ! -f "$ETC/stick.env" ]; then
     printf '  would write %s/stick.env (0600)\n' "$ETC"
   else
     install -m 0600 /dev/null "$ETC/stick.env"
-    # Every setting from --secrets (legacy SOLUS_ names renamed), then the
+    # Every setting from --secrets, then the
     # well-known keys from this shell's environment for an install without one.
     if [ -n "$SEEN_SECRETS" ]; then
       sed -n 's/^[[:space:]]*\(export[[:space:]]\+\)\?\([A-Za-z_][A-Za-z0-9_]*=.*\)$/\2/p' "$SEEN_SECRETS" \
-        | sed 's/^SOLUS_/STICK_/' >> "$ETC/stick.env"
+        >> "$ETC/stick.env"
     fi
     for k in STICK_TG_TOKEN STICK_TG_ALLOWED_USERS OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY ZAI_API_KEY; do
       val="$(eval "printf %s \"\${${k}:-}\"")"

@@ -97,9 +97,9 @@ model has been tried. The recall test is small (21 questions, invented).
 
 ## The name
 
-The product is Stick. `solus` is still read from old installs (`solus.db`,
-`SOLUS_*` settings). The GitHub repository and your folder are still named
-`solus`, and many comments and tests in the Python code still say it.
+The old name is gone from the files. An install made under the old name is no
+longer upgraded by itself: its folders, database and settings would have to be
+renamed by hand first. Git history and old branches still carry the old name.
 
 ## Left out on purpose (for now)
 

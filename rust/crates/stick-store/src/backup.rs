@@ -3,7 +3,7 @@
 //! and `store.py::_restore_backup` / `restore_from_point`).
 //!
 //! Improvements over Python:
-//! - Recognizes both legacy `solus-<stamp>.db` and `stick-<stamp>.db` snapshots
+//! - Recognizes `stick-<stamp>.db` snapshots
 //!   alongside `pre-migration-<tag>-<stamp>.db`.
 //! - Parses snapshot stamps in UTC without local-clock drift.
 //! - Uses SQLite's online backup API and opens snapshots strictly read-only
@@ -94,7 +94,7 @@ pub enum SnapshotOutcome {
 
 fn classify_name(name: &str) -> Option<(&'static str, String, String)> {
     let stem = name.strip_suffix(".db")?;
-    if let Some(stamp) = stem.strip_prefix("solus-").or_else(|| stem.strip_prefix("stick-")) {
+    if let Some(stamp) = stem.strip_prefix("stick-") {
         if stamp_to_epoch(stamp) > 0.0 {
             return Some(("snapshot", String::new(), stamp.to_string()));
         }

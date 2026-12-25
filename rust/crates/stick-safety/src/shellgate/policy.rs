@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(d4.verdict, ASK);
         assert_eq!(d4.rule, "system-power");
 
-        let d5 = classify("cd ../../.. && rm -rf *", "/home/solus/workspace", Some("/home/solus"), None);
+        let d5 = classify("cd ../../.. && rm -rf *", "/home/stick/workspace", Some("/home/stick"), None);
         assert_eq!(d5.verdict, REFUSE);
         assert_eq!(d5.rule, "catastrophic-delete");
         assert_eq!(crate::shellgate::tiers::tier_for(&d5), "block");
