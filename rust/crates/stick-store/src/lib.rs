@@ -159,8 +159,10 @@ impl SqliteStore {
         backup::take_snapshot(&self.db_path, &self.data_dir, now)
     }
 
-    /// Undoable manual restore from a named restore point in `data/backups`.
-    pub fn restore_from_point(&mut self, name: &str) -> Result<(String, String), StoreError> {
+    fn restore_from_point_inner(
+        &self,
+        name: &str,
+    ) -> Result<(String, String, MigrationReport), StoreError> {
         let mut g = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         // Close the live WAL connection before replacing stick.db and deleting -wal/-shm.
         let placeholder =
@@ -187,11 +189,19 @@ impl SqliteStore {
         fresh
             .execute_batch(SCHEMA)
             .map_err(|e| StoreError::Sqlite(e.to_string()))?;
-        self.migration = migrations::apply(&fresh, &self.db_path, &self.data_dir, SCHEMA)?;
+        let report = migrations::apply(&fresh, &self.db_path, &self.data_dir, SCHEMA)?;
         let _ = migrations::add_missing_columns(&fresh, SCHEMA)?;
         migrations::ensure_post_adoption_indexes(&fresh)?;
         migrations::ensure_vault_triggers(&fresh)?;
+        appstore::ensure_tables(&fresh)?;
         *g = fresh;
+        Ok((from, safety, report))
+    }
+
+    /// Undoable manual restore from a named restore point in `data/backups`.
+    pub fn restore_from_point(&mut self, name: &str) -> Result<(String, String), StoreError> {
+        let (from, safety, report) = self.restore_from_point_inner(name)?;
+        self.migration = report;
         self.restored_backup = Some(from.clone());
         Ok((from, safety))
     }
@@ -230,6 +240,11 @@ impl Store for SqliteStore {
 
     fn db_path(&self) -> Option<std::path::PathBuf> {
         Some(self.db_path.clone())
+    }
+
+    fn restore_from_point(&self, name: &str) -> Result<(String, String), StoreError> {
+        let (from, safety, _report) = self.restore_from_point_inner(name)?;
+        Ok((from, safety))
     }
 
     fn schema_version(&self) -> Result<i64, StoreError> {

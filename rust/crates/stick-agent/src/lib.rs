@@ -57,6 +57,8 @@ mod tools_device;
 mod tools_everyday;
 mod tools_extra;
 mod tools_group;
+mod tools_memory;
+mod tools_people;
 mod tools_owner;
 mod cmdrecord;
 mod tools_files;

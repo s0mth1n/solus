@@ -173,10 +173,20 @@ pub fn snapshots(data_dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
 pub fn integrity_verdict(path: &Path) -> IntegrityVerdict {
     match File::open(path).and_then(|mut f| {
         let mut buf = [0u8; 16];
-        let _ = f.read(&mut buf)?;
-        Ok(())
+        let mut got = 0;
+        while got < 16 {
+            let n = f.read(&mut buf[got..])?;
+            if n == 0 {
+                break;
+            }
+            got += n;
+        }
+        Ok((got, buf))
     }) {
-        Ok(()) => {}
+        Ok((got, buf)) if got < 16 || &buf != b"SQLite format 3\0" => {
+            return IntegrityVerdict::Failed("file is not a SQLite database".to_string());
+        }
+        Ok(_) => {}
         Err(e) => return IntegrityVerdict::Unchecked(e.to_string()),
     }
     let con = match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
