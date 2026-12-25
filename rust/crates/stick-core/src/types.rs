@@ -461,6 +461,195 @@ pub struct DeliveryRow {
     pub done_ts: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryRow {
+    pub id: i64,
+    pub kind: String,
+    pub status: String,
+    pub text: String,
+    pub ts: f64,
+    pub source: Option<String>,
+    pub last_used: Option<f64>,
+    pub pinned: bool,
+    pub trust: Option<String>,
+    pub source_message_id: Option<i64>,
+    pub chat_id: Option<String>,
+    pub words: Option<String>,
+    pub superseded_by: Option<i64>,
+    pub valid_to: Option<f64>,
+    pub turn_seq: Option<i64>,
+    pub standing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct MemoryWriteRequest {
+    pub kind: String,
+    pub text: String,
+    pub status: String,
+    pub source: Option<String>,
+    pub trust: Option<String>,
+    pub source_message_id: Option<i64>,
+    pub ts: Option<f64>,
+    pub chat_id: Option<String>,
+    pub words: Option<String>,
+    pub now: f64,
+}
+
+impl MemoryWriteRequest {
+    pub fn owner_fact(text: impl Into<String>, now: f64) -> Self {
+        Self {
+            kind: "fact".to_string(),
+            text: text.into(),
+            status: "confirmed".to_string(),
+            source: Some("chat".to_string()),
+            trust: Some("owner".to_string()),
+            source_message_id: None,
+            ts: Some(now),
+            chat_id: None,
+            words: None,
+            now,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryWriteOutcome {
+    Stored(i64),
+    ConfirmedExisting(i64),
+    Split(Vec<i64>),
+    Deduplicated,
+    RefusedInjection,
+    RefusedQuestion,
+    RefusedInstruction,
+    RefusedTombstoned,
+    RefusedLooseAgrees,
+    DateConflict {
+        old_id: i64,
+        new_id: i64,
+        old_text: String,
+        new_text: String,
+    },
+}
+
+impl MemoryWriteOutcome {
+    pub fn stored_id(&self) -> Option<i64> {
+        match self {
+            MemoryWriteOutcome::Stored(id) | MemoryWriteOutcome::ConfirmedExisting(id) => Some(*id),
+            MemoryWriteOutcome::Split(ids) => ids.first().copied(),
+            MemoryWriteOutcome::DateConflict { new_id, .. } => Some(*new_id),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecisionRow {
+    pub id: i64,
+    pub decision: String,
+    pub why: Option<String>,
+    pub about: Option<String>,
+    pub made_at: f64,
+    pub source_message_id: Option<i64>,
+    pub task_id: Option<i64>,
+    pub superseded_by: Option<i64>,
+    pub origin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditRow {
+    pub id: i64,
+    pub ts: f64,
+    pub actor: String,
+    pub action: String,
+    pub detail: Option<String>,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecallOptions {
+    pub limit: usize,
+    pub now: f64,
+    pub dated: bool,
+    pub chat_id: Option<String>,
+    pub merge: bool,
+    pub respell: bool,
+    pub respell_min_stem: usize,
+}
+
+impl RecallOptions {
+    pub fn new(now: f64) -> Self {
+        Self {
+            limit: 8,
+            now,
+            dated: true,
+            chat_id: None,
+            merge: true,
+            respell: true,
+            respell_min_stem: 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoredFact {
+    pub id: i64,
+    pub text: String,
+    pub score: f64,
+    pub rel: f64,
+    pub lex: f64,
+    pub sem: f64,
+    pub rec: f64,
+    pub tw: f64,
+    pub standing: bool,
+    pub pinned: bool,
+    pub lane: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecallConflict {
+    pub winner_id: i64,
+    pub winner_text: String,
+    pub loser_id: i64,
+    pub loser_text: String,
+    pub why: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RecallExplain {
+    pub query: String,
+    pub words: Vec<String>,
+    pub dropped: Vec<String>,
+    pub respelled: std::collections::BTreeMap<String, Vec<String>>,
+    pub scored: Vec<ScoredFact>,
+    pub conflicts: Vec<RecallConflict>,
+    pub total_matched: usize,
+    pub nothing: bool,
+    pub table_scan: bool,
+    pub vague: bool,
+    pub question: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FactHistoryEntry {
+    pub text: String,
+    pub valid_to: Option<f64>,
+    pub rule: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FactHistoryChain {
+    pub now_text: String,
+    pub since_ts: f64,
+    pub before: Vec<FactHistoryEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEntry {
+    pub url: String,
+    pub title: String,
+    pub route: String,
+}
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("this database is at schema version {found}, and this build knows {known}. Open it with the build that wrote it, or restore a backup; this build will not touch it.")]

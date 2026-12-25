@@ -13,7 +13,13 @@
 
 #![deny(unsafe_code)]
 
+pub mod compact;
+pub mod evidence;
+pub mod figures;
 pub mod guard;
+pub mod lookup;
+pub mod research;
+pub mod sources;
 pub mod tools;
 
 use async_trait::async_trait;
@@ -43,10 +49,11 @@ use stick_core::{
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tools::{
-    new_handback_map, take_delegated_titles, AgentOps, AskDocumentTool, DelegateTaskTool,
-    FileDoneTool, HandbackMap, HandbackTool, ListFilesTool, ListTasksTool, NeedAccessTool,
-    NoteTaskTool, PendingHandback, ReadFileTool, RedirectTaskTool, ResumeTaskTool, StopTaskTool,
-    TaskStatusTool, ToolRegistry, WaitNoteTool, WorkStateTool, WriteFileTool,
+    new_handback_map, take_delegated_titles, AgentOps, AskDocumentTool, DecisionsTool,
+    DelegateTaskTool, FactHistoryTool, FileDoneTool, ForgetTool, HandbackMap, HandbackTool,
+    HistorySearchTool, ListFilesTool, ListTasksTool, NeedAccessTool, NoteTaskTool, PendingHandback,
+    ReadFileTool, RecallTool, RecordDecisionTool, RedirectTaskTool, RememberTool, ResumeTaskTool,
+    StopTaskTool, TaskStatusTool, ToolRegistry, WaitNoteTool, WorkStateTool, WriteFileTool,
 };
 
 pub const CHAT_SESSION: &str = "chat";
@@ -99,6 +106,9 @@ struct AgentShared {
     task_chats: Mutex<HashMap<i64, (i64, Option<i64>)>>,
     delivering: Mutex<HashSet<i64>>,
     worker_sem: Arc<Semaphore>,
+    trust_state: Arc<Mutex<evidence::MemoryTrustState>>,
+    last_reading: Mutex<Option<(Option<i64>, String)>>,
+    auto_remember_enabled: bool,
 }
 
 /// Weak wrapper so built-in front tools call back into `AgentShared` without
@@ -199,6 +209,7 @@ impl Agent {
         interrupt: InterruptSignal,
         soft_queue: SoftInterruptQueue,
     ) -> Self {
+        let trust_state = Arc::new(Mutex::new(evidence::MemoryTrustState::default()));
         let handbacks = new_handback_map();
         let mut worker_reg = ToolRegistry::new();
         worker_reg.register(Arc::new(WriteFileTool::new(Arc::clone(&store), Arc::clone(&clock))));
@@ -208,6 +219,14 @@ impl Agent {
         worker_reg.register(Arc::new(NeedAccessTool::new(Arc::clone(&store), Arc::clone(&clock))));
         worker_reg.register(Arc::new(WaitNoteTool::new(Arc::clone(&store), Arc::clone(&clock))));
         worker_reg.register(Arc::new(HandbackTool::new(Arc::clone(&handbacks))));
+        worker_reg.register(Arc::new(RecallTool::new(
+            Arc::clone(&store),
+            Arc::clone(&clock),
+            Arc::clone(&trust_state),
+        )));
+        worker_reg.register(Arc::new(FactHistoryTool::new(Arc::clone(&store))));
+        worker_reg.register(Arc::new(DecisionsTool::new(Arc::clone(&store))));
+        worker_reg.register(Arc::new(HistorySearchTool::new(Arc::clone(&store))));
 
         let shared = Arc::new(AgentShared {
             history_limit: history_limit.max(1),
@@ -229,6 +248,9 @@ impl Agent {
             task_chats: Mutex::new(HashMap::new()),
             delivering: Mutex::new(HashSet::new()),
             worker_sem: Arc::new(Semaphore::new(DEFAULT_MAX_WORKERS)),
+            trust_state,
+            last_reading: Mutex::new(None),
+            auto_remember_enabled: false,
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -255,6 +277,26 @@ impl Agent {
             )));
             front.register(Arc::new(AskDocumentTool::new(Arc::clone(&shared.store))));
             front.register(Arc::new(WorkStateTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(RememberTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+            )));
+            front.register(Arc::new(RecallTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+                Arc::clone(&shared.trust_state),
+            )));
+            front.register(Arc::new(ForgetTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+            )));
+            front.register(Arc::new(FactHistoryTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(RecordDecisionTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+            )));
+            front.register(Arc::new(DecisionsTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(HistorySearchTool::new(Arc::clone(&shared.store))));
         }
 
         Self { shared }
@@ -329,6 +371,36 @@ impl Agent {
             .unwrap_or_else(|e| e.into_inner())
             .with_deny_patterns(patterns);
         self
+    }
+
+    pub fn with_auto_remember(self, enabled: bool) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_auto_remember must be called before cloning or running Agent")
+        });
+        inner.auto_remember_enabled = enabled;
+        Self {
+            shared: Arc::new(inner),
+        }
+    }
+
+    /// Inspect whether a confirmed fact reached the model via `recall` (VISION V50).
+    pub fn trust_mark(&self) -> bool {
+        self.shared
+            .trust_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .trust_mark
+    }
+
+    /// Apply extractor lines to memory or the decisions ledger (VISION V36, V37).
+    pub fn auto_remember_apply(&self, owner_text: &str, msg_id: Option<i64>, extractor_output: &str) {
+        auto_remember_apply_inner(&self.shared, owner_text, msg_id, extractor_output);
+    }
+
+    /// Run automatic background memory/decision extraction for one owner message.
+    /// Questions (including tag questions without `?`) never call the model or write.
+    pub async fn auto_remember(&self, owner_text: &str, msg_id: Option<i64>) {
+        auto_remember_inner(&self.shared, owner_text, msg_id).await;
     }
 
     pub fn stop_generation(&self) -> u64 {
@@ -740,7 +812,52 @@ impl Agent {
             }
         }
 
-        // 8. Mid-turn steering with overlap split (VISION V09, V24, V25).
+        // 8. Mid-turn correction on a prior likeliest reading (VISION V48).
+        if !ev.is_forwarded() {
+            let low = plain_text.to_ascii_lowercase();
+            let looks_correction = low.starts_with("no,") || low.starts_with("no ") || low.starts_with("not that");
+            if looks_correction {
+                let target_tid = {
+                    let lr = self.shared.last_reading.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((saved_tid, _)) = lr.as_ref() {
+                        saved_tid.or_else(|| {
+                            let all = active_tasks(self.shared.store.as_ref());
+                            if all.len() == 1 { Some(all[0].id) } else { None }
+                        })
+                    } else {
+                        None
+                    }
+                };
+                if let Some(tid) = target_tid {
+                    if let Ok(title) = steer_inner(&self.shared, tid, plain_text) {
+                        let mut fields = Map::new();
+                        fields.insert("id".to_string(), json!(tid));
+                        fields.insert("text".to_string(), json!(plain_text));
+                        log_line(self.shared.store.data_dir(), "reading_corrected", now, fields);
+                        let reply = format!("Added that correction to {title}.");
+                        let _ = self.shared.store.add_message(
+                            CHAT_SESSION,
+                            "user",
+                            plain_text,
+                            ev.message_id,
+                            now,
+                        );
+                        send_and_record(
+                            &self.shared,
+                            ev.chat_id,
+                            ev.message_id,
+                            ev.thread_id,
+                            &reply,
+                            true,
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 8b. Mid-turn steering with overlap split (VISION V09, V24, V25).
         if !ev.is_forwarded() && !running.is_empty() {
             if let Some(steered_reply) = maybe_steer(&self.shared, plain_text, &running, now).await {
                 let _ = self
@@ -760,6 +877,96 @@ impl Agent {
             }
         }
 
+        // 8c. Likeliest reading for vague orders (VISION V48).
+        let mut reading_prefix: Option<String> = None;
+        let mut reading_hint: Option<String> = None;
+        if !ev.is_forwarded() {
+            let out_dir = self.shared.store.data_dir().join("out");
+            match evidence::likeliest_reading(plain_text, &out_dir) {
+                evidence::ReadingDecision::NoReferent => {}
+                evidence::ReadingDecision::AskConfirmDelete {
+                    phrase,
+                    target,
+                    prompt,
+                } => {
+                    let mut fields = Map::new();
+                    fields.insert("phrase".to_string(), json!(phrase));
+                    fields.insert("target".to_string(), json!(target));
+                    log_line(self.shared.store.data_dir(), "referent_asked", now, fields);
+                    let _ = self.shared.store.add_message(
+                        CHAT_SESSION,
+                        "user",
+                        plain_text,
+                        ev.message_id,
+                        now,
+                    );
+                    send_and_record(
+                        &self.shared,
+                        ev.chat_id,
+                        ev.message_id,
+                        ev.thread_id,
+                        &prompt,
+                        true,
+                    )
+                    .await;
+                    return;
+                }
+                evidence::ReadingDecision::AskPick {
+                    phrase,
+                    candidates,
+                    pick,
+                    prompt,
+                } => {
+                    let mut fields = Map::new();
+                    fields.insert("phrase".to_string(), json!(phrase));
+                    fields.insert("candidates".to_string(), json!(candidates));
+                    fields.insert("pick".to_string(), json!(pick));
+                    log_line(self.shared.store.data_dir(), "referent_asked", now, fields);
+                    let _ = self.shared.store.add_message(
+                        CHAT_SESSION,
+                        "user",
+                        plain_text,
+                        ev.message_id,
+                        now,
+                    );
+                    send_and_record(
+                        &self.shared,
+                        ev.chat_id,
+                        ev.message_id,
+                        ev.thread_id,
+                        &prompt,
+                        true,
+                    )
+                    .await;
+                    return;
+                }
+                evidence::ReadingDecision::ActOn {
+                    phrase,
+                    target,
+                    first_line,
+                } => {
+                    let mut fields = Map::new();
+                    fields.insert("phrase".to_string(), json!(phrase));
+                    fields.insert("as".to_string(), json!(target));
+                    log_line(
+                        self.shared.store.data_dir(),
+                        "referent_read_taken",
+                        now,
+                        fields,
+                    );
+                    *self
+                        .shared
+                        .last_reading
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some((None, target.clone()));
+                    reading_prefix = Some(first_line);
+                    reading_hint = Some(format!(
+                        "Note: for '{phrase}', act on {target} directly."
+                    ));
+                }
+            }
+        }
+
         // 9. Front tool-calling turn.
         let turn_id = self
             .shared
@@ -771,9 +978,14 @@ impl Agent {
             .store
             .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
 
-        let (raw_reply, stage) = run_front_loop(&self.shared, ev, plain_text).await;
+        let (raw_reply, stage) =
+            run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref()).await;
+        let combined = match reading_prefix {
+            Some(pfx) => format!("{pfx}\n{raw_reply}"),
+            None => raw_reply,
+        };
         let store_ref = Arc::clone(&self.shared.store);
-        let reply = clean_visible(&raw_reply, self.shared.store.data_dir(), &|n| {
+        let reply = clean_visible(&combined, self.shared.store.data_dir(), &|n| {
             store_ref.task_get(n).ok().flatten().is_some()
         });
 
@@ -784,6 +996,9 @@ impl Agent {
                 .shared
                 .store
                 .turn_finish(tid, if sent_ok { stage } else { "interrupted" });
+        }
+        if self.shared.auto_remember_enabled {
+            auto_remember_inner(&self.shared, plain_text, ev.message_id).await;
         }
     }
 }
@@ -1121,9 +1336,65 @@ async fn run_front_loop(
     shared: &AgentShared,
     ev: &InboundEvent,
     plain_text: &str,
+    reading_hint: Option<&str>,
 ) -> (String, &'static str) {
     let status_block = format_jobs_status(shared.store.as_ref());
-    let sys = format!("{SYSTEM_PROMPT}\n\nCurrent jobs:\n{status_block}");
+    let mut sys = format!("{SYSTEM_PROMPT}\n\nCurrent jobs:\n{status_block}");
+    if let Some(hint) = reading_hint {
+        sys.push_str("\n\n");
+        sys.push_str(hint);
+    }
+
+    // Memory dump enters via SystemDump (NEVER sets trust_mark per VISION V50).
+    let live_mems = shared.store.memory_all_live(12).unwrap_or_default();
+    if !live_mems.is_empty() {
+        let mut lines = Vec::with_capacity(live_mems.len());
+        {
+            let mut ts = shared
+                .trust_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for m in &live_mems {
+                ts.observe(evidence::MemoryRoute::SystemDump, &m.status);
+                if m.status == "tentative" {
+                    lines.push(format!("- {} [tentative]", m.text));
+                } else {
+                    lines.push(format!("- {}", m.text));
+                }
+            }
+        }
+        sys.push_str("\n\nRemembered context (verify live figures before stating them):\n");
+        sys.push_str(&lines.join("\n"));
+    }
+
+    // Decisions ledger lookup when asked "what did we decide..." (VISION V37).
+    if let Some(topic_opt) = evidence::parse_decision_query(plain_text) {
+        let rows = shared
+            .store
+            .decisions(topic_opt.as_deref(), false, 10)
+            .unwrap_or_default();
+        if !rows.is_empty() {
+            let lines: Vec<String> = rows
+                .iter()
+                .map(|d| {
+                    let topic = d.about.as_deref().unwrap_or("general");
+                    let why = d
+                        .why
+                        .as_deref()
+                        .map(|w| format!(", because {w}"))
+                        .unwrap_or_default();
+                    let msg = d
+                        .source_message_id
+                        .map(|m| format!(" (his message #{m})"))
+                        .unwrap_or_default();
+                    format!("Decision on {topic}: {}{why}{msg}", d.decision)
+                })
+                .collect();
+            sys.push_str("\n\nDecisions ledger:\n");
+            sys.push_str(&lines.join("\n"));
+        }
+    }
+
     let mut messages = vec![Message::system(sys)];
 
     if let Ok(hist) = shared.store.history(CHAT_SESSION, shared.history_limit) {
@@ -1188,6 +1459,7 @@ async fn run_front_loop(
     let mut ran_out_of_steps = false;
 
     for step in 0..shared.front_max_steps {
+        maybe_compact_messages(shared, &mut messages, true).await;
         let req = ChatRequest {
             messages: messages.clone(),
             tools: front_specs.clone(),
@@ -1367,6 +1639,15 @@ async fn run_front_loop(
         return (reply, "answered");
     }
 
+    let turn_ev = evidence::TurnEvidence {
+        user_text: plain_text.to_string(),
+        running_titles: active_tasks(shared.store.as_ref())
+            .into_iter()
+            .map(|t| t.title)
+            .collect(),
+        ..Default::default()
+    };
+
     // VISION V12, V13, V14, V15, V16: bounce short empty/done/promise once.
     if let Some(reason) = needs_bounce(&reply) {
         messages.push(Message::assistant(reply));
@@ -1384,13 +1665,16 @@ async fn run_front_loop(
             .map(|r| r.content)
             .unwrap_or_default();
         if needs_bounce(&second).is_none() {
-            return (second, "answered");
+            let checked =
+                evidence::run_evidence_chain(&second, &turn_ev, evidence::EvidenceWhere::Front);
+            return (checked, "answered");
         }
         let fallback = compose_stopped_line(Some(reason), last_tool_outcome.as_ref(), None);
         return (fallback, "answered");
     }
 
-    (reply, "answered")
+    let checked = evidence::run_evidence_chain(&reply, &turn_ev, evidence::EvidenceWhere::Front);
+    (checked, "answered")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1497,6 +1781,7 @@ async fn run_worker(
             return;
         }
 
+        maybe_compact_messages(&shared, &mut messages, false).await;
         let req = ChatRequest {
             messages: messages.clone(),
             tools: worker_specs.clone(),
@@ -2179,9 +2464,18 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
         // Clarifying question delivered verbatim without rewriting or suffixes (VISION V15).
         raw_text.replace(guard::ASK_MARKER, "").trim().to_string()
     } else {
-        clean_visible(raw_text, shared.store.data_dir(), &|n| {
+        let cleaned = clean_visible(raw_text, shared.store.data_dir(), &|n| {
             store_ref.task_get(n).ok().flatten().is_some()
-        })
+        });
+        let del_ev = evidence::TurnEvidence {
+            running_titles: active_tasks(shared.store.as_ref())
+                .into_iter()
+                .map(|t| t.title)
+                .collect(),
+            ..Default::default()
+        };
+        // VISION V39, V45: run the exact same 17-guard chain on delegated answers.
+        evidence::run_evidence_chain(&cleaned, &del_ev, evidence::EvidenceWhere::Delegated)
     };
 
     if !body.is_empty() && chat_id != 0 {
@@ -2362,6 +2656,113 @@ async fn send_and_record(
         );
     }
     sent_ok
+}
+
+async fn maybe_compact_messages(
+    shared: &AgentShared,
+    messages: &mut Vec<Message>,
+    is_front: bool,
+) {
+    let window = shared.provider.context_window();
+    if !compact::needs_compaction(messages, window) {
+        return;
+    }
+    let (_, middle, _) = if is_front {
+        compact::split_front(messages, window)
+    } else {
+        compact::split_worker(messages, window)
+    };
+    if middle.len() < 4 {
+        return;
+    }
+    let rendered = compact::render_middle(&middle, 9000);
+    let req = ChatRequest {
+        messages: vec![Message::user(format!("{}{}", compact::COMPACT_PROMPT, rendered))],
+        light: true,
+        ..Default::default()
+    };
+    let summary = shared
+        .provider
+        .chat(&req)
+        .await
+        .ok()
+        .map(|r| r.content);
+    let (new_msgs, changed) =
+        compact::compact_messages(messages, window, is_front, summary.as_deref());
+    if changed {
+        *messages = new_msgs;
+    }
+}
+
+fn auto_remember_apply_inner(
+    shared: &AgentShared,
+    owner_text: &str,
+    msg_id: Option<i64>,
+    extractor_output: &str,
+) {
+    // VISION V36: questions (including tag questions with or without '?') NEVER write.
+    if evidence::is_question_or_tag(owner_text) {
+        return;
+    }
+    let now = shared.clock.now_unix();
+    let items = evidence::parse_extracted_items(extractor_output, owner_text);
+    for item in items {
+        match item {
+            evidence::ExtractedItem::Decision {
+                decision,
+                about,
+                why,
+            } => {
+                // VISION V37: decisions go ONLY to the decisions ledger, never `memory`.
+                let _ = shared.store.decision_add(
+                    &decision,
+                    why.as_deref(),
+                    about.as_deref(),
+                    now,
+                    msg_id,
+                    None,
+                    Some("owner"),
+                );
+            }
+            evidence::ExtractedItem::Fact(fact_text) => {
+                let req = stick_core::MemoryWriteRequest {
+                    kind: "fact".to_string(),
+                    text: fact_text,
+                    status: "confirmed".to_string(),
+                    source: Some("chat".to_string()),
+                    trust: Some("owner".to_string()),
+                    source_message_id: msg_id,
+                    ts: Some(now),
+                    chat_id: None,
+                    words: Some(owner_text.to_string()),
+                    now,
+                };
+                let _ = shared.store.remember(&req);
+            }
+        }
+    }
+}
+
+async fn auto_remember_inner(shared: &AgentShared, owner_text: &str, msg_id: Option<i64>) {
+    if evidence::is_question_or_tag(owner_text) {
+        return;
+    }
+    let req = ChatRequest {
+        messages: vec![
+            Message::system(
+                "Extract durable facts or decisions from the owner's message. Reply with one line per item:\n\
+                 fact: <fact>\n\
+                 decision: <decision> | about <topic> | because <why>\n\
+                 Or reply NOTHING.",
+            ),
+            Message::user(owner_text),
+        ],
+        light: true,
+        ..Default::default()
+    };
+    if let Ok(resp) = shared.provider.chat(&req).await {
+        auto_remember_apply_inner(shared, owner_text, msg_id, &resp.content);
+    }
 }
 
 fn user_facing_error(err: &ProviderError) -> String {

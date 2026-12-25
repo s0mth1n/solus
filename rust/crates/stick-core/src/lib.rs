@@ -10,6 +10,7 @@ pub mod log;
 pub mod redact;
 pub mod signals;
 pub mod stop;
+pub mod threatscan;
 pub mod traits;
 pub mod types;
 
@@ -21,8 +22,10 @@ pub use signals::{
 pub use stop::{match_stop_intent, StopIntent};
 pub use traits::{Channel, Provider, Store, Tool};
 pub use types::{
-    AccessMode, Button, ChatRequest, ChatResponse, ChannelError, DeliveryRow, DocumentChunk,
-    HistoryRow, InboundEvent, InboundKind, Message, OutboundMessage, ProviderError,
-    Role, SendReceipt, SentFileRow, StoreError, TaskEvent, TaskNote, TaskRow, ToolCall,
-    ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
+    AccessMode, AuditRow, Button, ChatRequest, ChatResponse, ChannelError, DecisionRow,
+    DeliveryRow, DocumentChunk, FactHistoryChain, FactHistoryEntry, HistoryRow, InboundEvent,
+    InboundKind, MemoryRow, MemoryWriteOutcome, MemoryWriteRequest, Message, OutboundMessage,
+    ProviderError, RecallConflict, RecallExplain, RecallOptions, Role, ScoredFact, SendReceipt,
+    SentFileRow, SourceEntry, StoreError, TaskEvent, TaskNote, TaskRow, ToolCall, ToolContext,
+    ToolError, ToolOutput, ToolSpec, Usage,
 };

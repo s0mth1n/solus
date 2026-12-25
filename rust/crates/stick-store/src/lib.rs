@@ -3,7 +3,12 @@
 
 #![deny(unsafe_code)]
 
+pub mod decay;
+pub mod ftsquery;
+pub mod memory;
+pub mod memory_rules;
 pub mod migrations;
+pub mod provenance;
 pub mod schema;
 
 use migrations::MigrationReport;
@@ -14,8 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use stick_core::redact::redact_literals;
 use stick_core::{
-    DeliveryRow, DocumentChunk, HistoryRow, SentFileRow, Store, StoreError, TaskEvent, TaskNote,
-    TaskRow,
+    AuditRow, DecisionRow, DeliveryRow, DocumentChunk, FactHistoryChain, HistoryRow, MemoryRow,
+    MemoryWriteOutcome, MemoryWriteRequest, RecallExplain, RecallOptions, SentFileRow, Store,
+    StoreError, TaskEvent, TaskNote, TaskRow,
 };
 
 const WAL_AUTOCHECKPOINT_PAGES: i64 = 1000;
@@ -870,6 +876,147 @@ impl Store for SqliteStore {
             .optional()
             .map_err(|e| StoreError::Sqlite(e.to_string()))
         })
+    }
+
+    fn remember(&self, req: &MemoryWriteRequest) -> Result<MemoryWriteOutcome, StoreError> {
+        self.remember_impl(req)
+    }
+
+    fn memory_get(&self, id: i64) -> Result<Option<MemoryRow>, StoreError> {
+        self.memory_get_impl(id)
+    }
+
+    fn memory_get_any(&self, id: i64) -> Result<Option<MemoryRow>, StoreError> {
+        self.memory_get_any_impl(id)
+    }
+
+    fn memory_all_live(&self, limit: usize) -> Result<Vec<MemoryRow>, StoreError> {
+        self.memory_all_live_impl(limit)
+    }
+
+    fn memory_all_raw(&self, limit: usize) -> Result<Vec<MemoryRow>, StoreError> {
+        self.memory_all_raw_impl(limit)
+    }
+
+    fn memory_pin(&self, id: i64, pinned: bool) -> Result<bool, StoreError> {
+        self.memory_pin_impl(id, pinned)
+    }
+
+    fn memory_supersede(
+        &self,
+        old_id: i64,
+        new_id: i64,
+        valid_to: f64,
+    ) -> Result<bool, StoreError> {
+        self.memory_supersede_impl(old_id, new_id, valid_to)
+    }
+
+    fn memory_forget(&self, query: &str, now: f64) -> Result<usize, StoreError> {
+        self.memory_forget_impl(query, now)
+    }
+
+    fn memory_recall(
+        &self,
+        query: &str,
+        opts: &RecallOptions,
+    ) -> Result<(Vec<String>, RecallExplain), StoreError> {
+        self.memory_recall_impl(query, opts)
+    }
+
+    fn memory_recall_rows(
+        &self,
+        query: &str,
+        opts: &RecallOptions,
+    ) -> Result<(Vec<MemoryRow>, RecallExplain), StoreError> {
+        self.memory_recall_rows_impl(query, opts)
+    }
+
+    fn memory_dump(&self, limit: usize, now: f64) -> Result<Vec<String>, StoreError> {
+        self.memory_dump_impl(limit, now)
+    }
+
+    fn fact_history(&self, id: i64) -> Result<Option<FactHistoryChain>, StoreError> {
+        self.fact_history_impl(id)
+    }
+
+    fn decision_add(
+        &self,
+        decision: &str,
+        why: Option<&str>,
+        about: Option<&str>,
+        made_at: f64,
+        source_message_id: Option<i64>,
+        task_id: Option<i64>,
+        origin: Option<&str>,
+    ) -> Result<i64, StoreError> {
+        self.decision_add_impl(decision, why, about, made_at, source_message_id, task_id, origin)
+    }
+
+    fn decisions(
+        &self,
+        about: Option<&str>,
+        include_superseded: bool,
+        limit: usize,
+    ) -> Result<Vec<DecisionRow>, StoreError> {
+        self.decisions_impl(about, include_superseded, limit)
+    }
+
+    fn decision_supersede(&self, old_id: i64, new_id: i64) -> Result<bool, StoreError> {
+        self.decision_supersede_impl(old_id, new_id)
+    }
+
+    fn audit_add(
+        &self,
+        actor: &str,
+        action: &str,
+        detail: Option<&str>,
+        ok: bool,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.audit_add_impl(actor, action, detail, ok, now)
+    }
+
+    fn audit_list(&self, limit: usize) -> Result<Vec<AuditRow>, StoreError> {
+        self.audit_list_impl(limit)
+    }
+
+    fn messages_after(
+        &self,
+        session: &str,
+        after_id: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, String, String, f64)>, StoreError> {
+        self.messages_after_impl(session, after_id, limit)
+    }
+
+    fn replace_history(
+        &self,
+        session: &str,
+        summary_text: &str,
+        keep_tail: usize,
+        now: f64,
+    ) -> Result<usize, StoreError> {
+        self.replace_history_impl(session, summary_text, keep_tail, now)
+    }
+
+    fn summary_save(&self, session: &str, summary: &str, now: f64) -> Result<i64, StoreError> {
+        self.summary_save_impl(session, summary, now)
+    }
+
+    fn summary_get(&self, session: &str) -> Result<Option<String>, StoreError> {
+        self.summary_get_impl(session)
+    }
+
+    fn history_search(&self, query: &str, limit: usize) -> Result<Vec<HistoryRow>, StoreError> {
+        self.history_search_impl(query, limit)
+    }
+
+    fn begin_turn_seq(&self) -> Result<i64, StoreError> {
+        self.begin_turn_seq_impl()
+    }
+
+    fn current_turn_seq(&self) -> Result<i64, StoreError> {
+        self.current_turn_seq_impl()
     }
 }
 

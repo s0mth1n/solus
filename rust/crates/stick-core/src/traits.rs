@@ -2,9 +2,11 @@
 //! model endpoints, tools, storage, and wall-clock time.
 
 use crate::types::{
-    AccessMode, ChannelError, ChatRequest, ChatResponse, DeliveryRow, DocumentChunk, HistoryRow,
-    InboundEvent, OutboundMessage, ProviderError, SendReceipt, SentFileRow, StoreError, TaskEvent,
-    TaskNote, TaskRow, ToolContext, ToolError, ToolOutput, ToolSpec,
+    AccessMode, AuditRow, ChannelError, ChatRequest, ChatResponse, DecisionRow, DeliveryRow,
+    DocumentChunk, FactHistoryChain, HistoryRow, InboundEvent, MemoryRow, MemoryWriteOutcome,
+    MemoryWriteRequest, OutboundMessage, ProviderError, RecallExplain, RecallOptions, SendReceipt,
+    SentFileRow, StoreError, TaskEvent, TaskNote, TaskRow, ToolContext, ToolError, ToolOutput,
+    ToolSpec,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -187,4 +189,61 @@ pub trait Store: Send + Sync {
         now: f64,
     ) -> Result<(), StoreError>;
     fn delivery_get(&self, id: i64) -> Result<Option<DeliveryRow>, StoreError>;
+
+    // ---- Phase 3: Memory, Recall, Decisions, Audit, Archive/Compaction ----
+    fn remember(&self, req: &MemoryWriteRequest) -> Result<MemoryWriteOutcome, StoreError>;
+    fn memory_get(&self, id: i64) -> Result<Option<MemoryRow>, StoreError>;
+    fn memory_get_any(&self, id: i64) -> Result<Option<MemoryRow>, StoreError>;
+    fn memory_all_live(&self, limit: usize) -> Result<Vec<MemoryRow>, StoreError>;
+    fn memory_all_raw(&self, limit: usize) -> Result<Vec<MemoryRow>, StoreError>;
+    fn memory_pin(&self, id: i64, pinned: bool) -> Result<bool, StoreError>;
+    fn memory_supersede(
+        &self,
+        old_id: i64,
+        new_id: i64,
+        valid_to: f64,
+    ) -> Result<bool, StoreError>;
+    fn memory_forget(&self, query: &str, now: f64) -> Result<usize, StoreError>;
+    fn memory_recall(&self, query: &str, opts: &RecallOptions) -> Result<(Vec<String>, RecallExplain), StoreError>;
+    fn memory_recall_rows(&self, query: &str, opts: &RecallOptions) -> Result<(Vec<MemoryRow>, RecallExplain), StoreError>;
+    fn memory_dump(&self, limit: usize, now: f64) -> Result<Vec<String>, StoreError>;
+    fn fact_history(&self, id: i64) -> Result<Option<FactHistoryChain>, StoreError>;
+
+    fn decision_add(
+        &self,
+        decision: &str,
+        why: Option<&str>,
+        about: Option<&str>,
+        made_at: f64,
+        source_message_id: Option<i64>,
+        task_id: Option<i64>,
+        origin: Option<&str>,
+    ) -> Result<i64, StoreError>;
+    fn decisions(&self, about: Option<&str>, include_superseded: bool, limit: usize) -> Result<Vec<DecisionRow>, StoreError>;
+    fn decision_supersede(&self, old_id: i64, new_id: i64) -> Result<bool, StoreError>;
+
+    fn audit_add(
+        &self,
+        actor: &str,
+        action: &str,
+        detail: Option<&str>,
+        ok: bool,
+        now: f64,
+    ) -> Result<i64, StoreError>;
+    fn audit_list(&self, limit: usize) -> Result<Vec<AuditRow>, StoreError>;
+
+    fn messages_after(&self, session: &str, after_id: i64, limit: usize) -> Result<Vec<(i64, String, String, f64)>, StoreError>;
+    fn replace_history(
+        &self,
+        session: &str,
+        summary_text: &str,
+        keep_tail: usize,
+        now: f64,
+    ) -> Result<usize, StoreError>;
+    fn summary_save(&self, session: &str, summary: &str, now: f64) -> Result<i64, StoreError>;
+    fn summary_get(&self, session: &str) -> Result<Option<String>, StoreError>;
+    fn history_search(&self, query: &str, limit: usize) -> Result<Vec<HistoryRow>, StoreError>;
+
+    fn begin_turn_seq(&self) -> Result<i64, StoreError>;
+    fn current_turn_seq(&self) -> Result<i64, StoreError>;
 }
