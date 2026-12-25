@@ -515,10 +515,15 @@ impl Channel for TelegramClient {
         } else {
             ("sendDocument", "document")
         };
+        // A file message carries its own text: the name he reads (VISION V60).
+        let caption = (method == "sendDocument").then(|| name.clone());
         let part = reqwest::multipart::Part::bytes(bytes).file_name(name);
         let mut form = reqwest::multipart::Form::new()
             .text("chat_id", chat_id.to_string())
             .part(field, part);
+        if let Some(caption) = caption {
+            form = form.text("caption", redact_literals(&caption));
+        }
         if let Some(mid) = reply_to {
             let value = json!({ "message_id": mid, "allow_sending_without_reply": true });
             form = form.text("reply_parameters", value.to_string());
