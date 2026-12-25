@@ -1101,6 +1101,20 @@ impl Store for SqliteStore {
         self.summary_save_impl(session, summary, now)
     }
 
+    fn unsummarized(&self, session: &str) -> Result<Vec<(i64, String, String)>, StoreError> {
+        self.unsummarized_impl(session)
+    }
+
+    fn summary_fold(
+        &self,
+        session: &str,
+        summary: &str,
+        upto: i64,
+        now: f64,
+    ) -> Result<(), StoreError> {
+        self.summary_fold_impl(session, summary, upto, now)
+    }
+
     fn summary_get(&self, session: &str) -> Result<Option<String>, StoreError> {
         self.summary_get_impl(session)
     }

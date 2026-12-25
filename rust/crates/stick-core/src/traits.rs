@@ -290,6 +290,17 @@ pub trait Store: Send + Sync {
     ) -> Result<usize, StoreError>;
     fn summary_save(&self, session: &str, summary: &str, now: f64) -> Result<i64, StoreError>;
     fn summary_get(&self, session: &str) -> Result<Option<String>, StoreError>;
+    /// Messages the running summary does not cover yet, oldest first, as
+    /// `(id, role, content)`.
+    fn unsummarized(&self, session: &str) -> Result<Vec<(i64, String, String)>, StoreError>;
+    /// Save a summary that covers messages up to and including `upto`.
+    fn summary_fold(
+        &self,
+        session: &str,
+        summary: &str,
+        upto: i64,
+        now: f64,
+    ) -> Result<(), StoreError>;
     fn history_search(&self, query: &str, limit: usize) -> Result<Vec<HistoryRow>, StoreError>;
 
     fn begin_turn_seq(&self) -> Result<i64, StoreError>;

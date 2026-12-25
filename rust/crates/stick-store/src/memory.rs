@@ -1248,6 +1248,46 @@ impl SqliteStore {
         })
     }
 
+    pub(crate) fn unsummarized_impl(
+        &self,
+        session: &str,
+    ) -> Result<Vec<(i64, String, String)>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, role, content FROM messages WHERE session=?1 AND id > \
+                     COALESCE((SELECT upto FROM summary_versions WHERE session=?1 \
+                     ORDER BY id DESC LIMIT 1), 0) ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(rows)
+        })
+    }
+
+    pub(crate) fn summary_fold_impl(
+        &self,
+        session: &str,
+        summary: &str,
+        upto: i64,
+        now: f64,
+    ) -> Result<(), StoreError> {
+        let safe = redact_literals(summary);
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO summary_versions(session, text, upto, ts, kind) \
+                 VALUES (?, ?, ?, ?, 'summary')",
+                params![session, safe, upto, now],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn summary_get_impl(&self, session: &str) -> Result<Option<String>, StoreError> {
         self.with_conn(|c| {
             c.query_row(

@@ -48,6 +48,7 @@ pub mod sandbox;
 pub mod settings;
 mod memorize;
 mod recollect;
+mod rollsum;
 pub mod shellrun;
 pub mod sources;
 pub mod tools;
@@ -2519,6 +2520,7 @@ impl Agent {
         if self.shared.auto_remember_enabled && !ev.is_forwarded() {
             memorize::memorize(&self.shared, plain_text, ev.message_id).await;
         }
+        rollsum::roll(&self.shared).await;
     }
 }
 
@@ -2924,6 +2926,10 @@ async fn run_front_loop(
         }
     }
     sys.push_str(&recalled.text);
+    if let Ok(Some(summary)) = shared.store.summary_get(CHAT_SESSION) {
+        sys.push_str("\n\nSummary of the conversation before the messages below:\n");
+        sys.push_str(&summary);
+    }
 
     // Decisions ledger lookup when asked "what did we decide..." (VISION V37).
     if let Some(topic_opt) = evidence::parse_decision_query(plain_text) {

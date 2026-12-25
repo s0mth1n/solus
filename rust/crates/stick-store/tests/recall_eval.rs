@@ -133,3 +133,26 @@ fn a_fact_about_the_same_person_comes_with_the_one_asked_for() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[1].contains("on leave"), "{lines:?}");
 }
+
+#[test]
+fn a_fold_covers_only_what_it_folded() {
+    let dir = std::env::temp_dir().join(format!("stick-fold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = SqliteStore::open(&dir).unwrap();
+    for i in 0..5 {
+        store
+            .add_message("chat", "user", &format!("message {i}"), None, NOW)
+            .unwrap();
+    }
+    let all = store.unsummarized("chat").unwrap();
+    store
+        .summary_fold("chat", "the first two", all[1].0, NOW)
+        .unwrap();
+    let left = store.unsummarized("chat").unwrap();
+    let summary = store.summary_get("chat").unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(left.len(), 3);
+    assert_eq!(left[0].2, "message 2");
+    assert_eq!(summary.as_deref(), Some("the first two"));
+}

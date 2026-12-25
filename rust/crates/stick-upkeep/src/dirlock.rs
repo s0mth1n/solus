@@ -15,7 +15,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-pub const BUSY: &str = "another solus process already holds {path}; refusing to start";
+pub const BUSY: &str = "another stick process already holds {path}; refusing to start";
 pub const ENV_FD: &str = "STICK_DIRLOCK_FD";
 pub const ENV_DIR: &str = "STICK_DIRLOCK_DIR";
 
