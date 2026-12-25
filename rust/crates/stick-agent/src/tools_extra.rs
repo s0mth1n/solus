@@ -60,6 +60,7 @@ impl ToolRunner for WeakAgentRunner {
 /// Never holds more than one mutex lock at a time.
 pub(crate) fn register(shared: &Arc<AgentShared>) {
     crate::tools_group::register(shared);
+    crate::tools_owner::register(shared);
     shared
         .front_tools
         .lock()
