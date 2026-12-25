@@ -339,7 +339,16 @@ impl Egress {
     }
 
     /// Every answer for `host` and why they may not be used.
+    ///
+    /// The host itself is judged first, as in Python: a metadata name is
+    /// refused without asking the resolver for it.
     pub async fn resolve_addresses(&self, host: &str, declared: bool) -> (Vec<IpAddr>, String) {
+        if host.is_empty() {
+            return (Vec::new(), "that address has no host".into());
+        }
+        if METADATA_HOSTS.contains(&host.to_lowercase().as_str()) {
+            return (Vec::new(), format!("{host} is the cloud metadata service"));
+        }
         let resolver = self.inner.resolver.clone();
         let h = host.to_string();
         let answers = tokio::task::spawn_blocking(move || resolver.resolve(&h))
@@ -383,7 +392,7 @@ impl Egress {
         loop {
             let check = self.check_addresses(&target, &opts.allowed).await;
             if !check.why.is_empty() {
-                return Err(self.refuse(&target, &check.why, hop));
+                return Err(self.refuse(method, &target, &check.why, hop));
             }
             self.record(method, &target, "allowed", "", hop);
             if !seen.insert(target.clone()) {
@@ -397,7 +406,12 @@ impl Egress {
             }
             let pin = pin_list(&check.answers);
             if pin.is_empty() {
-                return Err(self.refuse(&target, "could not pin the address it resolved to", hop));
+                return Err(self.refuse(
+                    method,
+                    &target,
+                    "could not pin the address it resolved to",
+                    hop,
+                ));
             }
             let resp = self
                 .fetch_once(method, &target, &check.host, &pin, body.as_deref(), hop, opts)
@@ -405,6 +419,7 @@ impl Egress {
             let (again, _why) = self.resolve_addresses(&check.host, check.declared).await;
             if set_of(&again) != set_of(&check.answers) {
                 return Err(self.refuse(
+                    method,
                     &target,
                     &format!(
                         "changed address while I was reading it ({} then {})",
@@ -515,6 +530,7 @@ impl Egress {
                                 hop,
                             );
                             return Err(self.refuse(
+                                method,
                                 target,
                                 &format!("the body is larger than {cap} bytes"),
                                 hop,
@@ -544,8 +560,10 @@ impl Egress {
         })
     }
 
-    fn refuse(&self, url: &str, why: &str, hop: usize) -> EgressRefused {
-        self.record("GET", url, "refused", why, hop);
+    fn refuse(&self, method: &str, url: &str, why: &str, hop: usize) -> EgressRefused {
+        // THE METHOD IS THE CALLER'S: a refused POST recorded as a GET is a
+        // record of a request that never happened.
+        self.record(method, url, "refused", why, hop);
         let host = {
             let h = host_of(url);
             if h.is_empty() {
@@ -725,6 +743,11 @@ pub fn addr_verdict(ip: IpAddr, declared: bool) -> String {
             if v6.is_unspecified() || v6.is_multicast() {
                 return format!("resolves to {text}, an address I never connect to");
             }
+            let seg = v6.segments();
+            if seg[0] == 0x0064 && seg[1] == 0xff9b {
+                // 64:ff9b::/96, the NAT64 prefix: reserved in Python's table.
+                return format!("resolves to {text}, an address I never connect to");
+            }
             if is_private_v6(v6) {
                 if declared {
                     return String::new();
@@ -744,6 +767,7 @@ fn is_private_v4(v4: Ipv4Addr) -> bool {
         || (o[0] == 172 && (16..=31).contains(&o[1]))
         || (o[0] == 192 && o[1] == 168)
         || (o[0] == 100 && (64..=127).contains(&o[1]))
+        || o[0] == 0
         || (o[0] == 169 && o[1] == 254)
         // Python's ipaddress.is_private covers the documentation and
         // benchmark ranges too, so a page pointing at one is refused.
@@ -758,16 +782,12 @@ fn is_private_v6(v6: Ipv6Addr) -> bool {
     (seg[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
         || (seg[0] & 0xffc0) == 0xfe80 // fe80::/10 link local
         || (seg[0] & 0xffc0) == 0xfec0 // fec0::/10 site local
+        || (seg[0] == 0x0100 && seg[1] == 0) // 100::/64 discard-only
+        || (seg[0] == 0x2001 && seg[1] == 0x0db8) // 2001:db8::/32 documentation
         || v6.is_loopback()
 }
 
-fn address_list_verdict(host: &str, answers: &[IpAddr], declared: bool) -> String {
-    if host.is_empty() {
-        return "that address has no host".into();
-    }
-    if METADATA_HOSTS.contains(&host.to_lowercase().as_str()) {
-        return format!("{host} is the cloud metadata service");
-    }
+fn address_list_verdict(_host: &str, answers: &[IpAddr], declared: bool) -> String {
     for ip in answers {
         let why = addr_verdict(*ip, declared);
         if !why.is_empty() {

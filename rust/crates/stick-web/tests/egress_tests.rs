@@ -4,7 +4,8 @@ use common::{ip, loopback_egress, Reply, Server};
 use std::sync::Arc;
 use std::time::Duration;
 use stick_web::egress::{
-    addr_verdict, plain_url, Egress, FlipResolver, GetOptions, Resolver, StaticResolver,
+    addr_verdict, plain_url, CountingResolver, Egress, FlipResolver, GetOptions, Resolver,
+    StaticResolver,
 };
 use stick_web::Policy;
 
@@ -344,13 +345,47 @@ fn address_verdicts_and_helpers() {
     assert_eq!(addr_verdict(ip("127.0.0.1"), true), "");
     assert!(addr_verdict(ip("fec0::1"), false).contains("private"));
     // The documentation and benchmark ranges are private, as in Python.
-    for doc in ["192.0.2.1", "198.18.0.1", "198.51.100.7", "203.0.113.9"] {
+    for doc in [
+        "192.0.2.1",
+        "198.18.0.1",
+        "198.51.100.7",
+        "203.0.113.9",
+        "0.1.2.3",
+        "2001:db8::1",
+        "100::1",
+    ] {
         assert!(addr_verdict(ip(doc), false).contains("private"), "{doc}");
     }
+    assert!(addr_verdict(ip("64:ff9b::1"), false).contains("never connect"));
     assert!(addr_verdict(ip("93.184.216.34"), false).is_empty());
     let r: Arc<dyn Resolver> = Arc::new(StaticResolver::default());
     assert_eq!(r.resolve("127.0.0.1"), vec![ip("127.0.0.1")]);
     assert!(r.resolve("nothing.invalid").is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_post_is_recorded_as_a_post() {
+    let eg = loopback_egress();
+    let err = eg
+        .guarded_post_json("http://10.1.2.3/hook", b"{}".to_vec(), &opts(&[]))
+        .await
+        .unwrap_err();
+    assert!(err.text.contains("did not connect"), "{}", err.text);
+    let rec = eg.records().last().cloned().unwrap();
+    assert_eq!(rec.method, "POST");
+    assert_eq!(rec.verdict, "refused");
+}
+
+#[tokio::test]
+async fn a_metadata_name_is_refused_without_asking_the_resolver() {
+    let resolver = Arc::new(CountingResolver::new(StaticResolver::default()));
+    let eg = Egress::new(Policy::default(), resolver.clone());
+    let (answers, why) = eg.resolve_addresses("metadata", false).await;
+    assert!(answers.is_empty());
+    assert!(why.contains("metadata service"), "{why}");
+    assert_eq!(resolver.calls(), 0, "the metadata name was resolved");
+    let counting = eg.check("http://metadata.google.internal/x").await;
+    assert!(counting.contains("metadata service"), "{counting}");
 }
 
 #[tokio::test]

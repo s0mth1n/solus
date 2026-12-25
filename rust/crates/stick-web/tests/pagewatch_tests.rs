@@ -150,6 +150,28 @@ fn his_words_become_a_rule() {
 }
 
 #[test]
+fn an_operator_word_with_no_number_does_not_end_the_search() {
+    // "under" has no number after it; the rule is the "below 100" that follows,
+    // as the Python pattern reads it in the same pass.
+    assert_eq!(
+        rule("price under review, price below 100"),
+        Some(Rule::Num {
+            op: "<",
+            limit: 100.0,
+            subject: "price".into(),
+        })
+    );
+    assert_eq!(
+        rule("price or lower than 10"),
+        Some(Rule::Num {
+            op: "<",
+            limit: 10.0,
+            subject: "price".into(),
+        })
+    );
+}
+
+#[test]
 fn a_rule_is_described_in_plain_words() {
     assert_eq!(
         describe(&rule("rent drops to 25,000").unwrap()),

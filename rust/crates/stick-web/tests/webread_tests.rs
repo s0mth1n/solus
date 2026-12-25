@@ -4,7 +4,7 @@ use common::{loopback_egress, Reply, Server};
 use std::time::Duration;
 use stick_web::webread::{
     blocked_reason, extract_readable, page_text, passages, read_page, status_reason,
-    structured_text, tidy, Page, ReadOptions,
+    structured_text, tidy, unescape_html, Page, ReadOptions,
 };
 
 const ARTICLE: &str = r#"<html><head><title>NIM free tier limits</title></head><body>
@@ -97,6 +97,26 @@ fn tidy_keeps_line_structure_and_collapses_blank_runs() {
 fn the_title_is_unescaped_and_collapsed() {
     let (title, _, _) = extract_readable("<html><head><title>A &amp;  B</title></head><body></body></html>", "");
     assert_eq!(title, "A & B");
+}
+
+#[test]
+fn an_article_text_decodes_entities_as_the_page_printed_them() {
+    let html = "<article><p>A &amp; B open the caf&eacute;, with commas, and a long \
+                sentence that scores as a paragraph in the reader.</p><p>Another \
+                paragraph, with commas, and enough words to be scored as text.</p></article>";
+    let (_, text, extractor) = extract_readable(html, "");
+    assert_eq!(extractor, "readability");
+    assert!(text.contains("A & B open the café"), "{text}");
+    assert!(!text.contains("&amp;"), "{text}");
+}
+
+#[test]
+fn named_entities_a_page_prints_are_read() {
+    assert_eq!(unescape_html("caf&eacute; &amp; na&iuml;ve"), "café & naïve");
+    assert_eq!(unescape_html("&pound;5 &euro;6 &copy; 2026"), "£5 €6 © 2026");
+    assert_eq!(unescape_html("caf&#233; &#x2014; bar"), "café — bar");
+    // An unknown name is left as written, not dropped.
+    assert_eq!(unescape_html("a &notanentity; b"), "a &notanentity; b");
 }
 
 #[test]

@@ -338,6 +338,14 @@ impl SearchProvider for KeenableProvider {
         }
         let data: Value = serde_json::from_str(&resp.text())
             .map_err(|_| SearchError::Down("keenable: no-json".into()))?;
+        // Python calls `.get` on the decoded answer, so JSON that is not an
+        // object is a failure (a cooldown), not an empty answer.
+        if !data.is_object() {
+            return Err(SearchError::Down("keenable: no-json".into()));
+        }
+        if matches!(data.get("results"), Some(v) if !v.is_array()) {
+            return Err(SearchError::Down("keenable: no-json".into()));
+        }
         let rows: Vec<RawResult> = data
             .get("results")
             .and_then(|v| v.as_array())
@@ -402,6 +410,9 @@ impl SearchProvider for SearxngProvider {
         }
         let data: Value = serde_json::from_str(&resp.text())
             .map_err(|_| SearchError::Down("searxng: no-json".into()))?;
+        if !data.is_object() || matches!(data.get("results"), Some(v) if !v.is_array()) {
+            return Err(SearchError::Down("searxng: no-json".into()));
+        }
         let rows: Vec<RawResult> = data
             .get("results")
             .and_then(|v| v.as_array())
@@ -429,7 +440,15 @@ impl SearchProvider for SearxngProvider {
 /// The live chain order from config; unknown names are ignored.
 pub fn chain_providers(cfg: &SearchConfig) -> Vec<String> {
     let known = ["ddgs", "keenable", "searxng"];
-    cfg.chain
+    // An empty list is "unset", as an empty `web_search_chain` is in Python:
+    // it falls back to the keyless pair rather than trying nobody.
+    let default: Vec<String> = vec!["ddgs".to_string(), "keenable".to_string()];
+    let order: &[String] = if cfg.chain.is_empty() {
+        &default
+    } else {
+        &cfg.chain
+    };
+    order
         .iter()
         .filter(|n| known.contains(&n.as_str()))
         .cloned()
@@ -602,7 +621,14 @@ pub fn ask_cover(text: &str, ask: &str) -> f64 {
         .map(|(_, v)| v)
         .sum();
     let total: f64 = weights.iter().map(|(_, v)| v).sum();
-    got / total
+    let cover = got / total;
+    // `sum()` of an empty f64 iterator is -0.0 in Rust, and "-0" is not a
+    // share of anything.
+    if cover == 0.0 {
+        0.0
+    } else {
+        cover
+    }
 }
 
 fn is_generic_title(line: &str) -> bool {
@@ -989,12 +1015,25 @@ pub fn parse_bing(text: &str) -> Vec<String> {
 }
 
 fn try_parse_wiki(text: &str) -> Option<Vec<String>> {
-    serde_json::from_str::<Value>(text).ok()?;
+    // Python's `_parse_wiki` catches its own read errors and returns [], so a
+    // Wikipedia answer that is not the shape it reads is an EMPTY answer, not
+    // a dead engine. It is not held for an hour.
     Some(parse_wiki(text))
 }
 
 fn try_parse_searx_json(text: &str) -> Option<Vec<String>> {
-    serde_json::from_str::<Value>(text).ok()?;
+    // Python raises for valid JSON that is not an object with a list under
+    // "results" (a list, a string, a null), and that raise holds the instance
+    // for an hour. A JSON object with no "results" is an empty answer.
+    let data: Value = serde_json::from_str(text).ok()?;
+    let Value::Object(map) = &data else {
+        return None;
+    };
+    match map.get("results") {
+        None => {}
+        Some(Value::Array(_)) => {}
+        Some(_) => return None,
+    }
     Some(parse_searx_json(text))
 }
 
@@ -1182,3 +1221,43 @@ impl SearchCache {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_parser_that_cannot_read_the_shape_says_so() {
+        // Wikipedia's parser catches its own errors and answers emptily, so a
+        // page that is not its JSON is an empty answer, not a dead engine.
+        assert!(try_parse_wiki("<html>blocked</html>").is_some());
+        // SearXNG raises for JSON that is not an object with a list under
+        // "results"; that is a dead instance, held for an hour.
+        assert!(try_parse_searx_json("<html>").is_none());
+        assert!(try_parse_searx_json("[\"not an object\"]").is_none());
+        assert!(try_parse_searx_json("{\"results\": 5}").is_none());
+        // A JSON object with no results at all is an empty answer.
+        assert_eq!(try_parse_searx_json("{}"), Some(Vec::new()));
+        assert_eq!(try_parse_searx_json("{\"results\": []}"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn an_empty_chain_falls_back_to_the_keyless_pair() {
+        let cfg = SearchConfig {
+            chain: Vec::new(),
+            ..Default::default()
+        };
+        assert_eq!(chain_providers(&cfg), vec!["ddgs", "keenable"]);
+        let cfg = SearchConfig {
+            chain: vec!["nope".into(), "searxng".into()],
+            ..Default::default()
+        };
+        assert_eq!(chain_providers(&cfg), vec!["searxng"]);
+    }
+
+    #[test]
+    fn a_share_of_nothing_is_not_negative_zero() {
+        assert!(ask_cover("Mumbai hotels", "pune weather").is_sign_positive());
+        assert_eq!(ask_cover("Mumbai hotels", "pune weather"), 0.0);
+    }
+}

@@ -532,6 +532,16 @@ fn make_date(y: i32, m: u32, d: u32) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(y, m, d)
 }
 
+/// A string the way Python's `%r` prints it: single quotes, unless the text
+/// holds one and no double quote.
+fn repr(text: &str) -> String {
+    if text.contains('\'') {
+        format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        format!("'{}'", text.replace('\\', "\\\\"))
+    }
+}
+
 fn parse_date(text: &str) -> Result<NaiveDate, String> {
     static DASH_YMD: OnceLock<Regex> = OnceLock::new();
     static DASH_DMY: OnceLock<Regex> = OnceLock::new();
@@ -548,7 +558,8 @@ fn parse_date(text: &str) -> Result<NaiveDate, String> {
     let mond = MON_D_Y.get_or_init(|| Regex::new(r"(?i)^([a-z]+) (\d{1,2}) (\d{4})$").unwrap());
     let bad = || {
         format!(
-            "error: {text:?} is not a date I can read. Give it as 2027-02-03, or 3 February 2027."
+            "error: {} is not a date I can read. Give it as 2027-02-03, or 3 February 2027.",
+            repr(text)
         )
     };
     if let Some(c) = ymd.captures(s) {
@@ -659,7 +670,8 @@ pub fn date_math(op: &str, date: &str, date2: &str, days: i64, today: NaiveDate)
             )
         }
         _ => format!(
-            "error: I know three date operations: weekday, between and add. {op:?} is not one of them."
+            "error: I know three date operations: weekday, between and add. {} is not one of them.",
+            repr(&op)
         ),
     }
 }

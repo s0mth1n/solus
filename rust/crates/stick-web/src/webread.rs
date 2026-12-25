@@ -275,7 +275,7 @@ fn char_boundary(s: &str, mut i: usize) -> usize {
     i
 }
 
-pub(crate) fn title_of(html: &str) -> String {
+pub fn title_of(html: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
     match re.captures(html) {
@@ -780,7 +780,12 @@ fn node_text(nodes: &[Node], idx: usize) -> String {
     let mut parts = String::new();
     for child in &nodes[idx].children {
         match child {
-            Child::Text(t) => parts.push_str(&t.split_whitespace().collect::<Vec<_>>().join(" ")),
+            // Python's HTMLParser converts character references as it reads
+            // them; the text a reader gets says "café", not "caf&eacute;".
+            Child::Text(t) => {
+                let plain = unescape_html(t);
+                parts.push_str(&plain.split_whitespace().collect::<Vec<_>>().join(" "))
+            }
             Child::Node(ci) => {
                 let inner = node_text(nodes, *ci);
                 if inner.is_empty() {
@@ -915,11 +920,16 @@ pub fn readability_text(html: &str) -> String {
             *scores.entry(t).or_insert(0.0) += score * weight;
         }
     }
-    let Some(best_id) = first_seen
-        .iter()
-        .copied()
-        .max_by(|a, b| scores[a].partial_cmp(&scores[b]).unwrap_or(std::cmp::Ordering::Equal))
-    else {
+    // Python's `max` keeps the FIRST key on a tie, because dict order is
+    // insertion order. `max_by` keeps the last, so the winner is chosen here
+    // with a strict comparison.
+    let Some(best_id) = first_seen.iter().copied().reduce(|best, x| {
+        if scores[&x] > scores[&best] {
+            x
+        } else {
+            best
+        }
+    }) else {
         return String::new();
     };
     let top = scores[&best_id];
@@ -1099,15 +1109,104 @@ pub fn unescape_html(s: &str) -> String {
             "rsquo" => "\u{2019}",
             "ldquo" => "\u{201c}",
             "rdquo" => "\u{201d}",
+            "sbquo" => "\u{201a}",
+            "bdquo" => "\u{201e}",
+            "dagger" => "\u{2020}",
+            "Dagger" => "\u{2021}",
+            "permil" => "\u{2030}",
+            "laquo" => "\u{ab}",
+            "raquo" => "\u{bb}",
             "copy" => "\u{a9}",
             "reg" => "\u{ae}",
             "trade" => "\u{2122}",
             "euro" => "\u{20ac}",
             "pound" => "\u{a3}",
+            "yen" => "\u{a5}",
+            "cent" => "\u{a2}",
+            "curren" => "\u{a4}",
             "deg" => "\u{b0}",
             "middot" => "\u{b7}",
             "bull" => "\u{2022}",
             "times" => "\u{d7}",
+            "divide" => "\u{f7}",
+            "sect" => "\u{a7}",
+            "para" => "\u{b6}",
+            "plusmn" => "\u{b1}",
+            "micro" => "\u{b5}",
+            "frac12" => "\u{bd}",
+            "frac14" => "\u{bc}",
+            "frac34" => "\u{be}",
+            "sup1" => "\u{b9}",
+            "sup2" => "\u{b2}",
+            "sup3" => "\u{b3}",
+            "ordf" => "\u{aa}",
+            "ordm" => "\u{ba}",
+            "iexcl" => "\u{a1}",
+            "iquest" => "\u{bf}",
+            // Latin-1 letters: pages carrying an accent are common, and an
+            // entity left raw is text the owner reads that the page did not
+            // print.
+            "agrave" => "\u{e0}",
+            "aacute" => "\u{e1}",
+            "acirc" => "\u{e2}",
+            "atilde" => "\u{e3}",
+            "auml" => "\u{e4}",
+            "aring" => "\u{e5}",
+            "aelig" => "\u{e6}",
+            "ccedil" => "\u{e7}",
+            "egrave" => "\u{e8}",
+            "eacute" => "\u{e9}",
+            "ecirc" => "\u{ea}",
+            "euml" => "\u{eb}",
+            "igrave" => "\u{ec}",
+            "iacute" => "\u{ed}",
+            "icirc" => "\u{ee}",
+            "iuml" => "\u{ef}",
+            "eth" => "\u{f0}",
+            "ntilde" => "\u{f1}",
+            "ograve" => "\u{f2}",
+            "oacute" => "\u{f3}",
+            "ocirc" => "\u{f4}",
+            "otilde" => "\u{f5}",
+            "ouml" => "\u{f6}",
+            "oslash" => "\u{f8}",
+            "ugrave" => "\u{f9}",
+            "uacute" => "\u{fa}",
+            "ucirc" => "\u{fb}",
+            "uuml" => "\u{fc}",
+            "yacute" => "\u{fd}",
+            "thorn" => "\u{fe}",
+            "yuml" => "\u{ff}",
+            "szlig" => "\u{df}",
+            "Agrave" => "\u{c0}",
+            "Aacute" => "\u{c1}",
+            "Acirc" => "\u{c2}",
+            "Atilde" => "\u{c3}",
+            "Auml" => "\u{c4}",
+            "Aring" => "\u{c5}",
+            "AElig" => "\u{c6}",
+            "Ccedil" => "\u{c7}",
+            "Egrave" => "\u{c8}",
+            "Eacute" => "\u{c9}",
+            "Ecirc" => "\u{ca}",
+            "Euml" => "\u{cb}",
+            "Igrave" => "\u{cc}",
+            "Iacute" => "\u{cd}",
+            "Icirc" => "\u{ce}",
+            "Iuml" => "\u{cf}",
+            "Ntilde" => "\u{d1}",
+            "Ograve" => "\u{d2}",
+            "Oacute" => "\u{d3}",
+            "Ocirc" => "\u{d4}",
+            "Otilde" => "\u{d5}",
+            "Ouml" => "\u{d6}",
+            "Oslash" => "\u{d8}",
+            "Ugrave" => "\u{d9}",
+            "Uacute" => "\u{da}",
+            "Ucirc" => "\u{db}",
+            "Uuml" => "\u{dc}",
+            "Yacute" => "\u{dd}",
+            "THORN" => "\u{de}",
             _ => return c[0].to_string(),
         };
         ch.to_string()

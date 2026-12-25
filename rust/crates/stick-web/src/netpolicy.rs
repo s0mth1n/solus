@@ -48,14 +48,19 @@ fn matches(host: &str, rules: &[String]) -> bool {
 /// The host of a URL, lowercased and without its trailing dot.
 ///
 /// This follows Python's `urllib.parse.urlsplit(...).hostname`: a URL with no
-/// scheme has no host, userinfo and the port are dropped, and an IPv6 literal
-/// in brackets is returned without them.
+/// scheme has no host, a scheme-relative URL (`//host/path`) does have one,
+/// userinfo and the port are dropped, and an IPv6 literal in brackets is
+/// returned without them.
 pub fn host_of(url: &str) -> String {
     let u = url.trim();
-    let Some(idx) = u.find("://") else {
-        return String::new();
+    let after = if let Some(rest) = u.strip_prefix("//") {
+        rest
+    } else {
+        let Some(idx) = u.find("://") else {
+            return String::new();
+        };
+        &u[idx + 3..]
     };
-    let after = &u[idx + 3..];
     let end = after
         .find(|c| c == '/' || c == '?' || c == '#')
         .unwrap_or(after.len());
@@ -175,6 +180,9 @@ mod tests {
     #[test]
     fn a_url_with_no_scheme_has_no_host() {
         assert_eq!(host_of("example.com/x"), "");
+        // Python's urlsplit reads a scheme-relative URL's authority.
+        assert_eq!(host_of("//Example.com/x"), "example.com");
+        assert_eq!(host_of("///x"), "");
         assert_eq!(host_of("https://user:pw@Shop.Example.:8443/a?b#c"),
                    "shop.example");
         assert_eq!(host_of("http://[::1]:8080/x"), "::1");

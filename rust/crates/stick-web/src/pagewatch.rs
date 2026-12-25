@@ -349,22 +349,45 @@ const OPS: &[(&str, &[&str])] = &[
     ),
 ];
 
-fn find_op(low: &str, op: &str) -> Option<(usize, usize)> {
-    let words = OPS.iter().find(|(o, _)| *o == op).map(|(_, w)| *w)?;
-    let mut best: Option<(usize, usize)> = None;
+/// Every place an operator's words appear, in the order a regex would try
+/// them: earliest first, and at one position the longer phrase first (the
+/// Python alternation reads "drops below" before "below").
+///
+/// EVERY PLACE, NOT THE FIRST ONE: "price under review, price below 100" has
+/// "under" with no number after it, and Python's pattern moves on to "below"
+/// in the same pass. Stopping at the first word found made that rule
+/// unreadable.
+fn find_op_candidates(low: &str, op: &str) -> Vec<(usize, usize)> {
+    let Some(words) = OPS.iter().find(|(o, _)| *o == op).map(|(_, w)| *w) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(usize, usize)> = Vec::new();
     for w in words {
-        let found = if w.len() <= 2 && w.chars().all(|c| matches!(c, '<' | '>' | '=')) {
-            low.find(w).map(|s| (s, s + w.len()))
+        if w.len() <= 2 && w.chars().all(|c| matches!(c, '<' | '>' | '=')) {
+            let mut from = 0usize;
+            while let Some(rel) = low[from..].find(w) {
+                let s = from + rel;
+                found.push((s, s + w.len()));
+                from = s + 1;
+                if from >= low.len() || !low.is_char_boundary(from) {
+                    break;
+                }
+            }
         } else {
-            find_bounded(low, w).map(|s| (s, s + w.len()))
-        };
-        if let Some((s, e)) = found {
-            if best.map(|(bs, _)| s < bs).unwrap_or(true) {
-                best = Some((s, e));
+            let mut from = 0usize;
+            while let Some(s) = find_bounded(&low[from..], w) {
+                let start = from + s;
+                found.push((start, start + w.len()));
+                from = start + 1;
+                if from >= low.len() || !low.is_char_boundary(from) {
+                    break;
+                }
             }
         }
     }
-    best
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    found.dedup();
+    found
 }
 
 fn parse_limit(after: &str) -> Option<f64> {
@@ -444,28 +467,30 @@ pub fn rule(cond: &str) -> Option<Rule> {
         }
     }
     let low = c.to_lowercase();
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    let word_re = WORD.get_or_init(|| Regex::new(r"[a-z]+").unwrap());
     for (op, _) in OPS {
-        let Some((start, end)) = find_op(&low, op) else {
-            continue;
-        };
-        let Some(limit) = parse_limit(&c[end..]) else {
-            return None;
-        };
-        let before = &low[..start];
-        static WORD: OnceLock<Regex> = OnceLock::new();
-        let word_re = WORD.get_or_init(|| Regex::new(r"[a-z]+").unwrap());
-        let words: Vec<&str> = word_re.find_iter(before).map(|m| m.as_str()).collect();
-        let subject = words
-            .iter()
-            .rev()
-            .find(|w| MEASURES.contains(&w.trim_end_matches('s')))
-            .map(|w| w.to_string())
-            .unwrap_or_default();
-        return Some(Rule::Num {
-            op,
-            limit,
-            subject,
-        });
+        // The first operator word that is followed by a number wins, as the
+        // Python pattern does; a word with no number after it is skipped, not
+        // the end of the search.
+        for (start, end) in find_op_candidates(&low, op) {
+            let Some(limit) = parse_limit(&c[end..]) else {
+                continue;
+            };
+            let before = &low[..start];
+            let words: Vec<&str> = word_re.find_iter(before).map(|m| m.as_str()).collect();
+            let subject = words
+                .iter()
+                .rev()
+                .find(|w| MEASURES.contains(&w.trim_end_matches('s')))
+                .map(|w| w.to_string())
+                .unwrap_or_default();
+            return Some(Rule::Num {
+                op,
+                limit,
+                subject,
+            });
+        }
     }
     None
 }
