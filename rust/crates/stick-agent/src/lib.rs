@@ -46,6 +46,7 @@ pub mod repo;
 pub mod research;
 pub mod sandbox;
 pub mod settings;
+mod recollect;
 pub mod shellrun;
 pub mod sources;
 pub mod tools;
@@ -2909,27 +2910,18 @@ async fn run_front_loop(
         sys.push_str(hint);
     }
 
-    // Memory dump enters via SystemDump (NEVER sets trust_mark per VISION V50).
-    let live_mems = shared.store.memory_all_live(12).unwrap_or_default();
-    if !live_mems.is_empty() {
-        let mut lines = Vec::with_capacity(live_mems.len());
-        {
-            let mut ts = shared
-                .trust_state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            for m in &live_mems {
-                ts.observe(evidence::MemoryRoute::SystemDump, &m.status);
-                if m.status == "tentative" {
-                    lines.push(format!("- {} [tentative]", m.text));
-                } else {
-                    lines.push(format!("- {}", m.text));
-                }
-            }
+    // None of these routes sets the trust mark (VISION V50).
+    let recalled = recollect::recollect(shared.store.as_ref(), plain_text, shared.clock.now_unix());
+    {
+        let mut ts = shared
+            .trust_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for (route, status) in &recalled.seen {
+            ts.observe(*route, status);
         }
-        sys.push_str("\n\nRemembered context (verify live figures before stating them):\n");
-        sys.push_str(&lines.join("\n"));
     }
+    sys.push_str(&recalled.text);
 
     // Decisions ledger lookup when asked "what did we decide..." (VISION V37).
     if let Some(topic_opt) = evidence::parse_decision_query(plain_text) {
