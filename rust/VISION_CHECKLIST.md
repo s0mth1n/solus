@@ -190,8 +190,8 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
       code: stick-integrations/src/appapi.rs::AppApi  test: - (server API ported in Phase 7 behind `services.app_api: false`; Android/app UI remains last priority, prose priority rule per V90)
 
 ## Decided not to guard
-- [ ] V85 **A silent schedule that produces a promise stays silent.** Nothing is delivered, and the run history is the record.  
-      code: stick-agent/src/lib.rs::tick_schedules_inner; stick-store/src/ops.rs::schedule_set_options_impl  test: stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools (pending cargo test run)
+- [x] V85 **A silent schedule that produces a promise stays silent.** Nothing is delivered, and the run history is the record.  
+      code: stick-agent/src/lib.rs::tick_schedules_inner; stick-store/src/ops.rs::schedule_set_options_impl  test: stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools
 - [x] V86 **A job that finishes with a clarifying question is delivered as written:** it is a real answer to an ambiguous ask, and the next message carries it.  
       code: stick-agent/src/guard.rs::is_clarifying_question; stick-agent/src/lib.rs::deliver_task_result  test: stick-agent/tests/phase2.rs::test_v15_v16_clarifying_question_verbatim_and_long_prose_not_bounced
 - [x] V87 **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.  
