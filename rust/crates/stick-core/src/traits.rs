@@ -132,6 +132,11 @@ pub trait Store: Send + Sync {
     fn db_path(&self) -> Option<std::path::PathBuf> {
         None
     }
+    /// Undoable manual restore from a named backup in `data/backups`.
+    fn restore_from_point(&self, name: &str) -> Result<(String, String), StoreError> {
+        let _ = name;
+        Err(StoreError::Io("restore is not supported by this store".to_string()))
+    }
     fn schema_version(&self) -> Result<i64, StoreError>;
 
     fn kv_get(&self, key: &str) -> Result<Option<String>, StoreError>;

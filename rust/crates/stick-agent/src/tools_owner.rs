@@ -381,10 +381,22 @@ impl ChangeTool {
                 )
                 .await;
         }
-        Ok(ToolOutput::err(format!(
-            "error: restoring '{}' requires replacing the open database handle, which the Store trait does not expose yet. Nothing was restored and no running tasks were stopped.",
-            point.name
-        )))
+        match self.store.restore_from_point(&point.name) {
+            Ok((from, safety)) => {
+                let ver = self
+                    .store
+                    .schema_version()
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|_| "unknown".to_string());
+                Ok(ToolOutput::ok(format!(
+                    "Restored from {from}. Previous live database saved as {safety} so this restore can be undone. Schema version {ver}."
+                )))
+            }
+            Err(e) => Ok(ToolOutput::err(format!(
+                "Could not restore '{}': {e}. Nothing was restored.",
+                point.name
+            ))),
+        }
     }
 
     async fn change_memory_restore(
@@ -2996,6 +3008,59 @@ mod tests {
         assert!(rreq.summary.contains("stick-20261201-120000.db"));
         let rres = tool.call(rreq.args, &fctx).await.unwrap();
         assert!(!rres.ok);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn change_restore_restores_real_snapshot_and_keeps_undo_copy() {
+        let dir = tmp_dir("chg-restore");
+        let sqlite = SqliteStore::open(&dir).unwrap();
+        sqlite
+            .remember(&stick_core::MemoryWriteRequest::owner_fact(
+                "before snapshot fact",
+                1_766_000_000.0,
+            ))
+            .unwrap();
+        let snap_name = match sqlite.take_backup_snapshot(1_766_000_000.0).unwrap() {
+            stick_store::backup::SnapshotOutcome::Ok { name, .. } => name,
+            other => panic!("unexpected snapshot outcome: {other:?}"),
+        };
+        sqlite
+            .remember(&stick_core::MemoryWriteRequest::owner_fact(
+                "after snapshot fact",
+                1_766_000_100.0,
+            ))
+            .unwrap();
+        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(1_766_000_200.0));
+        let broker = CaptureBroker::new();
+        let nonces = Arc::new(ApprovalNonces::new());
+        let tool = ChangeTool::new(
+            Arc::clone(&store),
+            Arc::clone(&clock),
+            "UTC".to_string(),
+            Arc::clone(&nonces),
+            Some(broker.clone()),
+        );
+        let fctx = ToolContext::front(dir.clone(), 1, None, None);
+        let card = tool
+            .call(json!({"kind": "restore", "name": snap_name}), &fctx)
+            .await
+            .unwrap();
+        assert!(card.ok);
+        let req = broker.take();
+        let done = tool.call(req.args, &fctx).await.unwrap();
+        assert!(done.ok, "restore failed: {}", done.text);
+        assert!(done.text.contains("Restored from"));
+        assert!(done.text.contains("before-restore"));
+        let live: Vec<String> = store
+            .memory_all_live(10)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        assert!(live.iter().any(|t| t.contains("before snapshot fact")));
+        assert!(!live.iter().any(|t| t.contains("after snapshot fact")));
         let _ = fs::remove_dir_all(&dir);
     }
 

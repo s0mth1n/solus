@@ -753,11 +753,12 @@ impl SqliteStore {
             let mut conds: Vec<String> = vec!["m.superseded_by IS NULL".to_string()];
             if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
                 let match_q = ftsquery::query(q, 0, "or");
-                if !match_q.is_empty() {
-                    sql.push_str(" JOIN memory_fts ON memory_fts.rowid = m.id");
-                    conds.push("memory_fts MATCH ?".to_string());
-                    binds.push(rusqlite::types::Value::Text(match_q));
+                if match_q.is_empty() {
+                    return Ok(Vec::new());
                 }
+                sql.push_str(" JOIN memory_fts ON memory_fts.rowid = m.id");
+                conds.push("memory_fts MATCH ?".to_string());
+                binds.push(rusqlite::types::Value::Text(match_q));
             }
             if let Some(k) = kind.map(str::trim).filter(|s| !s.is_empty()) {
                 conds.push("m.kind = ?".to_string());

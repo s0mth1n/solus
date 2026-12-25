@@ -9,6 +9,7 @@ use crate::tools_approval::ApprovalNonces;
 use crate::tools_everyday::{self, ConfigAccess};
 use crate::tools_files;
 use crate::tools_google;
+use crate::tools_memory;
 use crate::tools_money::{self, ToolRunner};
 use crate::tools_skills;
 use crate::{AgentShared, WeakAgentOps};
@@ -347,4 +348,6 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         worker.register(verify);
         worker.register(command_history);
     }
+
+    tools_memory::register(shared);
 }

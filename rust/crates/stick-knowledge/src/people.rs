@@ -98,11 +98,23 @@ pub fn split(store: &dyn Store, person_id: i64, fact_id: i64, new_name: &str, no
     Ok(new_id)
 }
 
-pub fn add_fact(
+pub fn set_phone(store: &dyn Store, person_id: i64, digits: &str) -> Result<bool, String> {
+    let conn = open_db(store)?;
+    let n = conn
+        .execute(
+            "UPDATE people SET wa_phone=? WHERE id=?",
+            rusqlite::params![digits, person_id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}
+
+pub fn add_fact_with_source(
     store: &dyn Store,
     person_id: i64,
     text: &str,
     kind: &str,
+    source: &str,
     due: Option<f64>,
     now: f64,
 ) -> Result<i64, String> {
@@ -113,11 +125,14 @@ pub fn add_fact(
     if crate::looks_secret(text) {
         return Err("never store secrets".to_string());
     }
-    let kind = if kind == "promise" { "promise" } else { "about" };
+    let kind = match kind {
+        "about" | "owes_me" | "i_owe" | "discussed" | "sent" | "follow_up" | "promise" => kind,
+        _ => "about",
+    };
     let conn = open_db(store)?;
     conn.execute(
         "INSERT INTO person_facts(person_id, kind, text, source, ts, due, done) VALUES (?,?,?,?,?,?,0)",
-        rusqlite::params![person_id, kind, text, "chat", now, due.unwrap_or(0.0)],
+        rusqlite::params![person_id, kind, text, source, now, due.unwrap_or(0.0)],
     )
     .map_err(|e| e.to_string())?;
     let id = conn.last_insert_rowid();
@@ -128,10 +143,21 @@ pub fn add_fact(
     Ok(id)
 }
 
+pub fn add_fact(
+    store: &dyn Store,
+    person_id: i64,
+    text: &str,
+    kind: &str,
+    due: Option<f64>,
+    now: f64,
+) -> Result<i64, String> {
+    add_fact_with_source(store, person_id, text, kind, "chat", due, now)
+}
+
 pub fn facts(store: &dyn Store, person_id: i64) -> Vec<serde_json::Value> {
     let Ok(conn) = open_db(store) else { return Vec::new() };
     let Ok(mut stmt) = conn.prepare(
-        "SELECT id, kind, text, ts, due, done FROM person_facts WHERE person_id=? ORDER BY ts DESC, id DESC",
+        "SELECT id, kind, text, ts, due, done, source FROM person_facts WHERE person_id=? ORDER BY ts DESC, id DESC",
     ) else {
         return Vec::new();
     };
@@ -143,7 +169,30 @@ pub fn facts(store: &dyn Store, person_id: i64) -> Vec<serde_json::Value> {
             "ts": r.get::<_, f64>(3)?,
             "due": r.get::<_, f64>(4)?,
             "done": r.get::<_, f64>(5)?,
+            "source": r.get::<_, String>(6)?,
         }))
+    })
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
+}
+
+pub fn group_mentions(
+    store: &dyn Store,
+    chat_id: i64,
+    name: &str,
+    limit: usize,
+) -> Vec<(String, String, f64)> {
+    let Ok(conn) = open_db(store) else { return Vec::new() };
+    let pat = format!("%{}%", name.trim().to_ascii_lowercase());
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT from_name, text, ts FROM group_log \
+         WHERE chat_id=? AND (lower(from_name) LIKE ? OR lower(text) LIKE ?) \
+         ORDER BY ts DESC, id DESC LIMIT ?",
+    ) else {
+        return Vec::new();
+    };
+    stmt.query_map(rusqlite::params![chat_id, pat, pat, limit as i64], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
     })
     .map(|rows| rows.filter_map(Result::ok).collect())
     .unwrap_or_default()
@@ -166,15 +215,30 @@ pub fn summary(store: &dyn Store, name: &str) -> Option<String> {
             relation.map(|r| format!(" ({r})")).unwrap_or_default()
         ));
     }
-    let lines: Vec<String> = fs
-        .iter()
-        .filter(|f| f["kind"].as_str() == Some("about"))
-        .take(8)
-        .map(|f| format!("- {}", f["text"].as_str().unwrap_or("")))
-        .collect();
+    let mut corrected_kinds: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut lines: Vec<String> = Vec::new();
+    for f in &fs {
+        let kind = f["kind"].as_str().unwrap_or("about");
+        if matches!(kind, "promise" | "follow_up") {
+            continue;
+        }
+        let src = f["source"].as_str().unwrap_or("");
+        if src == "correction" {
+            corrected_kinds.insert(kind.to_string());
+        } else if corrected_kinds.contains(kind) {
+            continue;
+        }
+        lines.push(format!("- {}", f["text"].as_str().unwrap_or("")));
+        if lines.len() >= 8 {
+            break;
+        }
+    }
     let promises: Vec<String> = fs
         .iter()
-        .filter(|f| f["kind"].as_str() == Some("promise") && f["done"].as_f64().unwrap_or(0.0) == 0.0)
+        .filter(|f| {
+            matches!(f["kind"].as_str(), Some("promise") | Some("follow_up"))
+                && f["done"].as_f64().unwrap_or(0.0) == 0.0
+        })
         .take(5)
         .map(|f| format!("- {}", f["text"].as_str().unwrap_or("")))
         .collect();
@@ -263,7 +327,7 @@ pub fn due(store: &dyn Store, before: f64) -> Vec<serde_json::Value> {
     let Ok(mut stmt) = conn.prepare(
         "SELECT f.id, p.name, f.text, f.due, f.ts, f.person_id \
          FROM person_facts f JOIN people p ON p.id=f.person_id \
-         WHERE f.kind='promise' AND f.done=0 AND p.merged_into IS NULL \
+         WHERE f.kind IN ('promise', 'follow_up') AND f.done=0 AND p.merged_into IS NULL \
            AND (f.due=0 OR f.due<=?) ORDER BY f.due, f.ts",
     ) else {
         return Vec::new();
@@ -305,6 +369,129 @@ pub fn answer(store: &dyn Store, name: &str) -> String {
         Some(s) => s,
         None => format!("No record for {name} yet."),
     }
+}
+
+/// The people table against the chat he actually wrote: names he uses that
+/// the table does not know, and entries that do not look like a person.
+pub fn audit(store: &dyn Store, limit: usize) -> serde_json::Value {
+    let conn = match open_db(store) {
+        Ok(c) => c,
+        Err(_) => {
+            return serde_json::json!({
+                "unknown": [], "suspect": [], "known": 0, "messages": 0
+            });
+        }
+    };
+    let texts: Vec<String> = conn
+        .prepare(
+            "SELECT content FROM messages WHERE role='user' ORDER BY id DESC LIMIT ?",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map(rusqlite::params![limit as i64], |r| r.get::<_, String>(0))
+                .map(|rows| rows.filter_map(Result::ok).collect::<Vec<_>>())
+                .ok()
+        })
+        .unwrap_or_default();
+    let known: std::collections::HashSet<String> = conn
+        .prepare("SELECT name FROM people WHERE merged_into IS NULL")
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .map(|rows| rows.filter_map(Result::ok).collect::<Vec<_>>())
+                .ok()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|n| n.trim().to_ascii_lowercase())
+        .filter(|n| !n.is_empty())
+        .collect();
+    let not_a_name = [
+        "i", "okay", "ok", "yes", "no", "yeah", "bro", "dude", "just", "and",
+        "but", "the", "why", "what", "how", "when", "where", "who", "give",
+        "put", "add", "cant", "can", "do", "is", "it", "that", "this", "now",
+        "please", "thanks", "hey", "hi", "hello", "so", "then", "if", "make",
+        "sure", "also", "actually", "telegram", "whatsapp", "github", "gmail",
+        "slack", "instinct", "stick", "iphone", "android", "chrome", "linux",
+        "windows", "mac", "api", "pr", "app",
+    ];
+    let name_before = [
+        "to", "with", "from", "for", "told", "about", "called", "ask", "asked",
+        "message", "messaged", "call", "meet", "ping", "text", "texted", "msg",
+        "hey", "hi", "dear", "thanks", "thank",
+    ];
+    let name_after = [
+        "said", "says", "told", "called", "asked", "wants", "messaged",
+        "texted", "replied", "pinged", "works", "lives", "sent", "gave",
+        "needs", "knows", "thinks", "wrote", "came", "went",
+    ];
+    let date_words: std::collections::HashSet<&str> = [
+        "january", "february", "march", "april", "may", "june", "july",
+        "august", "september", "october", "november", "december",
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+        "sunday",
+    ]
+    .into_iter()
+    .collect();
+    let re_word = regex::Regex::new(r"[A-Za-z']+").unwrap();
+    let re_cap = regex::Regex::new(r"^[A-Z][a-z]{2,}$").unwrap();
+    let mut lowercase: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for text in &texts {
+        for w in re_word.find_iter(text).map(|m| m.as_str()) {
+            if w.to_ascii_lowercase() == w {
+                lowercase.insert(w.to_ascii_lowercase());
+            }
+        }
+        let words: Vec<&str> = re_word.find_iter(text).map(|m| m.as_str()).collect();
+        for (i, w) in words.iter().enumerate() {
+            if !re_cap.is_match(w) {
+                continue;
+            }
+            let prev = if i > 0 { words[i - 1].to_ascii_lowercase() } else { String::new() };
+            let nxt = if i + 1 < words.len() { words[i + 1].to_ascii_lowercase() } else { String::new() };
+            if name_before.iter().any(|b| *b == prev.as_str())
+                || name_after.iter().any(|a| *a == nxt.as_str())
+            {
+                names.insert(w.to_string());
+            }
+            *seen.entry(w.to_ascii_lowercase()).or_insert(0) += 1;
+        }
+    }
+    let mut unknown: Vec<String> = names
+        .into_iter()
+        .filter(|w| {
+            let lw = w.to_ascii_lowercase();
+            !known.contains(&lw)
+                && !not_a_name.iter().any(|n| *n == lw.as_str())
+                && !lowercase.contains(&lw)
+                && !date_words.contains(lw.as_str())
+        })
+        .collect();
+    unknown.sort();
+    let mut suspect: Vec<serde_json::Value> = Vec::new();
+    let mut known_sorted: Vec<String> = known.iter().cloned().collect();
+    known_sorted.sort();
+    for n in known_sorted {
+        let mut why = String::new();
+        if date_words.contains(n.as_str()) {
+            why = "a date word, not a person".to_string();
+        } else if not_a_name.iter().any(|x| *x == n.as_str()) {
+            why = "a word that is not a person".to_string();
+        } else if !seen.contains_key(n.as_str()) {
+            why = "never appears in his messages".to_string();
+        }
+        if !why.is_empty() {
+            suspect.push(serde_json::json!({"name": n, "why": why}));
+        }
+    }
+    serde_json::json!({
+        "unknown": unknown,
+        "suspect": suspect,
+        "known": known.len(),
+        "messages": texts.len(),
+    })
 }
 
 #[cfg(test)]

@@ -172,6 +172,30 @@ pub fn note(text: &str, ts: f64, now: f64, who: &str) -> String {
     }
 }
 
+/// The classification, as he reads it: one table, not a guess per answer.
+pub fn table_text() -> String {
+    let mut out = String::from(
+        "What I age, and how long it holds (stated here, not guessed per answer):",
+    );
+    for c in CLASSES {
+        out.push_str(&format!(
+            "\n- {}: {} - holds {} days, then I say so and suggest: {}",
+            c.code,
+            c.covers,
+            c.days as i64,
+            c.refresh
+        ));
+    }
+    out.push_str(
+        "\n- never aged: his name, where he was born, his family, his birthday, his allergies, what he is called",
+    );
+    out.push_str(
+        "\nAgeing never deletes or retires a fact: it changes what the answer \
+         says, not what is stored.",
+    );
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecayDescription {
     pub decays: bool,
