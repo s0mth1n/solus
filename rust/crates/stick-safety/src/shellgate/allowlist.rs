@@ -166,7 +166,7 @@ pub fn is_known_safe(program: &Program, resolved: &[(Command, Resolved)]) -> boo
         for redirect in &command.redirects {
             if matches!(
                 redirect.op.as_str(),
-                ">" | ">>" | "&>" | "&>>" | ">&"
+                ">" | ">>" | "&>" | "&>>" | ">&" | ">|" | "<>"
             ) {
                 return false;
             }

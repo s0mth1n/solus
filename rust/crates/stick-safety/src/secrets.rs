@@ -4,8 +4,8 @@
 //! `cryptography` package is present.  This port uses the 0600 plaintext
 //! fallback and keeps the same public boundary, validation and binding rules.
 
-use std::fs;
-use std::io::Read;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -176,7 +176,6 @@ fn entry_rev_or_zero(e: &Entry) -> i64 {
 fn parse_string_list(v: Option<&Value>) -> Vec<String> {
     match v {
         Some(Value::Array(a)) => a.iter().map(py_str_value).collect(),
-        Some(Value::String(s)) => s.chars().map(|c| c.to_string()).collect(),
         _ => Vec::new(),
     }
 }
@@ -327,7 +326,18 @@ fn write_store(path: &Path, entries: &[(String, Entry)]) -> Result<(), SecretErr
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp = PathBuf::from(tmp_os);
-    fs::write(&tmp, body.as_bytes()).map_err(|e| SecretError(e.to_string()))?;
+    {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp).map_err(|e| SecretError(e.to_string()))?;
+        file.write_all(body.as_bytes())
+            .map_err(|e| SecretError(e.to_string()))?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -413,9 +423,9 @@ fn host_of(url: &str) -> String {
     let t = url.trim();
     let authority = if let Some(idx) = t.find("://") {
         let after = &t[idx + 3..];
-        after.split(['/', '?', '#']).next().unwrap_or("")
+        after.split(['/', '\\', '?', '#']).next().unwrap_or("")
     } else if let Some(after) = t.strip_prefix("//") {
-        after.split(['/', '?', '#']).next().unwrap_or("")
+        after.split(['/', '\\', '?', '#']).next().unwrap_or("")
     } else {
         ""
     };
@@ -423,13 +433,9 @@ fn host_of(url: &str) -> String {
     let host = if let Some(rest) = hostport.strip_prefix('[') {
         rest.split_once(']').map(|(h, _)| h).unwrap_or(rest)
     } else {
-        // Strip :port; an unbracketed colon in a real hostname is not valid
-        // IPv6 here and urlsplit splits at the last/first port colon.
         hostport.split(':').next().unwrap_or("")
     };
-    host.trim_end_matches('.')
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
+    host.trim_end_matches('.').to_ascii_lowercase()
 }
 
 pub fn resolve(text: &str, url: &str) -> Result<String, SecretError> {
@@ -455,7 +461,7 @@ pub fn resolve(text: &str, url: &str) -> Result<String, SecretError> {
             let allowed = !ent.hosts.is_empty()
                 && ent.hosts.iter().any(|raw| {
                     let h = lstrip_star_dot(&raw.trim().to_ascii_lowercase());
-                    host == h || host.ends_with(&format!(".{h}"))
+                    !h.is_empty() && (host == h || host.ends_with(&format!(".{h}")))
                 });
             if !allowed {
                 err = Some(SecretError(format!(
@@ -644,8 +650,8 @@ pub fn save(
     }
     let hosts: Vec<String> = hosts
         .iter()
-        .filter(|h| !h.trim().is_empty())
         .map(|h| lstrip_star_dot(&h.trim().to_ascii_lowercase()))
+        .filter(|h| !h.is_empty())
         .collect();
     if hosts.is_empty() {
         return Err(SecretError("list at least one host".into()));
@@ -905,8 +911,8 @@ pub fn generate(
     let new_hosts: Vec<String> = hosts
         .unwrap_or(&[])
         .iter()
-        .filter(|h| !h.trim().is_empty())
         .map(|h| lstrip_star_dot(&h.trim().to_ascii_lowercase()))
+        .filter(|h| !h.is_empty())
         .collect();
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     let path = require_path(&st)?;
@@ -998,6 +1004,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn test_lock() -> &'static Mutex<()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+    }
+
     fn tmp_dir(tag: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
         p.push(format!(
@@ -1014,6 +1025,7 @@ mod tests {
 
     #[test]
     fn save_resolve_scrub_origin_generate_and_delete() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let dir = tmp_dir("main");
         configure(dir.to_str().unwrap()).unwrap();
         let hosts = vec!["Example.COM".to_string(), "*.app.example.com".to_string()];
@@ -1094,5 +1106,35 @@ mod tests {
 
     fn secret_literal_masked(text: &str) -> String {
         crate::redact::redact_literals(text)
+    }
+
+    #[test]
+    fn rejects_wildcard_empty_hosts_short_values_and_backslash_host_bypass() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tmp_dir("sec");
+        configure(dir.to_str().unwrap()).unwrap();
+        assert!(save("BAD1", "s3cr3t-value-123", &["*".to_string()], None).is_err());
+        assert!(save("BAD2", "s3cr3t-value-123", &[".".to_string()], None).is_err());
+        assert!(save("SHORT", "1234567", &["example.com".to_string()], None).is_err());
+        assert!(save("../EVIL", "s3cr3t-value-123", &["example.com".to_string()], None).is_err());
+
+        save("SITE", "s3cr3t-value-999", &["example.com".to_string()], None).unwrap();
+        let ph = "{{secret:SITE}}";
+        assert!(resolve(ph, "https://evil.com\\@example.com/").is_err());
+        assert!(resolve(ph, "https://notexample.com/").is_err());
+        assert!(resolve(ph, "https://example.com@evil.com/").is_err());
+        assert!(resolve_for_origin(ph, "http://example.com").is_err());
+        assert!(resolve_for_origin(ph, "https://example.com:8443").is_err());
+        assert!(resolve_for_origin(ph, "https://sub.example.com").is_err());
+        assert_eq!(resolve_for_origin(ph, "https://example.com/").unwrap(), "s3cr3t-value-999");
+
+        // Encrypted v2 envelope must fail closed as empty (never emit ciphertext).
+        let env_path = dir.join("secrets.json");
+        fs::write(&env_path, r#"{"v":2,"alg":"fernet","data":"gAAAAAB..."}"#).unwrap();
+        configure(dir.to_str().unwrap()).unwrap();
+        assert!(names().is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+        reset();
     }
 }
