@@ -5291,12 +5291,22 @@ async fn flush_held_inner(shared: &AgentShared) -> bool {
     sent
 }
 
+/// Past this, a reminder or a job is late enough to say so.
+const LATE_AFTER_S: f64 = 600.0;
+
 async fn tick_reminders_inner(shared: &AgentShared) -> usize {
     let now = shared.clock.now_unix();
     let due = shared.store.reminders_due(now).unwrap_or_default();
     let mut fired = 0usize;
     for rem in due {
-        let msg = format!("Reminder: {}", rem.text);
+        // A reminder that comes late says so, and says when it was due.
+        let msg = if now - rem.due > LATE_AFTER_S {
+            let due = stick_core::tz::fmt_in(&shared.timezone, rem.due, "%a %H:%M")
+                .unwrap_or_else(|_| "earlier".to_string());
+            format!("Reminder: {} (it was due {due}; I could not send it then)", rem.text)
+        } else {
+            format!("Reminder: {}", rem.text)
+        };
         let ok = autonomous_say_inner(shared, &msg, "reminder", rem.msg_id, None).await;
         if ok {
             let _ = shared.store.reminder_mark_fired(rem.id);
@@ -5441,7 +5451,11 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
         if quiet::in_window(hour, win) && s.deliver != "silent" {
             if let Some((_, end_h)) = win {
                 let until = format!("{end_h:02}:00");
-                let note = backonline::held_line(&s.text, &when_str, &until);
+                let note = if overdue > LATE_AFTER_S {
+                    backonline::held_down_line(&s.text, &when_str, &until)
+                } else {
+                    backonline::held_line(&s.text, &when_str, &until)
+                };
                 let _ = shared.store.held_add(&note, None, "schedule", now);
                 if let Some(nxt) = next_schedule_due(&s, now, &shared.timezone) {
                     let _ = shared
@@ -5473,6 +5487,11 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
                 let _ = shared.store.schedule_run_add(s.id, status, "", 0, now);
             }
             continue;
+        }
+
+        if overdue > LATE_AFTER_S && s.deliver != "silent" {
+            let note = backonline::late_line(&s.text, &when_str);
+            let _ = autonomous_say_inner(shared, &note, "task", None, None).await;
         }
 
         // Mark running & advance next_due before invoking the model.
