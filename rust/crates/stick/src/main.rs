@@ -74,7 +74,8 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         clock,
         InterruptSignal::new(),
         new_soft_interrupt_queue(),
-    );
+    )
+    .with_limits(cfg.front_max_steps, cfg.worker_max_steps, cfg.max_workers);
 
     agent.run_until(shutdown).await.map_err(|e| e.to_string())
 }

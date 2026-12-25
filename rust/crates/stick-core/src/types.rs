@@ -70,6 +70,15 @@ impl Message {
         }
     }
 
+    pub fn assistant_with_tools(content: impl Into<String>, tool_calls: Vec<ToolCall>) -> Self {
+        Self {
+            role: Role::Assistant,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls,
+        }
+    }
+
     pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             role: Role::Tool,
@@ -113,8 +122,53 @@ pub struct ToolContext {
     pub data_dir: PathBuf,
     pub work_dir: PathBuf,
     pub task_id: Option<i64>,
+    pub origin_msg: Option<i64>,
+    pub chat_id: i64,
+    pub thread_id: Option<i64>,
     pub is_worker: bool,
     pub read_only_task: bool,
+    pub role_restricted: bool,
+    pub produced_files: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl ToolContext {
+    pub fn front(data_dir: PathBuf, chat_id: i64, origin_msg: Option<i64>, thread_id: Option<i64>) -> Self {
+        Self {
+            work_dir: data_dir.join("out"),
+            data_dir,
+            task_id: None,
+            origin_msg,
+            chat_id,
+            thread_id,
+            is_worker: false,
+            read_only_task: false,
+            role_restricted: false,
+            produced_files: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        }
+    }
+
+    pub fn worker(
+        data_dir: PathBuf,
+        work_dir: PathBuf,
+        task_id: i64,
+        origin_msg: Option<i64>,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        role_restricted: bool,
+    ) -> Self {
+        Self {
+            data_dir,
+            work_dir,
+            task_id: Some(task_id),
+            origin_msg,
+            chat_id,
+            thread_id,
+            is_worker: true,
+            read_only_task: false,
+            role_restricted,
+            produced_files: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -346,6 +400,49 @@ pub struct TaskRow {
     pub finished: Option<f64>,
     pub delivered: bool,
     pub ack_sent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskNote {
+    pub id: i64,
+    pub task_id: i64,
+    pub text: String,
+    pub ts: f64,
+    pub consumed: bool,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskEvent {
+    pub id: i64,
+    pub task_id: i64,
+    pub ts: f64,
+    pub kind: String,
+    pub name: String,
+    pub ok: bool,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SentFileRow {
+    pub id: i64,
+    pub ts: f64,
+    pub kind: String,
+    pub name: String,
+    pub path: String,
+    pub mid: Option<String>,
+    pub task_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocumentChunk {
+    pub id: i64,
+    pub document: String,
+    pub path: String,
+    pub page: i64,
+    pub idx: i64,
+    pub text: String,
+    pub ts: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

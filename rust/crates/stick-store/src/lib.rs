@@ -13,7 +13,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use stick_core::redact::redact_literals;
-use stick_core::{DeliveryRow, HistoryRow, Store, StoreError, TaskRow};
+use stick_core::{
+    DeliveryRow, DocumentChunk, HistoryRow, SentFileRow, Store, StoreError, TaskEvent, TaskNote,
+    TaskRow,
+};
 
 const WAL_AUTOCHECKPOINT_PAGES: i64 = 1000;
 
@@ -318,22 +321,445 @@ impl Store for SqliteStore {
     }
 
     fn cancel_running_tasks(&self, now: f64) -> Result<Vec<TaskRow>, StoreError> {
-        let running = self.running_tasks()?;
-        if running.is_empty() {
+        let active = self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, origin_msg, depth, parent_id, title, brief, status, files, result, result_kind, created, finished, delivered, ack_sent \
+                     FROM tasks WHERE status IN ('running', 'waiting', 'stuck') ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([], map_task_row)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })?;
+        if active.is_empty() {
             return Ok(Vec::new());
         }
         self.with_conn(|c| {
             c.execute(
-                "UPDATE tasks SET status='cancelled', result='stopped by owner', finished=? WHERE status='running'",
+                "UPDATE tasks SET status='cancelled', result='stopped by owner', finished=? WHERE status IN ('running', 'waiting', 'stuck')",
                 [now],
             )
             .map_err(|e| StoreError::Sqlite(e.to_string()))?;
-            for t in &running {
+            for t in &active {
                 let _ = c.execute("DELETE FROM kv WHERE k=?", [format!("task_ckpt_{}", t.id)]);
             }
             Ok(())
         })?;
-        Ok(running)
+        Ok(active)
+    }
+
+    fn park_running_tasks(&self, _now: f64) -> Result<Vec<TaskRow>, StoreError> {
+        let active = self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, origin_msg, depth, parent_id, title, brief, status, files, result, result_kind, created, finished, delivered, ack_sent \
+                     FROM tasks WHERE status IN ('running', 'waiting', 'stuck') ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([], map_task_row)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })?;
+        if active.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_conn(|c| {
+            c.execute(
+                "UPDATE tasks SET status='parked', result='paused by owner' WHERE status IN ('running', 'waiting', 'stuck')",
+                [],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(())
+        })?;
+        Ok(active)
+    }
+
+    fn task_get(&self, task_id: i64) -> Result<Option<TaskRow>, StoreError> {
+        self.with_conn(|c| {
+            c.query_row(
+                "SELECT id, origin_msg, depth, parent_id, title, brief, status, files, result, result_kind, created, finished, delivered, ack_sent \
+                 FROM tasks WHERE id=?",
+                [task_id],
+                map_task_row,
+            )
+            .optional()
+            .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    fn recent_tasks(&self, limit: usize) -> Result<Vec<TaskRow>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, origin_msg, depth, parent_id, title, brief, status, files, result, result_kind, created, finished, delivered, ack_sent \
+                     FROM tasks ORDER BY id DESC LIMIT ?",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([limit as i64], map_task_row)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn tasks_by_status(&self, status: &str) -> Result<Vec<TaskRow>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, origin_msg, depth, parent_id, title, brief, status, files, result, result_kind, created, finished, delivered, ack_sent \
+                     FROM tasks WHERE status=? ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([status], map_task_row)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn task_set_status(
+        &self,
+        task_id: i64,
+        status: &str,
+        result: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.with_conn(|c| {
+            if let Some(res) = result {
+                c.execute(
+                    "UPDATE tasks SET status=?, result=? WHERE id=?",
+                    params![status, redact_literals(res), task_id],
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            } else {
+                c.execute(
+                    "UPDATE tasks SET status=? WHERE id=?",
+                    params![status, task_id],
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn task_mark_delivered(&self, task_id: i64) -> Result<(), StoreError> {
+        self.with_conn(|c| {
+            c.execute("UPDATE tasks SET delivered=1 WHERE id=?", [task_id])
+                .map(|_| ())
+                .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    fn task_mark_ack_sent(&self, task_id: i64) -> Result<(), StoreError> {
+        self.with_conn(|c| {
+            c.execute("UPDATE tasks SET ack_sent=1 WHERE id=?", [task_id])
+                .map(|_| ())
+                .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    fn undelivered_finished_tasks(&self) -> Result<Vec<TaskRow>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, origin_msg, depth, parent_id, title, brief, status, files, result, result_kind, created, finished, delivered, ack_sent \
+                     FROM tasks WHERE status IN ('done', 'partial', 'blocked', 'failed') AND delivered=0 ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([], map_task_row)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn cancel_task(
+        &self,
+        task_id: i64,
+        reason: &str,
+        now: f64,
+    ) -> Result<Option<TaskRow>, StoreError> {
+        let existing = self.task_get(task_id)?;
+        let Some(row) = existing else {
+            return Ok(None);
+        };
+        if !matches!(row.status.as_str(), "running" | "waiting" | "stuck" | "parked") {
+            return Ok(None);
+        }
+        self.with_conn(|c| {
+            c.execute(
+                "UPDATE tasks SET status='cancelled', result=?, finished=? WHERE id=?",
+                params![reason, now, task_id],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let _ = c.execute("DELETE FROM kv WHERE k=?", [format!("task_ckpt_{task_id}")]);
+            Ok(())
+        })?;
+        Ok(Some(row))
+    }
+
+    fn task_note_add(
+        &self,
+        task_id: i64,
+        text: &str,
+        kind: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let safe = redact_literals(text);
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO task_notes(task_id, text, ts, consumed, kind) VALUES (?, ?, ?, 0, ?)",
+                params![task_id, safe, now, kind],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    fn task_notes_take(&self, task_id: i64) -> Result<Vec<TaskNote>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, task_id, text, ts, consumed, kind FROM task_notes \
+                     WHERE task_id=? AND consumed=0 AND kind IN ('owner', 'steer', 'child') ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([task_id], map_task_note)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            for n in &out {
+                let _ = c.execute("UPDATE task_notes SET consumed=1 WHERE id=?", [n.id]);
+            }
+            Ok(out)
+        })
+    }
+
+    fn task_notes_of(&self, task_id: i64, kind: &str) -> Result<Vec<TaskNote>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, task_id, text, ts, consumed, kind FROM task_notes \
+                     WHERE task_id=? AND kind=? ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![task_id, kind], map_task_note)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn task_event_add(
+        &self,
+        task_id: i64,
+        kind: &str,
+        name: &str,
+        ok: bool,
+        detail: Option<&str>,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let scrubbed_detail = detail.map(redact_literals);
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO task_events(task_id, ts, kind, name, ok, detail) VALUES (?, ?, ?, ?, ?, ?)",
+                params![task_id, now, kind, name, if ok { 1i64 } else { 0i64 }, scrubbed_detail],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    fn task_events(&self, task_id: i64) -> Result<Vec<TaskEvent>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, task_id, ts, kind, name, ok, detail FROM task_events WHERE task_id=? ORDER BY id",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([task_id], |r| {
+                    Ok(TaskEvent {
+                        id: r.get(0)?,
+                        task_id: r.get(1)?,
+                        ts: r.get(2)?,
+                        kind: r.get(3)?,
+                        name: r.get(4)?,
+                        ok: r.get::<_, i64>(5)? != 0,
+                        detail: r.get(6)?,
+                    })
+                })
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn claim_message(&self, message_id: i64, now: f64) -> Result<bool, StoreError> {
+        self.with_conn(|c| {
+            let changed = c
+                .execute(
+                    "INSERT OR IGNORE INTO seen_messages(message_id, ts) VALUES (?, ?)",
+                    params![message_id, now],
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(changed > 0)
+        })
+    }
+
+    fn sent_file_add(
+        &self,
+        kind: &str,
+        name: &str,
+        path: &str,
+        mid: Option<&str>,
+        task_id: Option<i64>,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO sent_files(ts, kind, name, path, mid, task_id) VALUES (?, ?, ?, ?, ?, ?)",
+                params![now, kind, name, path, mid, task_id],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    fn recent_sent_files(&self, limit: usize) -> Result<Vec<SentFileRow>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, ts, kind, name, path, mid, task_id FROM sent_files ORDER BY id DESC LIMIT ?",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([limit as i64], |r| {
+                    Ok(SentFileRow {
+                        id: r.get(0)?,
+                        ts: r.get(1)?,
+                        kind: r.get(2)?,
+                        name: r.get(3)?,
+                        path: r.get(4)?,
+                        mid: r.get(5)?,
+                        task_id: r.get(6)?,
+                    })
+                })
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn add_document_chunk(
+        &self,
+        document: &str,
+        path: &str,
+        page: i64,
+        idx: i64,
+        text: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let safe = redact_literals(text);
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO document_chunks(document, path, page, idx, text, ts) VALUES (?, ?, ?, ?, ?, ?)",
+                params![document, path, page, idx, safe, now],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let id = c.last_insert_rowid();
+            c.execute(
+                "INSERT INTO document_fts(rowid, text) VALUES (?, ?)",
+                params![id, safe],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(id)
+        })
+    }
+
+    fn search_documents(&self, fts_query: &str, limit: usize) -> Result<Vec<DocumentChunk>, StoreError> {
+        if fts_query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_conn(|c| {
+            let mut stmt = match c.prepare(
+                "SELECT c.id, c.document, c.path, c.page, c.idx, c.text, c.ts \
+                 FROM document_fts f JOIN document_chunks c ON c.id = f.rowid \
+                 WHERE document_fts MATCH ? ORDER BY bm25(document_fts) LIMIT ?",
+            ) {
+                Ok(s) => s,
+                Err(e) => return Err(StoreError::Sqlite(e.to_string())),
+            };
+            let rows = match stmt.query_map(params![fts_query, limit as i64], map_doc_chunk) {
+                Ok(r) => r,
+                Err(_) => return Ok(Vec::new()),
+            };
+            let mut out = Vec::new();
+            for r in rows {
+                if let Ok(chunk) = r {
+                    out.push(chunk);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn recent_document_chunks(
+        &self,
+        document: &str,
+        limit: usize,
+    ) -> Result<Vec<DocumentChunk>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT id, document, path, page, idx, text, ts FROM document_chunks \
+                     WHERE document=? ORDER BY page ASC, idx ASC LIMIT ?",
+                )
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![document, limit as i64], map_doc_chunk)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
     }
 
     fn turn_start(
@@ -445,6 +871,29 @@ impl Store for SqliteStore {
             .map_err(|e| StoreError::Sqlite(e.to_string()))
         })
     }
+}
+
+fn map_task_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskNote> {
+    Ok(TaskNote {
+        id: r.get(0)?,
+        task_id: r.get(1)?,
+        text: r.get(2)?,
+        ts: r.get(3)?,
+        consumed: r.get::<_, i64>(4)? != 0,
+        kind: r.get(5)?,
+    })
+}
+
+fn map_doc_chunk(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentChunk> {
+    Ok(DocumentChunk {
+        id: r.get(0)?,
+        document: r.get(1)?,
+        path: r.get(2)?,
+        page: r.get(3)?,
+        idx: r.get(4)?,
+        text: r.get(5)?,
+        ts: r.get(6)?,
+    })
 }
 
 fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {

@@ -7,7 +7,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V01 Stick is a personal agent for one person, living on their own small VPS. It should work the way a capable assistant like Claude or Instinct does: you tell it things in plain words, it works out what you mean, and it gets on with it.  
       code: -  test: -
 - [ ] V02 **Stick has no commands.** Everything goes through plain words, plus buttons on cards where a choice is needed. Nothing in a chat is a command: a message that starts with "/" is read as the words after it, and the dispatcher is not reached from chat at all. The two exceptions are Telegram's own /start, which the Start button sends, and /help, which answers in plain words and lists no command - and both exist only on Telegram, the way Instinct's own bot has them.  
-      code: -  test: -
+      code: stick-core/src/stop.rs::plain_from_slash; stick-agent/src/lib.rs::handle_message; stick-telegram/src/lib.rs::setup  test: stick-agent/tests/phase2.rs::test_v02_v10_no_commands_and_what_can_you_do (pending cargo test run)
 - [ ] V03 **It is one chat agent that does everything itself.** There are no sessions, side chats, modes, profiles or "new conversation" for the owner to manage.  
       code: -  test: -
 
@@ -25,51 +25,51 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 
 ## Conversation
 - [ ] V09 **It understands plain messages.** While a task runs, a message can be a side question (answer it now, keep the task going), a correction (fold it into the task), new work (take it on), or a stop (stop, and say so). Stick works out which one it is.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::handle_message; stick-agent/src/lib.rs::maybe_steer  test: stick-agent/tests/phase2.rs::test_v18_v19_v20_v21_v22_parallel_workers_ack_status_and_one_delivery, test_v24_v25_steer_overlap_split_and_same_turn_fold, test_v52_stop_cancels_live_worker_targeted_stop_and_ambiguous_question (pending cargo test run)
 - [ ] V10 **"What can you do?" gets a plain answer,** in a few lines of what to ask for, not a list of commands.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::is_what_can_you_do; stick-agent/src/lib.rs::WHAT_CAN_YOU_DO_REPLY  test: stick-agent/tests/phase2.rs::test_v02_v10_no_commands_and_what_can_you_do (pending cargo test run)
 - [ ] V11 **It always replies.** It never goes silent while busy. A message gets an answer, a short line, or a visible sign that it landed.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::handle_message; stick-agent/src/lib.rs::run_front_loop; stick-agent/src/lib.rs::send_and_record  test: stick-agent/tests/phase2.rs::test_v18_v19_v20_v21_v22_parallel_workers_ack_status_and_one_delivery, test_v12_v13_v14_empty_done_and_promise_bounce_once_then_fallback (pending cargo test run)
 - [ ] V12 **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none. The check runs on short replies - a bare done, an emoji, "on it", or up to 30 words of promise with none of the three - and bounces them once; long prose is not bounced, because a pattern cannot tell it from a real explanation.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::needs_bounce  test: stick-agent/src/guard.rs::tests::bounce_rules_match_vision_v12_v13_v15_v16; stick-agent/tests/phase2.rs::test_v12_v13_v14_empty_done_and_promise_bounce_once_then_fallback (pending cargo test run)
 - [ ] V13 **An empty reply, a bare "done", or a promise with no figure and no completed action** is bounced once for the real answer, and then replaced by a line saying what stopped it.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::needs_bounce; stick-agent/src/lib.rs::run_front_loop; stick-agent/src/lib.rs::run_worker  test: stick-agent/tests/phase2.rs::test_v12_v13_v14_empty_done_and_promise_bounce_once_then_fallback (pending cargo test run)
 - [ ] V14 **A run that stopped without a result** is spoken for, with its last tool outcome as the reason.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::compose_stopped_line; stick-agent/src/lib.rs::synthesize_worker_report  test: stick-agent/tests/phase2.rs::test_v12_v13_v14_empty_done_and_promise_bounce_once_then_fallback (pending cargo test run)
 - [ ] V15 **A job's clarifying question is a real answer** and is delivered as written.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::is_clarifying_question; stick-agent/src/lib.rs::run_worker; stick-agent/src/lib.rs::deliver_task_result  test: stick-agent/tests/phase2.rs::test_v15_v16_clarifying_question_verbatim_and_long_prose_not_bounced (pending cargo test run)
 - [ ] V16 **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::needs_bounce  test: stick-agent/tests/phase2.rs::test_v15_v16_clarifying_question_verbatim_and_long_prose_not_bounced (pending cargo test run)
 - [ ] V17 **A message that points back at a document just delivered** is answered from that document, and never asks him for something the document already holds.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::is_doc_followup; stick-agent/src/tools.rs::index_text_file; stick-agent/src/lib.rs::run_front_loop; stick-store/src/lib.rs::search_documents  test: stick-agent/tests/phase2.rs::test_v17_doc_followup_answered_from_delivered_document (pending cargo test run)
 
 ## Delegation
 - [ ] V18 **It splits up work by itself.** Long or parallel work runs in the background as Stick's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.  
-      code: -  test: -
+      code: stick-agent/src/tools.rs::DelegateTaskTool; stick-agent/src/lib.rs::delegate_inner  test: stick-agent/tests/phase2.rs::test_v18_v19_v20_v21_v22_parallel_workers_ack_status_and_one_delivery (pending cargo test run)
 - [ ] V19 **The conversation never blocks on a job.** A message that starts work is answered, and the work runs behind it.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::delegate_inner; stick-agent/src/lib.rs::run_front_loop  test: stick-agent/tests/phase2.rs::test_v18_v19_v20_v21_v22_parallel_workers_ack_status_and_one_delivery (pending cargo test run)
 - [ ] V20 **A handoff is acknowledged in words, at once,** saying what it is taking on.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::run_front_loop  test: stick-agent/tests/phase2.rs::test_v18_v19_v20_v21_v22_parallel_workers_ack_status_and_one_delivery (pending cargo test run; differs from Python prompts.py rule 1 silent-ack/emoji)
 - [ ] V21 **Several jobs run at once,** and asking for status lists them by name, one line each.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::is_status_ask; stick-agent/src/guard.rs::format_jobs_status; stick-agent/src/tools.rs::ListTasksTool  test: stick-agent/tests/phase2.rs::test_v18_v19_v20_v21_v22_parallel_workers_ack_status_and_one_delivery (pending cargo test run)
 - [ ] V22 **A job's result comes back when it is ready, without being asked for,** one per job.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::deliver_task_result; stick-store/src/lib.rs::task_mark_delivered  test: stick-agent/tests/phase2.rs::test_v18_v19_v20_v21_v22_parallel_workers_ack_status_and_one_delivery (pending cargo test run)
 - [ ] V23 **A job that is stuck or waiting says so, with the cause.**  
-      code: -  test: -
+      code: stick-agent/src/tools.rs::NeedAccessTool; stick-agent/src/tools.rs::WaitNoteTool; stick-agent/src/lib.rs::run_worker; stick-agent/src/guard.rs::format_jobs_status  test: stick-agent/tests/phase2.rs::test_v23_stuck_or_waiting_says_so_with_cause (pending cargo test run)
 - [ ] V24 **A message during a job steers that job,** in the same turn, rather than starting a second one.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::steer_inner; stick-agent/src/lib.rs::collect_worker_notes; stick-agent/src/lib.rs::run_worker  test: stick-agent/tests/phase2.rs::test_v24_v25_steer_overlap_split_and_same_turn_fold (pending cargo test run)
 - [ ] V25 **A steer that shares words with the running job folds into it as a note, and one that shares nothing is answered as its own clarifying question.**  Neither becomes a guess: the judge reads the overlap, so "also check what the same desks cost in euros" reaches the running work while "book me a table on Friday night" comes back as its own ask. A new ask whose words do overlap the running task can still land as a note, and that is the accepted cost - a note in a running task is cheaper than a question in front of him mid-burst.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::should_consult_steer_judge; stick-agent/src/lib.rs::maybe_steer  test: stick-agent/tests/phase2.rs::test_v24_v25_steer_overlap_split_and_same_turn_fold (pending cargo test run; zero overlap skips judge and routes as its own ask per Python test_a_steer_is_split_by_overlap.py)
 - [ ] V26 **Redirecting stops the old job and starts the new one,** and both are confirmed.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::classify_redirect; stick-agent/src/tools.rs::RedirectTaskTool; stick-agent/src/lib.rs::handle_message  test: stick-agent/tests/phase2.rs::test_v26_redirect_stops_old_and_starts_new_confirms_both (pending cargo test run)
 - [ ] V27 **A parked job is never described as running,** and a resumed job says it resumed.  
-      code: -  test: -
+      code: stick-store/src/lib.rs::park_running_tasks; stick-agent/src/guard.rs::format_jobs_status; stick-agent/src/guard.rs::is_resume_ask; stick-agent/src/lib.rs::resume_inner  test: stick-agent/tests/phase2.rs::test_v27_parked_never_called_running_and_resume_confirms (pending cargo test run)
 - [ ] V28 **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.  
-      code: -  test: -
+      code: stick-agent/src/tools.rs::HandbackTool; stick-agent/src/lib.rs::run_handbacks; stick-agent/src/lib.rs::handle_callback  test: stick-agent/tests/phase2.rs::test_v28_role_handoff_records_who_did_what_and_gates_owner_tap (pending cargo test run)
 
 ## Outcomes
 - [ ] V29 **It carries work through to done.** It doesn't stop at the first step or hand the work back half-finished.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::run_worker; stick-agent/src/lib.rs::run_front_loop  test: stick-agent/tests/phase2.rs::test_v29_multi_step_worker_carries_through_to_done (pending cargo test run)
 - [ ] V30 **Usable features come first and polish later,** with one exception: shell sandbox enforcement is never deferred.  
       code: -  test: -
 - [ ] V31 **It is judged by behaviour, not by architecture:** the goal is an agent that behaves like the assistant he already has, compared by what it does.  
@@ -121,7 +121,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V51 **Upkeep happens on its own.** Compaction, context management, memory tidying, backups, health checks and retries all run without being asked. The owner never triggers them, the way nobody tells Claude to compress.  
       code: -  test: -
 - [ ] V52 **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.  
-      code: -  test: -
+      code: stick-core/src/stop.rs::match_stop_intent; stick-core/src/stop.rs::match_targeted_stop; stick-agent/src/lib.rs::handle_message; stick-agent/src/lib.rs::stop_or_pause_all  test: stick-agent/tests/phase2.rs::test_v52_stop_cancels_live_worker_targeted_stop_and_ambiguous_question; stick-agent/tests/e2e.rs::e2e_allowlist_stop_words_failover_cooldown_and_reply (pending cargo test run)
 - [ ] V53 **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.  
       code: -  test: -
 - [ ] V54 **It pauses new work before the box runs out of memory,** says so once, names what is held back, and resumes on its own without a restart.  
@@ -129,11 +129,11 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V55 **The memory limit it watches is the box's own,** and the line it says always names where that limit came from.  
       code: -  test: -
 - [ ] V56 **A tool can be switched off by name or by glob,** and the refusal names the pattern that did it.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::glob_matches; stick-agent/src/tools.rs::ToolRegistry::deny_match  test: stick-agent/tests/phase2.rs::test_v56_v57_tool_deny_glob_names_pattern (pending cargo test run)
 - [ ] V57 **A deny list only ever takes capability away.** There is no allow list unless the owner asks for one, because an empty allow list opens on an edit.  
-      code: -  test: -
+      code: stick-agent/src/tools.rs::ToolRegistry  test: stick-agent/tests/phase2.rs::test_v56_v57_tool_deny_glob_names_pattern (pending cargo test run)
 - [ ] V58 **Each job writes in its own folder,** so two jobs running at once cannot see each other's files.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::delegate_inner; stick-agent/src/tools.rs::confine_to_work_dir  test: stick-agent/tests/phase2.rs::test_v58_each_job_writes_in_its_own_folder_isolated (pending cargo test run)
 - [ ] V59 **A file keeps the name it has on disk.** Only a junk scratch name takes the job's title.  
       code: -  test: -
 - [ ] V60 **A file message always carries its own text,** documents go one per message, photos as one album, and a zip only when he asked for one.  
@@ -155,9 +155,9 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V68 **A provider in a cooldown is skipped until the cooldown ends.**  
       code: -  test: -
 - [ ] V69 **The same tool call twice in one job returns "already ran"** rather than running again.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::RepeatGuard; stick-agent/src/lib.rs::run_worker  test: stick-agent/tests/phase2.rs::test_v69_same_call_twice_already_ran_third_blocks_and_error_retries (pending cargo test run)
 - [ ] V70 **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::run_worker; stick-agent/src/lib.rs::synthesize_worker_report  test: stick-agent/tests/phase2.rs::test_v70_out_of_steps_writes_final_report_and_fallback (pending cargo test run)
 - [ ] V71 **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.  
       code: -  test: -
 - [ ] V72 **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.  
@@ -193,11 +193,11 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V85 **A silent schedule that produces a promise stays silent.** Nothing is delivered, and the run history is the record.  
       code: -  test: -
 - [ ] V86 **A job that finishes with a clarifying question is delivered as written:** it is a real answer to an ambiguous ask, and the next message carries it.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::is_clarifying_question; stick-agent/src/lib.rs::deliver_task_result  test: stick-agent/tests/phase2.rs::test_v15_v16_clarifying_question_verbatim_and_long_prose_not_bounced (pending cargo test run)
 - [ ] V87 **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.  
-      code: -  test: -
+      code: stick-agent/src/guard.rs::needs_bounce  test: stick-agent/tests/phase2.rs::test_v15_v16_clarifying_question_verbatim_and_long_prose_not_bounced (pending cargo test run)
 - [ ] V88 **Asking which of several running jobs to stop is a legitimate question,** not a guard that failed: the answer needs a name only he can give.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::handle_message  test: stick-agent/tests/phase2.rs::test_v52_stop_cancels_live_worker_targeted_stop_and_ambiguous_question (pending cargo test run)
 - [ ] V89 **A follow-up about a delivered document needs no second check where a job's own text is delivered,** because the ask is answered from the document's rows before it can reach a job at all.  
       code: -  test: -
 - [ ] V90 **A priority is prose a person judges, not a marker.** Rule 78 orders the work - the app last, after everything else is implemented - and an order of work is not a behaviour a test can hold: nothing goes red if the queue is read wrongly. A person reads the queue and judges it, and no test is invented to stand in for that judgement.  

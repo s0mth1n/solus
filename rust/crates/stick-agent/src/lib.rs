@@ -1,34 +1,192 @@
-//! Vertical-slice Stick agent loop: strict allowlist check, deterministic
-//! pre-model stop/pause interception, plain-word `/help` and slash stripping,
-//! single-chat history persistence, whole-message reply delivery, and offset
-//! commit only after handling completes.
+//! Stick Phase 2 agent orchestrator:
+//! - Deterministic pre-model stop/pause/redirect/resume/status/help handling
+//! - No commands: `/start` kept, `/help` plain words, all other `/` stripped
+//! - Multi-step tool-calling front loop & tool registry (deny-only globs)
+//! - Independent background worker tasks with isolated per-job folders (`out/w<id>/`)
+//! - Immediate worded handoff acknowledgements (VISION V20)
+//! - Mid-turn steering with overlap split (VISION V09, V24, V25) & Points B/C/D
+//! - RepeatGuard (`"already ran"` on 2nd, forced final on 3rd; errors retry)
+//! - Out-of-steps final report & empty/bare-done/promise bounce-once rule
+//! - Clarifying questions delivered verbatim; long prose never bounced
+//! - Role handback queue leaving `task_notes` records of who did what
+//! - Automatic one-per-job result delivery without being asked
 
 #![deny(unsafe_code)]
 
+pub mod guard;
+pub mod tools;
+
+use async_trait::async_trait;
+use guard::{
+    classify_redirect, clean_visible, derive_title, first_clause, format_jobs_status,
+    fts_query_from_text, is_clarifying_question, is_doc_followup, is_resume_ask, is_status_ask,
+    is_what_can_you_do, needs_bounce, strip_status_line, should_consult_steer_judge, RepeatGuard,
+    RepeatVerdict, ResumeMatch,
+};
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use stick_core::clock::Clock;
-use stick_core::stop::{match_stop_intent, plain_from_slash, StopIntent};
+use stick_core::log::log_line;
+use stick_core::signals::{
+    new_soft_interrupt_queue, InterruptSignal, SoftInterruptMessage, SoftInterruptQueue,
+    SoftInterruptSource,
+};
+use stick_core::stop::{match_stop_intent, match_targeted_stop, plain_from_slash, StopIntent};
 use stick_core::{
-    Channel, ChannelError, ChatRequest, InboundEvent, InboundKind, InterruptSignal, Message,
-    OutboundMessage, Provider, ProviderError, SoftInterruptQueue, Store,
+    Button, Channel, ChannelError, ChatRequest, InboundEvent, InboundKind, Message,
+    OutboundMessage, Provider, ProviderError, Store, TaskRow, Tool, ToolContext, ToolSpec,
+};
+use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
+use tools::{
+    new_handback_map, take_delegated_titles, AgentOps, AskDocumentTool, DelegateTaskTool,
+    FileDoneTool, HandbackMap, HandbackTool, ListFilesTool, ListTasksTool, NeedAccessTool,
+    NoteTaskTool, PendingHandback, ReadFileTool, RedirectTaskTool, ResumeTaskTool, StopTaskTool,
+    TaskStatusTool, ToolRegistry, WaitNoteTool, WorkStateTool, WriteFileTool,
 };
 
 pub const CHAT_SESSION: &str = "chat";
-const SYSTEM_PROMPT: &str = "You are Stick, a concise personal assistant living on your owner's small VPS. Answer directly in plain words.";
-const HELP_REPLY: &str = "Just tell me what you need in plain words. You can ask questions, check in on things, or say stop or pause everything to halt running work.";
+const DEFAULT_FRONT_MAX_STEPS: usize = 8;
+const DEFAULT_WORKER_MAX_STEPS: usize = 25;
+const DEFAULT_MAX_WORKERS: usize = 4;
+const MAX_ERROR_STREAK: usize = 5;
 
-pub struct Agent {
+const SYSTEM_PROMPT: &str = "You are Stick, a concise personal assistant living on your owner's small VPS. Answer directly in plain words. Never tell the owner to type slash commands. If work needs multiple steps, research, or a file, call delegate_task to run it in the background and immediately acknowledge in words what you are taking on. When a delivered document answers a follow-up question, answer from those passages instead of asking the owner for something the document already holds.";
+
+const WORKER_SYSTEM_PROMPT: &str = "You are Stick's background worker handling one delegated task inside your own isolated folder. Complete the work fully using the provided tools, then write a concise final report. If you need missing access, call need_access and explain what is missing and what unblocks it. If you are stuck or waiting, call wait_note with the cause. If your role lacks a power, call handback to pass that step to the front role. If the ask is genuinely ambiguous, you may end with a single clarifying question. Otherwise end with a line STATUS: DONE, STATUS: PARTIAL, or STATUS: BLOCKED.";
+
+const HELP_REPLY: &str = "Just tell me what you need in plain words. You can ask questions, give me background jobs to work on, check what is running, add a note while a job runs, redirect or pause work, or say stop or pause everything to halt running work.";
+
+const WHAT_CAN_YOU_DO_REPLY: &str = "I am Stick, your personal assistant. Just ask in plain words:\n- Ask quick questions or follow up on documents I delivered.\n- Hand me longer or parallel jobs to run in the background while we keep talking.\n- While a job runs, ask a side question, add a correction, redirect it, check what is running, pause it, or stop it.";
+
+const STEER_JUDGE_PROMPT: &str = "You are deciding how a new message relates to a currently running background task.\nIs he AMENDING that task, asking a separate side QUESTION, or starting NEW work?\nReply with exactly one word: AMEND, QUESTION, or NEW.";
+
+struct WorkerHandle {
+    title: String,
+    interrupt: InterruptSignal,
+    soft_queue: SoftInterruptQueue,
+    join: JoinHandle<()>,
+}
+
+struct PendingOwnerApproval {
+    task_id: i64,
+    chat_id: i64,
+    thread_id: Option<i64>,
+    handback: PendingHandback,
+}
+
+struct AgentShared {
     history_limit: usize,
+    front_max_steps: usize,
+    worker_max_steps: usize,
+    max_workers: usize,
     store: Arc<dyn Store>,
     provider: Arc<dyn Provider>,
     channel: Arc<dyn Channel>,
     clock: Arc<dyn Clock>,
     interrupt: InterruptSignal,
     stop_gen: Arc<AtomicU64>,
-    #[allow(dead_code)] // Used by Phase 1 mid-turn steering (points B/C/D).
     soft_queue: SoftInterruptQueue,
+    front_tools: Mutex<ToolRegistry>,
+    worker_tools: Mutex<ToolRegistry>,
+    handbacks: HandbackMap,
+    pending_approvals: Mutex<HashMap<String, PendingOwnerApproval>>,
+    workers: Mutex<HashMap<i64, WorkerHandle>>,
+    task_chats: Mutex<HashMap<i64, (i64, Option<i64>)>>,
+    delivering: Mutex<HashSet<i64>>,
+    worker_sem: Arc<Semaphore>,
+}
+
+/// Weak wrapper so built-in front tools call back into `AgentShared` without
+/// creating an `Arc` reference cycle.
+struct WeakAgentOps(Weak<AgentShared>);
+
+#[async_trait]
+impl AgentOps for WeakAgentOps {
+    async fn delegate(
+        &self,
+        title: &str,
+        brief: &str,
+        origin_msg: Option<i64>,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        role_restricted: bool,
+        parent_id: Option<i64>,
+    ) -> Result<i64, String> {
+        let Some(shared) = self.0.upgrade() else {
+            return Err("agent is shutting down".to_string());
+        };
+        delegate_inner(
+            shared,
+            title,
+            brief,
+            origin_msg,
+            chat_id,
+            thread_id,
+            role_restricted,
+            parent_id,
+        )
+    }
+
+    async fn stop_task_by_id(&self, task_id: i64, reason: &str) -> Result<String, String> {
+        let Some(shared) = self.0.upgrade() else {
+            return Err("agent is shutting down".to_string());
+        };
+        stop_single_task(&shared, task_id, reason, false)
+    }
+
+    async fn redirect_task(
+        &self,
+        old_task_id: i64,
+        new_title: &str,
+        new_brief: &str,
+        origin_msg: Option<i64>,
+        chat_id: i64,
+        thread_id: Option<i64>,
+    ) -> Result<(String, i64, String), String> {
+        let Some(shared) = self.0.upgrade() else {
+            return Err("agent is shutting down".to_string());
+        };
+        let old_title = stop_single_task(&shared, old_task_id, "stopped by owner (redirected)", false)?;
+        let new_id = delegate_inner(
+            Arc::clone(&shared),
+            new_title,
+            new_brief,
+            origin_msg,
+            chat_id,
+            thread_id,
+            false,
+            None,
+        )?;
+        Ok((old_title, new_id, new_title.to_string()))
+    }
+
+    async fn resume_task(
+        &self,
+        task_id: i64,
+        chat_id: i64,
+        thread_id: Option<i64>,
+    ) -> Result<String, String> {
+        let Some(shared) = self.0.upgrade() else {
+            return Err("agent is shutting down".to_string());
+        };
+        resume_inner(shared, task_id, chat_id, thread_id)
+    }
+
+    fn steer_task(&self, task_id: i64, note: &str) -> Result<String, String> {
+        let Some(shared) = self.0.upgrade() else {
+            return Err("agent is shutting down".to_string());
+        };
+        steer_inner(&shared, task_id, note)
+    }
+}
+
+pub struct Agent {
+    shared: Arc<AgentShared>,
 }
 
 impl Agent {
@@ -41,8 +199,21 @@ impl Agent {
         interrupt: InterruptSignal,
         soft_queue: SoftInterruptQueue,
     ) -> Self {
-        Self {
+        let handbacks = new_handback_map();
+        let mut worker_reg = ToolRegistry::new();
+        worker_reg.register(Arc::new(WriteFileTool::new(Arc::clone(&store), Arc::clone(&clock))));
+        worker_reg.register(Arc::new(ReadFileTool));
+        worker_reg.register(Arc::new(ListFilesTool));
+        worker_reg.register(Arc::new(FileDoneTool::new(Arc::clone(&store), Arc::clone(&clock))));
+        worker_reg.register(Arc::new(NeedAccessTool::new(Arc::clone(&store), Arc::clone(&clock))));
+        worker_reg.register(Arc::new(WaitNoteTool::new(Arc::clone(&store), Arc::clone(&clock))));
+        worker_reg.register(Arc::new(HandbackTool::new(Arc::clone(&handbacks))));
+
+        let shared = Arc::new(AgentShared {
             history_limit: history_limit.max(1),
+            front_max_steps: DEFAULT_FRONT_MAX_STEPS,
+            worker_max_steps: DEFAULT_WORKER_MAX_STEPS,
+            max_workers: DEFAULT_MAX_WORKERS,
             store,
             provider,
             channel,
@@ -50,35 +221,216 @@ impl Agent {
             interrupt,
             stop_gen: Arc::new(AtomicU64::new(0)),
             soft_queue,
+            front_tools: Mutex::new(ToolRegistry::new()),
+            worker_tools: Mutex::new(worker_reg),
+            handbacks,
+            pending_approvals: Mutex::new(HashMap::new()),
+            workers: Mutex::new(HashMap::new()),
+            task_chats: Mutex::new(HashMap::new()),
+            delivering: Mutex::new(HashSet::new()),
+            worker_sem: Arc::new(Semaphore::new(DEFAULT_MAX_WORKERS)),
+        });
+
+        let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
+        {
+            let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
+            front.register(Arc::new(DelegateTaskTool::new(Arc::clone(&ops))));
+            front.register(Arc::new(ListTasksTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(TaskStatusTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(StopTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+            front.register(Arc::new(NoteTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+            front.register(Arc::new(RedirectTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+            front.register(Arc::new(ResumeTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+            front.register(Arc::new(AskDocumentTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(WorkStateTool::new(Arc::clone(&shared.store))));
         }
+
+        Self { shared }
+    }
+
+    pub fn with_limits(
+        self,
+        front_max_steps: usize,
+        worker_max_steps: usize,
+        max_workers: usize,
+    ) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_limits must be called before cloning or running Agent")
+        });
+        inner.front_max_steps = front_max_steps.max(1);
+        inner.worker_max_steps = worker_max_steps.max(1);
+        inner.max_workers = max_workers.max(1);
+        inner.worker_sem = Arc::new(Semaphore::new(inner.max_workers));
+        let shared = Arc::new(inner);
+        // Re-bind weak ops to the newly allocated Arc.
+        let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
+        {
+            let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
+            front.register(Arc::new(DelegateTaskTool::new(Arc::clone(&ops))));
+            front.register(Arc::new(StopTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+            front.register(Arc::new(NoteTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+            front.register(Arc::new(RedirectTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+            front.register(Arc::new(ResumeTaskTool::new(
+                Arc::clone(&ops),
+                Arc::clone(&shared.store),
+            )));
+        }
+        Self { shared }
+    }
+
+    pub fn with_front_tool(self, tool: Arc<dyn Tool>) -> Self {
+        self.shared
+            .front_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .register(tool);
+        self
+    }
+
+    pub fn with_worker_tool(self, tool: Arc<dyn Tool>) -> Self {
+        self.shared
+            .worker_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .register(tool);
+        self
+    }
+
+    pub fn with_tool_deny(self, patterns: Vec<String>) -> Self {
+        self.shared
+            .front_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .with_deny_patterns(patterns.clone());
+        self.shared
+            .worker_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .with_deny_patterns(patterns);
+        self
     }
 
     pub fn stop_generation(&self) -> u64 {
-        self.stop_gen.load(Ordering::SeqCst)
+        self.shared.stop_gen.load(Ordering::SeqCst)
     }
 
     pub fn interrupt_signal(&self) -> InterruptSignal {
-        self.interrupt.clone()
+        self.shared.interrupt.clone()
+    }
+
+    pub fn soft_queue(&self) -> SoftInterruptQueue {
+        Arc::clone(&self.shared.soft_queue)
+    }
+
+    pub fn active_worker_count(&self) -> usize {
+        self.shared
+            .workers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+
+    /// Expose direct task delegation for tests and programmatic callers.
+    pub fn delegate_task_direct(
+        &self,
+        title: &str,
+        brief: &str,
+        origin_msg: Option<i64>,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        role_restricted: bool,
+    ) -> Result<i64, String> {
+        delegate_inner(
+            Arc::clone(&self.shared),
+            title,
+            brief,
+            origin_msg,
+            chat_id,
+            thread_id,
+            role_restricted,
+            None,
+        )
+    }
+
+    /// Deliver any finished tasks whose `delivered` flag is still `0`.
+    pub async fn deliver_pending_results(&self) {
+        let pending = self
+            .shared
+            .store
+            .undelivered_finished_tasks()
+            .unwrap_or_default();
+        for task in pending {
+            deliver_task_result(&self.shared, task.id).await;
+        }
+    }
+
+    /// Wait until all spawned background workers finish or `timeout` elapses.
+    pub async fn wait_for_workers(&self, timeout: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let any_live = {
+                let mut map = self
+                    .shared
+                    .workers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                map.retain(|_, h| !h.join.is_finished());
+                !map.is_empty()
+            };
+            if !any_live {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Handle one batch of inbound events and commit the channel offset only
     /// once every event in the batch has been processed.
     pub async fn process_batch(&self, events: Vec<InboundEvent>) {
-        let allowed = self.channel.allowed_users();
+        let allowed = self.shared.channel.allowed_users();
         for ev in events {
             if !allowed.is_empty() && !allowed.contains(&ev.from_id) {
                 continue;
             }
-            if let InboundKind::Message = ev.kind {
-                self.handle_message(&ev).await;
+            match &ev.kind {
+                InboundKind::Message => self.handle_message(&ev).await,
+                InboundKind::Callback { callback_id, data } => {
+                    handle_callback(&self.shared, &ev, callback_id, data).await;
+                }
+                InboundKind::ChatMemberEvent { .. } => {}
             }
         }
-        self.channel.commit_offset();
+        self.shared.channel.commit_offset();
     }
 
     /// Run long-poll loop until `shutdown` fires or the channel hits a fatal
     /// auth/conflict error.
     pub async fn run_until(&self, shutdown: InterruptSignal) -> Result<(), ChannelError> {
+        self.deliver_pending_results().await;
         let mut backoff_secs = 2u64;
         loop {
             if shutdown.is_set() {
@@ -86,7 +438,7 @@ impl Agent {
             }
             let poll_res = tokio::select! {
                 _ = shutdown.notified() => return Ok(()),
-                res = self.channel.poll() => res,
+                res = self.shared.channel.poll() => res,
             };
             match poll_res {
                 Ok(events) => {
@@ -94,12 +446,16 @@ impl Agent {
                     if !events.is_empty() {
                         self.process_batch(events).await;
                     }
+                    self.deliver_pending_results().await;
                 }
                 Err(e @ ChannelError::Unauthorized { .. }) | Err(e @ ChannelError::Conflict) => {
                     return Err(e);
                 }
                 Err(_) => {
-                    self.clock.sleep(Duration::from_secs(backoff_secs)).await;
+                    self.shared
+                        .clock
+                        .sleep(Duration::from_secs(backoff_secs))
+                        .await;
                     backoff_secs = (backoff_secs * 2).min(60);
                 }
             }
@@ -111,43 +467,146 @@ impl Agent {
         if raw_text.is_empty() {
             return;
         }
-        let now = self.clock.now_unix();
+        let now = self.shared.clock.now_unix();
         let chat_key = format!("tg:{}", ev.chat_id);
+
+        // 0. Dedupe redelivered non-edited messages across restarts.
+        if !ev.edited {
+            if let Some(mid) = ev.message_id {
+                if let Ok(false) = self.shared.store.claim_message(mid, now) {
+                    let mut fields = Map::new();
+                    fields.insert("message_id".to_string(), json!(mid));
+                    log_line(
+                        self.shared.store.data_dir(),
+                        "duplicate_update_dropped",
+                        now,
+                        fields,
+                    );
+                    return;
+                }
+            }
+        }
 
         // 1. Deterministic stop/pause interception BEFORE any model call.
         if let Some(intent) = match_stop_intent(raw_text, ev.is_forwarded()) {
-            self.stop_gen.fetch_add(1, Ordering::SeqCst);
-            self.interrupt.fire();
-            let cancelled = self.store.cancel_running_tasks(now).unwrap_or_default();
-            let reply = match (intent, cancelled.len()) {
+            self.shared.stop_gen.fetch_add(1, Ordering::SeqCst);
+            self.shared.interrupt.fire();
+            let affected = stop_or_pause_all(&self.shared, intent, now);
+            let reply = match (intent, affected.len()) {
                 (StopIntent::Stop, 0) => "Nothing is running.".to_string(),
                 (StopIntent::Stop, 1) => {
-                    format!("Stopped 1 running task: {}.", cancelled[0].title)
+                    format!("Stopped 1 running task: {}.", affected[0].title)
                 }
-                (StopIntent::Stop, n) => format!("Stopped {n} running tasks."),
+                (StopIntent::Stop, n) => {
+                    let names: Vec<&str> = affected.iter().map(|t| t.title.as_str()).collect();
+                    format!("Stopped {n} running tasks: {}.", names.join(", "))
+                }
                 (StopIntent::Pause, 0) => "Nothing is running to pause.".to_string(),
                 (StopIntent::Pause, 1) => {
-                    format!("Paused 1 running task: {}.", cancelled[0].title)
+                    format!("Paused 1 running task: {}.", affected[0].title)
                 }
-                (StopIntent::Pause, n) => format!("Paused {n} running tasks."),
+                (StopIntent::Pause, n) => {
+                    let names: Vec<&str> = affected.iter().map(|t| t.title.as_str()).collect();
+                    format!("Paused {n} running tasks: {}.", names.join(", "))
+                }
             };
             let _ = self
+                .shared
                 .store
                 .add_message(CHAT_SESSION, "user", raw_text, ev.message_id, now);
-            let mut out = OutboundMessage::plain(ev.chat_id, &reply, ev.message_id);
-            out.thread_id = ev.thread_id;
-            if let Ok(receipt) = self.channel.send(&out).await {
-                if receipt.message_id.is_some() {
-                    let _ = self.store.add_message(
-                        CHAT_SESSION,
-                        "assistant",
+            send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, true)
+                .await;
+            return;
+        }
+
+        // 1b. Deterministic targeted stop/pause ("stop the goa task", "pause desk").
+        if let Some((intent, target)) = match_targeted_stop(raw_text, ev.is_forwarded()) {
+            let active = active_tasks(self.shared.store.as_ref());
+            if !active.is_empty() {
+                if matches!(target.as_str(), "one" | "a" | "one of them" | "which one")
+                    && active.len() > 1
+                {
+                    let names: Vec<&str> = active.iter().map(|t| t.title.as_str()).collect();
+                    let verb = if intent == StopIntent::Pause { "pause" } else { "stop" };
+                    let reply = format!("Which job should I {verb}: {}?", names.join(", "));
+                    let _ = self
+                        .shared
+                        .store
+                        .add_message(CHAT_SESSION, "user", raw_text, ev.message_id, now);
+                    send_and_record(
+                        &self.shared,
+                        ev.chat_id,
+                        ev.message_id,
+                        ev.thread_id,
                         &reply,
-                        None,
-                        self.clock.now_unix(),
+                        true,
+                    )
+                    .await;
+                    return;
+                }
+                let matches: Vec<TaskRow> = active
+                    .iter()
+                    .filter(|t| {
+                        let tl = t.title.to_ascii_lowercase();
+                        tl.contains(&target) || guard::topic_overlap(&target, &t.title, &t.brief) > 0
+                    })
+                    .cloned()
+                    .collect();
+                if matches.len() == 1 {
+                    let t = &matches[0];
+                    let as_pause = intent == StopIntent::Pause;
+                    let reason = if as_pause {
+                        "paused by owner"
+                    } else {
+                        "stopped by owner"
+                    };
+                    if let Ok(title) = stop_single_task(&self.shared, t.id, reason, as_pause) {
+                        let reply = if as_pause {
+                            format!("Paused {title}.")
+                        } else {
+                            format!("Stopped {title}.")
+                        };
+                        let _ = self.shared.store.add_message(
+                            CHAT_SESSION,
+                            "user",
+                            raw_text,
+                            ev.message_id,
+                            now,
+                        );
+                        send_and_record(
+                            &self.shared,
+                            ev.chat_id,
+                            ev.message_id,
+                            ev.thread_id,
+                            &reply,
+                            true,
+                        )
+                        .await;
+                        return;
+                    }
+                } else if matches.len() > 1 {
+                    let names: Vec<&str> = matches.iter().map(|t| t.title.as_str()).collect();
+                    let verb = if intent == StopIntent::Pause { "pause" } else { "stop" };
+                    let reply = format!("Which job should I {verb}: {}?", names.join(", "));
+                    let _ = self.shared.store.add_message(
+                        CHAT_SESSION,
+                        "user",
+                        raw_text,
+                        ev.message_id,
+                        now,
                     );
+                    send_and_record(
+                        &self.shared,
+                        ev.chat_id,
+                        ev.message_id,
+                        ev.thread_id,
+                        &reply,
+                        true,
+                    )
+                    .await;
+                    return;
                 }
             }
-            return;
         }
 
         // 2. Telegram /help answers in plain words and lists no commands.
@@ -159,63 +618,1750 @@ impl Agent {
         if first_word == "/help" {
             let mut out = OutboundMessage::plain(ev.chat_id, HELP_REPLY, ev.message_id);
             out.thread_id = ev.thread_id;
-            let _ = self.channel.send(&out).await;
+            let _ = self.shared.channel.send(&out).await;
             return;
         }
 
         // 3. No commands: /start keeps its slash, every other slash word is stripped.
         let plain_text = plain_from_slash(raw_text);
+
+        // 4. Plain "What can you do?" answer (VISION V10).
+        if is_what_can_you_do(plain_text) {
+            let _ = self
+                .shared
+                .store
+                .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+            send_and_record(
+                &self.shared,
+                ev.chat_id,
+                ev.message_id,
+                ev.thread_id,
+                WHAT_CAN_YOU_DO_REPLY,
+                true,
+            )
+            .await;
+            return;
+        }
+
+        // 5. Resume parked job deterministically and confirm it resumed (VISION V27).
+        let parked = self.shared.store.tasks_by_status("parked").unwrap_or_default();
+        if !ev.is_forwarded() {
+            if let Some(rm) = is_resume_ask(plain_text, &parked) {
+                let reply = match rm {
+                    ResumeMatch::Task(t) => match resume_inner(
+                        Arc::clone(&self.shared),
+                        t.id,
+                        ev.chat_id,
+                        ev.thread_id,
+                    ) {
+                        Ok(title) => format!("Resumed {title}."),
+                        Err(e) => format!("Could not resume {}: {e}.", t.title),
+                    },
+                    ResumeMatch::Ambiguous(list) => {
+                        let names: Vec<&str> = list.iter().map(|t| t.title.as_str()).collect();
+                        format!("Which paused job should I resume: {}?", names.join(", "))
+                    }
+                };
+                let _ = self
+                    .shared
+                    .store
+                    .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+                send_and_record(
+                    &self.shared,
+                    ev.chat_id,
+                    ev.message_id,
+                    ev.thread_id,
+                    &reply,
+                    true,
+                )
+                .await;
+                return;
+            }
+        }
+
+        // 6. Status ask lists jobs by name, one line each (VISION V21, V23, V27).
+        if is_status_ask(plain_text) {
+            let reply = format_jobs_status(self.shared.store.as_ref());
+            let _ = self
+                .shared
+                .store
+                .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+            send_and_record(
+                &self.shared,
+                ev.chat_id,
+                ev.message_id,
+                ev.thread_id,
+                &reply,
+                true,
+            )
+            .await;
+            return;
+        }
+
+        // 7. Redirect: stops the old job and starts the new one, confirming both (VISION V26).
+        let running = self.shared.store.running_tasks().unwrap_or_default();
+        if !ev.is_forwarded() && !running.is_empty() {
+            if let Some(redir) = classify_redirect(plain_text, &running) {
+                let old_title = stop_single_task(
+                    &self.shared,
+                    redir.task_id,
+                    "stopped by owner (redirected)",
+                    false,
+                )
+                .unwrap_or_else(|_| redir.old_title.clone());
+                let new_title = derive_title(&redir.new_brief);
+                let reply = match delegate_inner(
+                    Arc::clone(&self.shared),
+                    &new_title,
+                    &redir.new_brief,
+                    ev.message_id,
+                    ev.chat_id,
+                    ev.thread_id,
+                    false,
+                    None,
+                ) {
+                    Ok(_) => format!("Stopped {old_title} and started {new_title}."),
+                    Err(e) => format!("Stopped {old_title}, but could not start the new job: {e}."),
+                };
+                let _ = self
+                    .shared
+                    .store
+                    .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+                send_and_record(
+                    &self.shared,
+                    ev.chat_id,
+                    ev.message_id,
+                    ev.thread_id,
+                    &reply,
+                    true,
+                )
+                .await;
+                return;
+            }
+        }
+
+        // 8. Mid-turn steering with overlap split (VISION V09, V24, V25).
+        if !ev.is_forwarded() && !running.is_empty() {
+            if let Some(steered_reply) = maybe_steer(&self.shared, plain_text, &running, now).await {
+                let _ = self
+                    .shared
+                    .store
+                    .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+                send_and_record(
+                    &self.shared,
+                    ev.chat_id,
+                    ev.message_id,
+                    ev.thread_id,
+                    &steered_reply,
+                    true,
+                )
+                .await;
+                return;
+            }
+        }
+
+        // 9. Front tool-calling turn.
         let turn_id = self
+            .shared
             .store
             .turn_start(ev.message_id, &chat_key, plain_text, now)
             .ok();
         let _ = self
+            .shared
             .store
             .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
 
-        let mut messages = vec![Message::system(SYSTEM_PROMPT)];
-        if let Ok(hist) = self.store.history(CHAT_SESSION, self.history_limit) {
-            for row in hist {
-                match row.role.as_str() {
-                    "assistant" => messages.push(Message::assistant(row.content)),
-                    _ => messages.push(Message::user(row.content)),
-                }
-            }
-        } else {
-            messages.push(Message::user(plain_text));
-        }
+        let (raw_reply, stage) = run_front_loop(&self.shared, ev, plain_text).await;
+        let store_ref = Arc::clone(&self.shared.store);
+        let reply = clean_visible(&raw_reply, self.shared.store.data_dir(), &|n| {
+            store_ref.task_get(n).ok().flatten().is_some()
+        });
 
-        let req = ChatRequest {
-            messages,
-            ..Default::default()
-        };
-
-        let (reply, stage) = match self.provider.chat(&req).await {
-            Ok(resp) => (resp.content, "answered"),
-            Err(err) => (user_facing_error(&err), "interrupted"),
-        };
-
-        let mut out = OutboundMessage::plain(ev.chat_id, &reply, ev.message_id);
-        out.thread_id = ev.thread_id;
-        let sent_ok = match self.channel.send(&out).await {
-            Ok(receipt) => receipt.message_id.is_some(),
-            Err(_) => false,
-        };
-        if sent_ok && stage == "answered" {
-            let _ = self.store.add_message(
-                CHAT_SESSION,
-                "assistant",
-                &reply,
-                None,
-                self.clock.now_unix(),
-            );
-        }
+        let sent_ok =
+            send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, stage == "answered").await;
         if let Some(tid) = turn_id {
             let _ = self
+                .shared
                 .store
                 .turn_finish(tid, if sent_ok { stage } else { "interrupted" });
         }
     }
+}
+
+fn active_tasks(store: &dyn Store) -> Vec<TaskRow> {
+    let mut out = Vec::new();
+    for st in ["running", "waiting", "stuck"] {
+        out.extend(store.tasks_by_status(st).unwrap_or_default());
+    }
+    out.sort_by_key(|t| t.id);
+    out
+}
+
+fn stop_or_pause_all(shared: &AgentShared, intent: StopIntent, now: f64) -> Vec<TaskRow> {
+    // Abort every live worker handle first so work halts immediately.
+    let handles: Vec<WorkerHandle> = {
+        let mut map = shared.workers.lock().unwrap_or_else(|e| e.into_inner());
+        map.drain().map(|(_, h)| h).collect()
+    };
+    for h in handles {
+        h.interrupt.fire();
+        h.join.abort();
+    }
+    match intent {
+        StopIntent::Stop => shared.store.cancel_running_tasks(now).unwrap_or_default(),
+        StopIntent::Pause => shared.store.park_running_tasks(now).unwrap_or_default(),
+    }
+}
+
+fn stop_single_task(
+    shared: &AgentShared,
+    task_id: i64,
+    reason: &str,
+    as_pause: bool,
+) -> Result<String, String> {
+    let handle = shared
+        .workers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&task_id);
+    let handle_title = if let Some(h) = handle {
+        h.interrupt.fire();
+        h.join.abort();
+        Some(h.title)
+    } else {
+        None
+    };
+    let now = shared.clock.now_unix();
+    if as_pause {
+        let row = shared
+            .store
+            .task_get(task_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "task not found".to_string())?;
+        shared
+            .store
+            .task_set_status(task_id, "parked", Some(reason))
+            .map_err(|e| e.to_string())?;
+        Ok(handle_title.unwrap_or(row.title))
+    } else {
+        match shared.store.cancel_task(task_id, reason, now) {
+            Ok(Some(row)) => Ok(handle_title.unwrap_or(row.title)),
+            Ok(None) => handle_title.ok_or_else(|| "task is not active".to_string()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+fn steer_inner(shared: &AgentShared, task_id: i64, note: &str) -> Result<String, String> {
+    let row = shared
+        .store
+        .task_get(task_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "task not found".to_string())?;
+    if !matches!(row.status.as_str(), "running" | "waiting" | "stuck") {
+        return Err(format!("task '{}' is not running", row.title));
+    }
+    let now = shared.clock.now_unix();
+    shared
+        .store
+        .task_note_add(task_id, note, "owner", now)
+        .map_err(|e| e.to_string())?;
+    if let Some(h) = shared
+        .workers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&task_id)
+    {
+        h.soft_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(SoftInterruptMessage {
+                content: note.to_string(),
+                urgent: true,
+                source: SoftInterruptSource::User,
+                client_id: None,
+            });
+    }
+    Ok(row.title)
+}
+
+fn delegate_inner(
+    shared: Arc<AgentShared>,
+    title: &str,
+    brief: &str,
+    origin_msg: Option<i64>,
+    chat_id: i64,
+    thread_id: Option<i64>,
+    role_restricted: bool,
+    parent_id: Option<i64>,
+) -> Result<i64, String> {
+    let now = shared.clock.now_unix();
+    let depth = if let Some(pid) = parent_id {
+        shared
+            .store
+            .task_get(pid)
+            .ok()
+            .flatten()
+            .map(|r| r.depth + 1)
+            .unwrap_or(1)
+    } else {
+        0
+    };
+    let task_id = shared
+        .store
+        .task_create(title, brief, origin_msg, depth, parent_id, now)
+        .map_err(|e| e.to_string())?;
+
+    // Isolated folder per job (VISION V58).
+    let work_dir = shared.store.data_dir().join("out").join(format!("w{task_id}"));
+    let _ = fs::create_dir_all(&work_dir);
+
+    shared
+        .task_chats
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(task_id, (chat_id, thread_id));
+
+    let start_stop_gen = shared.stop_gen.load(Ordering::SeqCst);
+    let worker_interrupt = InterruptSignal::new();
+    let worker_soft_queue = new_soft_interrupt_queue();
+    let title_owned = title.to_string();
+    let brief_owned = brief.to_string();
+
+    let shared_c = Arc::clone(&shared);
+    let wi_c = worker_interrupt.clone();
+    let wsq_c = Arc::clone(&worker_soft_queue);
+    let title_c = title_owned.clone();
+
+    let join = tokio::spawn(async move {
+        run_worker(
+            shared_c,
+            task_id,
+            title_c,
+            brief_owned,
+            origin_msg,
+            chat_id,
+            thread_id,
+            role_restricted,
+            start_stop_gen,
+            wi_c,
+            wsq_c,
+        )
+        .await;
+    });
+
+    shared
+        .workers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            task_id,
+            WorkerHandle {
+                title: title_owned,
+                interrupt: worker_interrupt,
+                soft_queue: worker_soft_queue,
+                join,
+            },
+        );
+    Ok(task_id)
+}
+
+fn resume_inner(
+    shared: Arc<AgentShared>,
+    task_id: i64,
+    chat_id: i64,
+    thread_id: Option<i64>,
+) -> Result<String, String> {
+    let row = shared
+        .store
+        .task_get(task_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "task not found".to_string())?;
+    if !matches!(row.status.as_str(), "parked" | "blocked") {
+        return Err(format!("task '{}' is {}", row.title, row.status));
+    }
+    shared
+        .store
+        .task_set_status(task_id, "running", Some("resumed"))
+        .map_err(|e| e.to_string())?;
+
+    let work_dir = shared.store.data_dir().join("out").join(format!("w{task_id}"));
+    let _ = fs::create_dir_all(&work_dir);
+    shared
+        .task_chats
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(task_id, (chat_id, thread_id));
+
+    let start_stop_gen = shared.stop_gen.load(Ordering::SeqCst);
+    let worker_interrupt = InterruptSignal::new();
+    let worker_soft_queue = new_soft_interrupt_queue();
+    let title_owned = row.title.clone();
+    let brief_owned = row.brief.clone();
+    let origin_msg = row.origin_msg;
+
+    let shared_c = Arc::clone(&shared);
+    let wi_c = worker_interrupt.clone();
+    let wsq_c = Arc::clone(&worker_soft_queue);
+    let title_c = title_owned.clone();
+
+    let join = tokio::spawn(async move {
+        run_worker(
+            shared_c,
+            task_id,
+            title_c,
+            brief_owned,
+            origin_msg,
+            chat_id,
+            thread_id,
+            false,
+            start_stop_gen,
+            wi_c,
+            wsq_c,
+        )
+        .await;
+    });
+
+    shared
+        .workers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            task_id,
+            WorkerHandle {
+                title: title_owned.clone(),
+                interrupt: worker_interrupt,
+                soft_queue: worker_soft_queue,
+                join,
+            },
+        );
+    Ok(title_owned)
+}
+
+/// Steering decision matching VISION V25 & `test_a_steer_is_split_by_overlap.py`.
+/// Returns `Some(confirmation_reply)` only when folded into a running job.
+async fn maybe_steer(
+    shared: &AgentShared,
+    text: &str,
+    running: &[TaskRow],
+    now: f64,
+) -> Option<String> {
+    let best = running
+        .iter()
+        .max_by_key(|t| guard::topic_overlap(text, &t.title, &t.brief))?;
+    if !should_consult_steer_judge(text, &best.title, &best.brief) {
+        let mut fields = Map::new();
+        fields.insert("task".to_string(), json!(best.id));
+        log_line(shared.store.data_dir(), "steer_skipped_new_topic", now, fields);
+        return None;
+    }
+
+    let judge_prompt = format!(
+        "Running task: {}\nBrief: {}\nOwner message: {}\nIs he AMENDING that task, asking a separate QUESTION, or starting NEW work?",
+        best.title, best.brief, text
+    );
+    let req = ChatRequest {
+        messages: vec![
+            Message::system(STEER_JUDGE_PROMPT),
+            Message::user(judge_prompt),
+        ],
+        light: true,
+        ..Default::default()
+    };
+
+    // Match Python: silent judge retries once; silence or error defaults to NEW.
+    let mut verdict = String::new();
+    for attempt in 0..2 {
+        match shared.provider.chat(&req).await {
+            Ok(resp) => {
+                verdict = resp.content.trim().to_ascii_uppercase();
+                if !verdict.is_empty() {
+                    break;
+                }
+                if attempt == 1 {
+                    let mut fields = Map::new();
+                    fields.insert("task".to_string(), json!(best.id));
+                    log_line(
+                        shared.store.data_dir(),
+                        "steer_judge_empty_again",
+                        shared.clock.now_unix(),
+                        fields,
+                    );
+                }
+            }
+            Err(err) => {
+                let mut fields = Map::new();
+                fields.insert("task".to_string(), json!(best.id));
+                fields.insert("error".to_string(), json!(err.to_string()));
+                log_line(
+                    shared.store.data_dir(),
+                    "steer_judge_error",
+                    shared.clock.now_unix(),
+                    fields,
+                );
+                return None;
+            }
+        }
+    }
+
+    let first = verdict
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| !c.is_ascii_alphabetic());
+    if first == "AMEND" || first == "YES" {
+        if let Ok(title) = steer_inner(shared, best.id, text) {
+            return Some(format!("Added that to {title}."));
+        }
+    }
+    None
+}
+
+async fn run_front_loop(
+    shared: &AgentShared,
+    ev: &InboundEvent,
+    plain_text: &str,
+) -> (String, &'static str) {
+    let status_block = format_jobs_status(shared.store.as_ref());
+    let sys = format!("{SYSTEM_PROMPT}\n\nCurrent jobs:\n{status_block}");
+    let mut messages = vec![Message::system(sys)];
+
+    if let Ok(hist) = shared.store.history(CHAT_SESSION, shared.history_limit) {
+        for row in hist {
+            match row.role.as_str() {
+                "assistant" => messages.push(Message::assistant(row.content)),
+                _ => messages.push(Message::user(row.content)),
+            }
+        }
+    } else {
+        messages.push(Message::user(plain_text));
+    }
+
+    // Document follow-up grounding (VISION V17): inject passages from recently
+    // delivered documents so the model answers directly from the document.
+    if is_doc_followup(plain_text) {
+        let fts = fts_query_from_text(plain_text);
+        let mut hits = shared.store.search_documents(&fts, 5).unwrap_or_default();
+        if hits.is_empty() {
+            if let Some(last) = shared
+                .store
+                .recent_sent_files(1)
+                .unwrap_or_default()
+                .first()
+            {
+                hits = shared
+                    .store
+                    .recent_document_chunks(&last.name, 5)
+                    .unwrap_or_default();
+            }
+        }
+        if !hits.is_empty() {
+            let block: Vec<String> = hits
+                .iter()
+                .map(|c| format!("[{} page {}] {}", c.document, c.page, c.text.trim()))
+                .collect();
+            messages.push(Message::system(format!(
+                "Delivered document passages (answer directly from these; never ask the owner for anything they already hold):\n{}",
+                block.join("\n")
+            )));
+        }
+    }
+
+    let front_specs: Vec<ToolSpec> = shared
+        .front_tools
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .specs(false);
+    let ctx = ToolContext::front(
+        shared.store.data_dir().to_path_buf(),
+        ev.chat_id,
+        ev.message_id,
+        ev.thread_id,
+    );
+
+    let mut repeat = RepeatGuard::new();
+    let mut tools_called: Vec<String> = Vec::new();
+    let mut any_tool_ok = false;
+    let mut error_streak = 0usize;
+    let mut last_tool_outcome: Option<(String, String)> = None;
+    let mut final_reply: Option<String> = None;
+    let mut ran_out_of_steps = false;
+
+    for step in 0..shared.front_max_steps {
+        let req = ChatRequest {
+            messages: messages.clone(),
+            tools: front_specs.clone(),
+            ..Default::default()
+        };
+        let resp = match shared.provider.chat(&req).await {
+            Ok(r) => r,
+            Err(err) => {
+                if step == 0 {
+                    return (user_facing_error(&err), "interrupted");
+                }
+                let fallback = compose_stopped_line(
+                    None,
+                    last_tool_outcome.as_ref(),
+                    Some(&user_facing_error(&err)),
+                );
+                return (fallback, "interrupted");
+            }
+        };
+
+        if resp.tool_calls.is_empty() {
+            final_reply = Some(resp.content);
+            break;
+        }
+
+        messages.push(Message::assistant_with_tools(
+            resp.content,
+            resp.tool_calls.clone(),
+        ));
+        let mut hit_block = false;
+        for (idx, call) in resp.tool_calls.iter().enumerate() {
+            let name = call.function.name.as_str();
+            let raw_args = call.function.arguments.as_str();
+            match repeat.check_before_call(name, raw_args) {
+                RepeatVerdict::AlreadyRan(msg) => {
+                    messages.push(Message::tool(call.id.clone(), msg));
+                    continue;
+                }
+                RepeatVerdict::Block(msg) => {
+                    messages.push(Message::tool(call.id.clone(), msg));
+                    for rem in &resp.tool_calls[idx + 1..] {
+                        messages.push(Message::tool(
+                            rem.id.clone(),
+                            "[Skipped: repeated call blocked]",
+                        ));
+                    }
+                    hit_block = true;
+                    break;
+                }
+                RepeatVerdict::Allow => {}
+            }
+
+            if !tools_called.contains(&name.to_string()) {
+                tools_called.push(name.to_string());
+            }
+            let parsed_args = parse_tool_args(raw_args);
+            let tool = shared
+                .front_tools
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(name);
+            let deny_pat = shared
+                .front_tools
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .deny_match(name)
+                .map(ToString::to_string);
+            let result_res = if let Some(pat) = deny_pat {
+                Err(stick_core::ToolError::Denied(format!(
+                    "tool '{name}' is switched off by deny pattern '{pat}'"
+                )))
+            } else if let Some(t) = tool {
+                t.call(parsed_args, &ctx).await
+            } else {
+                Err(stick_core::ToolError::Failed(format!("unknown tool '{name}'")))
+            };
+            let (out_text, ok) = match result_res {
+                Ok(out) => (out.text, out.ok),
+                Err(e) => (format!("error: {e}"), false),
+            };
+            repeat.record_outcome(name, raw_args, ok);
+            if ok {
+                any_tool_ok = true;
+                error_streak = 0;
+            } else {
+                error_streak += 1;
+            }
+            last_tool_outcome = Some((name.to_string(), first_clause(&out_text)));
+            messages.push(Message::tool(call.id.clone(), out_text));
+        }
+
+        if hit_block || error_streak >= MAX_ERROR_STREAK {
+            break;
+        }
+        if step + 1 == shared.front_max_steps {
+            ran_out_of_steps = true;
+        }
+    }
+
+    let delegated = take_delegated_titles(&ctx);
+
+    let mut reply = if let Some(text) = final_reply {
+        text
+    } else {
+        // Closing turn with no tools (repeat break, error streak, or step cap).
+        let cap_prompt = if repeat.repeat_broken {
+            "No more tool calls. You got stuck repeating the same call. Answer now with whatever you found and say what got stuck."
+        } else if error_streak >= MAX_ERROR_STREAK {
+            "No more tool calls. Tool calls kept failing. Answer now with what happened and what is missing."
+        } else {
+            "You ran out of steps. Do not call any more tools. Answer now with what you produced and what is missing."
+        };
+        messages.push(Message::user(cap_prompt));
+        let close_req = ChatRequest {
+            messages: messages.clone(),
+            tools: Vec::new(),
+            ..Default::default()
+        };
+        let closed = shared
+            .provider
+            .chat(&close_req)
+            .await
+            .ok()
+            .map(|r| r.content)
+            .unwrap_or_default();
+        if !closed.trim().is_empty() && needs_bounce(&closed).is_none() {
+            closed
+        } else {
+            let mut line = if repeat.repeat_broken {
+                let tool = repeat
+                    .last_repeated_tool
+                    .as_deref()
+                    .unwrap_or("the same tool");
+                format!("I got stuck on the same call ({tool}) and could not finish.")
+            } else if ran_out_of_steps || error_streak >= MAX_ERROR_STREAK {
+                let listed = if tools_called.is_empty() {
+                    "no tools".to_string()
+                } else {
+                    tools_called.join(", ")
+                };
+                if !any_tool_ok {
+                    format!("I ran out of steps (tried {listed}); nothing was done.")
+                } else {
+                    format!("I ran out of steps after calling {listed}.")
+                }
+            } else {
+                compose_stopped_line(None, last_tool_outcome.as_ref(), None)
+            };
+            if is_status_ask(plain_text) {
+                line.push('\n');
+                line.push_str(&format_jobs_status(shared.store.as_ref()));
+            }
+            line
+        }
+    };
+
+    // VISION V20: always acknowledge a handoff in words immediately, naming what
+    // it is taking on (even if the model returned empty or a generic "on it").
+    if !delegated.is_empty() {
+        let low = reply.to_ascii_lowercase();
+        let names_all = delegated
+            .iter()
+            .all(|t| low.contains(&t.to_ascii_lowercase()));
+        if reply.trim().is_empty() || needs_bounce(&reply).is_some() || !names_all {
+            if delegated.len() == 1 {
+                reply = format!(
+                    "Taking on: {}. I'll send the result when it's ready.",
+                    delegated[0]
+                );
+            } else {
+                reply = format!(
+                    "Taking on: {}. I'll send each result when it's ready.",
+                    delegated.join(", ")
+                );
+            }
+        }
+        return (reply, "answered");
+    }
+
+    // VISION V12, V13, V14, V15, V16: bounce short empty/done/promise once.
+    if let Some(reason) = needs_bounce(&reply) {
+        messages.push(Message::assistant(reply));
+        messages.push(Message::user(reason.bounce_prompt()));
+        let bounce_req = ChatRequest {
+            messages,
+            tools: Vec::new(),
+            ..Default::default()
+        };
+        let second = shared
+            .provider
+            .chat(&bounce_req)
+            .await
+            .ok()
+            .map(|r| r.content)
+            .unwrap_or_default();
+        if needs_bounce(&second).is_none() {
+            return (second, "answered");
+        }
+        let fallback = compose_stopped_line(Some(reason), last_tool_outcome.as_ref(), None);
+        return (fallback, "answered");
+    }
+
+    (reply, "answered")
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_worker(
+    shared: Arc<AgentShared>,
+    task_id: i64,
+    title: String,
+    brief: String,
+    origin_msg: Option<i64>,
+    chat_id: i64,
+    thread_id: Option<i64>,
+    role_restricted: bool,
+    start_stop_gen: u64,
+    worker_interrupt: InterruptSignal,
+    worker_soft_queue: SoftInterruptQueue,
+) {
+    let is_stopped = || {
+        worker_interrupt.is_set() || shared.stop_gen.load(Ordering::SeqCst) != start_stop_gen
+    };
+
+    // Wait for a worker slot; report waiting truthfully if all slots are busy.
+    let _permit = match Arc::clone(&shared.worker_sem).try_acquire_owned() {
+        Ok(p) => p,
+        Err(_) => {
+            let cause = format!(
+                "waiting for a free worker slot (max {} running)",
+                shared.max_workers
+            );
+            let _ = shared.store.task_set_status(task_id, "waiting", Some(&cause));
+            let _ = shared
+                .store
+                .task_note_add(task_id, &cause, "wait", shared.clock.now_unix());
+            let acquired = tokio::select! {
+                _ = worker_interrupt.notified() => None,
+                p = Arc::clone(&shared.worker_sem).acquire_owned() => p.ok(),
+            };
+            let Some(p) = acquired else {
+                remove_worker_handle(&shared, task_id);
+                return;
+            };
+            if is_stopped() {
+                remove_worker_handle(&shared, task_id);
+                return;
+            }
+            let _ = shared.store.task_set_status(task_id, "running", None);
+            p
+        }
+    };
+
+    if is_stopped() {
+        remove_worker_handle(&shared, task_id);
+        return;
+    }
+
+    let work_dir = shared.store.data_dir().join("out").join(format!("w{task_id}"));
+    let _ = fs::create_dir_all(&work_dir);
+
+    let ctx = ToolContext::worker(
+        shared.store.data_dir().to_path_buf(),
+        work_dir,
+        task_id,
+        origin_msg,
+        chat_id,
+        thread_id,
+        role_restricted,
+    );
+
+    let worker_specs: Vec<ToolSpec> = shared
+        .worker_tools
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .specs(false);
+
+    let mut messages = vec![
+        Message::system(WORKER_SYSTEM_PROMPT),
+        Message::user(format!("Task: {title}\nBrief: {brief}")),
+    ];
+
+    let mut repeat = RepeatGuard::new();
+    let mut tools_called: Vec<String> = Vec::new();
+    let mut any_tool_ok = false;
+    let mut error_streak = 0usize;
+    let mut last_tool_outcome: Option<(String, String)> = None;
+    let mut used_need_access = false;
+    let mut used_wait_note = false;
+    let mut final_text: Option<String> = None;
+    let mut ran_out_of_steps = false;
+    let mut seen_notes: HashSet<String> = HashSet::new();
+
+    for step in 0..shared.worker_max_steps {
+        if is_stopped() {
+            remove_worker_handle(&shared, task_id);
+            return;
+        }
+        // Point D: drain steering notes before the next model call.
+        if drain_worker_notes(
+            &shared.store,
+            task_id,
+            &worker_soft_queue,
+            &mut seen_notes,
+            &mut messages,
+        ) {
+            remove_worker_handle(&shared, task_id);
+            return;
+        }
+
+        let req = ChatRequest {
+            messages: messages.clone(),
+            tools: worker_specs.clone(),
+            background: true,
+            ..Default::default()
+        };
+        let resp = tokio::select! {
+            _ = worker_interrupt.notified() => {
+                remove_worker_handle(&shared, task_id);
+                return;
+            }
+            res = shared.provider.chat(&req) => res,
+        };
+        let resp = match resp {
+            Ok(r) => r,
+            Err(err) => {
+                last_tool_outcome = Some(("model".to_string(), user_facing_error(&err)));
+                break;
+            }
+        };
+
+        if is_stopped() {
+            remove_worker_handle(&shared, task_id);
+            return;
+        }
+
+        if resp.tool_calls.is_empty() {
+            // Point B: fold any steering note that landed while the model ran.
+            let mut steered_notes = Vec::new();
+            let stop_hit = collect_worker_notes(
+                &shared.store,
+                task_id,
+                &worker_soft_queue,
+                &mut seen_notes,
+                &mut steered_notes,
+            );
+            if stop_hit {
+                remove_worker_handle(&shared, task_id);
+                return;
+            }
+            if !steered_notes.is_empty() {
+                if !resp.content.trim().is_empty() {
+                    messages.push(Message::assistant(resp.content));
+                }
+                for n in steered_notes {
+                    messages.push(Message::user(format!("Update from the owner: {n}")));
+                }
+                continue;
+            }
+            final_text = Some(resp.content);
+            break;
+        }
+
+        messages.push(Message::assistant_with_tools(
+            resp.content,
+            resp.tool_calls.clone(),
+        ));
+        let mut hit_block = false;
+        for (idx, call) in resp.tool_calls.iter().enumerate() {
+            if is_stopped() {
+                remove_worker_handle(&shared, task_id);
+                return;
+            }
+            // Point C: skip remaining tools in batch if an urgent steer arrived.
+            if idx > 0 && has_urgent_note(&worker_soft_queue) {
+                for rem in &resp.tool_calls[idx..] {
+                    messages.push(Message::tool(rem.id.clone(), "[Skipped: user interrupted]"));
+                }
+                if drain_worker_notes(
+                    &shared.store,
+                    task_id,
+                    &worker_soft_queue,
+                    &mut seen_notes,
+                    &mut messages,
+                ) {
+                    remove_worker_handle(&shared, task_id);
+                    return;
+                }
+                break;
+            }
+
+            let name = call.function.name.as_str();
+            let raw_args = call.function.arguments.as_str();
+            match repeat.check_before_call(name, raw_args) {
+                RepeatVerdict::AlreadyRan(msg) => {
+                    let _ = shared.store.task_event_add(
+                        task_id,
+                        "repeat_warn",
+                        name,
+                        false,
+                        Some(&msg),
+                        shared.clock.now_unix(),
+                    );
+                    messages.push(Message::tool(call.id.clone(), msg));
+                    continue;
+                }
+                RepeatVerdict::Block(msg) => {
+                    let _ = shared.store.task_event_add(
+                        task_id,
+                        "repeat_block",
+                        name,
+                        false,
+                        Some(&msg),
+                        shared.clock.now_unix(),
+                    );
+                    messages.push(Message::tool(call.id.clone(), msg));
+                    for rem in &resp.tool_calls[idx + 1..] {
+                        messages.push(Message::tool(
+                            rem.id.clone(),
+                            "[Skipped: repeated call blocked]",
+                        ));
+                    }
+                    hit_block = true;
+                    break;
+                }
+                RepeatVerdict::Allow => {}
+            }
+
+            if !tools_called.contains(&name.to_string()) {
+                tools_called.push(name.to_string());
+            }
+            let parsed_args = parse_tool_args(raw_args);
+
+            let deny_pat = shared
+                .worker_tools
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .deny_match(name)
+                .map(ToString::to_string);
+            if let Some(pat) = deny_pat {
+                let err_msg = format!(
+                    "error: denied: tool '{name}' is switched off by deny pattern '{pat}'"
+                );
+                repeat.record_outcome(name, raw_args, false);
+                let _ = shared.store.task_event_add(
+                    task_id,
+                    "tool",
+                    name,
+                    false,
+                    Some(&first_clause(&err_msg)),
+                    shared.clock.now_unix(),
+                );
+                error_streak += 1;
+                last_tool_outcome = Some((name.to_string(), first_clause(&err_msg)));
+                messages.push(Message::tool(call.id.clone(), err_msg));
+                continue;
+            }
+
+            // Role handoff (VISION V28): restricted worker or front-only tool
+            // hands off to the front role rather than failing or escalating.
+            let worker_has = shared
+                .worker_tools
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .has(name);
+            let front_has = shared
+                .front_tools
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .has(name);
+            if (!worker_has && front_has) || (ctx.role_restricted && name == "browser_open") {
+                let needs_owner = ctx.role_restricted && name == "browser_open";
+                shared
+                    .handbacks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(task_id)
+                    .or_default()
+                    .push(PendingHandback {
+                        task_id,
+                        tool_name: name.to_string(),
+                        args: parsed_args,
+                        reason: "outside worker role".to_string(),
+                        needs_owner,
+                    });
+                let handed = format!(
+                    "Handed {name} off to the {} role. Finish your part and report.",
+                    if needs_owner { "owner" } else { "front" }
+                );
+                repeat.record_outcome(name, raw_args, true);
+                any_tool_ok = true;
+                error_streak = 0;
+                last_tool_outcome = Some((name.to_string(), first_clause(&handed)));
+                messages.push(Message::tool(call.id.clone(), handed));
+                continue;
+            }
+
+            let tool = shared
+                .worker_tools
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(name);
+            let res = if let Some(t) = tool {
+                t.call(parsed_args, &ctx).await
+            } else {
+                Err(stick_core::ToolError::Failed(format!("unknown tool '{name}'")))
+            };
+
+            let (out_text, ok) = match res {
+                Ok(out) => (out.text, out.ok),
+                Err(e) => (format!("error: {e}"), false),
+            };
+            repeat.record_outcome(name, raw_args, ok);
+            let _ = shared.store.task_event_add(
+                task_id,
+                "tool",
+                name,
+                ok,
+                Some(&first_clause(&out_text)),
+                shared.clock.now_unix(),
+            );
+            if ok {
+                any_tool_ok = true;
+                error_streak = 0;
+                if name == "need_access" {
+                    used_need_access = true;
+                }
+                if name == "wait_note" {
+                    used_wait_note = true;
+                }
+            } else {
+                error_streak += 1;
+            }
+            last_tool_outcome = Some((name.to_string(), first_clause(&out_text)));
+            messages.push(Message::tool(call.id.clone(), out_text));
+        }
+
+        if hit_block || error_streak >= MAX_ERROR_STREAK {
+            break;
+        }
+        if step + 1 == shared.worker_max_steps {
+            ran_out_of_steps = true;
+        }
+    }
+
+    if is_stopped() {
+        remove_worker_handle(&shared, task_id);
+        return;
+    }
+
+    let produced: Vec<String> = ctx
+        .produced_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|s| !s.starts_with("__delegated__:"))
+        .cloned()
+        .collect();
+
+    let mut used_closing_turn = false;
+    let mut raw_body = if let Some(text) = final_text {
+        text
+    } else {
+        used_closing_turn = true;
+        let prompt = if repeat.repeat_broken {
+            "No more tool calls. You kept repeating the same call. Write your final report with whatever you produced so far and state what kept repeating and what is missing."
+        } else if error_streak >= MAX_ERROR_STREAK {
+            "No more tool calls. Tool calls kept failing. Write your final report with whatever you produced so far and state the last error and what is missing."
+        } else {
+            "You ran out of steps. Do not call any more tools. Write your final report now with whatever you produced so far, and state clearly what is still missing."
+        };
+        messages.push(Message::user(prompt));
+        let close_req = ChatRequest {
+            messages: messages.clone(),
+            tools: Vec::new(),
+            background: true,
+            ..Default::default()
+        };
+        let closed = tokio::select! {
+            _ = worker_interrupt.notified() => {
+                remove_worker_handle(&shared, task_id);
+                return;
+            }
+            res = shared.provider.chat(&close_req) => res.ok().map(|r| r.content).unwrap_or_default(),
+        };
+        if !closed.trim().is_empty() && needs_bounce(&closed).is_none() {
+            closed
+        } else {
+            synthesize_worker_report(
+                &title,
+                &produced,
+                &tools_called,
+                any_tool_ok,
+                last_tool_outcome.as_ref(),
+                repeat.repeat_broken,
+                repeat.last_repeated_tool.as_deref(),
+                ran_out_of_steps,
+                error_streak >= MAX_ERROR_STREAK,
+            )
+        }
+    };
+
+    if is_stopped() {
+        remove_worker_handle(&shared, task_id);
+        return;
+    }
+
+    // Parse optional STATUS line before running handbacks and bounce checks.
+    let (tag, stripped_body) = strip_status_line(&raw_body);
+    raw_body = stripped_body;
+
+    // Run queued role handbacks (VISION V28).
+    let (handback_notes, waiting_on_owner) =
+        run_handbacks(&shared, task_id, &title, chat_id, thread_id).await;
+    if !handback_notes.is_empty() {
+        if raw_body.trim().is_empty() {
+            raw_body = handback_notes.join(" ");
+        } else {
+            raw_body = format!("{raw_body}\n{}", handback_notes.join(" "));
+        }
+    }
+
+    // Clarifying questions are real answers and delivered verbatim (VISION V15, V86).
+    let (final_status, result_kind, mut final_body) = if is_clarifying_question(&raw_body) {
+        ("done", "question", raw_body)
+    } else {
+        let mut status = match tag {
+            Some(t) => t.as_str(),
+            None if waiting_on_owner => "waiting",
+            None if used_need_access => "blocked",
+            None if used_wait_note => "waiting",
+            None if repeat.repeat_broken && produced.is_empty() => "blocked",
+            None if ran_out_of_steps => "partial",
+            None if error_streak >= MAX_ERROR_STREAK && produced.is_empty() => "failed",
+            None => "done",
+        };
+        if used_need_access {
+            status = "blocked";
+        }
+        let body = if !used_closing_turn
+            && !matches!(status, "blocked" | "waiting" | "stuck")
+        {
+            if let Some(reason) = needs_bounce(&raw_body) {
+                let _ = shared
+                    .store
+                    .kv_set(&format!("empty_bounce:{task_id}"), "1");
+                messages.push(Message::assistant(raw_body));
+                messages.push(Message::user(reason.bounce_prompt()));
+                let bounce_req = ChatRequest {
+                    messages,
+                    tools: Vec::new(),
+                    background: true,
+                    ..Default::default()
+                };
+                let second = shared
+                    .provider
+                    .chat(&bounce_req)
+                    .await
+                    .ok()
+                    .map(|r| strip_status_line(&r.content).1)
+                    .unwrap_or_default();
+                if needs_bounce(&second).is_none() {
+                    second
+                } else {
+                    compose_stopped_line(Some(reason), last_tool_outcome.as_ref(), None)
+                }
+            } else {
+                raw_body
+            }
+        } else {
+            raw_body
+        };
+        (status, "result", body)
+    };
+
+    if is_stopped() {
+        remove_worker_handle(&shared, task_id);
+        return;
+    }
+
+    // Refuse to overwrite an owner-stopped/parked task.
+    if let Ok(Some(cur)) = shared.store.task_get(task_id) {
+        if matches!(cur.status.as_str(), "cancelled" | "parked") {
+            remove_worker_handle(&shared, task_id);
+            return;
+        }
+    }
+
+    if final_body.trim().is_empty() {
+        final_body = compose_stopped_line(None, last_tool_outcome.as_ref(), None);
+    }
+
+    let files_json = serde_json::to_string(&produced).unwrap_or_else(|_| "[]".to_string());
+    let now = shared.clock.now_unix();
+    let _ = shared
+        .store
+        .task_finish(task_id, final_status, &final_body, &files_json, result_kind, now);
+
+    remove_worker_handle(&shared, task_id);
+    deliver_task_result(&shared, task_id).await;
+}
+
+/// Execute role handbacks queued by a worker, recording who did what in
+/// `task_notes` (kind = `"handback"`) per VISION V28.
+async fn run_handbacks(
+    shared: &AgentShared,
+    task_id: i64,
+    task_title: &str,
+    chat_id: i64,
+    thread_id: Option<i64>,
+) -> (Vec<String>, bool) {
+    let pending = shared
+        .handbacks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&task_id)
+        .unwrap_or_default();
+    if pending.is_empty() {
+        return (Vec::new(), false);
+    }
+    let mut sentences = Vec::new();
+    let mut waiting_on_owner = false;
+    let front_ctx = ToolContext::front(
+        shared.store.data_dir().to_path_buf(),
+        chat_id,
+        None,
+        thread_id,
+    );
+
+    for (idx, hb) in pending.into_iter().enumerate() {
+        let now = shared.clock.now_unix();
+        if hb.needs_owner {
+            waiting_on_owner = true;
+            let ap_id = format!("ap-{task_id}-{idx}");
+            let note = format!(
+                "Handed off {} (waiting on your tap: {}).",
+                hb.tool_name, hb.reason
+            );
+            let _ = shared.store.task_note_add(task_id, &note, "handback", now);
+            shared
+                .pending_approvals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    ap_id.clone(),
+                    PendingOwnerApproval {
+                        task_id,
+                        chat_id,
+                        thread_id,
+                        handback: hb.clone(),
+                    },
+                );
+            let mut card = OutboundMessage::plain(
+                chat_id,
+                format!(
+                    "{task_title} needs {} for one step ({}). Approve?",
+                    hb.tool_name, hb.reason
+                ),
+                None,
+            );
+            card.thread_id = thread_id;
+            card.buttons = vec![
+                Button {
+                    label: "Approve".to_string(),
+                    callback_data: format!("ap:{ap_id}"),
+                },
+                Button {
+                    label: "Deny".to_string(),
+                    callback_data: format!("deny:{ap_id}"),
+                },
+            ];
+            let _ = shared.channel.send(&card).await;
+            sentences.push(format!("{} is waiting on your tap.", hb.tool_name));
+            continue;
+        }
+
+        let tool = shared
+            .front_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&hb.tool_name);
+        let deny_pat = shared
+            .front_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .deny_match(&hb.tool_name)
+            .map(ToString::to_string);
+        let res = if let Some(pat) = deny_pat {
+            Err(stick_core::ToolError::Denied(format!(
+                "tool '{}' is switched off by deny pattern '{pat}'",
+                hb.tool_name
+            )))
+        } else if let Some(t) = tool {
+            t.call(hb.args, &front_ctx).await
+        } else {
+            Err(stick_core::ToolError::Failed(format!(
+                "no front tool named '{}'",
+                hb.tool_name
+            )))
+        };
+        match res {
+            Ok(out) if out.ok => {
+                let note = format!(
+                    "Front role handled {}; I did it: {}",
+                    hb.tool_name,
+                    first_clause(&out.text)
+                );
+                let _ = shared.store.task_note_add(task_id, &note, "handback", now);
+                sentences.push(format!("I took care of {} myself.", hb.tool_name));
+            }
+            Ok(out) => {
+                let note = format!(
+                    "Front role tried {}; it failed: {}",
+                    hb.tool_name,
+                    first_clause(&out.text)
+                );
+                let _ = shared.store.task_note_add(task_id, &note, "handback", now);
+                sentences.push(format!(
+                    "Tried {}, but it failed: {}.",
+                    hb.tool_name,
+                    first_clause(&out.text)
+                ));
+            }
+            Err(err) => {
+                let note = format!(
+                    "Front role tried {}; it failed: {}",
+                    hb.tool_name,
+                    first_clause(&err.to_string())
+                );
+                let _ = shared.store.task_note_add(task_id, &note, "handback", now);
+                sentences.push(format!(
+                    "Tried {}, but it failed: {}.",
+                    hb.tool_name,
+                    first_clause(&err.to_string())
+                ));
+            }
+        }
+    }
+    (sentences, waiting_on_owner)
+}
+
+async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &str, data: &str) {
+    let (approved, ap_id) = if let Some(id) = data.strip_prefix("ap:") {
+        (true, id)
+    } else if let Some(id) = data.strip_prefix("deny:") {
+        (false, id)
+    } else {
+        let _ = shared.channel.answer_callback(callback_id, "Ignored.").await;
+        return;
+    };
+
+    let pending = shared
+        .pending_approvals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(ap_id);
+    let Some(item) = pending else {
+        let _ = shared
+            .channel
+            .answer_callback(callback_id, "Already handled.")
+            .await;
+        return;
+    };
+    let now = shared.clock.now_unix();
+    if !approved {
+        let _ = shared.channel.answer_callback(callback_id, "Denied.").await;
+        let note = format!("Owner denied {}.", item.handback.tool_name);
+        let _ = shared
+            .store
+            .task_note_add(item.task_id, &note, "handback", now);
+        send_and_record(
+            shared,
+            item.chat_id,
+            None,
+            item.thread_id,
+            &format!("Okay, I skipped {}.", item.handback.tool_name),
+            true,
+        )
+        .await;
+        let _ = shared
+            .store
+            .task_set_status(item.task_id, "done", Some("owner skipped handoff step"));
+        return;
+    }
+
+    let _ = shared
+        .channel
+        .answer_callback(callback_id, "Approved.")
+        .await;
+    let front_ctx = ToolContext::front(
+        shared.store.data_dir().to_path_buf(),
+        item.chat_id,
+        ev.message_id,
+        item.thread_id,
+    );
+    let tool = shared
+        .front_tools
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&item.handback.tool_name);
+    let msg = match tool {
+        Some(t) => match t.call(item.handback.args, &front_ctx).await {
+            Ok(out) if out.ok => {
+                let note = format!(
+                    "Owner approved {}; I did it: {}",
+                    item.handback.tool_name,
+                    first_clause(&out.text)
+                );
+                let _ = shared
+                    .store
+                    .task_note_add(item.task_id, &note, "handback", now);
+                let _ = shared
+                    .store
+                    .task_set_status(item.task_id, "done", Some(&out.text));
+                format!("Approved and ran {}: {}", item.handback.tool_name, out.text)
+            }
+            Ok(out) => {
+                let note = format!(
+                    "Owner approved {}; it failed: {}",
+                    item.handback.tool_name,
+                    first_clause(&out.text)
+                );
+                let _ = shared
+                    .store
+                    .task_note_add(item.task_id, &note, "handback", now);
+                let _ = shared
+                    .store
+                    .task_set_status(item.task_id, "blocked", Some(&out.text));
+                format!("Tried {} after approval, but it failed: {}", item.handback.tool_name, out.text)
+            }
+            Err(e) => {
+                let note = format!(
+                    "Owner approved {}; it failed: {}",
+                    item.handback.tool_name,
+                    first_clause(&e.to_string())
+                );
+                let _ = shared
+                    .store
+                    .task_note_add(item.task_id, &note, "handback", now);
+                let _ = shared
+                    .store
+                    .task_set_status(item.task_id, "blocked", Some(&e.to_string()));
+                format!("Tried {} after approval, but it failed: {e}", item.handback.tool_name)
+            }
+        },
+        None => format!("No front tool named '{}'.", item.handback.tool_name),
+    };
+    send_and_record(shared, item.chat_id, None, item.thread_id, &msg, true).await;
+}
+
+/// Automatic one-per-job delivery (VISION V15, V22, V23, V67).
+async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
+    {
+        let mut set = shared.delivering.lock().unwrap_or_else(|e| e.into_inner());
+        if !set.insert(task_id) {
+            return;
+        }
+    }
+
+    let task = shared.store.task_get(task_id).ok().flatten();
+    let Some(task) = task else {
+        shared
+            .delivering
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&task_id);
+        return;
+    };
+    if task.delivered || matches!(task.status.as_str(), "cancelled" | "parked" | "running") {
+        shared
+            .delivering
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&task_id);
+        return;
+    }
+
+    let (chat_id, thread_id) = shared
+        .task_chats
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&task_id)
+        .copied()
+        .or_else(|| shared.channel.owner_id().map(|id| (id, None)))
+        .unwrap_or((0, None));
+
+    let raw_text = task.result.as_deref().unwrap_or("").trim();
+    let store_ref = Arc::clone(&shared.store);
+    let body = if task.result_kind == "question" {
+        // Clarifying question delivered verbatim without rewriting or suffixes (VISION V15).
+        raw_text.replace(guard::ASK_MARKER, "").trim().to_string()
+    } else {
+        clean_visible(raw_text, shared.store.data_dir(), &|n| {
+            store_ref.task_get(n).ok().flatten().is_some()
+        })
+    };
+
+    if !body.is_empty() && chat_id != 0 {
+        let mut out = OutboundMessage::plain(chat_id, &body, task.origin_msg);
+        out.thread_id = thread_id;
+        if let Ok(receipt) = shared.channel.send(&out).await {
+            if receipt.message_id.is_some() || receipt.ambiguous {
+                let _ = shared.store.task_mark_delivered(task_id);
+                if receipt.message_id.is_some() {
+                    let _ = shared.store.add_message(
+                        CHAT_SESSION,
+                        "assistant",
+                        &body,
+                        None,
+                        shared.clock.now_unix(),
+                    );
+                }
+            }
+        }
+    }
+
+    shared
+        .delivering
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&task_id);
+}
+
+fn remove_worker_handle(shared: &AgentShared, task_id: i64) {
+    shared
+        .workers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&task_id);
+}
+
+fn has_urgent_note(queue: &SoftInterruptQueue) -> bool {
+    queue
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|m| m.urgent || m.source == SoftInterruptSource::Stop)
+}
+
+fn collect_worker_notes(
+    store: &Arc<dyn Store>,
+    task_id: i64,
+    queue: &SoftInterruptQueue,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<String>,
+) -> bool {
+    let mut stop_hit = false;
+    let drained: Vec<SoftInterruptMessage> = {
+        let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *g)
+    };
+    for m in drained {
+        if m.source == SoftInterruptSource::Stop {
+            stop_hit = true;
+            continue;
+        }
+        let t = m.content.trim().to_string();
+        if !t.is_empty() && seen.insert(t.clone()) {
+            out.push(t);
+        }
+    }
+    if let Ok(db_notes) = store.task_notes_take(task_id) {
+        for n in db_notes {
+            let t = n.text.trim().to_string();
+            if !t.is_empty() && seen.insert(t.clone()) {
+                out.push(t);
+            }
+        }
+    }
+    stop_hit
+}
+
+fn drain_worker_notes(
+    store: &Arc<dyn Store>,
+    task_id: i64,
+    queue: &SoftInterruptQueue,
+    seen: &mut HashSet<String>,
+    messages: &mut Vec<Message>,
+) -> bool {
+    let mut notes = Vec::new();
+    let stop_hit = collect_worker_notes(store, task_id, queue, seen, &mut notes);
+    for n in notes {
+        messages.push(Message::user(format!("Update from the owner: {n}")));
+    }
+    stop_hit
+}
+
+fn parse_tool_args(raw: &str) -> Value {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return json!({});
+    }
+    serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!({}))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn synthesize_worker_report(
+    title: &str,
+    produced: &[String],
+    tools_called: &[String],
+    any_tool_ok: bool,
+    last_outcome: Option<&(String, String)>,
+    repeat_broken: bool,
+    repeated_tool: Option<&str>,
+    ran_out_of_steps: bool,
+    error_streak: bool,
+) -> String {
+    let mut parts = Vec::new();
+    if repeat_broken {
+        let name = repeated_tool.unwrap_or("the same tool");
+        parts.push(format!(
+            "{title} stopped because it kept repeating {name}."
+        ));
+    } else if error_streak {
+        parts.push(format!("{title} stopped because tool calls kept failing."));
+    } else if ran_out_of_steps {
+        parts.push(format!("{title} ran out of steps before finishing."));
+    } else {
+        parts.push(format!("{title} stopped without a final answer."));
+    }
+    if !produced.is_empty() {
+        parts.push(format!("Produced: {}.", produced.join(", ")));
+    } else if !tools_called.is_empty() {
+        let verb = if any_tool_ok { "Ran" } else { "Tried" };
+        parts.push(format!("{verb}: {}.", tools_called.join(", ")));
+    }
+    if let Some((name, out)) = last_outcome {
+        let cleaned = out.trim_end_matches('.');
+        parts.push(format!("Last step ({name}): {cleaned}."));
+    }
+    parts.push("Missing: the remaining steps to complete the task.".to_string());
+    parts.join(" ")
+}
+
+fn compose_stopped_line(
+    reason: Option<guard::BounceReason>,
+    last_outcome: Option<&(String, String)>,
+    provider_err: Option<&str>,
+) -> String {
+    if let Some(err) = provider_err {
+        return format!("Could not finish: {err}");
+    }
+    if let Some((name, out)) = last_outcome {
+        return format!("Could not finish — last step ({name}): {out}");
+    }
+    match reason {
+        Some(r) => format!("Could not produce a usable answer: {}.", r.description()),
+        None => "Stopped without a result.".to_string(),
+    }
+}
+
+async fn send_and_record(
+    shared: &AgentShared,
+    chat_id: i64,
+    reply_to: Option<i64>,
+    thread_id: Option<i64>,
+    text: &str,
+    record_assistant: bool,
+) -> bool {
+    let mut out = OutboundMessage::plain(chat_id, text, reply_to);
+    out.thread_id = thread_id;
+    let sent_ok = match shared.channel.send(&out).await {
+        Ok(receipt) => receipt.message_id.is_some(),
+        Err(_) => false,
+    };
+    if sent_ok && record_assistant {
+        let _ = shared.store.add_message(
+            CHAT_SESSION,
+            "assistant",
+            text,
+            None,
+            shared.clock.now_unix(),
+        );
+    }
+    sent_ok
 }
 
 fn user_facing_error(err: &ProviderError) -> String {

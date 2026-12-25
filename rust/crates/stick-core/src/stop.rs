@@ -15,6 +15,8 @@ const TAIL_FILLER: &[&str] = &["please", "now", "right now", "for now"];
 const PAUSE_PHRASES: &[&str] = &[
     "pause",
     "pause all",
+    "pause all tasks",
+    "pause all jobs",
     "pause everything",
     "pause it",
     "pause that",
@@ -32,13 +34,17 @@ const STOP_PHRASES: &[&str] = &[
     "stop all",
     "stop everything",
     "stop all tasks",
+    "stop all jobs",
     "stop the task",
+    "stop the job",
     "stop working",
     "cancel",
     "cancel it",
     "cancel that",
     "cancel this",
     "cancel all",
+    "cancel all tasks",
+    "cancel all jobs",
     "cancel everything",
     "abort",
     "abort it",
@@ -46,6 +52,7 @@ const STOP_PHRASES: &[&str] = &[
     "abort everything",
     "halt",
     "halt everything",
+    "halt all jobs",
     "kill it",
     "kill that",
     "kill all",
@@ -125,6 +132,63 @@ pub fn match_stop_intent(text: &str, forwarded: bool) -> Option<StopIntent> {
     }
     if STOP_PHRASES.contains(&norm.as_str()) {
         return Some(StopIntent::Stop);
+    }
+    None
+}
+
+/// Extract `(StopIntent, target_query)` when the owner says e.g.
+/// `"stop the goa task"`, `"cancel desk comparison"`, or `"pause goa pdf"`.
+/// Returns `None` for forwarded messages, ordinary sentences like
+/// `"stop by the pharmacy"`, or whole-stop phrases already caught by
+/// `match_stop_intent`.
+pub fn match_targeted_stop(text: &str, forwarded: bool) -> Option<(StopIntent, String)> {
+    if forwarded {
+        return None;
+    }
+    if match_stop_intent(text, false).is_some() {
+        return None;
+    }
+    let stripped = plain_from_slash(text);
+    let mut norm = normalize(stripped);
+    for f in LEAD_FILLER {
+        if let Some(rest) = norm.strip_prefix(f) {
+            if let Some(after) = rest.strip_prefix(' ') {
+                norm = after.trim().to_string();
+                break;
+            }
+        }
+    }
+    for (prefix, intent) in [
+        ("stop ", StopIntent::Stop),
+        ("cancel ", StopIntent::Stop),
+        ("abort ", StopIntent::Stop),
+        ("halt ", StopIntent::Stop),
+        ("kill ", StopIntent::Stop),
+        ("pause ", StopIntent::Pause),
+    ] {
+        if let Some(rest) = norm.strip_prefix(prefix) {
+            let trimmed = rest.trim();
+            // Reject preposition-led everyday phrases ("stop by the shop",
+            // "stop at the light", "stop in ten minutes").
+            if ["by ", "at ", "in ", "for ", "before ", "after ", "when ", "if "]
+                .iter()
+                .any(|p| trimmed.starts_with(p))
+            {
+                return None;
+            }
+            if !trimmed.is_empty() && !trimmed.contains(" and ") {
+                let target = trimmed
+                    .strip_prefix("the ")
+                    .unwrap_or(trimmed)
+                    .trim_end_matches(" task")
+                    .trim_end_matches(" job")
+                    .trim()
+                    .to_string();
+                if !target.is_empty() {
+                    return Some((intent, target));
+                }
+            }
+        }
     }
     None
 }

@@ -21,8 +21,8 @@ pub use signals::{
 pub use stop::{match_stop_intent, StopIntent};
 pub use traits::{Channel, Provider, Store, Tool};
 pub use types::{
-    AccessMode, Button, ChatRequest, ChatResponse, ChannelError, DeliveryRow,
+    AccessMode, Button, ChatRequest, ChatResponse, ChannelError, DeliveryRow, DocumentChunk,
     HistoryRow, InboundEvent, InboundKind, Message, OutboundMessage, ProviderError,
-    Role, SendReceipt, StoreError, TaskRow, ToolCall, ToolContext, ToolError,
-    ToolOutput, ToolSpec, Usage,
+    Role, SendReceipt, SentFileRow, StoreError, TaskEvent, TaskNote, TaskRow, ToolCall,
+    ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
 };

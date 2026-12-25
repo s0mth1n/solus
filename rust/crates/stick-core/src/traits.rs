@@ -2,9 +2,9 @@
 //! model endpoints, tools, storage, and wall-clock time.
 
 use crate::types::{
-    AccessMode, ChannelError, ChatRequest, ChatResponse, DeliveryRow, HistoryRow, InboundEvent,
-    OutboundMessage, ProviderError, SendReceipt, StoreError, TaskRow, ToolContext, ToolError,
-    ToolOutput, ToolSpec,
+    AccessMode, ChannelError, ChatRequest, ChatResponse, DeliveryRow, DocumentChunk, HistoryRow,
+    InboundEvent, OutboundMessage, ProviderError, SendReceipt, SentFileRow, StoreError, TaskEvent,
+    TaskNote, TaskRow, ToolContext, ToolError, ToolOutput, ToolSpec,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -96,6 +96,70 @@ pub trait Store: Send + Sync {
     ) -> Result<(), StoreError>;
     fn running_tasks(&self) -> Result<Vec<TaskRow>, StoreError>;
     fn cancel_running_tasks(&self, now: f64) -> Result<Vec<TaskRow>, StoreError>;
+    fn park_running_tasks(&self, now: f64) -> Result<Vec<TaskRow>, StoreError>;
+    fn task_get(&self, task_id: i64) -> Result<Option<TaskRow>, StoreError>;
+    fn recent_tasks(&self, limit: usize) -> Result<Vec<TaskRow>, StoreError>;
+    fn tasks_by_status(&self, status: &str) -> Result<Vec<TaskRow>, StoreError>;
+    fn task_set_status(
+        &self,
+        task_id: i64,
+        status: &str,
+        result: Option<&str>,
+    ) -> Result<(), StoreError>;
+    fn task_mark_delivered(&self, task_id: i64) -> Result<(), StoreError>;
+    fn task_mark_ack_sent(&self, task_id: i64) -> Result<(), StoreError>;
+    fn undelivered_finished_tasks(&self) -> Result<Vec<TaskRow>, StoreError>;
+    fn cancel_task(
+        &self,
+        task_id: i64,
+        reason: &str,
+        now: f64,
+    ) -> Result<Option<TaskRow>, StoreError>;
+    fn task_note_add(
+        &self,
+        task_id: i64,
+        text: &str,
+        kind: &str,
+        now: f64,
+    ) -> Result<i64, StoreError>;
+    fn task_notes_take(&self, task_id: i64) -> Result<Vec<TaskNote>, StoreError>;
+    fn task_notes_of(&self, task_id: i64, kind: &str) -> Result<Vec<TaskNote>, StoreError>;
+    fn task_event_add(
+        &self,
+        task_id: i64,
+        kind: &str,
+        name: &str,
+        ok: bool,
+        detail: Option<&str>,
+        now: f64,
+    ) -> Result<i64, StoreError>;
+    fn task_events(&self, task_id: i64) -> Result<Vec<TaskEvent>, StoreError>;
+    fn claim_message(&self, message_id: i64, now: f64) -> Result<bool, StoreError>;
+    fn sent_file_add(
+        &self,
+        kind: &str,
+        name: &str,
+        path: &str,
+        mid: Option<&str>,
+        task_id: Option<i64>,
+        now: f64,
+    ) -> Result<i64, StoreError>;
+    fn recent_sent_files(&self, limit: usize) -> Result<Vec<SentFileRow>, StoreError>;
+    fn add_document_chunk(
+        &self,
+        document: &str,
+        path: &str,
+        page: i64,
+        idx: i64,
+        text: &str,
+        now: f64,
+    ) -> Result<i64, StoreError>;
+    fn search_documents(&self, fts_query: &str, limit: usize) -> Result<Vec<DocumentChunk>, StoreError>;
+    fn recent_document_chunks(
+        &self,
+        document: &str,
+        limit: usize,
+    ) -> Result<Vec<DocumentChunk>, StoreError>;
 
     fn turn_start(
         &self,

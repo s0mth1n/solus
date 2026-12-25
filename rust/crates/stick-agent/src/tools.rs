@@ -1,0 +1,1146 @@
+//! Tool registry, glob deny policy, isolated per-job file tools, and role
+//! handback queue (VISION V28, V56, V57, V58).
+
+use crate::guard::{format_jobs_status, fts_query_from_text, glob_matches, topic_overlap};
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use stick_core::clock::Clock;
+use stick_core::{
+    AccessMode, Store, Tool, ToolContext, ToolError, ToolOutput, ToolSpec,
+};
+
+#[derive(Debug, Clone)]
+pub struct PendingHandback {
+    pub task_id: i64,
+    pub tool_name: String,
+    pub args: Value,
+    pub reason: String,
+    pub needs_owner: bool,
+}
+
+pub type HandbackMap = Arc<Mutex<HashMap<i64, Vec<PendingHandback>>>>;
+
+pub fn new_handback_map() -> HandbackMap {
+    Arc::new(Mutex::new(HashMap::new()))
+}
+
+/// Callback trait implemented by `AgentShared` so front tools can delegate,
+/// stop, steer, redirect, and resume workers without creating Arc cycles.
+#[async_trait]
+pub trait AgentOps: Send + Sync {
+    async fn delegate(
+        &self,
+        title: &str,
+        brief: &str,
+        origin_msg: Option<i64>,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        role_restricted: bool,
+        parent_id: Option<i64>,
+    ) -> Result<i64, String>;
+
+    async fn stop_task_by_id(&self, task_id: i64, reason: &str) -> Result<String, String>;
+
+    async fn redirect_task(
+        &self,
+        old_task_id: i64,
+        new_title: &str,
+        new_brief: &str,
+        origin_msg: Option<i64>,
+        chat_id: i64,
+        thread_id: Option<i64>,
+    ) -> Result<(String, i64, String), String>;
+
+    async fn resume_task(
+        &self,
+        task_id: i64,
+        chat_id: i64,
+        thread_id: Option<i64>,
+    ) -> Result<String, String>;
+
+    fn steer_task(&self, task_id: i64, note: &str) -> Result<String, String>;
+}
+
+/// Ordered registry of tools with deny-only glob filtering (VISION V56, V57).
+#[derive(Clone, Default)]
+pub struct ToolRegistry {
+    order: Vec<String>,
+    tools: HashMap<String, Arc<dyn Tool>>,
+    deny_patterns: Vec<String>,
+}
+
+impl ToolRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, tool: Arc<dyn Tool>) {
+        let name = tool.spec().name;
+        if !self.tools.contains_key(&name) {
+            self.order.push(name.clone());
+        }
+        self.tools.insert(name, tool);
+    }
+
+    pub fn with_deny_patterns(&mut self, patterns: Vec<String>) {
+        self.deny_patterns = patterns;
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.tools.contains_key(name)
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.tools.get(name).cloned()
+    }
+
+    pub fn deny_match(&self, name: &str) -> Option<&str> {
+        self.deny_patterns
+            .iter()
+            .find(|p| glob_matches(p, name))
+            .map(String::as_str)
+    }
+
+    /// Specs offered to the model. Deny-only: nothing is hidden by an allowlist.
+    pub fn specs(&self, read_only_task: bool) -> Vec<ToolSpec> {
+        self.order
+            .iter()
+            .filter_map(|name| self.tools.get(name))
+            .filter(|t| {
+                let s = t.spec();
+                self.deny_match(&s.name).is_none()
+                    && (!read_only_task || t.access_mode() == AccessMode::ReadOnly)
+            })
+            .map(|t| t.spec())
+            .collect()
+    }
+
+    pub async fn dispatch(
+        &self,
+        name: &str,
+        args: Value,
+        ctx: &ToolContext,
+    ) -> Result<ToolOutput, ToolError> {
+        if let Some(pat) = self.deny_match(name) {
+            return Err(ToolError::Denied(format!(
+                "tool '{name}' is switched off by deny pattern '{pat}'"
+            )));
+        }
+        let Some(tool) = self.tools.get(name) else {
+            return Err(ToolError::Failed(format!("unknown tool '{name}'")));
+        };
+        if ctx.read_only_task && tool.access_mode() != AccessMode::ReadOnly {
+            return Err(ToolError::Denied(format!(
+                "tool '{name}' writes state and this task is read-only"
+            )));
+        }
+        tool.call(args, ctx).await
+    }
+}
+
+/// Resolve a relative path strictly inside `work_dir`, rejecting absolute paths
+/// outside `work_dir` and any `..` traversal (VISION V58, V61).
+pub fn confine_to_work_dir(work_dir: &Path, raw_path: &str) -> Result<PathBuf, ToolError> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(ToolError::InvalidArgs("path is required".to_string()));
+    }
+    let p = Path::new(trimmed);
+    if p.is_absolute() {
+        let base_canon = fs::canonicalize(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
+        if !p.starts_with(&base_canon) && !p.starts_with(work_dir) {
+            return Err(ToolError::Denied(
+                "cannot access files outside this job's own folder".to_string(),
+            ));
+        }
+        // Reject parent components even inside an absolute path.
+        if p.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err(ToolError::Denied(
+                "cannot traverse outside this job's own folder".to_string(),
+            ));
+        }
+        return Ok(p.to_path_buf());
+    }
+    let mut clean = PathBuf::new();
+    for comp in p.components() {
+        match comp {
+            Component::Normal(seg) => clean.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(ToolError::Denied(
+                    "cannot access files outside this job's own folder".to_string(),
+                ));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(ToolError::InvalidArgs("path is required".to_string()));
+    }
+    Ok(work_dir.join(clean))
+}
+
+fn index_text_file(store: &dyn Store, doc_name: &str, path: &Path, text: &str, now: f64) {
+    let pstr = path.to_string_lossy().to_string();
+    let chunk_size = 800usize;
+    let chars: Vec<char> = text.chars().collect();
+    let mut idx = 0i64;
+    let mut pos = 0usize;
+    while pos < chars.len() {
+        let end = (pos + chunk_size).min(chars.len());
+        let chunk: String = chars[pos..end].iter().collect();
+        if !chunk.trim().is_empty() {
+            let _ = store.add_document_chunk(doc_name, &pstr, 1, idx, &chunk, now);
+            idx += 1;
+        }
+        if end == chars.len() {
+            break;
+        }
+        pos = end.saturating_sub(80);
+    }
+}
+
+fn is_text_ext(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("md" | "txt" | "csv" | "json" | "html" | "htm" | "log" | "yaml" | "yml" | "toml")
+    )
+}
+
+pub fn record_produced_file(ctx: &ToolContext, path: &Path) {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if name.is_empty() {
+        return;
+    }
+    let mut g = ctx.produced_files.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.contains(&name) {
+        g.push(name);
+    }
+}
+
+// ---------------- Built-in worker tools ----------------
+
+pub struct WriteFileTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+}
+
+impl WriteFileTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+}
+
+#[async_trait]
+impl Tool for WriteFileTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "write_file".to_string(),
+            description: "Write a file inside this job's own folder.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"}
+                },
+                "required": ["path", "content"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let content = args
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ToolError::InvalidArgs("content is required".to_string()))?;
+        let target = confine_to_work_dir(&ctx.work_dir, raw_path)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| ToolError::Failed(e.to_string()))?;
+        }
+        fs::write(&target, content).map_err(|e| ToolError::Failed(e.to_string()))?;
+        record_produced_file(ctx, &target);
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| raw_path.to_string());
+        if is_text_ext(&target) {
+            index_text_file(
+                self.store.as_ref(),
+                &name,
+                &target,
+                content,
+                self.clock.now_unix(),
+            );
+        }
+        Ok(ToolOutput::ok(format!("Saved {name}.")))
+    }
+}
+
+pub struct ReadFileTool;
+
+#[async_trait]
+impl Tool for ReadFileTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "read_file".to_string(),
+            description: "Read a file inside this job's own folder.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"}
+                },
+                "required": ["path"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let target = confine_to_work_dir(&ctx.work_dir, raw_path)?;
+        let content = fs::read_to_string(&target)
+            .map_err(|_| ToolError::Failed(format!("could not read {raw_path}")))?;
+        Ok(ToolOutput::ok(content))
+    }
+}
+
+pub struct ListFilesTool;
+
+#[async_trait]
+impl Tool for ListFilesTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "list_files".to_string(),
+            description: "List files inside this job's own folder.".to_string(),
+            parameters: json!({"type": "object", "properties": {}, "required": []}),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, _args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if !ctx.work_dir.exists() {
+            return Ok(ToolOutput::ok("No files in this job's folder yet."));
+        }
+        let mut names = Vec::new();
+        collect_rel_files(&ctx.work_dir, &ctx.work_dir, &mut names);
+        names.sort();
+        if names.is_empty() {
+            Ok(ToolOutput::ok("No files in this job's folder yet."))
+        } else {
+            Ok(ToolOutput::ok(names.join("\n")))
+        }
+    }
+}
+
+fn collect_rel_files(base: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_rel_files(base, &p, out);
+        } else if let Ok(rel) = p.strip_prefix(base) {
+            out.push(rel.to_string_lossy().to_string());
+        }
+    }
+}
+
+pub struct FileDoneTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+}
+
+impl FileDoneTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+}
+
+#[async_trait]
+impl Tool for FileDoneTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "file_done".to_string(),
+            description: "Register a finished file in this job's folder for delivery.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "kind": {"type": "string"}
+                },
+                "required": ["path"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let target = confine_to_work_dir(&ctx.work_dir, raw_path)?;
+        if !target.exists() {
+            return Err(ToolError::Failed(format!("file not found: {raw_path}")));
+        }
+        record_produced_file(ctx, &target);
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| raw_path.to_string());
+        let kind = args
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("document");
+        let now = self.clock.now_unix();
+        let _ = self.store.sent_file_add(
+            kind,
+            &name,
+            &target.to_string_lossy(),
+            None,
+            ctx.task_id,
+            now,
+        );
+        if is_text_ext(&target)
+            && self
+                .store
+                .recent_document_chunks(&name, 1)
+                .unwrap_or_default()
+                .is_empty()
+        {
+            if let Ok(content) = fs::read_to_string(&target) {
+                index_text_file(self.store.as_ref(), &name, &target, &content, now);
+            }
+        }
+        Ok(ToolOutput::ok(format!("Marked {name} ready for delivery.")))
+    }
+}
+
+pub struct NeedAccessTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+}
+
+impl NeedAccessTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+}
+
+#[async_trait]
+impl Tool for NeedAccessTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "need_access".to_string(),
+            description: "Declare missing access (login, key, file, network, or permission) so the job reports exactly what is blocking it.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string"},
+                    "label": {"type": "string"},
+                    "why": {"type": "string"}
+                },
+                "required": ["kind", "label"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let kind = args.get("kind").and_then(Value::as_str).unwrap_or("access");
+        let label = args.get("label").and_then(Value::as_str).unwrap_or("");
+        let why = args.get("why").and_then(Value::as_str).unwrap_or("");
+        if label.trim().is_empty() {
+            return Err(ToolError::InvalidArgs("label is required".to_string()));
+        }
+        let cause = if why.trim().is_empty() {
+            format!("missing {kind}: {label}")
+        } else {
+            format!("missing {kind}: {label} ({why})")
+        };
+        if let Some(tid) = ctx.task_id {
+            let _ = self.store.task_set_status(tid, "blocked", Some(&cause));
+            let _ = self
+                .store
+                .task_note_add(tid, &cause, "wait", self.clock.now_unix());
+        }
+        Ok(ToolOutput::ok(format!(
+            "Recorded blocker: {cause}. Stop guessing and end with STATUS: BLOCKED."
+        )))
+    }
+}
+
+pub struct WaitNoteTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+}
+
+impl WaitNoteTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+}
+
+#[async_trait]
+impl Tool for WaitNoteTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "wait_note".to_string(),
+            description: "Record why this job is stuck or waiting.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "cause": {"type": "string"},
+                    "state": {"type": "string", "enum": ["waiting", "stuck"]}
+                },
+                "required": ["cause"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cause = args.get("cause").and_then(Value::as_str).unwrap_or("").trim();
+        if cause.is_empty() {
+            return Err(ToolError::InvalidArgs("cause is required".to_string()));
+        }
+        let state = match args.get("state").and_then(Value::as_str) {
+            Some("stuck") => "stuck",
+            _ => "waiting",
+        };
+        if let Some(tid) = ctx.task_id {
+            let _ = self.store.task_set_status(tid, state, Some(cause));
+            let _ = self
+                .store
+                .task_note_add(tid, cause, "wait", self.clock.now_unix());
+        }
+        Ok(ToolOutput::ok(format!("Marked {state}: {cause}")))
+    }
+}
+
+pub struct HandbackTool {
+    handbacks: HandbackMap,
+}
+
+impl HandbackTool {
+    pub fn new(handbacks: HandbackMap) -> Self {
+        Self { handbacks }
+    }
+}
+
+#[async_trait]
+impl Tool for HandbackTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "handback".to_string(),
+            description: "Hand a step this role cannot perform directly back to the front role (or owner approval) while keeping your part.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "tool": {"type": "string"},
+                    "args": {"type": "object"},
+                    "reason": {"type": "string"},
+                    "needs_owner": {"type": "boolean"}
+                },
+                "required": ["tool"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let Some(tid) = ctx.task_id else {
+            return Err(ToolError::Failed("handback requires a task".to_string()));
+        };
+        let tool_name = args.get("tool").and_then(Value::as_str).unwrap_or("").trim();
+        if tool_name.is_empty() {
+            return Err(ToolError::InvalidArgs("tool is required".to_string()));
+        }
+        let fwd_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
+        let reason = args
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("requires front role")
+            .to_string();
+        let needs_owner = args
+            .get("needs_owner")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.handbacks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(tid)
+            .or_default()
+            .push(PendingHandback {
+                task_id: tid,
+                tool_name: tool_name.to_string(),
+                args: fwd_args,
+                reason,
+                needs_owner,
+            });
+        Ok(ToolOutput::ok(format!(
+            "Handed {tool_name} off to the {} role. Finish your part and report.",
+            if needs_owner { "owner" } else { "front" }
+        )))
+    }
+}
+
+// ---------------- Built-in front tools ----------------
+
+pub struct DelegateTaskTool {
+    ops: Arc<dyn AgentOps>,
+}
+
+impl DelegateTaskTool {
+    pub fn new(ops: Arc<dyn AgentOps>) -> Self {
+        Self { ops }
+    }
+}
+
+#[async_trait]
+impl Tool for DelegateTaskTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "delegate_task".to_string(),
+            description: "Start an independent background job in its own folder and return immediately.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "brief": {"type": "string"},
+                    "role_restricted": {"type": "boolean"}
+                },
+                "required": ["title", "brief"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let title = args.get("title").and_then(Value::as_str).unwrap_or("").trim();
+        let brief = args.get("brief").and_then(Value::as_str).unwrap_or("").trim();
+        if title.is_empty() || brief.is_empty() {
+            return Err(ToolError::InvalidArgs(
+                "title and brief are required".to_string(),
+            ));
+        }
+        let restricted = args
+            .get("role_restricted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let tid = self
+            .ops
+            .delegate(
+                title,
+                brief,
+                ctx.origin_msg,
+                ctx.chat_id,
+                ctx.thread_id,
+                restricted,
+                ctx.task_id,
+            )
+            .await
+            .map_err(ToolError::Failed)?;
+        record_delegated_title(ctx, title);
+        Ok(ToolOutput::ok(format!(
+            "Started background job '{title}' (id {tid}). Acknowledge it in words right now and do not wait for it."
+        )))
+    }
+}
+
+pub fn record_delegated_title(ctx: &ToolContext, title: &str) {
+    let key = format!("__delegated__:{title}");
+    let mut g = ctx.produced_files.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.contains(&key) {
+        g.push(key);
+    }
+}
+
+pub fn take_delegated_titles(ctx: &ToolContext) -> Vec<String> {
+    let g = ctx.produced_files.lock().unwrap_or_else(|e| e.into_inner());
+    g.iter()
+        .filter_map(|s| s.strip_prefix("__delegated__:").map(ToString::to_string))
+        .collect()
+}
+
+pub struct ListTasksTool {
+    store: Arc<dyn Store>,
+}
+
+impl ListTasksTool {
+    pub fn new(store: Arc<dyn Store>) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait]
+impl Tool for ListTasksTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "list_tasks".to_string(),
+            description: "List running, parked, blocked, waiting, and stuck jobs by name, one line each.".to_string(),
+            parameters: json!({"type": "object", "properties": {}, "required": []}),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, _args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::ok(format_jobs_status(self.store.as_ref())))
+    }
+}
+
+pub struct TaskStatusTool {
+    store: Arc<dyn Store>,
+}
+
+impl TaskStatusTool {
+    pub fn new(store: Arc<dyn Store>) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait]
+impl Tool for TaskStatusTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "task_status".to_string(),
+            description: "Check the status of one job by id or name.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer"},
+                    "name": {"type": "string"}
+                },
+                "required": []
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let row = if let Some(tid) = args.get("task_id").and_then(Value::as_i64) {
+            self.store.task_get(tid).ok().flatten()
+        } else if let Some(name) = args.get("name").and_then(Value::as_str) {
+            self.store
+                .recent_tasks(30)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|t| topic_overlap(name, &t.title, &t.brief) > 0 || t.title.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        } else {
+            return Ok(ToolOutput::ok(format_jobs_status(self.store.as_ref())));
+        };
+        let Some(t) = row else {
+            return Ok(ToolOutput::err("No matching job found."));
+        };
+        let status_word = match t.status.as_str() {
+            "parked" => "parked (paused)",
+            other => other,
+        };
+        let detail = t
+            .result
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("");
+        if detail.is_empty() {
+            Ok(ToolOutput::ok(format!("{}: {status_word}", t.title)))
+        } else {
+            Ok(ToolOutput::ok(format!(
+                "{}: {status_word} — {detail}",
+                t.title
+            )))
+        }
+    }
+}
+
+pub struct StopTaskTool {
+    ops: Arc<dyn AgentOps>,
+    store: Arc<dyn Store>,
+}
+
+impl StopTaskTool {
+    pub fn new(ops: Arc<dyn AgentOps>, store: Arc<dyn Store>) -> Self {
+        Self { ops, store }
+    }
+}
+
+#[async_trait]
+impl Tool for StopTaskTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "stop_task".to_string(),
+            description: "Stop a running or waiting job by id or name.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer"},
+                    "name": {"type": "string"}
+                },
+                "required": []
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let tid = resolve_task_id(self.store.as_ref(), &args)?;
+        let title = self
+            .ops
+            .stop_task_by_id(tid, "stopped by owner")
+            .await
+            .map_err(ToolError::Failed)?;
+        Ok(ToolOutput::ok(format!("Stopped {title}.")))
+    }
+}
+
+pub struct NoteTaskTool {
+    ops: Arc<dyn AgentOps>,
+    store: Arc<dyn Store>,
+}
+
+impl NoteTaskTool {
+    pub fn new(ops: Arc<dyn AgentOps>, store: Arc<dyn Store>) -> Self {
+        Self { ops, store }
+    }
+}
+
+#[async_trait]
+impl Tool for NoteTaskTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "note_task".to_string(),
+            description: "Fold a correction or extra detail into a running job.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer"},
+                    "name": {"type": "string"},
+                    "note": {"type": "string"}
+                },
+                "required": ["note"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let note = args.get("note").and_then(Value::as_str).unwrap_or("").trim();
+        if note.is_empty() {
+            return Err(ToolError::InvalidArgs("note is required".to_string()));
+        }
+        let tid = resolve_task_id(self.store.as_ref(), &args)?;
+        let title = self.ops.steer_task(tid, note).map_err(ToolError::Failed)?;
+        Ok(ToolOutput::ok(format!("Added that note to {title}.")))
+    }
+}
+
+pub struct RedirectTaskTool {
+    ops: Arc<dyn AgentOps>,
+    store: Arc<dyn Store>,
+}
+
+impl RedirectTaskTool {
+    pub fn new(ops: Arc<dyn AgentOps>, store: Arc<dyn Store>) -> Self {
+        Self { ops, store }
+    }
+}
+
+#[async_trait]
+impl Tool for RedirectTaskTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "redirect_task".to_string(),
+            description: "Stop the old running job and start a new one, confirming both.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer"},
+                    "name": {"type": "string"},
+                    "new_title": {"type": "string"},
+                    "new_brief": {"type": "string"}
+                },
+                "required": ["new_title", "new_brief"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let old_id = resolve_task_id(self.store.as_ref(), &args)?;
+        let new_title = args
+            .get("new_title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let new_brief = args
+            .get("new_brief")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if new_title.is_empty() || new_brief.is_empty() {
+            return Err(ToolError::InvalidArgs(
+                "new_title and new_brief are required".to_string(),
+            ));
+        }
+        let (old_title, _new_id, confirmed_new) = self
+            .ops
+            .redirect_task(
+                old_id,
+                new_title,
+                new_brief,
+                ctx.origin_msg,
+                ctx.chat_id,
+                ctx.thread_id,
+            )
+            .await
+            .map_err(ToolError::Failed)?;
+        record_delegated_title(ctx, &confirmed_new);
+        Ok(ToolOutput::ok(format!(
+            "Stopped {old_title} and started {confirmed_new}."
+        )))
+    }
+}
+
+pub struct ResumeTaskTool {
+    ops: Arc<dyn AgentOps>,
+    store: Arc<dyn Store>,
+}
+
+impl ResumeTaskTool {
+    pub fn new(ops: Arc<dyn AgentOps>, store: Arc<dyn Store>) -> Self {
+        Self { ops, store }
+    }
+}
+
+#[async_trait]
+impl Tool for ResumeTaskTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "resume_task".to_string(),
+            description: "Resume a parked or blocked job and report that it resumed.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer"},
+                    "name": {"type": "string"}
+                },
+                "required": []
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let tid = if let Some(id) = args.get("task_id").and_then(Value::as_i64) {
+            id
+        } else {
+            let parked = self.store.tasks_by_status("parked").unwrap_or_default();
+            if let Some(name) = args.get("name").and_then(Value::as_str) {
+                parked
+                    .iter()
+                    .find(|t| topic_overlap(name, &t.title, &t.brief) > 0)
+                    .map(|t| t.id)
+                    .ok_or_else(|| ToolError::Failed("no matching parked job".to_string()))?
+            } else if parked.len() == 1 {
+                parked[0].id
+            } else {
+                return Err(ToolError::InvalidArgs(
+                    "specify which parked job to resume".to_string(),
+                ));
+            }
+        };
+        let title = self
+            .ops
+            .resume_task(tid, ctx.chat_id, ctx.thread_id)
+            .await
+            .map_err(ToolError::Failed)?;
+        Ok(ToolOutput::ok(format!("Resumed {title}.")))
+    }
+}
+
+pub struct AskDocumentTool {
+    store: Arc<dyn Store>,
+}
+
+impl AskDocumentTool {
+    pub fn new(store: Arc<dyn Store>) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait]
+impl Tool for AskDocumentTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "ask_document".to_string(),
+            description: "Search delivered documents for passages that answer a follow-up question.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"}
+                },
+                "required": ["question"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let q = args.get("question").and_then(Value::as_str).unwrap_or("");
+        let fts = fts_query_from_text(q);
+        let mut hits = self.store.search_documents(&fts, 5).unwrap_or_default();
+        if hits.is_empty() {
+            if let Some(last) = self.store.recent_sent_files(1).unwrap_or_default().first() {
+                hits = self
+                    .store
+                    .recent_document_chunks(&last.name, 5)
+                    .unwrap_or_default();
+            }
+        }
+        if hits.is_empty() {
+            return Ok(ToolOutput::ok("No matching passages found in delivered documents."));
+        }
+        let lines: Vec<String> = hits
+            .iter()
+            .map(|c| format!("[{} page {}] {}", c.document, c.page, c.text.trim()))
+            .collect();
+        Ok(ToolOutput::ok(lines.join("\n")))
+    }
+}
+
+pub struct WorkStateTool {
+    store: Arc<dyn Store>,
+}
+
+impl WorkStateTool {
+    pub fn new(store: Arc<dyn Store>) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait]
+impl Tool for WorkStateTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "work_state".to_string(),
+            description: "Read current work state by kind (tasks, status, history).".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string"}
+                },
+                "required": ["kind"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let kind = args
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("tasks")
+            .to_ascii_lowercase();
+        match kind.as_str() {
+            "history" => {
+                let rows = self.store.recent_tasks(10).unwrap_or_default();
+                if rows.is_empty() {
+                    return Ok(ToolOutput::ok("No recent tasks."));
+                }
+                let lines: Vec<String> = rows
+                    .iter()
+                    .map(|t| {
+                        let st = if t.status == "parked" {
+                            "parked (paused)"
+                        } else {
+                            t.status.as_str()
+                        };
+                        format!("{}: {st}", t.title)
+                    })
+                    .collect();
+                Ok(ToolOutput::ok(lines.join("\n")))
+            }
+            _ => Ok(ToolOutput::ok(format_jobs_status(self.store.as_ref()))),
+        }
+    }
+}
+
+fn resolve_task_id(store: &dyn Store, args: &Value) -> Result<i64, ToolError> {
+    if let Some(id) = args.get("task_id").and_then(Value::as_i64) {
+        return Ok(id);
+    }
+    let running = store.running_tasks().unwrap_or_default();
+    if let Some(name) = args.get("name").and_then(Value::as_str) {
+        if let Some(t) = running.iter().find(|t| {
+            topic_overlap(name, &t.title, &t.brief) > 0
+                || t.title
+                    .to_ascii_lowercase()
+                    .contains(&name.to_ascii_lowercase())
+        }) {
+            return Ok(t.id);
+        }
+        return Err(ToolError::Failed(format!("no running job matching '{name}'")));
+    }
+    if running.len() == 1 {
+        return Ok(running[0].id);
+    }
+    Err(ToolError::InvalidArgs(
+        "specify task_id or name".to_string(),
+    ))
+}
