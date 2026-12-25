@@ -2258,6 +2258,8 @@ pub struct ShellTool {
     cfg: ShellConfig,
     store: Arc<dyn Store>,
     broker: Option<Arc<dyn ApprovalBroker>>,
+    /// Ask with a card however safe the command is.
+    ask_always: bool,
 }
 
 impl ShellTool {
@@ -2266,7 +2268,7 @@ impl ShellTool {
         store: Arc<dyn Store>,
         broker: Option<Arc<dyn ApprovalBroker>>,
     ) -> Self {
-        Self { cfg, store, broker }
+        Self { cfg, store, broker, ask_always: false }
     }
 }
 
@@ -2292,6 +2294,31 @@ impl Tool for ShellTool {
     }
 
     async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cmd = args
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let out = self.run(args, ctx).await;
+        if let Err(ToolError::Denied(why)) = &out {
+            record_command(self.store.as_ref(), ctx, &cmd, "blocked", why);
+        }
+        out
+    }
+}
+
+fn record_command(store: &dyn Store, ctx: &ToolContext, cmd: &str, outcome: &str, detail: &str) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let data_dir = ctx.data_dir.to_string_lossy();
+    crate::cmdrecord::record(store, &data_dir, cmd, outcome, detail, now);
+}
+
+impl ShellTool {
+    async fn run(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let cmd = args
             .get("command")
             .and_then(Value::as_str)
@@ -2335,7 +2362,8 @@ impl Tool for ShellTool {
         } else {
             approvals::shell_action_key(cmd)
         };
-        let standing_ok = !needs_factor
+        let standing_ok = !self.ask_always
+            && !needs_factor
             && !action_key.is_empty()
             && self
                 .store
@@ -2349,7 +2377,9 @@ impl Tool for ShellTool {
                 return Err(ToolError::Denied(why));
             }
         }
-        if !standing_ok && (needs_factor || risk::needs_ask(tier, &self.cfg.approval_mode)) {
+        if !standing_ok
+            && (self.ask_always || needs_factor || risk::needs_ask(tier, &self.cfg.approval_mode))
+        {
             let summary =
                 carddisplay::sanitize_command_for_display(&risk::plain(tier, cmd, &data_dir_s), true);
             if let Some(ref broker) = self.broker {
@@ -2384,7 +2414,7 @@ impl Tool for ShellTool {
             .task_id
             .map(|id| format!("task:{id}"))
             .unwrap_or_else(|| "front".to_string());
-        Ok(run_shell_raw(
+        let out = run_shell_raw(
             cmd,
             &ctx.work_dir,
             &ctx.data_dir,
@@ -2393,7 +2423,67 @@ impl Tool for ShellTool {
             wants_net && (will_confine || net_unsandboxed),
             timeout_s,
         )
-        .await)
+        .await;
+        let outcome = if out.ok { "ran" } else { "failed" };
+        record_command(self.store.as_ref(), ctx, cmd, outcome, "");
+        Ok(out)
+    }
+}
+
+/// Runs one command from the record again, always behind a fresh card.
+pub(crate) struct RepeatCommandTool(ShellTool);
+
+impl RepeatCommandTool {
+    pub(crate) fn new(
+        cfg: ShellConfig,
+        store: Arc<dyn Store>,
+        broker: Arc<dyn ApprovalBroker>,
+    ) -> Self {
+        let mut shell = ShellTool::new(cfg, store, Some(broker));
+        shell.ask_always = true;
+        Self(shell)
+    }
+}
+
+#[async_trait]
+impl Tool for RepeatCommandTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "repeat_command".to_string(),
+            description: "Run one command from command_history again, exactly as it was, through his normal approval card. Say which by its number in the list (1 is the newest) or leave it empty for the most recent. It refuses a command that had a secret in it.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {"which": {"type": "string"}},
+                "required": []
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let which = args.get("which").and_then(Value::as_str).unwrap_or("").trim();
+        let number = if which.is_empty() {
+            1
+        } else {
+            which.trim_start_matches('#').parse::<usize>().unwrap_or(0)
+        };
+        let rows = crate::cmdrecord::rows(self.0.store.as_ref());
+        let Some(row) = number.checked_sub(1).and_then(|i| rows.get(i)) else {
+            return Ok(ToolOutput::err(
+                "error: there is no command with that number. command_history lists them.",
+            ));
+        };
+        // What was kept is redacted, so running it would run something else.
+        if row["redacted"].as_bool().unwrap_or(false) {
+            return Ok(ToolOutput::err(
+                "error: that command had a secret in it, which was not kept, so I will not repeat it.",
+            ));
+        }
+        let cmd = row["text"].as_str().unwrap_or("").to_string();
+        self.0.call(json!({"command": cmd}), ctx).await
     }
 }
 

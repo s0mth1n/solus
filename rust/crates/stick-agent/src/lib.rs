@@ -56,6 +56,7 @@ mod tools_approval;
 mod tools_everyday;
 mod tools_extra;
 mod tools_group;
+mod cmdrecord;
 mod tools_files;
 mod tools_google;
 mod tools_money;
@@ -4403,6 +4404,10 @@ async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &
     let principal = consent::Principal::telegram_button(&ev.from_id.to_string());
     if !approved {
         let _ = shared.channel.answer_callback(callback_id, "Denied.").await;
+        if item.tool_name == "shell" && !item.is_handback {
+            let data_dir = shared.store.data_dir().to_string_lossy().into_owned();
+            cmdrecord::record(shared.store.as_ref(), &data_dir, &item.command, "refused", "", now);
+        }
         if item.gate_id.is_some() {
             let _ = consent::record_channel_decision(
                 ap_id,
@@ -4503,6 +4508,14 @@ async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &
                 timeout_s,
             )
             .await;
+            cmdrecord::record(
+                shared.store.as_ref(),
+                &shared.store.data_dir().to_string_lossy(),
+                cmd,
+                if out.ok { "ran" } else { "failed" },
+                "",
+                now,
+            );
             if let Some(tid) = item.task_id {
                 let note = format!("Owner approved shell: {}", first_clause(&out.text));
                 let _ = shared.store.task_note_add(tid, &note, "handback", now);

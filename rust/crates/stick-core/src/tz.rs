@@ -218,7 +218,15 @@ impl Zone {
         let tzdir = std::env::var("STICK_TZDIR")
             .ok()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "/usr/share/zoneinfo".to_string());
+            .or_else(|| std::env::var("TZDIR").ok().filter(|s| !s.trim().is_empty()))
+            .unwrap_or_else(|| {
+                // NixOS keeps the database under /etc.
+                if Path::new("/usr/share/zoneinfo").is_dir() {
+                    "/usr/share/zoneinfo".to_string()
+                } else {
+                    "/etc/zoneinfo".to_string()
+                }
+            });
         let base = Path::new(&tzdir);
         let mut bytes = fs::read(base.join(trimmed)).ok();
         // Common India alias fallback when a minimal image only installs one name.
