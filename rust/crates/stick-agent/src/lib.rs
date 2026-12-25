@@ -55,6 +55,7 @@ pub mod tools;
 mod tools_approval;
 mod tools_everyday;
 mod tools_extra;
+mod tools_group;
 mod tools_files;
 mod tools_google;
 mod tools_money;

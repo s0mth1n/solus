@@ -59,6 +59,7 @@ impl ToolRunner for WeakAgentRunner {
 /// Safe to call from `Agent::new`, `rebind_ops`, and `with_config`.
 /// Never holds more than one mutex lock at a time.
 pub(crate) fn register(shared: &Arc<AgentShared>) {
+    crate::tools_group::register(shared);
     let broker: Arc<dyn ApprovalBroker> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
     let cfg_access: Arc<dyn ConfigAccess> = Arc::new(WeakAgentCfg(Arc::downgrade(shared)));
     let runner: Arc<dyn ToolRunner> = Arc::new(WeakAgentRunner(Arc::downgrade(shared)));
