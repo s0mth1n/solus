@@ -16,6 +16,7 @@
 pub mod access;
 mod attach;
 pub mod backonline;
+pub mod bgjob;
 pub mod brief;
 pub mod checkpoint;
 pub mod checkpoints;
@@ -215,6 +216,15 @@ impl ApprovalBroker for WeakAgentOps {
 struct WeakAgentOps(Weak<AgentShared>);
 
 #[async_trait]
+impl bgjob::JobNotice for WeakAgentOps {
+    async fn job_ended(&self, line: String) {
+        if let Some(shared) = self.0.upgrade() {
+            let _ = autonomous_say_inner(&shared, &line, "job", None, None).await;
+        }
+    }
+}
+
+#[async_trait]
 impl AgentOps for WeakAgentOps {
     async fn delegate(
         &self,
@@ -401,9 +411,14 @@ impl Agent {
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
         let broker: Arc<dyn ApprovalBroker> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
         let sh_cfg = shared.shell_config();
+        let notice: Arc<dyn bgjob::JobNotice> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
+        let job_tools = bgjob::JobTool::all(&sh_cfg, &shared.store, &notice);
         {
             let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
             worker.with_deny_config(shared.deny_cfg.clone());
+            for t in &job_tools {
+                worker.register(Arc::clone(t));
+            }
             worker.register(Arc::new(ShellTool::new(
                 sh_cfg.clone(),
                 Arc::clone(&shared.store),
@@ -418,6 +433,9 @@ impl Agent {
         {
             let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
             front.with_deny_config(shared.deny_cfg.clone());
+            for t in &job_tools {
+                front.register(Arc::clone(t));
+            }
             front.register(Arc::new(ShellTool::new(
                 sh_cfg,
                 Arc::clone(&shared.store),
@@ -1709,6 +1727,15 @@ impl Agent {
     /// Run long-poll loop until `shutdown` fires or the channel hits a fatal
     /// auth/conflict error.
     pub async fn run_until(&self, shutdown: InterruptSignal) -> Result<(), ChannelError> {
+        let lost = bgjob::reconcile(self.shared.store.data_dir());
+        if !lost.is_empty() {
+            let names: Vec<String> = lost.iter().map(|(id, cmd)| format!("#{id} {cmd}")).collect();
+            let line = format!(
+                "I restarted, and this background command did not survive it: {}.",
+                names.join(", ")
+            );
+            let _ = autonomous_say_inner(&self.shared, &line, "job", None, None).await;
+        }
         self.deliver_pending_results().await;
         let mut backoff_secs = 2u64;
         loop {
@@ -1804,8 +1831,9 @@ impl Agent {
         if let Some(intent) = match_stop_intent(raw_text, ev.is_forwarded()) {
             self.shared.stop_gen.fetch_add(1, Ordering::SeqCst);
             self.shared.interrupt.fire();
+            let jobs = bgjob::stop_all(self.shared.store.data_dir());
             let affected = stop_or_pause_all(&self.shared, intent, now);
-            let reply = match (intent, affected.len()) {
+            let mut reply = match (intent, affected.len()) {
                 (StopIntent::Stop, 0) => "Nothing is running.".to_string(),
                 (StopIntent::Stop, 1) => {
                     format!("Stopped 1 running task: {}.", affected[0].title)
@@ -1823,6 +1851,11 @@ impl Agent {
                     format!("Paused {n} running tasks: {}.", names.join(", "))
                 }
             };
+            if !jobs.is_empty() {
+                let names: Vec<String> = jobs.iter().map(|(id, cmd)| format!("#{id} {cmd}")).collect();
+                let stopped = format!("Stopped the background command {}.", names.join(", "));
+                reply = if affected.is_empty() { stopped } else { format!("{reply} {stopped}") };
+            }
             let _ = self
                 .shared
                 .store
@@ -2689,6 +2722,9 @@ async fn run_front_loop(
 ) -> (String, &'static str) {
     let status_block = format_jobs_status(shared.store.as_ref());
     let mut sys = format!("{SYSTEM_PROMPT}\n\nCurrent jobs:\n{status_block}");
+    for (id, cmd) in bgjob::running(shared.store.data_dir()) {
+        sys.push_str(&format!("\nBackground command #{id} is running: {cmd}"));
+    }
     if let Some(hint) = reading_hint {
         sys.push_str("\n\n");
         sys.push_str(hint);
@@ -4525,9 +4561,14 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
     let broker: Arc<dyn ApprovalBroker> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
     let sh_cfg = shared.shell_config();
+    let notice: Arc<dyn bgjob::JobNotice> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
+    let job_tools = bgjob::JobTool::all(&sh_cfg, &shared.store, &notice);
     {
         let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
         worker.with_deny_config(shared.deny_cfg.clone());
+        for t in &job_tools {
+            worker.register(Arc::clone(t));
+        }
         worker.register(Arc::new(ShellTool::new(
             sh_cfg.clone(),
             Arc::clone(&shared.store),
@@ -4554,6 +4595,9 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     }
     let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
     front.with_deny_config(shared.deny_cfg.clone());
+    for t in &job_tools {
+        front.register(Arc::clone(t));
+    }
     front.register(Arc::new(ShellTool::new(
         sh_cfg,
         Arc::clone(&shared.store),
