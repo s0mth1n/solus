@@ -380,6 +380,19 @@ impl AppEventSink for LateAppSink {
 /// How often the agent stamps `alive_ts`.
 const PULSE_S: f64 = 20.0;
 
+/// (today, is it Sunday) when tonight's pass has not run yet and it is past
+/// three in the morning where he is.
+fn night_due(store: &SqliteStore, tz: &str, now: f64) -> Option<(String, bool)> {
+    let shown = stick_core::tz::fmt_in(tz, now, "%Y-%m-%d %H %a").ok()?;
+    let mut parts = shown.split_whitespace();
+    let (day, hour, weekday) = (parts.next()?, parts.next()?, parts.next()?);
+    if hour.parse::<u32>().ok()? < 3 || store.kv_get("nightly_day").ok().flatten().as_deref() == Some(day) {
+        return None;
+    }
+    let _ = store.kv_set("nightly_day", day);
+    Some((day.to_string(), weekday == "Sun"))
+}
+
 struct DaemonAppHooks {
     agent: Arc<Agent>,
     sqlite: Arc<SqliteStore>,
@@ -792,6 +805,23 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                                 let _ = agent.autonomous_say(&line, "safety", None, None).await;
                             }
                         }
+                        // Once a night, after 3am his time: trim what is old, and
+                        // on Sundays say what the week cost.
+                        if let Some((day, sunday)) = night_due(sqlite.as_ref(), &tz_name, ts) {
+                            match sqlite.prune(ts) {
+                                Ok(got) => eprintln!("[stick] nightly prune: {got:?}"),
+                                Err(e) => eprintln!("[stick] nightly prune failed: {e}"),
+                            }
+                            let _ = stick_safety::consent::sweep(Some(ts));
+                            let _ = stick_agent::checkpoints::prune(&data_dir, stick_agent::checkpoints::BUDGET_BYTES);
+                            if sunday && sqlite.kv_get("weekly_digest").ok().flatten().as_deref() != Some(day.as_str()) {
+                                let _ = sqlite.kv_set("weekly_digest", &day);
+                                let text = stick_store::usage::weekly_digest(sqlite.as_ref(), &tz_name, ts);
+                                if !text.is_empty() {
+                                    let _ = agent.autonomous_say(&text, "brief", None, None).await;
+                                }
+                            }
+                        }
                         // A consistent copy of the database once a week.
                         if backup::weekly_due(sqlite.as_ref(), &data_dir, ts) {
                             let line = match sqlite.take_backup_snapshot(ts) {
@@ -880,4 +910,22 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     buildinfo::remove_running_build(&cfg.data_dir);
     dirlock::release(dir_lock);
     res
+}
+
+#[cfg(test)]
+mod night_tests {
+    use super::*;
+
+    #[test]
+    fn the_night_pass_runs_once_a_day_after_three() {
+        let dir = std::env::temp_dir().join(format!("stick-night-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SqliteStore::open(&dir).unwrap();
+        // Sunday 2026-12-27, 01:00 and then 04:00 UTC.
+        let one = 1_798_333_200.0;
+        assert_eq!(night_due(&store, "UTC", one), None, "too early");
+        assert_eq!(night_due(&store, "UTC", one + 3.0 * 3600.0), Some(("2026-12-27".to_string(), true)));
+        assert_eq!(night_due(&store, "UTC", one + 5.0 * 3600.0), None, "already done");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

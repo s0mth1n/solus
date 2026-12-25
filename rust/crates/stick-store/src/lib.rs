@@ -15,6 +15,7 @@ pub mod migrations;
 pub mod ops;
 pub mod phase6;
 pub mod provenance;
+pub mod retention;
 pub mod rollup;
 pub mod schema;
 pub mod usage;

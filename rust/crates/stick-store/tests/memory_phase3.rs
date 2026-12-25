@@ -479,3 +479,22 @@ fn a_weekly_backup_comes_due_is_taken_and_then_waits() {
     assert!(stick_store::backup::weekly_due(&store, &dir, now + 8.0 * 86_400.0));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_nightly_pass_drops_old_summarised_chat_and_keeps_the_rest() {
+    use stick_core::Store;
+    let dir = std::env::temp_dir().join(format!("stick-prune-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = stick_store::SqliteStore::open(&dir).unwrap();
+    let now = 1_798_286_400.0;
+    let old = now - 400.0 * 86_400.0;
+    store.add_message("chat", "user", "old and summarised", None, old).unwrap();
+    store.add_message("chat", "user", "old, no summary yet", None, old).unwrap();
+    store.add_message("chat", "user", "new", None, now).unwrap();
+    store.summary_fold("chat", "what was said", 1, now).unwrap();
+    let got = store.prune(now).unwrap();
+    assert_eq!(got.messages, 1, "{got:?}");
+    let left: Vec<String> = store.history("chat", 10).unwrap().into_iter().map(|r| r.content).collect();
+    assert_eq!(left, vec!["old, no summary yet".to_string(), "new".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
