@@ -37,7 +37,7 @@ pub fn block_verb() -> &'static Vec<Regex> {
             re(r"^dd\b[^;&|]*\bof=/dev/"),
             re(r"^chmod\s+-R\s+\d+\s+(/|~)(\s|$)"),
             re(r"^rm\s+(?:-\w+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:-\w+\s+)*(?:/\*?|~/|~|\$HOME/?)(?:\s|;|&|\||$)"),
-            re(r"^find\s+(?:/|~|\$HOME)(?:\s|/|$)[^;&|]*?\s-(?:delete|exec|execdir|ok|okdir)\b"),
+            re(r"^find\s+(?:/|~|\$HOME)(?:/[^;&|]*?)?\s(?:[^;&|]*?\s)?-(?:delete|exec|execdir|ok|okdir)\b"),
             re(r#"^(?:sh|bash|zsh|dash|ksh|busybox)\b[^;&|]*\s-c\s+["']?[^;&|]*\brm\b[^;&|]*\s-[a-zA-Z]*[rR]"#),
         ]
     })
@@ -141,9 +141,10 @@ fn rm_blocked_args(head: &[String]) -> bool {
     let roots = roots_set();
     for raw in &targets {
         let a = raw.trim_matches(|c| c == '\'' || c == '"');
-        if matches!(a, "~" | "$HOME")
+        if matches!(a, "~" | "$HOME" | "${HOME}")
             || a.starts_with("~/*")
             || a.starts_with("$HOME/*")
+            || a.starts_with("${HOME}/*")
         {
             return true;
         }
@@ -1029,26 +1030,32 @@ fn env_split_opts() -> &'static [&'static str] {
     &["-S", "--split-string"]
 }
 
-fn expand_env_split(toks: &[String]) -> Vec<String> {
+fn expand_env_split_opt(toks: &[Option<String>]) -> Vec<Option<String>> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < toks.len() {
-        let tok = toks[i].as_str();
+        let Some(tok) = toks[i].as_deref() else {
+            out.push(None);
+            i += 1;
+            continue;
+        };
         let mut value: Option<String> = None;
         let mut consumed = 1usize;
         if env_split_opts().contains(&tok) && i + 1 < toks.len() {
-            value = Some(toks[i + 1].clone());
-            consumed = 2;
+            if let Some(next) = toks[i + 1].as_deref() {
+                value = Some(next.to_string());
+                consumed = 2;
+            }
         } else if tok.starts_with("-S") && !tok.starts_with("--") {
             value = Some(tok[2..].to_string());
         } else if let Some(v) = tok.strip_prefix("--split-string=") {
             value = Some(v.to_string());
         }
         match value {
-            None => out.push(tok.to_string()),
+            None => out.push(Some(tok.to_string())),
             Some(v) => match shlexutil::split(&v) {
-                Ok(parts) => out.extend(parts),
-                Err(_) => out.extend(v.split_whitespace().map(|s| s.to_string())),
+                Ok(parts) => out.extend(parts.into_iter().map(Some)),
+                Err(_) => out.extend(v.split_whitespace().map(|s| Some(s.to_string()))),
             },
         }
         i += consumed;
@@ -1058,59 +1065,48 @@ fn expand_env_split(toks: &[String]) -> Vec<String> {
 
 fn after_launchers_strs(toks: &[String]) -> Vec<String> {
     let opts: Vec<Option<String>> = toks.iter().cloned().map(Some).collect();
-    let res: Vec<String> = after_launchers(&opts)
+    after_launchers(&opts)
         .into_iter()
         .map(|x| x.unwrap_or_else(|| "?".to_string()))
-        .collect();
-    res
+        .collect()
 }
 
 /// The tokens after a run of launcher wrappers.
 pub fn after_launchers(toks: &[Option<String>]) -> Vec<Option<String>> {
-    let mut owned: Vec<String> = Vec::new();
-    let mut had_dynamic = false;
-    if toks.first().map(|x| x.as_deref()).flatten().map(verb_name).as_deref()
-        == Some("env")
-    {
-        for t in toks {
-            match t {
-                Some(s) => owned.push(s.clone()),
-                None => had_dynamic = true,
-            }
-        }
-        if had_dynamic {
-            return toks.to_vec();
-        }
-        owned = expand_env_split(&owned);
-    } else {
-        for t in toks {
-            match t {
-                Some(s) => owned.push(s.clone()),
-                None => had_dynamic = true,
-            }
-        }
-    }
-    if had_dynamic {
-        return toks.to_vec();
-    }
+    let mut owned: Vec<Option<String>> = toks.to_vec();
     let table = launcher_table();
-    let n = owned.len();
     let mut i = 0usize;
-    while i < n {
-        let verb = verb_name(&owned[i]);
+    let mut guard = 0usize;
+    while i < owned.len() && guard < 32 {
+        guard += 1;
+        let Some(first) = owned[i].as_deref() else {
+            break;
+        };
+        let verb = verb_name(first);
         if !table.contains_key(verb.as_str()) {
             break;
         }
+        if verb == "env" {
+            let tail = expand_env_split_opt(&owned[i..]);
+            owned.splice(i.., tail);
+        }
+        let n = owned.len();
         if verb == "command"
             && i + 1 < n
-            && (owned[i + 1] == "-v" || owned[i + 1] == "-V")
+            && matches!(owned[i + 1].as_deref(), Some("-v") | Some("-V"))
         {
             return Vec::new();
         }
         let (short, longs) = table.get(verb.as_str()).unwrap();
         i += 1;
-        while i < n && owned[i].starts_with('-') && owned[i] != "-" {
-            let opt = owned[i].clone();
+        while i < n {
+            let Some(opt) = owned[i].as_deref() else {
+                break;
+            };
+            if !opt.starts_with('-') || opt == "-" {
+                break;
+            }
+            let opt = opt.to_string();
             i += 1;
             if opt.starts_with("--") {
                 let name = opt[2..].split('=').next().unwrap_or("");
@@ -1132,24 +1128,33 @@ pub fn after_launchers(toks: &[Option<String>]) -> Vec<Option<String>> {
             }
         }
         let po = prefix_operands(&verb);
-        if po > 0 && i < n && !owned[i].starts_with('-') {
-            i += 1;
+        if po > 0 && i < n {
+            if let Some(tok) = owned[i].as_deref() {
+                if !tok.starts_with('-') {
+                    i += 1;
+                }
+            }
         }
-        if verb == "timeout"
-            && i < n
-            && timeout_dur_re().is_match(&owned[i])
-        {
-            i += 1;
+        if verb == "timeout" && i < n {
+            if let Some(tok) = owned[i].as_deref() {
+                if timeout_dur_re().is_match(tok) {
+                    i += 1;
+                }
+            }
         }
-        while matches!(verb.as_str(), "env" | "command" | "sudo")
-            && i < n
-            && owned[i].contains('=')
-            && !owned[i].starts_with('-')
-        {
-            i += 1;
+        while matches!(verb.as_str(), "env" | "command" | "sudo") && i < n {
+            let is_assign = owned[i]
+                .as_deref()
+                .map(|s| s.contains('=') && !s.starts_with('-'))
+                .unwrap_or(false);
+            if is_assign {
+                i += 1;
+            } else {
+                break;
+            }
         }
     }
-    owned[i.min(n)..].iter().cloned().map(Some).collect()
+    owned[i.min(owned.len())..].to_vec()
 }
 
 fn interp_name_re() -> &'static Regex {
@@ -1290,7 +1295,12 @@ pub fn deep_tier(cmd: &str, depth: usize, data_dir: &str) -> &'static str {
             return HIGH;
         }
         if interp_set().contains(verb.as_str()) || verb == "su" || verb == "runuser" {
-            let script = script_of(&toks, &verb);
+            let script = if verb == "su" || verb == "runuser" {
+                let opts: Vec<Option<String>> = args.iter().cloned().map(Some).collect();
+                shellresolve::su_payload(&opts)
+            } else {
+                script_of(&toks, &verb)
+            };
             if let Some(script) = script {
                 let inner = shellshape::resolve_literal_substitutions(&script);
                 static FETCH_VERB: OnceLock<Regex> = OnceLock::new();
@@ -1428,14 +1438,17 @@ fn unknown_verb(cmd: &str, depth: usize) -> bool {
         while !toks.is_empty() && guard < 6 {
             guard += 1;
             let v = pathutil::basename(&toks[0]);
-            if ["sh", "bash", "zsh", "dash", "ksh"].contains(&v.as_str()) {
+            // Only a plain "-c" is looked into; "-lc" counts as unseen.
+            if ["sh", "bash", "zsh", "dash", "ksh"].contains(&v.as_str())
+                && toks.iter().any(|t| t == "-c")
+            {
                 if let Some(script) = script_of(&toks, &v) {
                     if unknown_verb(&script, depth + 1) {
                         return true;
                     }
-                    toks.clear();
-                    break;
                 }
+                toks.clear();
+                break;
             }
             if v == "eval" {
                 if unknown_verb(&toks[1..].join(" "), depth + 1) {
@@ -1919,6 +1932,9 @@ fn embedded(c: &str, depth: usize) -> (Vec<String>, bool) {
             if lang == "shell" || matches!(verb.as_str(), "eval" | "su" | "runuser") {
                 let script = if verb == "eval" {
                     Some(head[1..].join(" "))
+                } else if verb == "su" || verb == "runuser" {
+                    let opts: Vec<Option<String>> = head[1..].iter().cloned().map(Some).collect();
+                    shellresolve::su_payload(&opts)
                 } else {
                     script_of(&head, &verb)
                 };
@@ -2440,5 +2456,39 @@ mod tests {
         assert_eq!(classify_shell("cd ../../.. && rm -rf *", &high, "/home/stick/workspace"), BLOCK);
         assert_eq!(classify_shell("cd ../../.. && rm -rf *", &high, "/tmp/ws"), BLOCK);
         assert_eq!(classify_shell("cd ../../.. && rm -rf *", &high, "/tmp/a/b/c"), HIGH);
+    }
+
+    #[test]
+    fn find_block_nested_env_split_su_and_home_brace() {
+        let high = default_high_patterns();
+        let d = "/home/u/data";
+        for cmd in [
+            "find / -delete",
+            "find ~ -delete",
+            "find $HOME -delete",
+            "find / -exec rm -rf {} +",
+            "bash -c \"find / -exec echo {} +\"",
+            "rm -rf ${HOME}",
+            "rm -rf ${HOME}/*",
+            "su root -c 'rm -rf ~'",
+            "runuser -u bob --command='rm -rf /'",
+        ] {
+            assert_eq!(classify_shell(cmd, &high, d), BLOCK, "{cmd}");
+        }
+        // Listing under home asks him; only deleting from a root is refused.
+        assert_eq!(classify_shell("find ~ -exec sh -c 'ls' \\;", &high, d), HIGH);
+        assert_eq!(classify_shell("timeout 60 env -S 'reboot'", &high, d), HIGH);
+        assert_eq!(classify_shell("sudo env -S 'reboot'", &high, d), HIGH);
+        assert_ne!(classify_shell("find /etc -delete", &high, d), LOW);
+        assert_ne!(classify_shell("find / foo-delete", &high, d), BLOCK);
+        let unwrapped = after_launchers(&[
+            Some("env".into()),
+            Some("-i".into()),
+            Some("bash".into()),
+            Some("-c".into()),
+            Some("rm -rf /".into()),
+            None,
+        ]);
+        assert_eq!(unwrapped.first().and_then(|x| x.as_deref()), Some("bash"));
     }
 }
