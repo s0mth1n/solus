@@ -48,6 +48,13 @@ pub mod settings;
 pub mod shellrun;
 pub mod sources;
 pub mod tools;
+mod tools_approval;
+mod tools_everyday;
+mod tools_extra;
+mod tools_files;
+mod tools_google;
+mod tools_money;
+mod tools_skills;
 pub mod unconfined;
 pub mod watches;
 pub mod web_tools;
@@ -562,6 +569,7 @@ impl Agent {
                 &shared.store,
             ))));
         }
+        tools_extra::register(&shared);
 
         Self { shared }
     }
@@ -789,6 +797,7 @@ impl Agent {
                 tools.register(Arc::clone(t));
             }
         }
+        tools_extra::register(&self.shared);
         self
     }
 
@@ -4776,6 +4785,8 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
         Arc::clone(&shared.clock),
         shared.timezone.clone(),
     )));
+    drop(front);
+    tools_extra::register(shared);
 }
 
 async fn autonomous_say_inner(
