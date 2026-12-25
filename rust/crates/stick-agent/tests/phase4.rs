@@ -835,3 +835,23 @@ async fn a_pasted_key_is_never_stored() {
     assert!(!sent.contains(key));
     assert!(chan.texts().iter().any(|t| t.contains("redacted")));
 }
+
+/// A job asked to tidy up is not offered a card for work somewhere else.
+#[tokio::test]
+async fn a_job_gets_no_card_for_work_outside_the_ask() {
+    let tmp = TempDir::new("outsideask");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let task = store
+        .task_create("Tidy up", "tidy up the notes", None, 0, None, 1.0)
+        .unwrap();
+    let mut reg = ToolRegistry::new();
+    reg.register(Arc::new(ShellTool::new(ShellConfig::default(), store, None)));
+    let mut ctx = ToolContext::front(tmp.path().to_path_buf(), OWNER, Some(1), None);
+    ctx.task_id = Some(task);
+    let err = reg
+        .dispatch("shell", json!({"command": "chmod -R 777 /srv/photos"}), &ctx)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not offered for approval"), "{err}");
+}

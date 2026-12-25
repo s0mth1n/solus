@@ -2428,6 +2428,23 @@ impl ShellTool {
         {
             let summary =
                 carddisplay::sanitize_command_for_display(&risk::plain(tier, cmd, &data_dir_s), true);
+            // A background job gets a card only for work inside what was asked:
+            // a card for a whole-device action is one tap from doing it.
+            if let Some(task) = ctx.task_id {
+                let ask = self
+                    .store
+                    .task_get(task)
+                    .ok()
+                    .flatten()
+                    .map(|t| format!("{} {}", t.title, t.brief))
+                    .unwrap_or_default();
+                let why = risk::outside_the_ask(cmd, &ask, &data_dir_s);
+                if !why.is_empty() {
+                    return Err(ToolError::Denied(format!(
+                        "this command is not offered for approval. Nothing ran. {why}. Ask which file or folder to act on, or use the working folder."
+                    )));
+                }
+            }
             if let Some(ref broker) = self.broker {
                 let command = carddisplay::sanitize_command_for_display(cmd, false);
                 let msg = broker

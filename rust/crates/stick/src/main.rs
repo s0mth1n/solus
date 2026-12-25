@@ -566,6 +566,13 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     }
     let data_dir_s = cfg.data_dir.to_string_lossy().into_owned();
     let _ = secrets::configure(&data_dir_s);
+    // A card or a key written to a log before it was known about stays there
+    // until somebody takes it out.
+    match stick_safety::redact::scrub_logs(&cfg.data_dir) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("[stick] removed secrets from {n} old log lines"),
+        Err(e) => eprintln!("[stick] could not clean the old logs: {e:?}"),
+    }
     if !cfg.public_base_url.is_empty() {
         consent::configure(&data_dir_s, &cfg.public_base_url, consent::DEFAULT_TTL);
     }
