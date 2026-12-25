@@ -2073,7 +2073,7 @@ impl Agent {
                 ev.message_id,
                 ev.from_id,
                 &ev.from_name,
-                raw_text,
+                &stick_safety::redact::scrub_ingest(raw_text).0,
                 now,
             );
             let (_hit, respond) = stick_knowledge::groups::gate(
@@ -2126,6 +2126,22 @@ impl Agent {
                 .await;
             return;
         }
+
+        // A pasted key never reaches storage: history, the model and memory
+        // all see the marker. Setup above is where a key is meant to be typed.
+        let scrubbed;
+        let (clean, found) = stick_safety::redact::scrub_ingest(&ev.text);
+        let ev = if found > 0 {
+            scrubbed = InboundEvent { text: clean, ..ev.clone() };
+            if ev.chat_id > 0 {
+                let said = "That looked like an API key, so I redacted it before anything was stored. Keys belong in the env file (/etc/stick/stick.env), not pasted in chat.";
+                send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, said, false).await;
+            }
+            &scrubbed
+        } else {
+            ev
+        };
+        let raw_text = ev.text.trim();
 
         // 1. Deterministic stop/pause interception BEFORE any model call.
         if let Some(intent) = match_stop_intent(raw_text, ev.is_forwarded()) {

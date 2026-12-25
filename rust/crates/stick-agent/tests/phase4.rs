@@ -809,3 +809,29 @@ fn test_v30_shell_sandbox_enforcement_is_never_deferred() {
     assert!(!unconfined::refusal("env | cat", None, true, false, false, true, true).is_empty());
     assert!(unconfined::refusal("echo hi", None, true, false, false, true, true).is_empty());
 }
+
+/// A key pasted into the chat is gone before anything stores or reads it.
+#[tokio::test]
+async fn a_pasted_key_is_never_stored() {
+    let tmp = TempDir::new("pastedkey");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let chan = Arc::new(MockChannel::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![text_resp("Noted.")]));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store),
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&chan) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_700_000_000.0)),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let key = concat!("sk-or-v1-", "0123456789abcdef0123456789abcdef0123456789abcdef");
+    agent
+        .process_batch(vec![msg_event(1, &format!("use this one {key} for now"))])
+        .await;
+    assert!(store.history("chat", 20).unwrap().iter().all(|r| !r.content.contains(key)));
+    let sent = format!("{:?}", provider.requests.lock().unwrap());
+    assert!(!sent.contains(key));
+    assert!(chan.texts().iter().any(|t| t.contains("redacted")));
+}
