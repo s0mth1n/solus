@@ -1346,6 +1346,42 @@ impl Store for SqliteStore {
     fn kv_del_prefix_before(&self, prefix: &str, before_suffix: &str) -> Result<usize, StoreError> {
         self.kv_del_prefix_before_impl(prefix, before_suffix)
     }
+
+    fn rule_add(&self, action_key: &str, granted: f64) -> Result<(), StoreError> {
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO rules (action_key, granted) VALUES (?1, ?2)",
+                params![action_key, granted],
+            )
+            .map(|_| ())
+            .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    fn rule_list(&self) -> Result<Vec<(String, f64)>, StoreError> {
+        self.with_conn(|c| {
+            let mut stmt = c
+                .prepare("SELECT action_key, granted FROM rules ORDER BY granted DESC")
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| StoreError::Sqlite(e.to_string()))?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn rule_revoke(&self, action_key: &str) -> Result<bool, StoreError> {
+        self.with_conn(|c| {
+            let changed = c
+                .execute("DELETE FROM rules WHERE action_key=?1", params![action_key])
+                .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(changed > 0)
+        })
+    }
 }
 
 fn map_task_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskNote> {

@@ -137,6 +137,15 @@ pub struct Config {
     pub daily_fire_cap: u32,
     pub key_setaside_after: u32,
     pub shell_sandbox_required: bool,
+    pub shell_sandbox: bool,
+    pub shell_network_unsandboxed: bool,
+    pub shell_mem_mb: u64,
+    pub unconfined_refuse: bool,
+    pub deny_paths: Vec<String>,
+    pub net_allow: Vec<String>,
+    pub net_deny: Vec<String>,
+    pub tool_deny: Vec<String>,
+    pub public_base_url: String,
     pub approval_mode: String,
     pub loaded_from: Option<PathBuf>,
     /// Secrets carried in JSON config `env:` maps, registered with redactor.
@@ -203,6 +212,8 @@ impl Config {
         let services = obj.get("services").and_then(Value::as_object);
         let limits = obj.get("limits").and_then(Value::as_object);
         let paths = obj.get("paths").and_then(Value::as_object);
+        let net = obj.get("net").and_then(Value::as_object);
+        let tools_cfg = obj.get("tools").and_then(Value::as_object);
 
         let raw_providers = obj
             .get("providers")
@@ -285,6 +296,46 @@ impl Config {
             _ => "smart".to_string(),
         };
 
+        let str_list = |map: Option<&serde_json::Map<String, Value>>, key: &str| -> Vec<String> {
+            map.and_then(|m| m.get(key))
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let shell_sandbox = limits
+            .and_then(|m| m.get("shell_sandbox"))
+            .map(|v| flag_value(v, true))
+            .unwrap_or(true);
+        let shell_network_unsandboxed = limits
+            .and_then(|m| m.get("shell_network_unsandboxed"))
+            .map(|v| flag_value(v, false))
+            .unwrap_or(false);
+        let shell_mem_mb = limits.map(|m| get_u64(m, "shell_mem_mb", 512)).unwrap_or(512);
+        let unconfined_refuse = limits
+            .and_then(|m| m.get("unconfined_refuse"))
+            .map(|v| flag_value(v, true))
+            .unwrap_or(true);
+        let deny_paths = str_list(paths, "deny");
+        let net_allow = str_list(net, "allow");
+        let net_deny = str_list(net, "deny");
+        let tool_deny = str_list(
+            tools_cfg.and_then(|t| t.get("policy")).and_then(Value::as_object),
+            "deny",
+        );
+        let public_base_url = obj
+            .get("public_base_url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+
         let cfg = Self {
             deployment: get_str(obj, "deployment", ""),
             telegram_on,
@@ -331,6 +382,15 @@ impl Config {
             daily_fire_cap: get_u64(obj, "daily_fire_cap", 20) as u32,
             key_setaside_after: get_u64(obj, "key_setaside_after", 3) as u32,
             shell_sandbox_required,
+            shell_sandbox,
+            shell_network_unsandboxed,
+            shell_mem_mb,
+            unconfined_refuse,
+            deny_paths,
+            net_allow,
+            net_deny,
+            tool_deny,
+            public_base_url,
             approval_mode,
             loaded_from: None,
             env_overrides,

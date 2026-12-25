@@ -5,13 +5,19 @@ use crate::guard::{format_jobs_status, fts_query_from_text, glob_matches, topic_
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use stick_core::clock::Clock;
 use stick_core::{
-    AccessMode, MemoryWriteOutcome, MemoryWriteRequest, RecallOptions, Store, Tool, ToolContext,
-    ToolError, ToolOutput, ToolSpec,
+    AccessMode, Channel, MemoryWriteOutcome, MemoryWriteRequest, OutboundMessage, RecallOptions,
+    Store, Tool, ToolContext, ToolError, ToolOutput, ToolSpec,
+};
+use stick_safety::{
+    approvals, carddisplay, consent, deny, egress, explain, protect, redact as safe_redact, risk,
+    secondfactor, secrets,
 };
 
 #[derive(Debug, Clone)]
@@ -72,6 +78,7 @@ pub struct ToolRegistry {
     order: Vec<String>,
     tools: HashMap<String, Arc<dyn Tool>>,
     deny_patterns: Vec<String>,
+    deny_cfg: Option<deny::DenyConfig>,
 }
 
 impl ToolRegistry {
@@ -89,6 +96,14 @@ impl ToolRegistry {
 
     pub fn with_deny_patterns(&mut self, patterns: Vec<String>) {
         self.deny_patterns = patterns;
+    }
+
+    pub fn with_deny_config(&mut self, cfg: Option<deny::DenyConfig>) {
+        self.deny_cfg = cfg;
+    }
+
+    pub fn deny_config(&self) -> Option<&deny::DenyConfig> {
+        self.deny_cfg.as_ref()
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -138,6 +153,12 @@ impl ToolRegistry {
             return Err(ToolError::Denied(format!(
                 "tool '{name}' writes state and this task is read-only"
             )));
+        }
+        if let Some(why) = deny::check_call(name, &args, self.deny_cfg.as_ref()) {
+            return Err(ToolError::Denied(why));
+        }
+        if let Some(why) = egress::inspect(name, &args, self.deny_cfg.as_ref()) {
+            return Err(ToolError::Denied(why));
         }
         tool.call(args, ctx).await
     }
@@ -1954,5 +1975,972 @@ impl Tool for IncidentAckTool {
         } else {
             Ok(ToolOutput::err("No incident found with that id."))
         }
+    }
+}
+
+// ---------------- Phase 4: sandboxed shell, code-edit, secrets & rules tools ----------------
+
+const SHELL_OUTPUT_CAP: usize = 20_000;
+
+/// Request passed to `ApprovalBroker` when a shell command needs owner sign-off.
+#[derive(Debug, Clone)]
+pub struct ApprovalRequest {
+    pub task_id: Option<i64>,
+    pub chat_id: i64,
+    pub thread_id: Option<i64>,
+    pub tool_name: String,
+    pub args: Value,
+    pub command: String,
+    pub summary: String,
+    pub risk_tier: String,
+    pub action_key: String,
+    pub needs_factor: bool,
+}
+
+#[async_trait]
+pub trait ApprovalBroker: Send + Sync {
+    async fn ask_approval(&self, req: ApprovalRequest) -> Result<String, String>;
+}
+
+/// Shared execution policy for `ShellTool` and `CodeExecTool`.
+#[derive(Clone, Debug)]
+pub struct ShellConfig {
+    pub approval_mode: String,
+    pub sandbox: bool,
+    pub network_unsandboxed: Option<bool>,
+    pub mem_mb: u64,
+    pub timeout_s: u64,
+    pub unconfined_refuse: bool,
+    pub deny_cfg: Option<deny::DenyConfig>,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            approval_mode: "smart".to_string(),
+            sandbox: true,
+            network_unsandboxed: None,
+            mem_mb: 512,
+            timeout_s: 120,
+            unconfined_refuse: true,
+            deny_cfg: None,
+        }
+    }
+}
+
+fn read_file_capped(file: &mut File, cap: usize) -> String {
+    let Ok(size) = file.seek(SeekFrom::End(0)) else {
+        return String::new();
+    };
+    let _ = file.seek(SeekFrom::Start(0));
+    if (size as usize) <= cap {
+        let mut buf = Vec::new();
+        let _ = file.read_to_end(&mut buf);
+        return String::from_utf8_lossy(&buf).into_owned();
+    }
+    let head_len = (cap * 3) / 4;
+    let tail_len = cap / 4;
+    let mut head = vec![0u8; head_len];
+    let _ = file.read_exact(&mut head);
+    let _ = file.seek(SeekFrom::Start(size.saturating_sub(tail_len as u64)));
+    let mut tail = Vec::new();
+    let _ = file.read_to_end(&mut tail);
+    let cut = size.saturating_sub((head_len + tail_len) as u64);
+    format!(
+        "{}\n[... {cut} bytes cut ...]\n{}",
+        String::from_utf8_lossy(&head),
+        String::from_utf8_lossy(&tail)
+    )
+}
+
+/// Run a shell command directly through `shellrun::run` (caller must already
+/// have run deny, egress, risk, and approval checks).
+pub async fn run_shell_raw(
+    cmd: &str,
+    work_dir: &Path,
+    data_dir: &Path,
+    cfg: &ShellConfig,
+    scope: &str,
+    net: bool,
+    timeout_s: u64,
+) -> ToolOutput {
+    let cmd_owned = cmd.to_string();
+    let cwd_s = work_dir.to_string_lossy().into_owned();
+    let data_dir_s = data_dir.to_string_lossy().into_owned();
+    let scope_owned = scope.to_string();
+    let sandbox_on = cfg.sandbox;
+    let mem_mb = cfg.mem_mb;
+    let network_unsandboxed = cfg.network_unsandboxed;
+    let timeout = timeout_s.clamp(1, cfg.timeout_s.max(1));
+
+    let joined = tokio::task::spawn_blocking(move || {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir();
+        let out_path = tmp.join(format!("stick-sh-{}-{nanos}.out", std::process::id()));
+        let err_path = tmp.join(format!("stick-sh-{}-{nanos}.err", std::process::id()));
+        let mut fo = match File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&out_path)
+        {
+            Ok(f) => f,
+            Err(e) => return (126, format!("failed to open stdout file: {e}"), String::new(), String::new()),
+        };
+        let mut fe = match File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&err_path)
+        {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = fs::remove_file(&out_path);
+                return (126, format!("failed to open stderr file: {e}"), String::new(), String::new());
+            }
+        };
+        let (rc, note) = crate::shellrun::run(
+            &cmd_owned,
+            &cwd_s,
+            &fo,
+            Some(&fe),
+            &crate::shellrun::RunOptions {
+                timeout_s: timeout,
+                mem_mb,
+                sandbox: sandbox_on,
+                net,
+                network_unsandboxed,
+                data_dir: &data_dir_s,
+                scope: &scope_owned,
+                ..crate::shellrun::RunOptions::default()
+            },
+        );
+        let stdout = read_file_capped(&mut fo, SHELL_OUTPUT_CAP);
+        let stderr = read_file_capped(&mut fe, SHELL_OUTPUT_CAP);
+        let _ = fs::remove_file(&out_path);
+        let _ = fs::remove_file(&err_path);
+        (rc, note, stdout, stderr)
+    })
+    .await;
+
+    let (rc, note, stdout, stderr) = match joined {
+        Ok(res) => res,
+        Err(e) => return ToolOutput::err(format!("shell runner failed: {e}")),
+    };
+    let clean_out = safe_redact::redact(&carddisplay::escape_bidi(stdout.trim_end()));
+    let clean_err = safe_redact::redact(&carddisplay::escape_bidi(stderr.trim_end()));
+    let mut head = format!("exit {rc}");
+    let nt = note.trim();
+    if !nt.is_empty() {
+        head.push(' ');
+        head.push_str(nt);
+    }
+    let mut parts = vec![head];
+    if !clean_out.is_empty() {
+        parts.push(clean_out);
+    }
+    if !clean_err.is_empty() {
+        parts.push(format!("stderr:\n{clean_err}"));
+    }
+    let rendered = parts.join("\n");
+    if rc == 0 {
+        ToolOutput::ok(rendered)
+    } else {
+        ToolOutput::err(rendered)
+    }
+}
+
+pub struct ShellTool {
+    cfg: ShellConfig,
+    store: Arc<dyn Store>,
+    broker: Option<Arc<dyn ApprovalBroker>>,
+}
+
+impl ShellTool {
+    pub fn new(
+        cfg: ShellConfig,
+        store: Arc<dyn Store>,
+        broker: Option<Arc<dyn ApprovalBroker>>,
+    ) -> Self {
+        Self { cfg, store, broker }
+    }
+}
+
+#[async_trait]
+impl Tool for ShellTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "shell".to_string(),
+            description: "Run a shell command inside the sandboxed job folder.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string"},
+                    "timeout_s": {"type": "integer"}
+                },
+                "required": ["command"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cmd = args
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if cmd.is_empty() {
+            return Err(ToolError::InvalidArgs("command is required".to_string()));
+        }
+        if let Some(why) = deny::refuse_command(cmd, self.cfg.deny_cfg.as_ref()) {
+            return Err(ToolError::Denied(why));
+        }
+        if let Some(why) = egress::inspect_shell("shell", &args, self.cfg.deny_cfg.as_ref()) {
+            return Err(ToolError::Denied(why));
+        }
+        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+        let will_confine = crate::unconfined::will_be_confined(self.cfg.sandbox);
+        let net_unsandboxed = self.cfg.network_unsandboxed.unwrap_or(false);
+        let refusal = crate::unconfined::refusal(
+            cmd,
+            self.cfg.deny_cfg.as_ref(),
+            self.cfg.unconfined_refuse,
+            will_confine,
+            net_unsandboxed,
+            true,
+            true,
+        );
+        if !refusal.is_empty() {
+            return Err(ToolError::Denied(refusal));
+        }
+        let tier = risk::classify_shell(cmd, &risk::default_high_patterns(), &data_dir_s);
+        if tier == risk::BLOCK {
+            return Err(ToolError::Denied(format!(
+                "Refused: {}",
+                risk::plain(tier, cmd, &data_dir_s)
+            )));
+        }
+        let needs_factor = secondfactor::gates(cmd, &data_dir_s);
+        let protected = protect::shell_mentions_protected(cmd);
+        let action_key = if needs_factor || tier == risk::CONSENT || protected {
+            String::new()
+        } else {
+            approvals::shell_action_key(cmd)
+        };
+        let standing_ok = !needs_factor
+            && !action_key.is_empty()
+            && self
+                .store
+                .rule_list()
+                .unwrap_or_default()
+                .iter()
+                .any(|(k, _)| k == &action_key);
+        if !standing_ok && (needs_factor || risk::needs_ask(tier, &self.cfg.approval_mode)) {
+            let summary =
+                carddisplay::sanitize_command_for_display(&risk::plain(tier, cmd, &data_dir_s), true);
+            if let Some(ref broker) = self.broker {
+                let command = carddisplay::sanitize_command_for_display(cmd, false);
+                let msg = broker
+                    .ask_approval(ApprovalRequest {
+                        task_id: ctx.task_id,
+                        chat_id: ctx.chat_id,
+                        thread_id: ctx.thread_id,
+                        tool_name: "shell".to_string(),
+                        args,
+                        command,
+                        summary,
+                        risk_tier: tier.to_string(),
+                        action_key,
+                        needs_factor,
+                    })
+                    .await
+                    .map_err(ToolError::Failed)?;
+                return Ok(ToolOutput::ok(msg));
+            }
+            return Err(ToolError::Denied(format!(
+                "approval required ({tier}): {summary}"
+            )));
+        }
+        let wants_net = crate::shellrun::wants_network(cmd);
+        let timeout_s = args
+            .get("timeout_s")
+            .and_then(Value::as_u64)
+            .unwrap_or(self.cfg.timeout_s);
+        let scope = ctx
+            .task_id
+            .map(|id| format!("task:{id}"))
+            .unwrap_or_else(|| "front".to_string());
+        Ok(run_shell_raw(
+            cmd,
+            &ctx.work_dir,
+            &ctx.data_dir,
+            &self.cfg,
+            &scope,
+            wants_net && (will_confine || net_unsandboxed),
+            timeout_s,
+        )
+        .await)
+    }
+}
+
+pub struct CodeExecTool {
+    cfg: ShellConfig,
+}
+
+impl CodeExecTool {
+    pub fn new(cfg: ShellConfig) -> Self {
+        Self { cfg }
+    }
+}
+
+#[async_trait]
+impl Tool for CodeExecTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "execute_code".to_string(),
+            description: "Run a python, node, or bash snippet inside the sandbox (no network).".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "language": {"type": "string"},
+                    "code": {"type": "string"},
+                    "timeout_s": {"type": "integer"}
+                },
+                "required": ["language", "code"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let language = args
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let code = args
+            .get("code")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if let Some(why) = deny::check_call("execute_code", &args, self.cfg.deny_cfg.as_ref()) {
+            return Err(ToolError::Denied(why));
+        }
+        if let Some(why) =
+            egress::inspect_shell("execute_code", &args, self.cfg.deny_cfg.as_ref())
+        {
+            return Err(ToolError::Denied(why));
+        }
+        let timeout_s = args
+            .get("timeout_s")
+            .and_then(Value::as_u64)
+            .unwrap_or(crate::codeexec::DEFAULT_TIMEOUT_S);
+        let work_dir = ctx.work_dir.clone();
+        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+        let sandbox = self.cfg.sandbox;
+        let mem_mb = self.cfg.mem_mb;
+        let scope = ctx
+            .task_id
+            .map(|id| format!("task:{id}"))
+            .unwrap_or_else(|| "front".to_string());
+        let res = tokio::task::spawn_blocking(move || {
+            crate::codeexec::run(
+                &language,
+                &code,
+                &work_dir,
+                timeout_s,
+                false,
+                true,
+                sandbox,
+                None,
+                mem_mb,
+                &data_dir_s,
+                &scope,
+            )
+        })
+        .await
+        .map_err(|e| ToolError::Failed(e.to_string()))?
+        .map_err(ToolError::Denied)?;
+        let ok = res.exit_code == 0;
+        let rendered = safe_redact::redact(&carddisplay::escape_bidi(&crate::codeexec::render(&res)));
+        if ok {
+            Ok(ToolOutput::ok(rendered))
+        } else {
+            Ok(ToolOutput::err(rendered))
+        }
+    }
+}
+
+pub struct CodePatchTool {
+    deny_cfg: Option<deny::DenyConfig>,
+}
+
+impl CodePatchTool {
+    pub fn new(deny_cfg: Option<deny::DenyConfig>) -> Self {
+        Self { deny_cfg }
+    }
+}
+
+#[async_trait]
+impl Tool for CodePatchTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "code_patch".to_string(),
+            description: "Replace one unique exact snippet in a file inside this job's folder, with syntax check and rollback on parse error.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old": {"type": "string"},
+                    "new": {"type": "string"},
+                    "test_command": {"type": "string"}
+                },
+                "required": ["path", "old", "new"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let old = args
+            .get("old")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ToolError::InvalidArgs("old is required".to_string()))?;
+        let new = args
+            .get("new")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ToolError::InvalidArgs("new is required".to_string()))?;
+        let test_cmd = args
+            .get("test_command")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let target = confine_to_work_dir(&ctx.work_dir, raw_path)?;
+        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+        if let Some(why) = deny::refuse(
+            &target.to_string_lossy(),
+            self.deny_cfg.as_ref(),
+            Some(&data_dir_s),
+        ) {
+            return Err(ToolError::Denied(why));
+        }
+        let res = crate::codepatch::apply(
+            &target,
+            old,
+            new,
+            Some(&ctx.data_dir),
+            Some(&ctx.work_dir),
+        )
+        .map_err(ToolError::Failed)?;
+        if res.ok {
+            record_produced_file(ctx, &target);
+        }
+        let tests = if res.ok && !test_cmd.trim().is_empty() {
+            Some(crate::codepatch::run_tests(test_cmd, Some(&ctx.work_dir)))
+        } else {
+            None
+        };
+        let conv = crate::repo::conventions(&ctx.work_dir);
+        let rendered = safe_redact::redact(&crate::codepatch::render(&res, tests.as_ref(), Some(&conv)));
+        if res.ok {
+            Ok(ToolOutput::ok(rendered))
+        } else {
+            Ok(ToolOutput::err(rendered))
+        }
+    }
+}
+
+pub struct EditSetTool {
+    deny_cfg: Option<deny::DenyConfig>,
+}
+
+impl EditSetTool {
+    pub fn new(deny_cfg: Option<deny::DenyConfig>) -> Self {
+        Self { deny_cfg }
+    }
+}
+
+#[async_trait]
+impl Tool for EditSetTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "edit_set".to_string(),
+            description: "Apply up to 12 exact edits atomically across files inside this job's folder (all-or-none rollback).".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string"},
+                                "old": {"type": "string"},
+                                "new": {"type": "string"}
+                            },
+                            "required": ["path", "old", "new"]
+                        }
+                    },
+                    "test_command": {"type": "string"}
+                },
+                "required": ["edits"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let items = args
+            .get("edits")
+            .and_then(Value::as_array)
+            .ok_or_else(|| ToolError::InvalidArgs("edits array is required".to_string()))?;
+        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+        let mut edits = Vec::with_capacity(items.len());
+        for item in items {
+            let raw_path = item.get("path").and_then(Value::as_str).unwrap_or("");
+            let old = item
+                .get("old")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError::InvalidArgs("each edit requires old".to_string()))?;
+            let new = item
+                .get("new")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError::InvalidArgs("each edit requires new".to_string()))?;
+            let target = confine_to_work_dir(&ctx.work_dir, raw_path)?;
+            if let Some(why) = deny::refuse(
+                &target.to_string_lossy(),
+                self.deny_cfg.as_ref(),
+                Some(&data_dir_s),
+            ) {
+                return Err(ToolError::Denied(why));
+            }
+            edits.push(crate::editset::FileEdit {
+                path: target,
+                old: old.to_string(),
+                new: new.to_string(),
+            });
+        }
+        let test_cmd = args
+            .get("test_command")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let res = crate::editset::edit_set(&edits, test_cmd, &ctx.work_dir)
+            .map_err(ToolError::Failed)?;
+        if res.applied {
+            for f in &res.files {
+                record_produced_file(ctx, f);
+            }
+        }
+        let rendered = safe_redact::redact(&crate::editset::render_result(&res));
+        if res.applied {
+            Ok(ToolOutput::ok(rendered))
+        } else {
+            Ok(ToolOutput::err(rendered))
+        }
+    }
+}
+
+pub struct UndoTaskTool;
+
+#[async_trait]
+impl Tool for UndoTaskTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "task_changes".to_string(),
+            description: "List or undo checkpointed file changes recorded inside this job's folder.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "undo"]},
+                    "key": {"type": "string"},
+                    "path": {"type": "string"},
+                    "force": {"type": "boolean"}
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let action = args
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list")
+            .to_ascii_lowercase();
+        if action == "list" {
+            let tasks = crate::checkpoints::list_tasks(&ctx.data_dir)
+                .map_err(ToolError::Failed)?;
+            if tasks.is_empty() {
+                return Ok(ToolOutput::ok("No checkpointed task changes."));
+            }
+            let lines: Vec<String> = tasks
+                .iter()
+                .take(10)
+                .map(|m| {
+                    let hint = crate::checkpoints::undo_hint(&ctx.data_dir, &m.key);
+                    if hint.is_empty() {
+                        format!("{}: {} file(s)", m.key, m.changes.len())
+                    } else {
+                        format!("{}: {hint}", m.key)
+                    }
+                })
+                .collect();
+            return Ok(ToolOutput::ok(lines.join("\n")));
+        }
+        if action != "undo" {
+            return Err(ToolError::InvalidArgs(
+                "action must be 'list' or 'undo'".to_string(),
+            ));
+        }
+        let key = if let Some(k) = args.get("key").and_then(Value::as_str) {
+            k.to_string()
+        } else {
+            let tasks = crate::checkpoints::list_tasks(&ctx.data_dir)
+                .map_err(ToolError::Failed)?;
+            tasks
+                .first()
+                .map(|m| m.key.clone())
+                .ok_or_else(|| ToolError::Failed("no checkpointed task to undo".to_string()))?
+        };
+        let Some(man) = crate::checkpoints::read_task(&ctx.data_dir, &key) else {
+            return Err(ToolError::Failed(format!("unknown checkpoint key '{key}'")));
+        };
+        let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+        let allowed = vec![ctx.work_dir.clone()];
+        let targets: Vec<String> = if let Some(p) = args.get("path").and_then(Value::as_str) {
+            vec![p.to_string()]
+        } else {
+            man.changes
+                .iter()
+                .filter(|(_, c)| c.undone.is_none())
+                .map(|(p, _)| p.clone())
+                .collect()
+        };
+        if targets.is_empty() {
+            return Ok(ToolOutput::ok("Nothing left to undo for that task."));
+        }
+        let mut lines = Vec::new();
+        let mut all_ok = true;
+        for p in targets {
+            let ur = crate::checkpoints::task_undo_one(&ctx.data_dir, &key, &p, &allowed, force);
+            if ur.ok {
+                lines.push(format!("{}: {}", ur.path, ur.did));
+            } else {
+                all_ok = false;
+                lines.push(format!("{}: refused ({})", ur.path, ur.why));
+            }
+        }
+        if all_ok {
+            Ok(ToolOutput::ok(lines.join("\n")))
+        } else {
+            Ok(ToolOutput::err(lines.join("\n")))
+        }
+    }
+}
+
+pub struct RequestSecretTool {
+    channel: Arc<dyn Channel>,
+    public_base_url: String,
+}
+
+impl RequestSecretTool {
+    pub fn new(channel: Arc<dyn Channel>, public_base_url: String) -> Self {
+        Self {
+            channel,
+            public_base_url,
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for RequestSecretTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "request_secret".to_string(),
+            description: "Send the owner a one-time secure form link to enter a secret (never ask for secrets in chat).".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "hosts": {"type": "array", "items": {"type": "string"}},
+                    "why": {"type": "string"}
+                },
+                "required": ["name", "hosts"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let base = self.public_base_url.trim();
+        if base.is_empty() {
+            return Err(ToolError::Denied(
+                "No secure link address is configured (public_base_url is empty), so I cannot send a secret-entry form. Never paste a secret into chat.".to_string(),
+            ));
+        }
+        let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        if name.is_empty() {
+            return Err(ToolError::InvalidArgs("name is required".to_string()));
+        }
+        let hosts: Vec<String> = args
+            .get("hosts")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let why = args.get("why").and_then(Value::as_str).unwrap_or("");
+        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+        let _ = secrets::configure(&data_dir_s);
+        consent::configure(&data_dir_s, base, consent::DEFAULT_TTL);
+        let opened = consent::open_secret_request(name, &hosts, why, None)
+            .map_err(|e| ToolError::Failed(e.0))?;
+        let mut msg = OutboundMessage::plain(
+            ctx.chat_id,
+            format!(
+                "Enter {name} securely using this one-time link (do not reply with the value in chat): {}",
+                opened.gate.link
+            ),
+            None,
+        );
+        msg.thread_id = ctx.thread_id;
+        self.channel
+            .send(&msg)
+            .await
+            .map_err(|e| ToolError::Failed(format!("could not send secure link: {e}")))?;
+        // Never return the link or token to the model (VISION V81).
+        Ok(ToolOutput::ok(format!(
+            "Sent a one-time secure entry link for {name} in its own message."
+        )))
+    }
+}
+
+pub struct GeneratePasswordTool {
+    channel: Arc<dyn Channel>,
+    public_base_url: String,
+}
+
+impl GeneratePasswordTool {
+    pub fn new(channel: Arc<dyn Channel>, public_base_url: String) -> Self {
+        Self {
+            channel,
+            public_base_url,
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for GeneratePasswordTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "generate_password".to_string(),
+            description: "Generate and save a random password in the vault, sending a one-time reveal link when configured (never returns the password).".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "hosts": {"type": "array", "items": {"type": "string"}},
+                    "length": {"type": "integer"}
+                },
+                "required": ["name", "hosts"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let hosts: Vec<String> = args
+            .get("hosts")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let length = args.get("length").and_then(Value::as_u64).unwrap_or(24) as usize;
+        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+        secrets::configure(&data_dir_s).map_err(|e| ToolError::Failed(e.0))?;
+        let meta = secrets::generate(name, Some(&hosts), None, length)
+            .map_err(|e| ToolError::Failed(e.0))?;
+        let rev = meta.get("rev").and_then(Value::as_i64).unwrap_or(1);
+        let base = self.public_base_url.trim();
+        let mut link_sent = false;
+        if !base.is_empty() {
+            consent::configure(&data_dir_s, base, consent::DEFAULT_TTL);
+            if let Ok(opened) = consent::open_reveal(name, rev, None, &hosts) {
+                let mut msg = OutboundMessage::plain(
+                    ctx.chat_id,
+                    format!(
+                        "One-time link to view the generated password for {name}: {}",
+                        opened.gate.link
+                    ),
+                    None,
+                );
+                msg.thread_id = ctx.thread_id;
+                if self.channel.send(&msg).await.is_ok() {
+                    link_sent = true;
+                }
+            }
+        }
+        Ok(ToolOutput::ok(format!(
+            "Saved generated password for {name} (rev {rev}, hosts: {}).{}",
+            hosts.join(", "),
+            if link_sent {
+                " Sent a one-time reveal link in its own message."
+            } else {
+                " No reveal link was sent because public_base_url is not configured."
+            }
+        )))
+    }
+}
+
+pub struct ExplainCommandTool;
+
+#[async_trait]
+impl Tool for ExplainCommandTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "explain_command".to_string(),
+            description: "Explain what a shell command would do step by step without running it.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {"command": {"type": "string"}},
+                "required": ["command"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
+        let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+        Ok(ToolOutput::ok(explain::explain(cmd, &data_dir_s).text))
+    }
+}
+
+pub struct StandingRulesTool {
+    store: Arc<dyn Store>,
+}
+
+impl StandingRulesTool {
+    pub fn new(store: Arc<dyn Store>) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait]
+impl Tool for StandingRulesTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "standing_rules".to_string(),
+            description: "List or revoke standing always-allow approval rules.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "revoke"]},
+                    "target": {"type": "string"}
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let action = args
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list")
+            .to_ascii_lowercase();
+        let rules = self
+            .store
+            .rule_list()
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if action == "list" {
+            if rules.is_empty() {
+                return Ok(ToolOutput::ok("No standing approval rules are saved."));
+            }
+            let lines: Vec<String> = rules
+                .iter()
+                .map(|(k, _)| format!("- {}", approvals::rule_words(k)))
+                .collect();
+            return Ok(ToolOutput::ok(lines.join("\n")));
+        }
+        if action != "revoke" {
+            return Err(ToolError::InvalidArgs(
+                "action must be 'list' or 'revoke'".to_string(),
+            ));
+        }
+        let target = args
+            .get("target")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if target.is_empty() {
+            return Err(ToolError::InvalidArgs("target is required".to_string()));
+        }
+        let matched: Vec<String> = rules
+            .into_iter()
+            .map(|(k, _)| k)
+            .filter(|k| {
+                target == "*"
+                    || k.to_lowercase() == target
+                    || approvals::rule_words(k).to_lowercase().contains(&target)
+            })
+            .collect();
+        if matched.is_empty() {
+            return Ok(ToolOutput::ok(format!("No saved rule matched '{target}'.")));
+        }
+        let mut removed = Vec::new();
+        for k in matched {
+            if self.store.rule_revoke(&k).unwrap_or(false) {
+                removed.push(approvals::rule_words(&k));
+            }
+        }
+        Ok(ToolOutput::ok(format!(
+            "Revoked standing rule(s): {}.",
+            removed.join(", ")
+        )))
     }
 }

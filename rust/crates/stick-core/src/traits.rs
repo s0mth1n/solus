@@ -488,4 +488,17 @@ pub trait Store: Send + Sync {
         let _ = (prefix, before_suffix);
         Ok(0)
     }
+
+    // ---- Phase 4: standing approval rules (VISION V64, V75) ----
+    fn rule_add(&self, action_key: &str, granted: f64) -> Result<(), StoreError> {
+        let _ = (action_key, granted);
+        Ok(())
+    }
+    fn rule_list(&self) -> Result<Vec<(String, f64)>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn rule_revoke(&self, action_key: &str) -> Result<bool, StoreError> {
+        let _ = action_key;
+        Ok(false)
+    }
 }

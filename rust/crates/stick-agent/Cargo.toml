@@ -6,10 +6,12 @@ license.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 stick-core.workspace = true
-tokio = { version = "1", features = ["macros", "sync", "time"] }
+stick-safety.workspace = true
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
 stick-llm.workspace = true

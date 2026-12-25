@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/stick-core",
+    "crates/stick-safety",
     "crates/stick-store",
     "crates/stick-llm",
     "crates/stick-telegram",
@@ -26,6 +27,7 @@ thiserror = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "io-util"] }
 
 stick-core = { path = "crates/stick-core" }
+stick-safety = { path = "crates/stick-safety" }
 stick-store = { path = "crates/stick-store" }
 stick-llm = { path = "crates/stick-llm" }
 stick-telegram = { path = "crates/stick-telegram" }

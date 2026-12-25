@@ -71,7 +71,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [x] V29 **It carries work through to done.** It doesn't stop at the first step or hand the work back half-finished.  
       code: stick-agent/src/lib.rs::run_worker; stick-agent/src/lib.rs::run_front_loop  test: stick-agent/tests/phase2.rs::test_v29_multi_step_worker_carries_through_to_done
 - [ ] V30 **Usable features come first and polish later,** with one exception: shell sandbox enforcement is never deferred.  
-      code: -  test: -
+      code: stick-agent/src/sandbox.rs::build_argv; stick-agent/src/landlock.rs::prepare; stick-agent/src/confinement.rs::choose; stick-agent/src/unconfined.rs::refusal; stick-agent/src/shellrun.rs::run  test: stick-agent/tests/phase4.rs::test_shell_env_scrub_reroute_timeout_and_stop_gen (pending cargo test run)
 - [ ] V31 **It is judged by behaviour, not by architecture:** the goal is an agent that behaves like the assistant he already has, compared by what it does.  
       code: -  test: -
 
@@ -145,9 +145,9 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V63 **A keep-going loop runs until it is told to stop,** and leaves a checkpoint behind so a restart does not lose the thread.  
       code: -  test: -
 - [ ] V64 **A standing rule is stated once when it is made,** then applied without asking again.  
-      code: -  test: -
+      code: stick-safety/src/approvals.rs::shell_action_key; stick-safety/src/approvals.rs::parse_revoke_plain; stick-store/src/lib.rs::rule_add; stick-agent/src/lib.rs::handle_callback; stick-agent/src/tools.rs::StandingRulesTool  test: stick-agent/tests/phase4.rs::test_approval_cards_standing_rules_secondfactor_and_revoke (pending cargo test run)
 - [ ] V65 **It touches only what was named.**  
-      code: -  test: -
+      code: stick-safety/src/deny.rs::check_call; stick-safety/src/protect.rs::is_protected_path; stick-agent/src/codepatch.rs::apply; stick-agent/src/editset.rs::edit_set; stick-agent/src/checkpoints.rs::task_undo_one  test: stick-agent/tests/phase4.rs::test_deny_protect_and_egress_refuse_in_registry; stick-agent/tests/phase4.rs::test_codepatch_editset_checkpoints_and_codeexec (pending cargo test run)
 - [ ] V66 **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.  
       code: stick-store/src/usage.rs::report; stick-llm/src/keys.rs::format_key_out_line; stick-agent/src/lib.rs::say_key_out_inner  test: stick-store/tests/phase5.rs::usage_caps_unpriced_notices_digest_and_yesterday_fix_v66; stick-llm/src/keys.rs::tests::groups_key_pool_and_formats_exhaustion_report_with_date; stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools (pending cargo test run)
 - [ ] V67 **Nothing streams to the chat:** one whole answer is sent, never a partial one. The app sees the text as it lands - that is what makes a long turn feel alive - and it is the one place deltas are allowed.  
@@ -159,7 +159,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [x] V70 **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.  
       code: stick-agent/src/lib.rs::run_worker; stick-agent/src/lib.rs::synthesize_worker_report  test: stick-agent/tests/phase2.rs::test_v70_out_of_steps_writes_final_report_and_fallback
 - [ ] V71 **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.  
-      code: -  test: - (half-done: free-provider order supported via config; secret vault and key-scan test not yet built)
+      code: stick-safety/src/secrets.rs::save; stick-safety/src/redact.rs::redact; stick-safety/tests/test_no_key_in_the_tree.rs  test: stick-safety/tests/test_no_key_in_the_tree.rs; stick-safety/tests/test_secret_leak_table.rs (pending cargo test run; partial: free-provider order comes from config, vault uses 0600 plaintext fallback)
 - [ ] V72 **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.  
       code: stick-llm/src/lib.rs::ProviderChain::record_failure; stick-llm/src/lib.rs::ProviderChain::drain_key_out_events; stick-llm/src/keys.rs::format_key_out_line; stick-agent/src/lib.rs::say_key_out_inner; stick/src/main.rs::run_daemon  test: stick-llm/src/lib.rs::tests::daily_exhaustion_benches_key_and_emits_single_event_even_as_only_key; stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools (pending cargo test run)
 - [ ] V73 **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.  
@@ -167,9 +167,9 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 
 ## Trust
 - [ ] V74 **It asks only when the choice is really the owner's.** That means money, messages to other people, things that can't be undone, or a genuine preference. Small choices it settles itself and mentions.  
-      code: -  test: -
+      code: stick-safety/src/risk.rs::classify_shell; stick-safety/src/risk.rs::needs_ask; stick-safety/src/shellgate/tiers.rs::raise_tier; stick-agent/src/tools.rs::ShellTool  test: stick-safety/tests/test_risk.rs; stick-safety/tests/test_shellgate_corpus.rs; stick-agent/tests/phase4.rs::test_approval_cards_standing_rules_secondfactor_and_revoke (pending cargo test run)
 - [ ] V75 **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.  
-      code: -  test: -
+      code: stick-safety/src/approvals.rs::is_destructive_op; stick-safety/src/secondfactor.rs::gates; stick-agent/src/lib.rs::ask_approval_inner; stick-agent/src/lib.rs::handle_callback  test: stick-agent/tests/phase4.rs::test_approval_cards_standing_rules_secondfactor_and_revoke (pending cargo test run; partial: shell & handback cards + TOTP gate wired; backup-restore/self-update/outbound-mail actions come in later phases)
 - [ ] V76 **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.  
       code: -  test: -
 - [ ] V77 **A missing access is reported precisely:** what is missing, what is already done and waiting, and what would unblock it. The job never guesses, fakes, or silently skips the locked part.  
@@ -179,9 +179,9 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V79 **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.  
       code: -  test: -
 - [ ] V80 **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.  
-      code: stick-core/src/redact.rs::redact_literals  test: - (half-done: literal redaction only; vendor/entropy/Luhn/PEM scanner and commit scan not yet built)
+      code: stick-safety/src/redact.rs::redact; stick-safety/src/audit.rs::secret_audit; stick-safety/src/egress.rs::inspect; stick-agent/src/lib.rs::send_and_record; stick-agent/src/tools.rs::run_shell_raw  test: stick-safety/tests/test_secret_leak_table.rs; stick-safety/tests/test_no_key_in_the_tree.rs; stick-safety/tests/test_phase4_safety.rs (pending cargo test run)
 - [ ] V81 **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link.  
-      code: -  test: -
+      code: stick-safety/src/consent.rs::open_secret_request; stick-safety/src/consent.rs::open_reveal; stick-agent/src/tools.rs::RequestSecretTool; stick-agent/src/tools.rs::GeneratePasswordTool  test: stick-agent/tests/phase4.rs::test_request_secret_and_generate_password_never_leak_values; stick-safety/tests/test_phase4_safety.rs (pending cargo test run)
 - [ ] V82 **The owner's word wins over any record,** and the record is still checked against the world before it is used.  
       code: -  test: -
 - [x] V83 **Only the allowed users get answers;** everyone else is ignored.  
@@ -209,7 +209,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V92 **Judgement lives in the core loop.** Intent is read by the front's own reasoning and the steering judge, not by bolt-on modes and toggles the owner has to switch.  
       code: -  test: -
 - [ ] V93 **Safety controls are real controls, not ceremony.** Approval cards, nothing sent to other people without a yes, the kill switch, the sandbox, /update behind a card: these stay, and they stay strict.  
-      code: -  test: -
+      code: stick-safety/src/deny.rs::check_call; stick-safety/src/egress.rs::inspect; stick-safety/src/secondfactor.rs::verify; stick-agent/src/confinement.rs::choose; stick-agent/src/unconfined.rs::refusal; stick-agent/src/lib.rs::handle_callback  test: stick-agent/tests/phase4.rs::test_deny_protect_and_egress_refuse_in_registry; stick-agent/tests/phase4.rs::test_approval_cards_standing_rules_secondfactor_and_revoke; stick-agent/tests/phase4.rs::test_shell_env_scrub_reroute_timeout_and_stop_gen (pending cargo test run; partial: self-update card & outbound email come in later phases)
 - [ ] V94 **Lean.** Every model call, prompt line and setting has to earn its place on a free tier and a small box.  
       code: -  test: -
 - [ ] V95 **Claims are backed.** A capability is claimed only with code and a test that fails when it breaks (see COMPARISON.md and CAPABILITIES.md).  

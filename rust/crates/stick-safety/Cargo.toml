@@ -1,0 +1,10 @@
+[package]
+name = "stick-safety"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+regex = "1"
+rusqlite.workspace = true
+serde_json.workspace = true

@@ -15,20 +15,30 @@
 
 pub mod backonline;
 pub mod brief;
+pub mod checkpoints;
 pub mod clockskew;
+pub mod codeexec;
+pub mod codepatch;
 pub mod compact;
+pub mod confinement;
 pub mod cron;
+pub mod editset;
 pub mod evidence;
 pub mod figures;
 pub mod guard;
 pub mod heartbeat;
+pub mod landlock;
 pub mod lookup;
 pub mod loops;
 pub mod mempressure;
 pub mod quiet;
+pub mod repo;
 pub mod research;
+pub mod sandbox;
+pub mod shellrun;
 pub mod sources;
 pub mod tools;
+pub mod unconfined;
 
 use async_trait::async_trait;
 use guard::{
@@ -54,16 +64,19 @@ use stick_core::{
     Button, Channel, ChannelError, ChatRequest, InboundEvent, InboundKind, Message,
     OutboundMessage, Provider, ProviderError, Store, TaskRow, Tool, ToolContext, ToolSpec,
 };
+use stick_safety::{approvals, carddisplay, consent, deny, egress, leakguard, redact as safe_redact, risk};
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tools::{
-    new_handback_map, take_delegated_titles, AgentOps, AskDocumentTool, DecisionsTool,
-    DelegateTaskTool, FactHistoryTool, FileDoneTool, ForgetTool, HandbackMap, HandbackTool,
-    HistorySearchTool, IncidentAckTool, IncidentsListTool, ListFilesTool, ListRemindersTool,
-    ListSchedulesTool, ListTasksTool, NeedAccessTool, NoteTaskTool, PendingHandback, ReadFileTool,
-    RecallTool, RecordDecisionTool, RedirectTaskTool, RememberTool, ResumeTaskTool,
-    ScheduleJobTool, SetReminderTool, StopTaskTool, TaskStatusTool, ToolRegistry, WaitNoteTool,
-    WorkStateTool, WriteFileTool,
+    new_handback_map, run_shell_raw, take_delegated_titles, AgentOps, ApprovalBroker,
+    ApprovalRequest, AskDocumentTool, CodeExecTool, CodePatchTool, DecisionsTool,
+    DelegateTaskTool, EditSetTool, ExplainCommandTool, FactHistoryTool, FileDoneTool, ForgetTool,
+    GeneratePasswordTool, HandbackMap, HandbackTool, HistorySearchTool, IncidentAckTool,
+    IncidentsListTool, ListFilesTool, ListRemindersTool, ListSchedulesTool, ListTasksTool,
+    NeedAccessTool, NoteTaskTool, ReadFileTool, RecallTool, RecordDecisionTool,
+    RedirectTaskTool, RememberTool, RequestSecretTool, ResumeTaskTool, ScheduleJobTool,
+    SetReminderTool, ShellConfig, ShellTool, StandingRulesTool, StopTaskTool, TaskStatusTool,
+    ToolRegistry, UndoTaskTool, WaitNoteTool, WorkStateTool, WriteFileTool,
 };
 
 pub const CHAT_SESSION: &str = "chat";
@@ -90,11 +103,21 @@ struct WorkerHandle {
 }
 
 struct PendingOwnerApproval {
-    task_id: i64,
+    task_id: Option<i64>,
     chat_id: i64,
     thread_id: Option<i64>,
-    handback: PendingHandback,
+    tool_name: String,
+    args: Value,
+    summary: String,
+    command: String,
+    action_key: String,
+    risk_tier: String,
+    needs_factor: bool,
+    gate_id: Option<String>,
+    is_handback: bool,
 }
+
+static APPROVAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct AgentShared {
     history_limit: usize,
@@ -119,6 +142,15 @@ struct AgentShared {
     trust_state: Arc<Mutex<evidence::MemoryTrustState>>,
     last_reading: Mutex<Option<(Option<i64>, String)>>,
     auto_remember_enabled: bool,
+    // Phase 4: sandbox, deny paths, approval mode, secret form base URL.
+    deny_cfg: Option<deny::DenyConfig>,
+    approval_mode: String,
+    shell_sandbox: bool,
+    shell_network_unsandboxed: Option<bool>,
+    shell_mem_mb: u64,
+    shell_timeout_s: u64,
+    unconfined_refuse: bool,
+    public_base_url: String,
     // Phase 5: timezone, quiet hours, memory pressure, heartbeat, brief, schedules, loops.
     timezone: String,
     quiet_start: u8,
@@ -134,6 +166,30 @@ struct AgentShared {
     schedule_runs: Mutex<HashSet<i64>>,
     loop_registry: Option<loops::LoopRegistry>,
     mono_epoch: std::time::Instant,
+}
+
+impl AgentShared {
+    fn shell_config(&self) -> ShellConfig {
+        ShellConfig {
+            approval_mode: self.approval_mode.clone(),
+            sandbox: self.shell_sandbox,
+            network_unsandboxed: self.shell_network_unsandboxed,
+            mem_mb: self.shell_mem_mb,
+            timeout_s: self.shell_timeout_s,
+            unconfined_refuse: self.unconfined_refuse,
+            deny_cfg: self.deny_cfg.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl ApprovalBroker for WeakAgentOps {
+    async fn ask_approval(&self, req: ApprovalRequest) -> Result<String, String> {
+        let Some(shared) = self.0.upgrade() else {
+            return Err("agent is shutting down".to_string());
+        };
+        ask_approval_inner(shared, req).await
+    }
 }
 
 /// Weak wrapper so built-in front tools call back into `AgentShared` without
@@ -253,6 +309,7 @@ impl Agent {
         worker_reg.register(Arc::new(DecisionsTool::new(Arc::clone(&store))));
         worker_reg.register(Arc::new(HistorySearchTool::new(Arc::clone(&store))));
 
+        let data_dir_s = store.data_dir().to_string_lossy().into_owned();
         let shared = Arc::new(AgentShared {
             history_limit: history_limit.max(1),
             front_max_steps: DEFAULT_FRONT_MAX_STEPS,
@@ -276,6 +333,17 @@ impl Agent {
             trust_state,
             last_reading: Mutex::new(None),
             auto_remember_enabled: false,
+            deny_cfg: Some(deny::DenyConfig {
+                data_dir: data_dir_s,
+                ..deny::DenyConfig::default()
+            }),
+            approval_mode: "smart".to_string(),
+            shell_sandbox: true,
+            shell_network_unsandboxed: None,
+            shell_mem_mb: 512,
+            shell_timeout_s: 120,
+            unconfined_refuse: true,
+            public_base_url: String::new(),
             timezone: "UTC".to_string(),
             quiet_start: 23,
             quiet_end: 7,
@@ -293,8 +361,40 @@ impl Agent {
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
+        let broker: Arc<dyn ApprovalBroker> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
+        let sh_cfg = shared.shell_config();
+        {
+            let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
+            worker.with_deny_config(shared.deny_cfg.clone());
+            worker.register(Arc::new(ShellTool::new(
+                sh_cfg.clone(),
+                Arc::clone(&shared.store),
+                Some(Arc::clone(&broker)),
+            )));
+            worker.register(Arc::new(CodeExecTool::new(sh_cfg.clone())));
+            worker.register(Arc::new(CodePatchTool::new(shared.deny_cfg.clone())));
+            worker.register(Arc::new(EditSetTool::new(shared.deny_cfg.clone())));
+            worker.register(Arc::new(UndoTaskTool));
+            worker.register(Arc::new(ExplainCommandTool));
+        }
         {
             let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
+            front.with_deny_config(shared.deny_cfg.clone());
+            front.register(Arc::new(ShellTool::new(
+                sh_cfg,
+                Arc::clone(&shared.store),
+                Some(broker),
+            )));
+            front.register(Arc::new(ExplainCommandTool));
+            front.register(Arc::new(StandingRulesTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(RequestSecretTool::new(
+                Arc::clone(&shared.channel),
+                shared.public_base_url.clone(),
+            )));
+            front.register(Arc::new(GeneratePasswordTool::new(
+                Arc::clone(&shared.channel),
+                shared.public_base_url.clone(),
+            )));
             front.register(Arc::new(DelegateTaskTool::new(Arc::clone(&ops))));
             front.register(Arc::new(ListTasksTool::new(Arc::clone(&shared.store))));
             front.register(Arc::new(TaskStatusTool::new(Arc::clone(&shared.store))));
@@ -494,6 +594,57 @@ impl Agent {
             panic!("with_loop_registry must be called before cloning or running Agent")
         });
         inner.loop_registry = Some(registry);
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_deny_config(self, cfg: Option<deny::DenyConfig>) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_deny_config must be called before cloning or running Agent")
+        });
+        inner.deny_cfg = cfg;
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_approval_mode(self, mode: impl Into<String>) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_approval_mode must be called before cloning or running Agent")
+        });
+        inner.approval_mode = mode.into();
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_shell_config(
+        self,
+        sandbox: bool,
+        network_unsandboxed: Option<bool>,
+        mem_mb: u64,
+        timeout_s: u64,
+        unconfined_refuse: bool,
+    ) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_shell_config must be called before cloning or running Agent")
+        });
+        inner.shell_sandbox = sandbox;
+        inner.shell_network_unsandboxed = network_unsandboxed;
+        inner.shell_mem_mb = mem_mb.max(32);
+        inner.shell_timeout_s = timeout_s.max(1);
+        inner.unconfined_refuse = unconfined_refuse;
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_public_base_url(self, url: impl Into<String>) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_public_base_url must be called before cloning or running Agent")
+        });
+        inner.public_base_url = url.into();
         let shared = Arc::new(inner);
         rebind_ops(&shared);
         Self { shared }
@@ -1139,6 +1290,62 @@ impl Agent {
             return;
         }
 
+        // 6b. Plain-word standing-rule revocation (VISION V64).
+        if !ev.is_forwarded() {
+            let low = plain_text.to_ascii_lowercase();
+            let mentions_rule = low.contains("rule")
+                || low.contains("allow")
+                || low.contains("auto-approv")
+                || low.contains("auto approv")
+                || low.contains("approval");
+            if mentions_rule {
+                if let Some(target) = approvals::parse_revoke_plain(plain_text) {
+                    let rules = self.shared.store.rule_list().unwrap_or_default();
+                    let matched: Vec<String> = rules
+                        .into_iter()
+                        .map(|(k, _)| k)
+                        .filter(|k| {
+                            target == "*"
+                                || k.to_lowercase() == target
+                                || approvals::rule_words(k).to_lowercase().contains(&target)
+                        })
+                        .collect();
+                    let reply = if matched.is_empty() {
+                        "No saved approval rule matched that.".to_string()
+                    } else {
+                        let mut removed = Vec::new();
+                        for k in matched {
+                            if self.shared.store.rule_revoke(&k).unwrap_or(false) {
+                                removed.push(approvals::rule_words(&k));
+                            }
+                        }
+                        if removed.is_empty() {
+                            "No saved approval rule matched that.".to_string()
+                        } else {
+                            format!(
+                                "I'll ask again before running: {}.",
+                                removed.join(", ")
+                            )
+                        }
+                    };
+                    let _ = self
+                        .shared
+                        .store
+                        .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+                    send_and_record(
+                        &self.shared,
+                        ev.chat_id,
+                        ev.message_id,
+                        ev.thread_id,
+                        &reply,
+                        true,
+                    )
+                    .await;
+                    return;
+                }
+            }
+        }
+
         // 7. Redirect: stops the old job and starts the new one, confirming both (VISION V26).
         let running = self.shared.store.running_tasks().unwrap_or_default();
         if !ev.is_forwarded() && !running.is_empty() {
@@ -1382,6 +1589,7 @@ fn active_tasks(store: &dyn Store) -> Vec<TaskRow> {
 }
 
 fn stop_or_pause_all(shared: &AgentShared, intent: StopIntent, now: f64) -> Vec<TaskRow> {
+    let _ = shellrun::kill_running();
     // Abort every live worker handle first so work halts immediately.
     let handles: Vec<WorkerHandle> = {
         let mut map = shared.workers.lock().unwrap_or_else(|e| e.into_inner());
@@ -1403,6 +1611,7 @@ fn stop_single_task(
     reason: &str,
     as_pause: bool,
 ) -> Result<String, String> {
+    let _ = shellrun::kill_scope(&format!("task:{task_id}"));
     let handle = shared
         .workers
         .lock()
@@ -1498,6 +1707,7 @@ fn delegate_inner(
         .store
         .task_create(title, brief, origin_msg, depth, parent_id, now)
         .map_err(|e| e.to_string())?;
+    shellrun::revive_scope(&format!("task:{task_id}"));
 
     // Isolated folder per job (VISION V58).
     let work_dir = shared.store.data_dir().join("out").join(format!("w{task_id}"));
@@ -1571,6 +1781,7 @@ fn resume_inner(
         .store
         .task_set_status(task_id, "running", Some("resumed"))
         .map_err(|e| e.to_string())?;
+    shellrun::revive_scope(&format!("task:{task_id}"));
 
     let work_dir = shared.store.data_dir().join("out").join(format!("w{task_id}"));
     let _ = fs::create_dir_all(&work_dir);
@@ -1888,21 +2099,25 @@ async fn run_front_loop(
                 tools_called.push(name.to_string());
             }
             let parsed_args = parse_tool_args(raw_args);
-            let tool = shared
-                .front_tools
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(name);
-            let deny_pat = shared
-                .front_tools
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .deny_match(name)
-                .map(ToString::to_string);
+            let (tool, deny_pat, deny_cfg) = {
+                let reg = shared
+                    .front_tools
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                (
+                    reg.get(name),
+                    reg.deny_match(name).map(ToString::to_string),
+                    reg.deny_config().cloned(),
+                )
+            };
             let result_res = if let Some(pat) = deny_pat {
                 Err(stick_core::ToolError::Denied(format!(
                     "tool '{name}' is switched off by deny pattern '{pat}'"
                 )))
+            } else if let Some(why) = deny::check_call(name, &parsed_args, deny_cfg.as_ref()) {
+                Err(stick_core::ToolError::Denied(why))
+            } else if let Some(why) = egress::inspect(name, &parsed_args, deny_cfg.as_ref()) {
+                Err(stick_core::ToolError::Denied(why))
             } else if let Some(t) = tool {
                 t.call(parsed_args, &ctx).await
             } else {
@@ -2043,6 +2258,39 @@ async fn run_front_loop(
         }
         let fallback = compose_stopped_line(Some(reason), last_tool_outcome.as_ref(), None);
         return (fallback, "answered");
+    }
+
+    let leaked = {
+        let name_set: HashSet<&str> = front_specs.iter().map(|s| s.name.as_str()).collect();
+        leakguard::looks_leaked(&reply, &name_set)
+    };
+    if let Some(what) = leaked {
+        messages.push(Message::assistant(reply));
+        messages.push(Message::user(leakguard::correction(&what)));
+        let fix_req = ChatRequest {
+            messages: messages.clone(),
+            tools: Vec::new(),
+            ..Default::default()
+        };
+        let fixed = shared
+            .provider
+            .chat(&fix_req)
+            .await
+            .ok()
+            .map(|r| r.content)
+            .unwrap_or_default();
+        let still_leaked = {
+            let name_set: HashSet<&str> = front_specs.iter().map(|s| s.name.as_str()).collect();
+            leakguard::looks_leaked(&fixed, &name_set).is_some()
+        };
+        if !fixed.trim().is_empty() && !still_leaked {
+            reply = fixed;
+        } else {
+            return (
+                "I could not answer cleanly without showing internal call text. Try rephrasing what you need.".to_string(),
+                "answered",
+            );
+        }
     }
 
     let checked = evidence::run_evidence_chain(&reply, &turn_ev, evidence::EvidenceWhere::Front);
@@ -2277,12 +2525,17 @@ async fn run_worker(
             }
             let parsed_args = parse_tool_args(raw_args);
 
-            let deny_pat = shared
-                .worker_tools
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .deny_match(name)
-                .map(ToString::to_string);
+            let (worker_has, deny_pat, deny_cfg) = {
+                let reg = shared
+                    .worker_tools
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                (
+                    reg.has(name),
+                    reg.deny_match(name).map(ToString::to_string),
+                    reg.deny_config().cloned(),
+                )
+            };
             if let Some(pat) = deny_pat {
                 let err_msg = format!(
                     "error: denied: tool '{name}' is switched off by deny pattern '{pat}'"
@@ -2301,14 +2554,27 @@ async fn run_worker(
                 messages.push(Message::tool(call.id.clone(), err_msg));
                 continue;
             }
+            if let Some(why) = deny::check_call(name, &parsed_args, deny_cfg.as_ref())
+                .or_else(|| egress::inspect(name, &parsed_args, deny_cfg.as_ref()))
+            {
+                let err_msg = format!("error: denied: {why}");
+                repeat.record_outcome(name, raw_args, false);
+                let _ = shared.store.task_event_add(
+                    task_id,
+                    "tool",
+                    name,
+                    false,
+                    Some(&first_clause(&err_msg)),
+                    shared.clock.now_unix(),
+                );
+                error_streak += 1;
+                last_tool_outcome = Some((name.to_string(), first_clause(&err_msg)));
+                messages.push(Message::tool(call.id.clone(), err_msg));
+                continue;
+            }
 
             // Role handoff (VISION V28): restricted worker or front-only tool
             // hands off to the front role rather than failing or escalating.
-            let worker_has = shared
-                .worker_tools
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .has(name);
             let front_has = shared
                 .front_tools
                 .lock()
@@ -2322,7 +2588,7 @@ async fn run_worker(
                     .unwrap_or_else(|e| e.into_inner())
                     .entry(task_id)
                     .or_default()
-                    .push(PendingHandback {
+                    .push(tools::PendingHandback {
                         task_id,
                         tool_name: name.to_string(),
                         args: parsed_args,
@@ -2546,6 +2812,107 @@ async fn run_worker(
     deliver_task_result(&shared, task_id).await;
 }
 
+async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> Result<String, String> {
+    let seq = APPROVAL_SEQ.fetch_add(1, Ordering::Relaxed);
+    let ap_id = if let Some(tid) = req.task_id {
+        format!("ap-sh-{tid}-{seq}")
+    } else {
+        format!("ap-sh-{seq}")
+    };
+    let mut gate_id: Option<String> = None;
+    let mut link_note = String::new();
+    let data_dir_s = shared.store.data_dir().to_string_lossy().into_owned();
+    let base = shared.public_base_url.trim();
+    if req.needs_factor && !base.is_empty() {
+        consent::configure(&data_dir_s, base, consent::DEFAULT_TTL);
+        let digest = consent::action_digest(&[&req.tool_name, &req.command]);
+        if let Ok(opened) = consent::open_gate(
+            "approve",
+            &req.summary,
+            &digest,
+            &ap_id,
+            &req.risk_tier,
+            "",
+            &[],
+            None,
+            true,
+        ) {
+            gate_id = Some(opened.gate.id);
+            link_note = format!(
+                "\nThis action cannot be undone and requires your authenticator code here: {}",
+                opened.gate.link
+            );
+        }
+    }
+    let clean_cmd = carddisplay::sanitize_command_for_display(&req.command, false);
+    let clean_sum = carddisplay::sanitize_command_for_display(&req.summary, true);
+    let text = if req.needs_factor {
+        format!(
+            "Approval needed ({}): {clean_sum}\nCommand: {clean_cmd}{link_note}",
+            req.risk_tier
+        )
+    } else {
+        format!(
+            "Approval needed ({}): {clean_sum}\nCommand: {clean_cmd}",
+            req.risk_tier
+        )
+    };
+    let mut card = OutboundMessage::plain(req.chat_id, text, None);
+    card.thread_id = req.thread_id;
+    let mut buttons = Vec::new();
+    if !req.needs_factor {
+        buttons.push(Button {
+            label: "Approve".to_string(),
+            callback_data: format!("ap:{ap_id}"),
+        });
+        if !req.action_key.is_empty()
+            && req.risk_tier != risk::CONSENT
+            && !approvals::is_destructive_op(&req.summary)
+        {
+            buttons.push(Button {
+                label: "Always allow".to_string(),
+                callback_data: format!("ap:{ap_id}:always"),
+            });
+        }
+    }
+    buttons.push(Button {
+        label: "Deny".to_string(),
+        callback_data: format!("deny:{ap_id}"),
+    });
+    card.buttons = buttons;
+    shared
+        .pending_approvals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            ap_id.clone(),
+            PendingOwnerApproval {
+                task_id: req.task_id,
+                chat_id: req.chat_id,
+                thread_id: req.thread_id,
+                tool_name: req.tool_name,
+                args: req.args,
+                summary: req.summary,
+                command: req.command,
+                action_key: req.action_key,
+                risk_tier: req.risk_tier,
+                needs_factor: req.needs_factor,
+                gate_id,
+                is_handback: false,
+            },
+        );
+    shared
+        .channel
+        .send(&card)
+        .await
+        .map_err(|e| format!("could not send approval card: {e}"))?;
+    if req.needs_factor {
+        Ok("Waiting on out-of-band approval with your authenticator code.".to_string())
+    } else {
+        Ok("Waiting on your tap on the approval card.".to_string())
+    }
+}
+
 /// Execute role handbacks queued by a worker, recording who did what in
 /// `task_notes` (kind = `"handback"`) per VISION V28.
 async fn run_handbacks(
@@ -2590,10 +2957,18 @@ async fn run_handbacks(
                 .insert(
                     ap_id.clone(),
                     PendingOwnerApproval {
-                        task_id,
+                        task_id: Some(task_id),
                         chat_id,
                         thread_id,
-                        handback: hb.clone(),
+                        tool_name: hb.tool_name.clone(),
+                        args: hb.args.clone(),
+                        summary: hb.reason.clone(),
+                        command: String::new(),
+                        action_key: String::new(),
+                        risk_tier: "high".to_string(),
+                        needs_factor: false,
+                        gate_id: None,
+                        is_handback: true,
                     },
                 );
             let mut card = OutboundMessage::plain(
@@ -2685,15 +3060,61 @@ async fn run_handbacks(
     (sentences, waiting_on_owner)
 }
 
+fn parse_callback_data(data: &str) -> Option<(bool, &str, bool)> {
+    if let Some(rest) = data.strip_prefix("ap:") {
+        if let Some(id) = rest.strip_suffix(":always") {
+            if !id.is_empty() && !id.contains(':') {
+                return Some((true, id, true));
+            }
+            return None;
+        }
+        if !rest.is_empty() && !rest.contains(':') {
+            return Some((true, rest, false));
+        }
+        return None;
+    }
+    if let Some(id) = data.strip_prefix("deny:") {
+        if !id.is_empty() && !id.contains(':') {
+            return Some((false, id, false));
+        }
+    }
+    None
+}
+
 async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &str, data: &str) {
-    let (approved, ap_id) = if let Some(id) = data.strip_prefix("ap:") {
-        (true, id)
-    } else if let Some(id) = data.strip_prefix("deny:") {
-        (false, id)
-    } else {
+    let Some((approved, ap_id, want_always)) = parse_callback_data(data) else {
+        let mut fields = Map::new();
+        fields.insert("data".to_string(), json!(data));
+        log_line(
+            shared.store.data_dir(),
+            "callback_unrecognised",
+            shared.clock.now_unix(),
+            fields,
+        );
         let _ = shared.channel.answer_callback(callback_id, "Ignored.").await;
         return;
     };
+
+    // Never allow a chat button tap alone to satisfy a second-factor gate.
+    if approved {
+        let blocked_factor = shared
+            .pending_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(ap_id)
+            .map(|p| p.needs_factor)
+            .unwrap_or(false);
+        if blocked_factor {
+            let _ = shared
+                .channel
+                .answer_callback(
+                    callback_id,
+                    "Use the one-time link with your authenticator code.",
+                )
+                .await;
+            return;
+        }
+    }
 
     let pending = shared
         .pending_approvals
@@ -2708,88 +3129,180 @@ async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &
         return;
     };
     let now = shared.clock.now_unix();
+    let principal = consent::Principal::telegram_button(&ev.from_id.to_string());
     if !approved {
         let _ = shared.channel.answer_callback(callback_id, "Denied.").await;
-        let note = format!("Owner denied {}.", item.handback.tool_name);
-        let _ = shared
-            .store
-            .task_note_add(item.task_id, &note, "handback", now);
+        if item.gate_id.is_some() {
+            let _ = consent::record_channel_decision(
+                ap_id,
+                false,
+                "deny",
+                Some(&principal),
+                "denied in chat",
+            );
+        }
+        if let Some(tid) = item.task_id {
+            let note = format!("Owner denied {}.", item.tool_name);
+            let _ = shared.store.task_note_add(tid, &note, "handback", now);
+            if item.is_handback {
+                let _ = shared
+                    .store
+                    .task_set_status(tid, "done", Some("owner skipped handoff step"));
+            }
+        }
         send_and_record(
             shared,
             item.chat_id,
             None,
             item.thread_id,
-            &format!("Okay, I skipped {}.", item.handback.tool_name),
+            &format!("Okay, I skipped {}.", item.tool_name),
             true,
         )
         .await;
-        let _ = shared
-            .store
-            .task_set_status(item.task_id, "done", Some("owner skipped handoff step"));
         return;
+    }
+
+    let mut rule_line = String::new();
+    if want_always {
+        let can_save = !item.needs_factor
+            && !item.action_key.is_empty()
+            && item.risk_tier != risk::CONSENT
+            && !approvals::is_destructive_op(&item.summary);
+        if can_save {
+            let _ = shared.store.rule_add(&item.action_key, now);
+            rule_line = format!(
+                " I'll allow {} from now on.",
+                approvals::rule_words(&item.action_key)
+            );
+        } else {
+            rule_line = " (Ran once; I did not save a standing rule for that.)".to_string();
+        }
+    }
+    if item.gate_id.is_some() {
+        let _ = consent::record_channel_decision(
+            ap_id,
+            true,
+            if want_always { "always" } else { "once" },
+            Some(&principal),
+            "approved in chat",
+        );
     }
 
     let _ = shared
         .channel
         .answer_callback(callback_id, "Approved.")
         .await;
-    let front_ctx = ToolContext::front(
-        shared.store.data_dir().to_path_buf(),
-        item.chat_id,
-        ev.message_id,
-        item.thread_id,
-    );
-    let tool = shared
-        .front_tools
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&item.handback.tool_name);
-    let msg = match tool {
-        Some(t) => match t.call(item.handback.args, &front_ctx).await {
-            Ok(out) if out.ok => {
-                let note = format!(
-                    "Owner approved {}; I did it: {}",
-                    item.handback.tool_name,
-                    first_clause(&out.text)
-                );
-                let _ = shared
-                    .store
-                    .task_note_add(item.task_id, &note, "handback", now);
-                let _ = shared
-                    .store
-                    .task_set_status(item.task_id, "done", Some(&out.text));
-                format!("Approved and ran {}: {}", item.handback.tool_name, out.text)
+
+    let msg = if item.tool_name == "shell" && !item.is_handback {
+        let cmd = item
+            .args
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or(&item.command);
+        let sh_cfg = shared.shell_config();
+        if let Some(why) = deny::refuse_command(cmd, sh_cfg.deny_cfg.as_ref())
+            .or_else(|| egress::inspect_shell("shell", &item.args, sh_cfg.deny_cfg.as_ref()))
+        {
+            format!("Still refused after approval: {why}")
+        } else {
+            let work_dir = match item.task_id {
+                Some(tid) => shared.store.data_dir().join("out").join(format!("w{tid}")),
+                None => shared.store.data_dir().to_path_buf(),
+            };
+            let _ = fs::create_dir_all(&work_dir);
+            let scope = item
+                .task_id
+                .map(|tid| format!("task:{tid}"))
+                .unwrap_or_else(|| "front".to_string());
+            let timeout_s = item
+                .args
+                .get("timeout_s")
+                .and_then(Value::as_u64)
+                .unwrap_or(sh_cfg.timeout_s);
+            let wants_net = shellrun::wants_network(cmd);
+            let confined = unconfined::will_be_confined(sh_cfg.sandbox);
+            let net = wants_net && (confined || sh_cfg.network_unsandboxed.unwrap_or(false));
+            let out = run_shell_raw(
+                cmd,
+                &work_dir,
+                shared.store.data_dir(),
+                &sh_cfg,
+                &scope,
+                net,
+                timeout_s,
+            )
+            .await;
+            if let Some(tid) = item.task_id {
+                let note = format!("Owner approved shell: {}", first_clause(&out.text));
+                let _ = shared.store.task_note_add(tid, &note, "handback", now);
             }
-            Ok(out) => {
-                let note = format!(
-                    "Owner approved {}; it failed: {}",
-                    item.handback.tool_name,
-                    first_clause(&out.text)
-                );
-                let _ = shared
-                    .store
-                    .task_note_add(item.task_id, &note, "handback", now);
-                let _ = shared
-                    .store
-                    .task_set_status(item.task_id, "blocked", Some(&out.text));
-                format!("Tried {} after approval, but it failed: {}", item.handback.tool_name, out.text)
-            }
-            Err(e) => {
-                let note = format!(
-                    "Owner approved {}; it failed: {}",
-                    item.handback.tool_name,
-                    first_clause(&e.to_string())
-                );
-                let _ = shared
-                    .store
-                    .task_note_add(item.task_id, &note, "handback", now);
-                let _ = shared
-                    .store
-                    .task_set_status(item.task_id, "blocked", Some(&e.to_string()));
-                format!("Tried {} after approval, but it failed: {e}", item.handback.tool_name)
-            }
-        },
-        None => format!("No front tool named '{}'.", item.handback.tool_name),
+            format!("Approved and ran shell:{rule_line}\n{}", out.text)
+        }
+    } else {
+        let front_ctx = ToolContext::front(
+            shared.store.data_dir().to_path_buf(),
+            item.chat_id,
+            ev.message_id,
+            item.thread_id,
+        );
+        let tool = shared
+            .front_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&item.tool_name);
+        match tool {
+            Some(t) => match t.call(item.args, &front_ctx).await {
+                Ok(out) if out.ok => {
+                    if let Some(tid) = item.task_id {
+                        let note = format!(
+                            "Owner approved {}; I did it: {}",
+                            item.tool_name,
+                            first_clause(&out.text)
+                        );
+                        let _ = shared.store.task_note_add(tid, &note, "handback", now);
+                        let _ = shared
+                            .store
+                            .task_set_status(tid, "done", Some(&out.text));
+                    }
+                    format!("Approved and ran {}: {}{rule_line}", item.tool_name, out.text)
+                }
+                Ok(out) => {
+                    if let Some(tid) = item.task_id {
+                        let note = format!(
+                            "Owner approved {}; it failed: {}",
+                            item.tool_name,
+                            first_clause(&out.text)
+                        );
+                        let _ = shared.store.task_note_add(tid, &note, "handback", now);
+                        let _ = shared
+                            .store
+                            .task_set_status(tid, "blocked", Some(&out.text));
+                    }
+                    format!(
+                        "Tried {} after approval, but it failed: {}",
+                        item.tool_name, out.text
+                    )
+                }
+                Err(e) => {
+                    if let Some(tid) = item.task_id {
+                        let note = format!(
+                            "Owner approved {}; it failed: {}",
+                            item.tool_name,
+                            first_clause(&e.to_string())
+                        );
+                        let _ = shared.store.task_note_add(tid, &note, "handback", now);
+                        let _ = shared
+                            .store
+                            .task_set_status(tid, "blocked", Some(&e.to_string()));
+                    }
+                    format!(
+                        "Tried {} after approval, but it failed: {e}",
+                        item.tool_name
+                    )
+                }
+            },
+            None => format!("No front tool named '{}'.", item.tool_name),
+        }
     };
     send_and_record(shared, item.chat_id, None, item.thread_id, &msg, true).await;
 }
@@ -3012,7 +3525,8 @@ async fn send_and_record(
     text: &str,
     record_assistant: bool,
 ) -> bool {
-    let mut out = OutboundMessage::plain(chat_id, text, reply_to);
+    let safe_text = safe_redact::redact(text);
+    let mut out = OutboundMessage::plain(chat_id, &safe_text, reply_to);
     out.thread_id = thread_id;
     let sent_ok = match shared.channel.send(&out).await {
         Ok(receipt) => receipt.message_id.is_some(),
@@ -3022,7 +3536,7 @@ async fn send_and_record(
         let _ = shared.store.add_message(
             CHAT_SESSION,
             "assistant",
-            text,
+            &safe_text,
             None,
             shared.clock.now_unix(),
         );
@@ -3167,7 +3681,37 @@ fn user_facing_error(err: &ProviderError) -> String {
 
 fn rebind_ops(shared: &Arc<AgentShared>) {
     let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
+    let broker: Arc<dyn ApprovalBroker> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
+    let sh_cfg = shared.shell_config();
+    {
+        let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
+        worker.with_deny_config(shared.deny_cfg.clone());
+        worker.register(Arc::new(ShellTool::new(
+            sh_cfg.clone(),
+            Arc::clone(&shared.store),
+            Some(Arc::clone(&broker)),
+        )));
+        worker.register(Arc::new(CodeExecTool::new(sh_cfg.clone())));
+        worker.register(Arc::new(CodePatchTool::new(shared.deny_cfg.clone())));
+        worker.register(Arc::new(EditSetTool::new(shared.deny_cfg.clone())));
+        worker.register(Arc::new(UndoTaskTool));
+        worker.register(Arc::new(ExplainCommandTool));
+    }
     let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
+    front.with_deny_config(shared.deny_cfg.clone());
+    front.register(Arc::new(ShellTool::new(
+        sh_cfg,
+        Arc::clone(&shared.store),
+        Some(broker),
+    )));
+    front.register(Arc::new(RequestSecretTool::new(
+        Arc::clone(&shared.channel),
+        shared.public_base_url.clone(),
+    )));
+    front.register(Arc::new(GeneratePasswordTool::new(
+        Arc::clone(&shared.channel),
+        shared.public_base_url.clone(),
+    )));
     front.register(Arc::new(DelegateTaskTool::new(Arc::clone(&ops))));
     front.register(Arc::new(StopTaskTool::new(
         Arc::clone(&ops),
@@ -3533,7 +4077,7 @@ async fn tick_brief_inner(shared: &AgentShared) -> bool {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .map(|(id, p)| (id.clone(), format!("approval for {}", p.handback.tool_name)))
+        .map(|(id, p)| (id.clone(), format!("approval for {}", p.tool_name)))
         .collect();
     let text = brief::build(shared.store.as_ref(), &shared.timezone, &approvals, now);
     let today = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();

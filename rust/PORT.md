@@ -256,7 +256,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `approvals_suggest` | `stick-agent::approvals_suggest` | 2 | planned | Standing-approval suggestions from approved cards |
 | `asr` | `stick-media::asr` | 3 | planned | Cloud `/audio/transcriptions` first; local offline model optional feature |
 | `atomicwrite` | `stick-core::fs` | 1 | planned | Write-tmp + chmod + rename helper |
-| `audit` | `stick-safety::audit` | 2 | planned | Store secret audit |
+| `audit` | `stick-safety::audit` | 4 | implemented (pending cargo test) | Store secret audit, inventory, and FTS5-consistent purge (reuses `redact::luhn_ok`) |
 | `backonline` | `stick-agent::backonline` | 5 | implemented (pending cargo test) | Downtime range (clean exact vs kill `[gap-period, gap]`), implausible/future pulse check, catch-up window & plain lines |
 | `backupcheck` | `stick-store::backup` | 5 | implemented (pending cargo test) | Recognizes `solus-*.db`, `stick-*.db`, `pre-migration-*.db`; UTC stamps; 3-state verdicts; read-only verify; online snapshots, rotation, auto-restore & undoable named restore |
 | `bgjob` | `stick-tools::bgjob` | 2 | planned | Detached shell jobs surviving turns |
@@ -268,20 +268,20 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `browser_ops` | `stick-integrations::browser::ops` | 4 | deferred | Browser action wrappers |
 | `budget` | `stick-store::budget` | 5 | implemented (pending cargo test) | Table & dir bounds with `kv["budget:rolled:*"]` rollups, dry-run, protects `pinned=1` AND `standing=1` + unindexes `memory_fts`, log rotation |
 | `buildinfo` | `stick-core::buildinfo` | 3 | planned | Build hash/version via `build.rs` |
-| `carddisplay` | `stick-safety::carddisplay` | 1 | planned | Show hidden shell content on approval cards |
+| `carddisplay` | `stick-safety::carddisplay` | 4 | implemented (pending cargo test) | Escape hidden/bidi/format/blank glyphs and collapse padding on approval cards and tool outputs |
 | `channels` | `stick-agent::channels` | 2 | planned | Multi-channel outbound routing |
 | `checkpoint` | `stick-agent::checkpoint` | 2 | planned | Worker checkpoint + boot resume |
-| `checkpoints` | `stick-tools::checkpoints` | 2 | planned | Per-task file undo blobs |
+| `checkpoints` | `stick-agent::checkpoints` | 4 | implemented (pending cargo test) | SHA-256 content-addressed file snapshots, write ledger, and per-task undo with root/traversal/symlink checks |
 | `clockskew` | `stick-agent::clockskew` | 5 | implemented (pending cargo test) | Back-jump (>120s), forward-jump (>6h), drift (>300s) schedule gate + once-per-episode line |
 | `cmdhist` | `stick-tools::cmdhist` | 2 | planned | Shell run/refused ledger |
 | `codecheck` | `stick-tools::codecheck` | 2 | planned | Verify generated scripts before delivery |
-| `codeexec` | `stick-tools::codeexec` | 2 | planned | Sandboxed snippet runner |
-| `codepatch` | `stick-tools::codepatch` | 2 | planned | Region-checked edits |
+| `codeexec` | `stick-agent::codeexec` | 4 | implemented (pending cargo test) | python/node/bash snippet runner via `shellrun::run` (refuses root, >64 KB, network, outside paths, deny paths) |
+| `codepatch` | `stick-agent::codepatch` | 4 | implemented (pending cargo test) | Exact-unique single-file patch with diff, syntax check/revert, checkpoint snapshot, and git-write-refusing test runner |
 | `compact` | `stick-agent::compact` | 2 | planned | Structured compaction + cache-edge idle fold |
 | `config` | `stick-core::config` | 0 | partial | YAML/JSON load, `SOLUS_*` rewrite, `api_key_envs` expansion, validation done; `services.json`/onboarding/providerenv overlays in Phase 1 |
 | `configguard` | `stick::ops::configguard` | 3 | planned | Last-good config snapshot & rollback |
-| `confinement` | `stick-tools::confinement` | 1 | planned | bwrap -> landlock -> firejail -> refusal list |
-| `consent` | `stick-safety::consent` | 2 | planned | One-time approval & secret-entry links |
+| `confinement` | `stick-agent::confinement` | 4 | implemented (pending cargo test) | `bwrap` -> `landlock` -> `firejail` -> unconfined refusal ladder |
+| `consent` | `stick-safety::consent` | 4 | implemented (pending cargo test) | One-time approval, secret-entry, factor-enrolment, and reveal links in 0600 `consent.db` (SHA-256 hashed tokens) |
 | `contextfiles` | `stick-agent::contextfiles` | 1 | planned | Scan `SOUL.md`/product prompts for injections |
 | `conventions` | `stick-tools::conventions` | 3 | planned | Repo rule checks |
 | `conventionsfile` | `stick-tools::conventionsfile` | 3 | planned | Derive conventions file |
@@ -292,7 +292,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `dates` | `stick-core::dates`, `stick-core::tz` | 5 | implemented (pending cargo test) | Gregorian math, `dur`, plain-word schedule/reminder parser, pure safe Rust RFC 8536 TZif v1/v2/v3 + POSIX TZ rule parser |
 | `deadmark` | `stick-telegram::deadmark` | 1 | planned | Dead target tracking across restarts |
 | `decay` | `stick-store::decay` | 1 | planned | Fact staleness vs `standing` flag |
-| `deny` | `stick-safety::deny` | 1 | planned | Protected path denials |
+| `deny` | `stick-safety::deny` | 4 | implemented (pending cargo test) | Segment-boundary protected path denials (`~/.ssh`, store/backups, `env_file`, `deny_paths`, `STICK_DENY_PATHS`) |
 | `diffreview` | `stick-tools::diffreview` | 3 | planned | Diff review |
 | `dirlock` | `stick-store::dirlock` | 1 | planned | Reentrant `flock` dir lock + inherited fd |
 | `diskfull` | `stick-store::diskfull` | 2 | planned | Spill queue when disk is full |
@@ -305,13 +305,13 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `doctor` | `stick::ops::doctor` | 5 | implemented (pending cargo test) | Read-only checks + safe `--fix`/`--dry-run`/`--json` repairs; safety checks skipped to `stick-safety` |
 | `downloads` | `stick-tools::downloads` | 3 | planned | Finished-download sweep |
 | `dream` | `stick-agent::dream` | 2 | planned | Nightly memory curation with evidence quotes |
-| `editset` | `stick-tools::editset` | 2 | planned | Atomic multi-file edits |
-| `effect` | `stick-safety::effect` | 2 | planned | Command effect explainer helper |
+| `editset` | `stick-agent::editset` | 4 | implemented (pending cargo test) | Atomic journalled multi-file edits (up to 12 files) with all-or-none rollback |
+| `effect` | `stick-safety::effect` | 4 | implemented (pending cargo test) | Draft finished and declared; command effect descriptions reused by `explain.rs` and `risk.rs` |
 | `elide` | `stick-core::elide` | 1 | planned | Safe truncation helpers |
 | `embed` | `stick-integrations::embed` | 4 | deferred | Android embedded host (VISION rule 78: app last) |
 | `embedding` | `stick-store::embedding` | 4 | deferred | Optional local ONNX MiniLM feature (off by default for 1c/2GB VPS) |
 | `envcheck` | `stick::ops::envcheck` | 3 | planned | Runtime environment verification |
-| `explain` | `stick-safety::explain` | 2 | planned | Step-by-step plain explanation of pasted command |
+| `explain` | `stick-safety::explain` | 4 | implemented (pending cargo test) | Step-by-step plain explanation of pasted commands without executing them (`ExplainCommandTool`) |
 | `export` | `stick-store::export` | 2 | planned | Full owner memory export / import |
 | `facthistory` | `stick-store::facthistory` | 1 | planned | Superseded/valid_to history chain |
 | `figures` | `stick-agent::figures` | 1 | planned | Numeric extraction for reply-check chain |
@@ -346,8 +346,8 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `kanban` | `stick-store::board` | 2 | planned | Task board (`doing`/`needs_you`/`done`) |
 | `keys` | `stick-llm::keys` | 5 | implemented (pending cargo test) | Pool grouping (`-kN`), usable status, `report_line`, `format_key_out_line` (VISION V66/V72) |
 | `labels` | `stick-core::labels` | 1 | planned | Unified `label_for(source)` untrusted/excerpt prefixes |
-| `landlock` | `stick-tools::landlock` | 2 | planned | Linux Landlock confinement fallback |
-| `leakguard` | `stick-safety::leakguard` | 1 | planned | Recover/strip prose-leaked tool calls |
+| `landlock` | `stick-agent::landlock` | 4 | implemented (pending cargo test) | Linux Landlock ABI 1..=5 + `CONNECT_TCP` fallback with async-signal-safe `PreparedWall::restrict()` and `pre_exec` probe |
+| `leakguard` | `stick-safety::leakguard` | 4 | implemented (pending cargo test) | Detect prose tool calls and leaked markup; wired into front turn with single retry |
 | `llm` | `stick-llm` | 0 | partial | OpenAI-compatible failover/cooldowns/error classes/pool-state done; hedging, streaming, native Anthropic/Gemini, token-bucket pacing, vision probe in Phase 2 |
 | `lookup` | `stick-agent::lookup` | 1 | planned | Lookup routing classifier (L/R/S/O/U/Q) |
 | `lookup_asks` | - | - | skipped | Dev-only eval dataset (not runtime owner behavior; see Skipped / Dead Weight) |
@@ -360,7 +360,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `mcp_auth` | `stick-integrations::mcp::auth` | 4 | deferred | MCP OAuth |
 | `mcp_sdk` | `stick-integrations::mcp::sdk` | 4 | deferred | MCP protocol transport |
 | `mcp_server` | `stick-integrations::mcp_server` | 4 | deferred | Off by default (`mcp_server`) |
-| `mcpshape` | `stick-integrations::mcp::shape` | 4 | deferred | MCP schema shaping |
+| `mcpshape` | `stick-safety::mcpshape` | 4 | implemented (pending cargo test) | Shell wrapper stripping and carried payload extraction (reused by `shellrun::wants_network`); MCP client itself remains deferred |
 | `memfiles` | `stick-store::memfiles` | 1 | planned | Layered memory files + versioning |
 | `mempressure` | `stick-agent::mempressure` | 5 | implemented (pending cargo test) | Pure safe Rust `/proc/self/limits` -> cgroup v2 -> `/proc/meminfo` probe, 85/70 hysteresis, `MemGuard` delegate gate, auto-resume (V54/V55) |
 | `messaging` | `stick-core::messaging` | 1 | planned | Shared channel envelope helpers |
@@ -369,7 +369,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `modelcaps` | `stick-llm::modelcaps` | 2 | planned | Vision red-square probe & capability cache |
 | `modes` | `stick-safety::privatefs` | 1 | planned | 0600/0700 file mode enforcement |
 | `msgshape` | `stick-telegram::msgshape` | 0 | partial | UTF-16 length + paragraph/line/word splitter done; fence carry-over, headings binding, WhatsApp/plain renderers in Phase 1 |
-| `netpolicy` | `stick-safety::netpolicy` | 1 | planned | Domain allow/deny lists |
+| `netpolicy` | `stick-safety::netpolicy` | 4 | implemented (pending cargo test) | Domain allow/deny lists (`net.allow`/`net.deny`, `STICK_NET_ALLOW`/`STICK_NET_DENY`) |
 | `offline` | `stick-agent::offline` | 2 | planned | Local-state answers when all providers down |
 | `onboarding` | `stick-agent::onboarding` | 3 | planned | Saved bot token/allowlist overlay |
 | `outbound` | `stick-agent::outbound` | 2 | planned | Send-to-others approval card & ledger |
@@ -388,11 +388,11 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `plugins` | `stick-tools::plugins` | 4 | deferred | Off by default (`plugins.enabled` empty); note: Rust binary uses WASM/subprocess plugins, not Python import |
 | `prepush` | `stick-tools::prepush` | 3 | planned | Git pre-push review hook |
 | `pricing` | `stick-store::usage` | 5 | implemented (pending cargo test) | Per-dimension `Rates`, `sane_rate`, `resolved_rates`, `price_from_catalog: false` free-by-config handling |
-| `privatefs` | `stick-safety::privatefs` | 1 | planned | Restrictive umask & dir/file permissions |
+| `privatefs` | `stick-safety::privatefs` | 4 | implemented (pending cargo test) | Restrictive umask (0o077), mode hardening, and private file/dir creation |
 | `procs` | `stick-tools::procs` | 2 | planned | Background command watch loop |
 | `projindex` | `stick-tools::projindex` | 2 | planned | One-call workspace tree map |
 | `prompts` | `stick-agent::prompts` | 1 | planned | Stable `FRONT` rules + generated `capabilities()` + `now_block()` |
-| `protect` | `stick-safety::protect` | 1 | planned | Protected file guard |
+| `protect` | `stick-safety::protect` | 4 | implemented (pending cargo test) | Protected file & glob guard blocking standing rules and accidental overwrites |
 | `provenance` | `stick-store::provenance` | 1 | planned | Short fact origin strings |
 | `providerenv` | `stick-llm::providerenv` | 1 | planned | Saved API key store (`provider_env.json`, 0600) + redaction registration |
 | `quiet` | `stick-agent::quiet` | 5 | implemented (pending cargo test) | Quiet-hours gate, urgent token/phrase break-through with `why_now`, `morning_line`, explicit-clock `local_hour` |
@@ -400,44 +400,44 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `receipt` | `stick-media::receipt` | 3 | planned | Receipt/bill extraction + expense sheet |
 | `receipts` | `stick-store::receipts` | 2 | planned | `said` / `sent_files` message provenance |
 | `recipes` | `stick-agent::recipes` | 2 | planned | Named multi-step recipes (`recipes`, `recipe_runs`) |
-| `redact` | `stick-core::redact` | 0 | partial | Exact registered-secret literal redaction done; full vendor/entropy/Luhn/PEM/assignment table in Phase 1 (`stick-safety`) |
+| `redact` | `stick-safety::redact`, `stick-core::redact` | 4 | implemented (pending cargo test) | Full issuer/entropy/Luhn/PEM/assignment scanner in `stick-safety::redact` wired into outbound replies and shell/code outputs |
 | `refresh` | `stick-store::refresh` | 2 | planned | Ask once to refresh stale facts |
 | `rehearsal` | - | - | skipped | Rehearsal scaffolding (not runtime owner behavior; see Skipped / Dead Weight) |
 | `releases` | `stick-core::releases` | 3 | planned | Version, changelog, upgrade notices |
-| `repo` | `stick-tools::repo` | 3 | planned | Repo metadata helpers |
+| `repo` | `stick-agent::repo` | 4 | implemented (pending cargo test) | Repo root, conventions (`Cargo.toml`, Python/Node), scoped tests, and indentation check |
 | `research` | `stick-tools::research` | 2 | planned | Multi-query concurrent research with citations |
 | `retrycmd` | `stick-agent::retry` | 2 | planned | Plain-word `"retry"` turn replay |
 | `review` | `stick-tools::review` | 3 | planned | Ranked code review |
 | `reviewfix` | `stick-tools::reviewfix` | 3 | planned | Single-finding review fix |
-| `risk` | `stick-safety::risk` | 1 | planned | Risk tier classifier (`low`/`medium`/`high`/`consent`/`block`) |
+| `risk` | `stick-safety::risk` | 4 | implemented (pending cargo test) | Draft finished, bugs fixed (`other_high_matches`, UTF-8 `skeleton`, `OnceLock` regexes), wired into `ShellTool` |
 | `rollup` | `stick-store::rollup` | 5 | implemented (pending cargo test) | Daily activity counters keyed by `(canonical_data_dir, day)`, 60s flush throttle, reads tokens from `usage` |
 | `rows` | `stick-media::rows` | 2 | planned | Span-verified row extraction for tables/PDFs |
 | `runningbuild` | `stick-core::buildinfo` | 3 | planned | Running build identity |
 | `runstate` | `stick-agent::runstate` | 2 | planned | Active run bookkeeping |
-| `sandbox` | `stick-tools::sandbox` | 1 | planned | Sandbox probe & enforcement |
+| `sandbox` | `stick-agent::sandbox` | 4 | implemented (pending cargo test) | Bubblewrap & firejail argv builder, leftover sweep, self-verifying probe, and `drop_failed` latch |
 | `scoreboard` | - | - | skipped | Dev-only parity board tooling (see Skipped / Dead Weight) |
 | `scoreline` | - | - | skipped | Dev-only one-line parity score tooling |
 | `search` | `stick-tools::search` | 2 | planned | Keyless search chain (DDG/Keenable/SearXNG) + rescue query |
-| `secondfactor` | `stick-safety::secondfactor` | 2 | planned | Second-factor confirmation for irreversible ops |
-| `secretpaths` | `stick-safety::secretpaths` | 1 | planned | Sensitive credential path detection |
-| `secrets` | `stick-safety::secrets` | 1 | planned | Model-blind `{{secret:NAME}}` vault |
+| `secondfactor` | `stick-safety::secondfactor` | 4 | implemented (pending cargo test) | Pure-safe-Rust RFC 6238 TOTP with persistent replay/lockout (`FactorKv`) and catastrophic-rm gate |
+| `secretpaths` | `stick-safety::secretpaths` | 4 | implemented (pending cargo test) | Lookahead-free sensitive credential path detection |
+| `secrets` | `stick-safety::secrets` | 4 | implemented (pending cargo test) | Model-blind `{{secret:NAME}}` vault (0600 plaintext fallback; no crypto crate linked) |
 | `settings` | `stick-agent::settings` | 2 | planned | Limit/preference settings written to real home (rule 49) |
 | `sheetwrite` | `stick-media::sheetwrite` | 3 | planned | `.xlsx` writer |
-| `shellgate` | `stick-safety::shellgate` | 1 | planned | Parse-tree shell gate (wraps submodules below) |
-| `shellgate/allowlist` | `stick-safety::shellgate::allowlist` | 1 | planned | Known-safe read-only command allowlist |
-| `shellgate/ast_view` | `stick-safety::shellgate::ast_view` | 1 | planned | Typed view over bash parse tree |
-| `shellgate/policy` | `stick-safety::shellgate::policy` | 1 | planned | Top-level allow/ask/refuse policy + blind spots |
-| `shellgate/rails` | `stick-safety::shellgate::rails` | 1 | planned | Structural danger rails (`fetch-to-exec`, `raw-disk-op`, `catastrophic-delete`, etc.) |
-| `shellgate/resolve` | `stick-safety::shellgate::resolve` | 1 | planned | Wrapper option-arity resolution |
-| `shellgate/substitute` | `stick-safety::shellgate::substitute` | 1 | planned | Static `echo`/`printf` substitution resolver |
-| `shellgate/tiers` | `stick-safety::shellgate::tiers` | 1 | planned | Raise-only tier integration |
-| `shellheredoc` | `stick-safety::shellheredoc` | 1 | planned | Heredoc parser |
-| `shelllex` | `stick-safety::shelllex` | 1 | planned | Bounded shell lexer |
-| `shellmask` | `stick-safety::shellmask` | 1 | planned | Mask strings/comments in embedded python/perl/node/ruby/php/awk |
+| `shellgate` | `stick-safety::shellgate` | 4 | implemented (pending cargo test) | Pure-Rust shell gate wrapping submodules below; corpus test ported from `corpus.json` |
+| `shellgate/allowlist` | `stick-safety::shellgate::allowlist` | 4 | implemented (pending cargo test) | Known-safe read-only command allowlist (`env`/`printenv`/`ps` excluded) |
+| `shellgate/ast_view` | `stick-safety::shellgate::ast_view` | 4 | implemented (pending cargo test) | Pure-Rust typed command view (precedence & `<<<` heredoc bugs fixed) |
+| `shellgate/policy` | `stick-safety::shellgate::policy` | 4 | implemented (pending cargo test) | Top-level allow/ask/refuse policy with race-free `Config::resolve_substitutions` |
+| `shellgate/rails` | `stick-safety::shellgate::rails` | 4 | implemented (pending cargo test) | Structural danger rails (`fetch-to-exec`, `raw-disk-op`, `catastrophic-delete`, etc.) |
+| `shellgate/resolve` | `stick-safety::shellgate::resolve` | 4 | implemented (pending cargo test) | Wrapper option-arity resolution |
+| `shellgate/substitute` | `stick-safety::shellgate::substitute` | 4 | implemented (pending cargo test) | Static `echo`/`printf` substitution resolver |
+| `shellgate/tiers` | `stick-safety::shellgate::tiers` | 4 | implemented (pending cargo test) | Raise-only tier integration (`raise_tier`, `raise_tier_opts`) |
+| `shellheredoc` | `stick-safety::shellheredoc` | 4 | implemented (pending cargo test) | Heredoc parser (draft finished) |
+| `shelllex` | `stick-safety::shelllex` | 4 | implemented (pending cargo test) | Bounded shell lexer (draft finished) |
+| `shellmask` | `stick-safety::shellmask` | 4 | implemented (pending cargo test) | Mask strings/comments in embedded python/perl/node/ruby/php/awk (`OnceLock` regexes) |
 | `shellquotes` | `stick-safety::shellquotes` | 1 | planned | Quote stripping |
-| `shellresolve` | `stick-safety::shellresolve` | 1 | planned | Script operand & flag resolution |
-| `shellrun` | `stick-tools::shellrun` | 1 | planned | Env allowlist, rlimits, pgroup kill, `_STOP_GEN` self-kill |
-| `shellshape` | `stick-safety::shellshape` | 1 | planned | Normalized command projection |
+| `shellresolve` | `stick-safety::shellresolve` | 4 | implemented (pending cargo test) | Script operand & flag resolution |
+| `shellrun` | `stick-agent::shellrun` | 4 | implemented (pending cargo test) | Env allowlist, rlimits, pgroup/session kill, `STOP_GEN` + `scope_gen` race guard, absolute-path reroute, 3-state `require_sandbox_state`, `pre_exec` Landlock before `RLIMIT_NOFILE` |
+| `shellshape` | `stick-safety::shellshape` | 4 | implemented (pending cargo test) | Normalized command projection |
 | `silence` | `stick-agent::silence` | 2 | planned | Silence sweep for unanswered asks/tasks |
 | `skillhub` | `stick-agent::skillhub` | 3 | planned | Skill discovery hub |
 | `skillimport` | `stick-agent::skillimport` | 3 | planned | Validated URL skill import & update drafts |
@@ -462,19 +462,19 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `translit` | `stick-media::translit` | 3 | planned | Devanagari -> Latin Hinglish transliteration |
 | `tts` | `stick-media::tts` | 3 | planned | Keyed `/audio/speech` + optional local voice feature |
 | `turnreview` | `stick-agent::turnreview` | 2 | planned | Post-turn quote-grounded tentative memory review |
-| `unconfined` | `stick-tools::unconfined` | 1 | planned | Unconfined-host refusal floor (`unconfined_refuse`) |
+| `unconfined` | `stick-agent::unconfined` | 4 | implemented (pending cargo test) | Default-deny floor when no proven sandbox wraps a shell command (`unconfined_refuse`) |
 | `unitrecord` | `stick::ops::unitrecord` | 3 | planned | systemd unit exit-status reader |
 | `unreadable` | `stick-media::unreadable` | 3 | planned | Scanned/unreadable file notices |
-| `untrusted` | `stick-safety::untrusted` | 1 | planned | Case-insensitive `<untrusted id="...">` wrapper/neutraliser |
+| `untrusted` | `stick-safety::untrusted` | 4 | implemented (pending cargo test) | Pure-Rust ZIP central-directory + PDF active-action + magic-byte sniffer; heavy subprocess doc extraction deferred to `stick-media` |
 | `update` | `stick::ops::update` | 3 | planned | Card-gated self-update |
 | `upgrade` | `stick::ops::upgrade` | 3 | planned | Upgrade + rollback orchestration |
 | `usage` | `stick-store::usage` | 5 | implemented (pending cargo test) | Token/cost ledger, finite cap validation, 80%/cap once/day notices, blind-cap warning, zero-LLM weekly digest, fixed yesterday in `report()` (V66) |
 | `userbot` | `stick-integrations::userbot` | 4 | deferred | Off by default (`userbot.enabled`); MTProto client out of scope |
 | `vault` | `stick-store::vault` | 2 | planned | Markdown entity vault + `vault_fts` |
-| `vaultgate` | `stick-safety::vaultgate` | 1 | planned | Host-scoped secret fill approval gate |
+| `vaultgate` | `stick-safety::vaultgate` | 4 | implemented (pending cargo test) | Host- and origin-scoped secret fill approval gate |
 | `verify` | `stick-agent::verify` | 2 | planned | Proof check before sealing `DONE` |
 | `vision` | `stick-media::vision` | 3 | planned | Magic-byte image check + album byte budget |
-| `visible` | `stick-safety::visible` | 1 | planned | `scrub_ids` + placeholder stripping |
+| `visible` | `stick-safety::visible` | 4 | implemented (pending cargo test) | `scrub_ids` + placeholder stripping |
 | `waimport` | `stick-store::waimport` | 3 | planned | Resumable WhatsApp chat export import |
 | `walcompare` | `stick-store::walcompare` | 3 | planned | Parked-WAL diff |
 | `walimport` | `stick-store::walimport` | 3 | planned | Parked-WAL fact recovery |
@@ -561,6 +561,14 @@ or are outside `docs/VISION.md`:
 - **Separate crate boundary**: redaction, risk scoring, and shell-gate checks
   are owned by `stick-safety` (not duplicated in Phase 5; `stick doctor` reports
   `safety` as `skip`).
+- **Phase 4 skips**: macOS seatbelt sandbox backend (Linux VPS target only);
+  Python-in-process subprocess document extraction inside `untrusted` (deferred
+  to `stick-media`; pure-Rust magic-byte/ZIP/PDF sniffing is implemented);
+  Python monkeypatch tests for missing optional modules.
+- **No external crates added in Phase 4**: pure-safe-Rust SHA-256/SHA-1/HMAC-SHA1/Base32/TOTP
+  in `stick-safety::crypto`, strict minimal YAML parser in `shellrun::require_sandbox_state`,
+  and Linux-only minimal `extern "C"` syscalls in `landlock.rs`, `shellrun.rs`, and `privatefs.rs`.
+  `secrets.rs` uses 0600 plaintext storage (no encryption crate linked).
 
 ---
 
@@ -611,6 +619,44 @@ existing `config.yaml` and `stick.db`:
    `/proc/<pid>/cmdline` + read-only SQLite URI) enforce `#![deny(unsafe_code)]`.
    Tests: `stick-agent/tests/phase5.rs::mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55`,
    `stick/src/ops/health.rs::tests::reports_down_missing_key_loops_and_never_leaks_secret`.
+8. **Phase 4 draft bug fixes (`stick-safety`)**: Fixed negative-lookahead regex
+   panic in `secretpaths::is_inside_secret`, inverted `other_high_matches` check
+   and UTF-8 byte-slice panic in `risk::skeleton()`, `segments()` separator typo,
+   `unknown_verb` ignoring `script_of`, `(*pos).min(n)` precedence and `<<<`
+   heredoc handling in `shellgate::ast_view`, `pathutil::normpath` `//` handling,
+   and hoisted hot-path regexes via `OnceLock` in `risk.rs` and `shellmask.rs`.
+   Tests: `stick-safety/tests/test_risk.rs`,
+   `stick-safety/tests/test_shellgate_corpus.rs`,
+   `stick-safety/tests/test_row48_masking_order.rs`,
+   `stick-safety/tests/test_row48_shell_resolver.rs`.
+9. **Pure-Rust `shellgate` + race-free `Config::resolve_substitutions`**: Avoids
+   a C `tree-sitter-bash` dependency on a 1c/2GB box and replaces Python's
+   process-global substitution toggle with a per-call field so parallel tests
+   and turns cannot race.
+   Test: `stick-safety/tests/test_shellgate_corpus.rs`.
+10. **Precomputed async-signal-safe `pre_exec` + `landlock::probe_wall`**:
+    `landlock::prepare()` allocates all `CString` paths in the parent;
+    `shellrun::run()` precomputes `task_count()` and all rlimits before `spawn()`.
+    `pre_exec` applies `PreparedWall::restrict()` *before* lowering
+    `RLIMIT_NOFILE` (fixing Python's 12-23 CI failure). `landlock::probe_wall`
+    uses `Command::new("/bin/sh")` + `pre_exec` instead of raw `fork()`.
+    `landlock.rs` uses `*const std::ffi::c_char` for x86_64/aarch64 portability.
+    Test: `stick-agent/tests/phase4.rs::test_shell_env_scrub_reroute_timeout_and_stop_gen`.
+11. **Zero-dependency crypto, strict minimal YAML, and central-dir ZIP sniff**:
+    `stick-safety::crypto` implements SHA-256, SHA-1, HMAC-SHA1, Base32, and
+    constant-time compare in pure safe Rust; `shellrun::require_sandbox_state`
+    parses JSON + strict minimal YAML failing closed on tabs/malformed lines;
+    `untrusted::sniff` scans ZIP central directories and PDF active actions
+    without inflating payloads; `codepatch`/`checkpoints` append temp suffixes
+    instead of `with_extension` to prevent cross-extension collisions.
+    Tests: `stick-safety/tests/test_phase4_safety.rs::crypto_matches_known_vectors`,
+    `stick-safety/tests/test_phase4_safety.rs`,
+    `stick-agent/tests/phase4.rs::test_codepatch_editset_checkpoints_and_codeexec`.
+12. **Plain-word rule-revoke guard avoids swallowing memory forgets**:
+    `handle_message` only dispatches `approvals::parse_revoke_plain` when the
+    message explicitly names a rule/approval/allow term, so `"forget that I like tea"`
+    still flows to memory/front chat instead of returning `"No saved approval rule"`.
+    Test: `stick-agent/tests/phase4.rs::test_approval_cards_standing_rules_secondfactor_and_revoke`.
 
 ---
 
@@ -650,3 +696,8 @@ syntax avoided to keep MSRV 1.75 / edition 2021):
   48 MiB / 24 MiB image decay thresholds, semantic embedding cache, OpenAI
   encrypted compaction blobs**: sized for desktop/paid coding models, not free
   tiers and a 2 GB VPS.
+- **Phase 4 review**: no extra safety/sandbox primitives adopted from
+  `jcode-swarm-core` or `jcode-compaction-core` (Stick's `bwrap` -> `landlock` ->
+  `firejail` -> `unconfined` ladder, `shellgate`, `deny`, `egress`, `consent`,
+  and `secondfactor` already enforce stricter single-owner VPS isolation than
+  desktop swarm workers).
