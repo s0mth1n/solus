@@ -1218,6 +1218,14 @@ async fn the_front_prompt_carries_the_rules_the_date_and_his_notes() {
         .map(|r| r.messages[0].content.clone())
         .next()
         .expect("a front request");
+    // What every message pays on a free tier (VISION V94).
+    let offered = seen.iter().map(|r| r.tools.len()).max().unwrap_or(0);
+    let schema = seen
+        .iter()
+        .map(|r| serde_json::to_string(&r.tools).map(|t| t.len()).unwrap_or(0))
+        .max()
+        .unwrap_or(0);
+    assert!(offered < 65 && schema < 28_000, "{offered} tools, {schema} chars");
     for part in ["Hard rules:", "Now, for this turn:", "He likes his tea black.", "Current jobs:"] {
         assert!(system.contains(part), "missing {part:?} in {system}");
     }

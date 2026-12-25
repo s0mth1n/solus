@@ -63,6 +63,7 @@ mod tools_owner;
 mod tools_code;
 mod cmdrecord;
 mod workstate;
+mod front_surface;
 mod tools_files;
 mod tools_google;
 mod tools_money;
@@ -3256,12 +3257,18 @@ async fn run_front_loop(
         }
     }
 
+    let known: Vec<String> = [&shared.front_tools, &shared.worker_tools]
+        .iter()
+        .flat_map(|t| t.lock().unwrap_or_else(|e| e.into_inner()).specs(false))
+        .map(|s| s.name)
+        .collect();
     let front_specs: Vec<ToolSpec> = shared
         .front_tools
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .specs(false)
         .into_iter()
+        .filter(|s| front_surface::offered(&s.name))
         .filter(|s| s.name != "speak" || stick_media::tts::asks_for_voice(plain_text))
         .collect();
     let mut ctx = ToolContext::front(
@@ -3560,7 +3567,7 @@ async fn run_front_loop(
     }
 
     let leaked = {
-        let name_set: HashSet<&str> = front_specs.iter().map(|s| s.name.as_str()).collect();
+        let name_set: HashSet<&str> = known.iter().map(String::as_str).collect();
         leakguard::looks_leaked(&reply, &name_set)
     };
     if let Some(what) = leaked {
@@ -3579,7 +3586,7 @@ async fn run_front_loop(
             .map(|r| r.content)
             .unwrap_or_default();
         let still_leaked = {
-            let name_set: HashSet<&str> = front_specs.iter().map(|s| s.name.as_str()).collect();
+            let name_set: HashSet<&str> = known.iter().map(String::as_str).collect();
             leakguard::looks_leaked(&fixed, &name_set).is_some()
         };
         if !fixed.trim().is_empty() && !still_leaked {
