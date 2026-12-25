@@ -7,6 +7,7 @@
 #![deny(unsafe_code)]
 
 mod ops;
+mod selfwatch;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -701,6 +702,10 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         let disk_warn_percent = cfg.disk_warn_percent as i64;
         let restart_slot = Arc::new(std::sync::Mutex::new(restart_line));
         let budget_period_s = (cfg.budget_minutes as f64) * 60.0;
+        let watch_every_s = (cfg.selfmon_minutes as f64) * 60.0;
+        let watch_tg = tg_on;
+        let mem_pause_percent = cfg.mem_pause_percent;
+        let (quiet_start, quiet_end) = (cfg.quiet_start, cfg.quiet_end);
         let poll_s = cfg.jobs_poll_s.clamp(15, 60);
         loop_handles.push(loops::spawn_supervised(
             "jobs",
@@ -746,12 +751,27 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                     if !boot.is_empty() {
                         let _ = agent.autonomous_say(&boot, "safety", None, None).await;
                     }
+                    let mut watched_at = 0.0;
                     loop {
                         if sd.is_set() {
                             return Ok(());
                         }
                         let ts = clock.now_unix();
                         r.beat("jobs", ts);
+                        if watch_every_s > 0.0 && ts - watched_at >= watch_every_s {
+                            watched_at = ts;
+                            let settings = selfwatch::Settings {
+                                data_dir: &data_dir,
+                                telegram: watch_tg,
+                                disk_warn_percent,
+                                mem_pause_percent,
+                            };
+                            let signals = selfwatch::signals(&settings, sqlite.as_ref(), &prov, ts);
+                            let quiet = selfwatch::quiet_now(&tz_name, quiet_start, quiet_end, ts);
+                            for line in selfwatch::step(sqlite.as_ref(), &signals, quiet) {
+                                let _ = agent.autonomous_say(&line, "safety", None, None).await;
+                            }
+                        }
                         let events = prov.drain_key_out_events();
                         if !events.is_empty() {
                             let _ = agent.say_key_out(events).await;

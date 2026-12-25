@@ -266,6 +266,11 @@ impl ProviderChain {
         self.providers.iter().any(|p| p.name == name)
     }
 
+    /// Whether any provider could take a request right now.
+    pub fn any_available(&self) -> bool {
+        !self.available(false).is_empty()
+    }
+
     fn available(&self, light: bool) -> Vec<ProviderConfig> {
         let now = self.clock.now_unix();
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
