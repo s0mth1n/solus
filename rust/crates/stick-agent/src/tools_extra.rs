@@ -135,6 +135,13 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
     let send_download: Arc<dyn Tool> = Arc::new(tools_files::SendDownloadTool);
 
     // Group 4: Money & Plans
+    let read_receipt: Arc<dyn Tool> = Arc::new(tools_money::ReadReceiptTool(
+        tools_money::ExpenseSheetTool::new(
+            Arc::clone(&shared.store),
+            Arc::clone(&shared.provider),
+            shared.deny_cfg.clone(),
+        ),
+    ));
     let expense_sheet: Arc<dyn Tool> = Arc::new(tools_money::ExpenseSheetTool::new(
         Arc::clone(&shared.store),
         Arc::clone(&shared.provider),
@@ -209,6 +216,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         front.register(Arc::clone(&restore_file));
         front.register(Arc::clone(&send_download));
 
+        front.register(Arc::clone(&read_receipt));
         front.register(Arc::clone(&expense_sheet));
         front.register(Arc::clone(&expense_total));
         front.register(Arc::clone(&receipt_currency));
@@ -314,6 +322,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         worker.register(restore_file);
         worker.register(send_download);
 
+        worker.register(read_receipt);
         worker.register(expense_sheet);
         worker.register(expense_total);
         worker.register(receipt_currency);

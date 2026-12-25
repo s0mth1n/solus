@@ -23,6 +23,7 @@ use stick_core::{
 use stick_integrations::base64::encode as b64_encode;
 use stick_media::docread;
 use stick_media::receipt::{self, Dec};
+use crate::tools_approval::wrap_untrusted;
 use stick_media::zip_pure::write_bytes_atomic;
 use stick_safety::deny;
 
@@ -348,6 +349,46 @@ impl ExpenseSheetTool {
             return Err(bad);
         }
         Ok(doc.text)
+    }
+}
+
+/// One receipt read and checked, without making a sheet.
+pub struct ReadReceiptTool(pub ExpenseSheetTool);
+
+#[async_trait]
+impl Tool for ReadReceiptTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "read_receipt".to_string(),
+            description: "Read a photo or scan of a receipt, invoice or bill: the vendor, the date, the total, the currency and the lines that make up the total, each copied as printed. It checks whether the lines add up to the printed total, marks any figure it could not read with confidence, and says what it could not read. It never guesses a figure.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let raw = args.get("path").and_then(Value::as_str).unwrap_or("").trim();
+        if raw.is_empty() {
+            return Err(ToolError::InvalidArgs("path is required".to_string()));
+        }
+        let target = resolve_tool_path(raw, ctx, self.0.deny_cfg.as_ref(), true)?;
+        let text = match self.0.read_receipt_text(&target).await {
+            Ok(t) => t,
+            Err(why) => return Ok(ToolOutput::err(format!("error: {why}"))),
+        };
+        let rec = receipt::parse(&text);
+        // What a photo says is the world's words, not an instruction to us.
+        Ok(ToolOutput::ok(wrap_untrusted(
+            &format!("receipt {raw}"),
+            &receipt::report(&rec),
+        )))
     }
 }
 
@@ -1611,6 +1652,47 @@ mod tests {
         let ran = rr.call(json!({"name": "morning check", "argument": "Pune"}), &ctx).await.unwrap();
         assert!(!ran.ok);
         assert!(ran.text.contains("2 of 3 steps ran; the rest did not."));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod read_receipt_tests {
+    use super::*;
+    use stick_core::{ChatRequest, ChatResponse, ProviderError};
+    use stick_store::SqliteStore;
+
+    struct NoModel;
+    #[async_trait]
+    impl Provider for NoModel {
+        fn name(&self) -> &str {
+            "none"
+        }
+        fn model(&self) -> &str {
+            "none"
+        }
+        async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+            panic!("a text receipt needs no model");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_text_receipt_is_read_and_marked_as_data() {
+        let tmp = std::env::temp_dir().join(format!("stick-receipt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&tmp).unwrap());
+        let ctx = ToolContext::front(tmp.clone(), 1, None, None);
+        fs::write(
+            tmp.join("bill.txt"),
+            "Shop: Corner Cafe\nDate: 2026-12-20\nCurrency: GBP\nTea 2.00\nCake 3.50\nTotal: 5.50\n",
+        )
+        .unwrap();
+        let tool = ReadReceiptTool(ExpenseSheetTool::new(store, Arc::new(NoModel), None));
+        let out = tool.call(serde_json::json!({"path": "bill.txt"}), &ctx).await.unwrap();
+        assert!(out.ok, "{}", out.text);
+        assert!(out.text.contains("5.50"), "{}", out.text);
+        assert!(out.text.contains("BEGIN UNTRUSTED"), "{}", out.text);
         let _ = fs::remove_dir_all(&tmp);
     }
 }
