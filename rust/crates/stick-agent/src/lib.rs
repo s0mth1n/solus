@@ -2390,12 +2390,12 @@ impl Agent {
             send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, stage == "answered").await;
         let made: Vec<String> = made.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let (Some(mid), false) = (ev.message_id, ev.is_forwarded()) {
-            let emoji = if made.iter().any(|m| m.starts_with("__delegated__:")) {
-                reacts::work(plain_text)
-            } else {
-                reacts::classify(plain_text).unwrap_or(reacts::CHAT)
-            };
-            let _ = self.shared.channel.react(ev.chat_id, mid, emoji).await;
+            // Delegated work marks the message itself, so a fast job's "done"
+            // is never overwritten from here.
+            if !made.iter().any(|m| m.starts_with("__delegated__:")) {
+                let emoji = reacts::classify(plain_text).unwrap_or(reacts::CHAT);
+                let _ = self.shared.channel.react(ev.chat_id, mid, emoji).await;
+            }
         }
         let folder = self.shared.store.data_dir().join("out");
         send_produced(&self.shared, &folder, &made, ev.chat_id, ev.message_id, ev.thread_id, None).await;
@@ -3224,6 +3224,9 @@ async fn run_worker(
     worker_interrupt: InterruptSignal,
     worker_soft_queue: SoftInterruptQueue,
 ) {
+    if let Some(mid) = origin_msg {
+        let _ = shared.channel.react(chat_id, mid, reacts::work(&title)).await;
+    }
     let is_stopped = || {
         worker_interrupt.is_set() || shared.stop_gen.load(Ordering::SeqCst) != start_stop_gen
     };
@@ -3297,6 +3300,7 @@ async fn run_worker(
     let mut ran_out_of_steps = false;
     let mut seen_notes: HashSet<String> = HashSet::new();
 
+    let mut model_failed = false;
     for step in 0..shared.worker_max_steps {
         if is_stopped() {
             remove_worker_handle(&shared, task_id);
@@ -3332,6 +3336,7 @@ async fn run_worker(
             Ok(r) => r,
             Err(err) => {
                 last_tool_outcome = Some(("model".to_string(), user_facing_error(&err)));
+                model_failed = true;
                 break;
             }
         };
@@ -3584,16 +3589,15 @@ async fn run_worker(
         .filter(|s| !s.starts_with("__delegated__:"))
         .cloned()
         .collect();
-    if !produced.is_empty() {
-        let _ = shared.store.kv_set(&task_files_key(task_id), &json!(produced).to_string());
-    }
 
     let mut used_closing_turn = false;
     let mut raw_body = if let Some(text) = final_text {
         text
     } else {
         used_closing_turn = true;
-        let prompt = if repeat.repeat_broken {
+        let prompt = if model_failed {
+            "The last model call failed. Write your final report with whatever you produced so far, and say that the model could not be reached and what is missing."
+        } else if repeat.repeat_broken {
             "No more tool calls. You kept repeating the same call. Write your final report with whatever you produced so far and state what kept repeating and what is missing."
         } else if error_streak >= MAX_ERROR_STREAK {
             "No more tool calls. Tool calls kept failing. Write your final report with whatever you produced so far and state the last error and what is missing."
@@ -3661,7 +3665,8 @@ async fn run_worker(
             None if used_need_access => "blocked",
             None if used_wait_note => "waiting",
             None if repeat.repeat_broken && produced.is_empty() => "blocked",
-            None if ran_out_of_steps => "partial",
+            None if model_failed && produced.is_empty() => "failed",
+            None if model_failed || ran_out_of_steps => "partial",
             None if error_streak >= MAX_ERROR_STREAK && produced.is_empty() => "failed",
             None => "done",
         };
@@ -4315,31 +4320,27 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
         }
     }
 
-    let names: Vec<String> = shared
-        .store
-        .kv_get(&task_files_key(task_id))
-        .ok()
-        .flatten()
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_default();
-    if let (Some(mid), true) = (task.origin_msg, chat_id != 0 && task.result_kind != "question") {
-        let emoji = if matches!(task.status.as_str(), "failed" | "error") {
-            reacts::FAILED
-        } else if names.is_empty() {
-            reacts::DONE
-        } else {
-            reacts::DONE_BIG
-        };
-        let _ = shared.channel.react(chat_id, mid, emoji).await;
-    }
-    if !names.is_empty() && chat_id != 0 {
-        // Taken before sending, so a redelivery never sends a file twice.
-        let _ = shared.store.kv_del(&task_files_key(task_id));
-        let folder = shared.store.data_dir().join("out").join(format!("w{task_id}"));
-        send_produced(shared, &folder, &names, chat_id, task.origin_msg, thread_id, Some(task_id)).await;
+    // Files and the mark on his message follow the report, never lead it: an
+    // unsent report is retried later, and takes them with it.
+    let reported = body.is_empty()
+        || shared.store.task_get(task_id).ok().flatten().is_some_and(|t| t.delivered);
+    let names: Vec<String> = serde_json::from_str(&task.files).unwrap_or_default();
+    if reported && chat_id != 0 {
+        if let (Some(mid), false) = (task.origin_msg, task.result_kind == "question") {
+            let emoji = if task.status == "failed" {
+                reacts::FAILED
+            } else if names.is_empty() {
+                reacts::DONE
+            } else {
+                reacts::DONE_BIG
+            };
+            let _ = shared.channel.react(chat_id, mid, emoji).await;
+        }
         if body.is_empty() {
             let _ = shared.store.task_mark_delivered(task_id);
         }
+        let folder = shared.store.data_dir().join("out").join(format!("w{task_id}"));
+        send_produced(shared, &folder, &names, chat_id, task.origin_msg, thread_id, Some(task_id)).await;
     }
 
     shared
@@ -4475,10 +4476,6 @@ fn compose_stopped_line(
         Some(r) => format!("Could not produce a usable answer: {}.", r.description()),
         None => "Stopped without a result.".to_string(),
     }
-}
-
-fn task_files_key(task_id: i64) -> String {
-    format!("task_files:{task_id}")
 }
 
 /// Send the files a turn or job made. Only what really sits inside its folder
