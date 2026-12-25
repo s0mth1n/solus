@@ -1397,3 +1397,20 @@ async fn test_true_claims_and_real_links_are_left_alone() {
     assert!(sent.contains("The number is at https://bank.example/contact"), "{sent}");
     assert!(!sent.contains("No reminder was recorded"), "{sent}");
 }
+
+#[tokio::test]
+async fn test_a_promise_about_a_started_command_is_sent_as_it_is() {
+    let provider = Arc::new(FakeProvider::scripted(vec![
+        ScriptAction::Reply(call_resp(vec![(
+            "c1",
+            "start_command",
+            json!({"command": "echo hi"}),
+        )])),
+        ScriptAction::Reply(text_resp("I'll tell you when it ends.")),
+    ]));
+    let (_dir, _store, tg, agent) = make_harness("startedpromise", Arc::clone(&provider)).await;
+    agent.process_batch(vec![msg(1, "run echo hi in the background")]).await;
+    let first = tg.lock().unwrap().texts()[0].clone();
+    assert_eq!(first, "I'll tell you when it ends.");
+    assert_eq!(provider.requests().len(), 2, "no rewrite was asked for");
+}

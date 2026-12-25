@@ -101,7 +101,7 @@ impl TurnEvidence {
             "list_reminders" | "list_schedules" | "watch_list" if !out.starts_with("No ") => {
                 self.scheduled()
             }
-            "delegate_task" => self.later_confirmed = true,
+            "delegate_task" | "start_command" => self.later_confirmed = true,
             _ => {}
         }
     }

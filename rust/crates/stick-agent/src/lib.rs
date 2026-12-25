@@ -3294,7 +3294,11 @@ async fn run_front_loop(
         .collect();
 
     // VISION V12, V13, V14, V15, V16: bounce short empty/done/promise once.
-    if let Some(reason) = needs_bounce(&reply) {
+    // "I'll tell you when it ends" is not empty when something was started.
+    let started = turn_ev.later_confirmed || turn_ev.schedules_recorded > 0;
+    if let Some(reason) = needs_bounce(&reply)
+        .filter(|r| !(started && matches!(r, guard::BounceReason::PromiseOnly)))
+    {
         messages.push(Message::assistant(reply));
         messages.push(Message::user(reason.bounce_prompt()));
         let bounce_req = ChatRequest {
