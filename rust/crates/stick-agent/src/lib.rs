@@ -3907,17 +3907,13 @@ async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> R
     }
     let clean_cmd = carddisplay::sanitize_command_for_display(&req.command, false);
     let clean_sum = carddisplay::sanitize_command_for_display(&req.summary, true);
-    let text = if req.needs_factor {
-        format!(
-            "Approval needed ({}): {clean_sum}\nCommand: {clean_cmd}{link_note}",
-            req.risk_tier
-        )
-    } else {
-        format!(
-            "Approval needed ({}): {clean_sum}\nCommand: {clean_cmd}",
-            req.risk_tier
-        )
-    };
+    let mut text = format!("Approval needed ({}): {clean_sum}", req.risk_tier);
+    if !clean_cmd.is_empty() {
+        text.push_str(&format!("\nCommand: {clean_cmd}"));
+    }
+    if req.needs_factor {
+        text.push_str(&link_note);
+    }
     let mut card = OutboundMessage::plain(req.chat_id, text, None);
     card.thread_id = req.thread_id;
     let mut buttons = Vec::new();
