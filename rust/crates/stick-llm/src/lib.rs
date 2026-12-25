@@ -672,7 +672,11 @@ impl Provider for ProviderChain {
 
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
         // Nothing secret goes to a provider: this is the last stop before the wire.
-        let req = &scrubbed(req);
+        let mut req = scrubbed(req);
+        if !self.providers.iter().any(|p| p.vision) {
+            blind(&mut req);
+        }
+        let req = &req;
         // At the daily cap quiet jobs wait for tomorrow; his own messages run.
         if let Some(store) = &self.store {
             let now = self.clock.now_unix();
@@ -1314,6 +1318,19 @@ fn wire_message(m: &stick_core::types::Message) -> Value {
     out
 }
 
+/// With no configured model that can see, the pictures come out and the model
+/// is told so: a turn that could never succeed would otherwise fail for ever.
+fn blind(req: &mut ChatRequest) {
+    for m in &mut req.messages {
+        if !m.images.is_empty() {
+            m.images.clear();
+            m.content.push_str(
+                "\n[A picture was attached, but no configured model can see pictures. Say so plainly; do not guess what is in it.]",
+            );
+        }
+    }
+}
+
 /// A copy of the request with credentials taken out of every text field.
 /// Pictures are left alone.
 fn scrubbed(req: &ChatRequest) -> ChatRequest {
@@ -1335,6 +1352,19 @@ fn scrubbed(req: &ChatRequest) -> ChatRequest {
 #[cfg(test)]
 mod scrub_tests {
     use super::*;
+
+    #[test]
+    fn a_blind_setup_hears_that_there_was_a_picture() {
+        let mut msg = stick_core::Message::user("what is this?");
+        msg.images = vec!["data:image/png;base64,iVBORw0KGgo=".to_string()];
+        let mut req = ChatRequest {
+            messages: vec![msg],
+            ..Default::default()
+        };
+        blind(&mut req);
+        assert!(req.messages[0].images.is_empty());
+        assert!(req.messages[0].content.contains("can see pictures"));
+    }
 
     #[test]
     fn a_pasted_token_never_reaches_a_provider() {
