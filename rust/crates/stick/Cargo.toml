@@ -9,6 +9,7 @@ name = "stick"
 path = "src/main.rs"
 
 [dependencies]
+serde_json.workspace = true
 stick-agent.workspace = true
 stick-core.workspace = true
 stick-llm.workspace = true

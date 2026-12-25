@@ -905,6 +905,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 name = "stick"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "stick-agent",
  "stick-core",
  "stick-llm",
@@ -956,6 +957,7 @@ name = "stick-store"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "serde",
  "serde_json",
  "stick-core",
 ]

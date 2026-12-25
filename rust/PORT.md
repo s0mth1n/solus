@@ -249,7 +249,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | Python module (`backend/stick/`) | Rust home | Phase | Status | Notes |
 |---|---|---|---|---|
 | `__init__` | `stick-core::env` | 0 | implemented | `carry_old_env` (`SOLUS_* -> STICK_*`) |
-| `__main__` | `stick` (`src/main.rs`) | 0 | partial | Boot/run done; `--check`/`--migrations`/`doctor`/`--soak` in Phase 3 |
+| `__main__` | `stick` (`src/main.rs`) | 0, 5 | partial | Boot/run + `health`/`doctor [--fix] [--dry-run] [--json]`/`budget [--enforce] [--dry-run]`/`backup-check` CLI subcommands and daemon upkeep loops done; `--soak`/`--migrations` later |
 | `a2a` | `stick-integrations::a2a` | 4 | deferred | Off by default (`a2a.enabled`) |
 | `agent` | `stick-agent` | 0 | partial | Stop/allowlist/turn/reply slice done; full 54k-line loop, workers, steering, 17-guard chain in Phases 1-2 |
 | `appapi` | `stick-integrations::appapi` | 4 | deferred | Off by default (`app_api`); phone app is last priority (VISION rule 78) |
@@ -257,22 +257,22 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `asr` | `stick-media::asr` | 3 | planned | Cloud `/audio/transcriptions` first; local offline model optional feature |
 | `atomicwrite` | `stick-core::fs` | 1 | planned | Write-tmp + chmod + rename helper |
 | `audit` | `stick-safety::audit` | 2 | planned | Store secret audit |
-| `backonline` | `stick-agent::backonline` | 2 | planned | Downtime range + cut-off turns summary |
-| `backupcheck` | `stick-store::backup` | 3 | planned | Snapshot verify + restore points |
+| `backonline` | `stick-agent::backonline` | 5 | implemented (pending cargo test) | Downtime range (clean exact vs kill `[gap-period, gap]`), implausible/future pulse check, catch-up window & plain lines |
+| `backupcheck` | `stick-store::backup` | 5 | implemented (pending cargo test) | Recognizes `solus-*.db`, `stick-*.db`, `pre-migration-*.db`; UTC stamps; 3-state verdicts; read-only verify; online snapshots, rotation, auto-restore & undoable named restore |
 | `bgjob` | `stick-tools::bgjob` | 2 | planned | Detached shell jobs surviving turns |
 | `bgtasks` | `stick-agent::bgtasks` | 1 | planned | JoinSet/task supervision replacing asyncio retrieval guard |
 | `boxreport` | `stick::ops::boxreport` | 3 | planned | One-screen box status |
-| `brief` | `stick-agent::brief` | 2 | planned | Daily brief from real rows |
+| `brief` | `stick-agent::brief` | 5 | implemented (pending cargo test) | Zero-LLM daily brief from real rows, empty sections omitted, 900-char cap, approval mentioned once, quiet hours & `brief_on`/`brief_at` |
 | `browser` | `stick-integrations::browser` | 4 | deferred | Off by default (`browser_enabled`); CDP client if enabled |
 | `browser_ax` | `stick-integrations::browser::ax` | 4 | deferred | Accessibility tree reader for browser |
 | `browser_ops` | `stick-integrations::browser::ops` | 4 | deferred | Browser action wrappers |
-| `budget` | `stick-store::budget` | 3 | planned | Table bounds + rollups |
+| `budget` | `stick-store::budget` | 5 | implemented (pending cargo test) | Table & dir bounds with `kv["budget:rolled:*"]` rollups, dry-run, protects `pinned=1` AND `standing=1` + unindexes `memory_fts`, log rotation |
 | `buildinfo` | `stick-core::buildinfo` | 3 | planned | Build hash/version via `build.rs` |
 | `carddisplay` | `stick-safety::carddisplay` | 1 | planned | Show hidden shell content on approval cards |
 | `channels` | `stick-agent::channels` | 2 | planned | Multi-channel outbound routing |
 | `checkpoint` | `stick-agent::checkpoint` | 2 | planned | Worker checkpoint + boot resume |
 | `checkpoints` | `stick-tools::checkpoints` | 2 | planned | Per-task file undo blobs |
-| `clockskew` | `stick-agent::clockskew` | 2 | planned | Clock-jump guard for schedules |
+| `clockskew` | `stick-agent::clockskew` | 5 | implemented (pending cargo test) | Back-jump (>120s), forward-jump (>6h), drift (>300s) schedule gate + once-per-episode line |
 | `cmdhist` | `stick-tools::cmdhist` | 2 | planned | Shell run/refused ledger |
 | `codecheck` | `stick-tools::codecheck` | 2 | planned | Verify generated scripts before delivery |
 | `codeexec` | `stick-tools::codeexec` | 2 | planned | Sandboxed snippet runner |
@@ -287,9 +287,9 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `conventionsfile` | `stick-tools::conventionsfile` | 3 | planned | Derive conventions file |
 | `crashdump` | `stick::ops::crashdump` | 3 | planned | Panic hook + backtrace dump to `data_dir` |
 | `crashnote` | `stick::ops::crashnote` | 3 | planned | Boot note explaining prior crash |
-| `cron` | `stick-agent::cron` | 2 | planned | 5-field cron parser (name ranges, catch-up, grace) |
+| `cron` | `stick-agent::cron` | 5 | implemented (pending cargo test) | 5-field cron, case-insensitive names, `MON#2` rejection, aliases, clamped `31L`, DST-aware next via `stick_core::tz`, `cadence_words` |
 | `curator` | `stick-agent::curator` | 2 | planned | Skill draft/approve/edit-safe |
-| `dates` | `stick-core::dates` | 1 | planned | Relative date arithmetic + owner tz formatting |
+| `dates` | `stick-core::dates`, `stick-core::tz` | 5 | implemented (pending cargo test) | Gregorian math, `dur`, plain-word schedule/reminder parser, pure safe Rust RFC 8536 TZif v1/v2/v3 + POSIX TZ rule parser |
 | `deadmark` | `stick-telegram::deadmark` | 1 | planned | Dead target tracking across restarts |
 | `decay` | `stick-store::decay` | 1 | planned | Fact staleness vs `standing` flag |
 | `deny` | `stick-safety::deny` | 1 | planned | Protected path denials |
@@ -302,7 +302,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `docgen` | `stick-media::docgen` | 3 | planned | PDF/doc builder (incl. Devanagari font) |
 | `docindex` | `stick-media::docindex` | 3 | planned | Document chunker into `document_chunks`/`document_fts` |
 | `docread` | `stick-media::docread` | 3 | planned | PDF/Office parsing outside agent loop |
-| `doctor` | `stick::ops::doctor` | 3 | planned | Self-check + safe `--fix` repairs |
+| `doctor` | `stick::ops::doctor` | 5 | implemented (pending cargo test) | Read-only checks + safe `--fix`/`--dry-run`/`--json` repairs; safety checks skipped to `stick-safety` |
 | `downloads` | `stick-tools::downloads` | 3 | planned | Finished-download sweep |
 | `dream` | `stick-agent::dream` | 2 | planned | Nightly memory curation with evidence quotes |
 | `editset` | `stick-tools::editset` | 2 | planned | Atomic multi-file edits |
@@ -331,8 +331,8 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `goals` | `stick-agent::goals` | 2 | planned | Standing goals worked each heartbeat |
 | `groups` | `stick-telegram::groups` | 2 | planned | Group chat gating & isolated `group:<id>` logs |
 | `gsheets` | `stick-integrations::google::gsheets` | 3 | planned | Google Sheets writer/reader |
-| `health` | `stick::ops::health` | 3 | planned | Process/store/channel/provider health probe |
-| `heartbeat` | `stick-agent::heartbeat` | 2 | planned | Quiet periodic self-review loop |
+| `health` | `stick::ops::health` | 5 | implemented (pending cargo test) | Pure safe Rust `/proc` + `/proc/locks` + read-only SQLite URI health check (never prints secret values) |
+| `heartbeat` | `stick-agent::heartbeat` | 5 | implemented (pending cargo test) | `HEARTBEAT.md` checklist, quiet-first zero-token short-circuit, `SILENT`/`HEARTBEAT_OK`, duplicate suppression |
 | `home` | `stick-integrations::home` | 4 | deferred | Home Assistant API; off until `home.base_url` set |
 | `hook` | `stick-integrations::hooks` | 3 | planned | Inbound `POST /hook` handler |
 | `hook_coalesce` | `stick-integrations::hooks::coalesce` | 3 | planned | Coalesce burst webhook deliveries |
@@ -340,21 +340,21 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `hooks` | `stick-integrations::hooks` | 3 | planned | Webhook listener (`127.0.0.1:8791`) |
 | `hygiene` | `stick-tools::hygiene` | 3 | planned | Dead code & duplicate detector |
 | `hygienegate` | `stick-tools::hygienegate` | 3 | planned | Hygiene delta gate |
-| `incidents` | `stick-store::incidents` | 2 | planned | `schedule_incidents` table management |
+| `incidents` | `stick-store::ops` | 5 | implemented (pending cargo test) | `schedule_incidents` record/upsert/open/ack/close + `incidents_list`/`incident_ack` tools |
 | `index` | `stick-media::index` | 3 | planned | Optional doc vector index |
 | `installcheck` | `stick::ops::installcheck` | 3 | planned | Post-install chat proof |
 | `kanban` | `stick-store::board` | 2 | planned | Task board (`doing`/`needs_you`/`done`) |
-| `keys` | `stick-llm::keys` | 2 | planned | Pool health description & reporting |
+| `keys` | `stick-llm::keys` | 5 | implemented (pending cargo test) | Pool grouping (`-kN`), usable status, `report_line`, `format_key_out_line` (VISION V66/V72) |
 | `labels` | `stick-core::labels` | 1 | planned | Unified `label_for(source)` untrusted/excerpt prefixes |
 | `landlock` | `stick-tools::landlock` | 2 | planned | Linux Landlock confinement fallback |
 | `leakguard` | `stick-safety::leakguard` | 1 | planned | Recover/strip prose-leaked tool calls |
 | `llm` | `stick-llm` | 0 | partial | OpenAI-compatible failover/cooldowns/error classes/pool-state done; hedging, streaming, native Anthropic/Gemini, token-bucket pacing, vision probe in Phase 2 |
 | `lookup` | `stick-agent::lookup` | 1 | planned | Lookup routing classifier (L/R/S/O/U/Q) |
-| `lookup_asks` | `stick-agent::lookup` (test data) | 2 | planned | Eval asks dataset |
-| `lookup_devset` | `stick-agent::lookup` (test data) | 2 | planned | Eval devset |
-| `lookup_exam` | `stick-agent::lookup` (test data) | 2 | planned | Eval exam |
-| `lookup_metrics` | `stick-agent::lookup` (test data) | 2 | planned | Eval metrics |
-| `loops` | `stick-agent::loops` | 2 | planned | Background loop registry + heartbeat stall detection |
+| `lookup_asks` | - | - | skipped | Dev-only eval dataset (not runtime owner behavior; see Skipped / Dead Weight) |
+| `lookup_devset` | - | - | skipped | Dev-only eval dataset |
+| `lookup_exam` | - | - | skipped | Dev-only eval harness |
+| `lookup_metrics` | - | - | skipped | Dev-only eval scoring helper |
+| `loops` | `stick-agent::loops` | 5 | implemented (pending cargo test) | `LoopRegistry`, `beat` clearing idle wait, `stale_limit`, `loops_state`/`loop_stuck:*` snapshot, `spawn_supervised` backoff, jcode-swarm-core helpers |
 | `mail` | `stick-integrations::imap` | 3 | planned | Generic IMAP/SMTP mailbox |
 | `mcp` | `stick-integrations::mcp` | 4 | deferred | MCP client; heavy external servers off by default |
 | `mcp_auth` | `stick-integrations::mcp::auth` | 4 | deferred | MCP OAuth |
@@ -362,7 +362,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `mcp_server` | `stick-integrations::mcp_server` | 4 | deferred | Off by default (`mcp_server`) |
 | `mcpshape` | `stick-integrations::mcp::shape` | 4 | deferred | MCP schema shaping |
 | `memfiles` | `stick-store::memfiles` | 1 | planned | Layered memory files + versioning |
-| `mempressure` | `stick::ops::mempressure` | 2 | planned | cgroup/MemAvailable pause & auto-resume |
+| `mempressure` | `stick-agent::mempressure` | 5 | implemented (pending cargo test) | Pure safe Rust `/proc/self/limits` -> cgroup v2 -> `/proc/meminfo` probe, 85/70 hysteresis, `MemGuard` delegate gate, auto-resume (V54/V55) |
 | `messaging` | `stick-core::messaging` | 1 | planned | Shared channel envelope helpers |
 | `migrations` | `stick-store::migrations` | 0 | implemented | Versions `1..=7`, `TooNew`, `MigrationError`, `SchemaError`, backup-before-data-migration, `add_missing_columns`, 1-step `downgrade` |
 | `mirror` | `stick-integrations::mirror` | 4 | deferred | App event-stream mirror (with `appapi`, VISION rule 78) |
@@ -387,7 +387,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `plan` | `stick-agent::plan` | 1 | planned | Step tracker & `RepeatGuard` (rule 65) |
 | `plugins` | `stick-tools::plugins` | 4 | deferred | Off by default (`plugins.enabled` empty); note: Rust binary uses WASM/subprocess plugins, not Python import |
 | `prepush` | `stick-tools::prepush` | 3 | planned | Git pre-push review hook |
-| `pricing` | `stick-llm::pricing` | 2 | planned | Model cost catalog + unpriced tracking |
+| `pricing` | `stick-store::usage` | 5 | implemented (pending cargo test) | Per-dimension `Rates`, `sane_rate`, `resolved_rates`, `price_from_catalog: false` free-by-config handling |
 | `privatefs` | `stick-safety::privatefs` | 1 | planned | Restrictive umask & dir/file permissions |
 | `procs` | `stick-tools::procs` | 2 | planned | Background command watch loop |
 | `projindex` | `stick-tools::projindex` | 2 | planned | One-call workspace tree map |
@@ -395,14 +395,14 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `protect` | `stick-safety::protect` | 1 | planned | Protected file guard |
 | `provenance` | `stick-store::provenance` | 1 | planned | Short fact origin strings |
 | `providerenv` | `stick-llm::providerenv` | 1 | planned | Saved API key store (`provider_env.json`, 0600) + redaction registration |
-| `quiet` | `stick-agent::quiet` | 2 | planned | Quiet-hours gate for proactive messages |
+| `quiet` | `stick-agent::quiet` | 5 | implemented (pending cargo test) | Quiet-hours gate, urgent token/phrase break-through with `why_now`, `morning_line`, explicit-clock `local_hour` |
 | `reacts` | `stick-telegram::reacts` | 2 | planned | Emoji reactions matching owner history |
 | `receipt` | `stick-media::receipt` | 3 | planned | Receipt/bill extraction + expense sheet |
 | `receipts` | `stick-store::receipts` | 2 | planned | `said` / `sent_files` message provenance |
 | `recipes` | `stick-agent::recipes` | 2 | planned | Named multi-step recipes (`recipes`, `recipe_runs`) |
 | `redact` | `stick-core::redact` | 0 | partial | Exact registered-secret literal redaction done; full vendor/entropy/Luhn/PEM/assignment table in Phase 1 (`stick-safety`) |
 | `refresh` | `stick-store::refresh` | 2 | planned | Ask once to refresh stale facts |
-| `rehearsal` | `stick::ops::rehearsal` | 3 | planned | Clean install & upgrade rehearsal harness |
+| `rehearsal` | - | - | skipped | Rehearsal scaffolding (not runtime owner behavior; see Skipped / Dead Weight) |
 | `releases` | `stick-core::releases` | 3 | planned | Version, changelog, upgrade notices |
 | `repo` | `stick-tools::repo` | 3 | planned | Repo metadata helpers |
 | `research` | `stick-tools::research` | 2 | planned | Multi-query concurrent research with citations |
@@ -410,13 +410,13 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `review` | `stick-tools::review` | 3 | planned | Ranked code review |
 | `reviewfix` | `stick-tools::reviewfix` | 3 | planned | Single-finding review fix |
 | `risk` | `stick-safety::risk` | 1 | planned | Risk tier classifier (`low`/`medium`/`high`/`consent`/`block`) |
-| `rollup` | `stick-store::rollup` | 2 | planned | Daily activity counters in `kv` |
+| `rollup` | `stick-store::rollup` | 5 | implemented (pending cargo test) | Daily activity counters keyed by `(canonical_data_dir, day)`, 60s flush throttle, reads tokens from `usage` |
 | `rows` | `stick-media::rows` | 2 | planned | Span-verified row extraction for tables/PDFs |
 | `runningbuild` | `stick-core::buildinfo` | 3 | planned | Running build identity |
 | `runstate` | `stick-agent::runstate` | 2 | planned | Active run bookkeeping |
 | `sandbox` | `stick-tools::sandbox` | 1 | planned | Sandbox probe & enforcement |
-| `scoreboard` | `stick::ops::scoreboard` | 3 | planned | Parity board summary |
-| `scoreline` | `stick::ops::scoreline` | 3 | planned | One-line parity score |
+| `scoreboard` | - | - | skipped | Dev-only parity board tooling (see Skipped / Dead Weight) |
+| `scoreline` | - | - | skipped | Dev-only one-line parity score tooling |
 | `search` | `stick-tools::search` | 2 | planned | Keyless search chain (DDG/Keenable/SearXNG) + rescue query |
 | `secondfactor` | `stick-safety::secondfactor` | 2 | planned | Second-factor confirmation for irreversible ops |
 | `secretpaths` | `stick-safety::secretpaths` | 1 | planned | Sensitive credential path detection |
@@ -468,7 +468,7 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
 | `untrusted` | `stick-safety::untrusted` | 1 | planned | Case-insensitive `<untrusted id="...">` wrapper/neutraliser |
 | `update` | `stick::ops::update` | 3 | planned | Card-gated self-update |
 | `upgrade` | `stick::ops::upgrade` | 3 | planned | Upgrade + rollback orchestration |
-| `usage` | `stick-store::usage` | 2 | planned | Token/cost accounting + daily USD cap |
+| `usage` | `stick-store::usage` | 5 | implemented (pending cargo test) | Token/cost ledger, finite cap validation, 80%/cap once/day notices, blind-cap warning, zero-LLM weekly digest, fixed yesterday in `report()` (V66) |
 | `userbot` | `stick-integrations::userbot` | 4 | deferred | Off by default (`userbot.enabled`); MTProto client out of scope |
 | `vault` | `stick-store::vault` | 2 | planned | Markdown entity vault + `vault_fts` |
 | `vaultgate` | `stick-safety::vaultgate` | 1 | planned | Host-scoped secret fill approval gate |
@@ -538,3 +538,115 @@ beyond the 7 observed `shellgate/` modules should be audited during Phase 1.*
    - Replay scripted `VISION.md` acceptance conversations through both Python
      and Rust against the same mock responses and diff observable outputs:
      outbound messages, DB rows, task states, approval cards, and redacted logs.
+
+---
+
+## 4. Skipped / Dead Weight
+
+Modules deliberately not ported because they do not serve the owner at runtime
+or are outside `docs/VISION.md`:
+
+- **Dev-only scoring & board tooling**: `scoreboard`, `scoreline`, `lookup_asks`,
+  `lookup_devset`, `lookup_exam`, `lookup_metrics` — development eval and parity
+  board scripts with no runtime role in `stick`.
+- **Rehearsal scaffolding**: `rehearsal` — release-rehearsal harness; replaced
+  by real `cargo test` suites and `stick doctor` / `stick backup-check`.
+- **Excluded by `docs/VISION.md`**: `phone` (owner excluded phone/desktop
+  control on 19 Dec 2026).
+- **Off-by-default / deferred modules (Phase 4)**: `a2a`, `appapi` (app comes
+  last per V84), `browser`, `browser_ax`, `browser_ops`, `embed`, `embedding`
+  (no ONNX/vector DB on 1c/2GB box by default), `gateway`, `home`,
+  `hook_mcp_events`, `mcp`, `mcp_auth`, `mcp_sdk`, `mcp_server`, `mcpshape`,
+  `mirror`, `plugins`, `telemetry`, `userbot`, `waonboard`, `wasm`, `whatsapp`.
+- **Separate crate boundary**: redaction, risk scoring, and shell-gate checks
+  are owned by `stick-safety` (not duplicated in Phase 5; `stick doctor` reports
+  `safety` as `skip`).
+
+---
+
+## 5. Improvements over Python
+
+Every change preserves `docs/VISION.md` rules and drop-in compatibility with
+existing `config.yaml` and `stick.db`:
+
+1. **`usage::report()` yesterday bug fixed**: Python `backend/stick/usage.py::report()`
+   called `today(-1)` where `today(offset_days)` subtracted `offset_days`,
+   silently displaying *tomorrow*'s spend as *Yesterday*. Rust calls
+   `tz::day_offset(tz_name, now, 1)` for yesterday and `day_offset(..., -1)` for
+   the reset date (`VISION V66`), with exact reset time in owner timezone.
+   Test: `stick-store/tests/phase5.rs::usage_caps_unpriced_notices_digest_and_yesterday_fix_v66`.
+2. **`budget::enforce_memory()` protects `standing=1` and unindexes `memory_fts`**:
+   Python `budget.py::_memory` filtered `pinned=0` only (exposing undated
+   money/obligation/quantity facts required by `VISION V35` to compaction) and
+   deleted rows from `memory` without removing them from `memory_fts`. Rust
+   excludes `pinned=0 AND standing=0` and executes FTS5 external-content delete
+   with the full row `text` before `DELETE FROM memory`.
+   Test: `stick-store/tests/phase5.rs::budget_dry_run_rollups_memory_standing_protection_fts_and_logs`.
+3. **Unified strict timezone handling (`stick_core::tz`)**: Python `quiet.py::hour_in`
+   silently fell back to box local time on unknown zones while `dates.py::day_in`
+   raised. Rust routes every zone lookup through a single pure-safe-Rust RFC 8536
+   TZif (v1/v2/v3) + POSIX TZ rule parser with no external crates, no `unsafe`,
+   and no process-global `TZ` mutation; unknown non-empty names return `Err`.
+   Raw POSIX rules without path separators (e.g. `EST5EDT,M3.2.0,M11.1.0`) also
+   work directly while traversal paths are rejected.
+   Tests: `stick-core::tz::tests::*`,
+   `stick-agent/tests/phase5.rs::cron_names_aliases_clamping_dst_and_cadence_words`,
+   `stick-agent/tests/phase5.rs::quiet_hours_hold_flush_urgent_and_missing_clock`.
+4. **Backup naming, UTC stamps, and read-only verification (`stick_store::backup`)**:
+   Python `backupcheck.py` only recognized `solus-*.db` and parsed stamps with
+   local `mktime`. Rust recognizes `solus-*.db`, `stick-*.db`, and
+   `pre-migration-<tag>-<stamp>.db`, parses stamps in UTC, checks snapshots
+   strictly read-only without copying multi-GB DBs into `/tmp`, and uses SQLite's
+   online Backup API.
+   Test: `stick-store/tests/phase5.rs::backups_classify_verdicts_rotate_restore_and_boot_line`.
+5. **Doctor stale-PID check when `stick.lock` is missing**: `stick doctor` now
+   flags and `--fix` removes a dead `stick.pid` whether `stick.lock` is `free`
+   or `missing` (matching the Rust daemon's pidfile lifecycle).
+   Test: `stick/src/ops/doctor.rs::tests::check_and_repair_dry_run_vs_fix_and_safety_skipped`.
+6. **ASCII slice guard in cron name parsing**: `cron::parse_named` guards
+   `tok.is_ascii()` before slicing `&low[..3]` so non-ASCII tokens never panic.
+   Test: `stick-agent/tests/phase5.rs::cron_names_aliases_clamping_dst_and_cadence_words`.
+7. **Zero-`unsafe` Linux probes**: `mempressure` (`/proc/self/limits` -> cgroup
+   v2 -> `/proc/meminfo`) and `health` (`/proc/locks` inode match +
+   `/proc/<pid>/cmdline` + read-only SQLite URI) enforce `#![deny(unsafe_code)]`.
+   Tests: `stick-agent/tests/phase5.rs::mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55`,
+   `stick/src/ops/health.rs::tests::reports_down_missing_key_loops_and_never_leaks_secret`.
+
+---
+
+## 6. From jcode
+
+Evaluated `ref/jcode` (`docs/SWARM_ARCHITECTURE.md`, `docs/MEMORY_ARCHITECTURE.md`,
+`crates/jcode-swarm-core`, `crates/jcode-compaction-core`) strictly against
+`docs/VISION.md` on a **1 core / 2 GB VPS** (read as data only; edition-2024
+syntax avoided to keep MSRV 1.75 / edition 2021):
+
+**Adopted:**
+- **`jcode-swarm-core`** -> `stick-agent/src/loops.rs`: typed lifecycle states
+  (`LoopStatus`: `Running`, `RunningStale`, `Stopped`, `Failed`, `Crashed`),
+  lock-free bounded snapshot model (`LoopSnapshot` persisted to
+  `kv["loops_state"]`), `derive_task_label` (clean 1-line label), and
+  `recent_output_tail` (UTF-8-safe tail within 4-bytes/token budget).
+- **`jcode-compaction-core`** -> `stick-agent/src/compact.rs`:
+  `safe_compaction_cutoff_by_id` (ID-matched backward walk preserving
+  assistant/tool pairs across interleaved steering messages, returning `0` if
+  unmatched) and `truncate_tool_result_head_tail` (50% head + 25% tail on UTF-8
+  boundaries so trailing errors stay intact), wired into `split_worker`,
+  `split_front`, and `render_middle`.
+- **`jcode-compaction-core`** -> `stick-llm/src/lib.rs`:
+  `is_context_limit_error` and `is_payload_too_large_error` with standalone
+  status-code check (`contains_independent_status_code`) and `has_rate_limit_marker`
+  guard so `"exceeded by 413 tokens"` is never misclassified as HTTP 413 or 429.
+- **`docs/MEMORY_ARCHITECTURE.md`**: validated keeping local embeddings, ONNX,
+  and vector DBs out of default builds on a 1 core / 2 GB host.
+
+**Rejected (and why):**
+- **Jev remote Decisions recall**: sends private owner memories off-box and
+  needs separate/paid credentials, violating V06/V32/V35/V71.
+- **Multi-agent swarm DMs, `ChannelIndex` topic channels, `VersionedPlan` DAG,
+  Worktree Managers, `MAX_SWARM_MEMBERS = 1000`**: heavyweight team orchestration
+  unneeded for a single-owner 1c/2GB assistant (violates V03/V04/V06/V94).
+- **`SYSTEM_OVERHEAD_TOKENS = 18_000`, `DEFAULT_TOKEN_BUDGET = 200_000`,
+  48 MiB / 24 MiB image decay thresholds, semantic embedding cache, OpenAI
+  encrypted compaction blobs**: sized for desktop/paid coding models, not free
+  tiers and a 2 GB VPS.

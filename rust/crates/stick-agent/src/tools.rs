@@ -1565,3 +1565,394 @@ impl Tool for HistorySearchTool {
         Ok(ToolOutput::ok(lines.join("\n")))
     }
 }
+
+// ---------------- Phase 5 front tools: reminders, schedules, incidents ----------------
+
+pub struct SetReminderTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+    tz: String,
+}
+
+impl SetReminderTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>, tz: String) -> Self {
+        Self { store, clock, tz }
+    }
+}
+
+#[async_trait]
+impl Tool for SetReminderTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "set_reminder".to_string(),
+            description: "Set a one-shot reminder using plain words (e.g. 'in 2 hours', 'tomorrow at 9am') or a unix timestamp.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "when": {"type": "string"},
+                    "due": {"type": "number"}
+                },
+                "required": ["text"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let text = args.get("text").and_then(Value::as_str).unwrap_or("").trim();
+        if text.is_empty() {
+            return Err(ToolError::InvalidArgs("text is required".to_string()));
+        }
+        let now = self.clock.now_unix();
+        let due = if let Some(d) = args.get("due").and_then(Value::as_f64) {
+            d
+        } else if let Some(w) = args.get("when").and_then(Value::as_str) {
+            match stick_core::dates::parse_when_simple(w, now, &self.tz) {
+                Some(stick_core::dates::ParsedWhen::Once(ts)) => ts,
+                _ => {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "could not read '{w}' as a one-shot time"
+                    )));
+                }
+            }
+        } else {
+            return Err(ToolError::InvalidArgs("when or due is required".to_string()));
+        };
+        self.store
+            .reminder_add(due, text, ctx.origin_msg)
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let when_str = stick_core::tz::fmt_in(&self.tz, due, "%a %Y-%m-%d %H:%M %Z")
+            .unwrap_or_else(|_| stick_core::tz::fmt_in("UTC", due, "%a %Y-%m-%d %H:%M UTC").unwrap());
+        Ok(ToolOutput::ok(format!("Reminder set for {when_str}: {text}")))
+    }
+}
+
+pub struct ListRemindersTool {
+    store: Arc<dyn Store>,
+    tz: String,
+}
+
+impl ListRemindersTool {
+    pub fn new(store: Arc<dyn Store>, tz: String) -> Self {
+        Self { store, tz }
+    }
+}
+
+#[async_trait]
+impl Tool for ListRemindersTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "list_reminders".to_string(),
+            description: "List upcoming unfired reminders in owner local time.".to_string(),
+            parameters: json!({"type": "object", "properties": {}, "required": []}),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, _args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let rows = self
+            .store
+            .reminders_upcoming(20)
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if rows.is_empty() {
+            return Ok(ToolOutput::ok("No upcoming reminders."));
+        }
+        let lines: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                let when_str = stick_core::tz::fmt_in(&self.tz, r.due, "%a %Y-%m-%d %H:%M")
+                    .unwrap_or_else(|_| stick_core::tz::fmt_in("UTC", r.due, "%a %Y-%m-%d %H:%M").unwrap());
+                format!("{when_str}: {}", r.text)
+            })
+            .collect();
+        Ok(ToolOutput::ok(lines.join("\n")))
+    }
+}
+
+pub struct ScheduleJobTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+    tz: String,
+}
+
+impl ScheduleJobTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>, tz: String) -> Self {
+        Self { store, clock, tz }
+    }
+}
+
+#[async_trait]
+impl Tool for ScheduleJobTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "schedule_job".to_string(),
+            description: "Create a recurring or cron schedule (supports 5-field cron, @daily, @hourly, clamped 31L, or plain 'every day at 8am' / 'every 30 minutes').".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "when": {"type": "string"},
+                    "cron": {"type": "string"},
+                    "every_seconds": {"type": "integer"},
+                    "deliver": {"type": "string", "enum": ["chat", "silent"]}
+                },
+                "required": ["text"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let text = args.get("text").and_then(Value::as_str).unwrap_or("").trim();
+        if text.is_empty() {
+            return Err(ToolError::InvalidArgs("text is required".to_string()));
+        }
+        let deliver = args
+            .get("deliver")
+            .and_then(Value::as_str)
+            .unwrap_or("chat");
+        if !matches!(deliver, "chat" | "silent") {
+            return Err(ToolError::InvalidArgs(
+                "deliver must be 'chat' or 'silent'".to_string(),
+            ));
+        }
+        let now = self.clock.now_unix();
+        let (every_secs, cron_expr, next_due, delete_after_run) =
+            if let Some(expr) = args.get("cron").and_then(Value::as_str) {
+                let nxt = crate::cron::cron_next(expr, now, &self.tz)
+                    .map_err(ToolError::InvalidArgs)?;
+                (None, Some(expr.trim().to_string()), nxt, false)
+            } else if let Some(ev) = args.get("every_seconds").and_then(Value::as_i64) {
+                if ev < 60 {
+                    return Err(ToolError::InvalidArgs(
+                        "every_seconds must be >= 60".to_string(),
+                    ));
+                }
+                (Some(ev), None, now + ev as f64, false)
+            } else if let Some(w) = args.get("when").and_then(Value::as_str) {
+                match stick_core::dates::parse_when_simple(w, now, &self.tz) {
+                    Some(stick_core::dates::ParsedWhen::Cron(expr)) => {
+                        let nxt = crate::cron::cron_next(&expr, now, &self.tz)
+                            .map_err(ToolError::InvalidArgs)?;
+                        (None, Some(expr), nxt, false)
+                    }
+                    Some(stick_core::dates::ParsedWhen::Every(secs)) => {
+                        (Some(secs as i64), None, now + secs as f64, false)
+                    }
+                    Some(stick_core::dates::ParsedWhen::Once(ts)) => (None, None, ts, true),
+                    None => {
+                        return Err(ToolError::InvalidArgs(format!(
+                            "could not read schedule time '{w}'"
+                        )));
+                    }
+                }
+            } else {
+                return Err(ToolError::InvalidArgs(
+                    "cron, every_seconds, or when is required".to_string(),
+                ));
+            };
+
+        let sid = self
+            .store
+            .schedule_add(
+                every_secs,
+                next_due,
+                text,
+                cron_expr.as_deref(),
+                delete_after_run,
+                "owner",
+                "owner",
+                false,
+            )
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if deliver == "silent" {
+            let _ = self.store.schedule_set_options(sid, "", deliver);
+        }
+        let cad = if delete_after_run {
+            "once".to_string()
+        } else {
+            crate::cron::cadence_words(every_secs, cron_expr.as_deref())
+        };
+        let next_str = stick_core::tz::fmt_in(&self.tz, next_due, "%a %Y-%m-%d %H:%M %Z")
+            .unwrap_or_else(|_| stick_core::tz::fmt_in("UTC", next_due, "%a %Y-%m-%d %H:%M UTC").unwrap());
+        Ok(ToolOutput::ok(format!(
+            "Scheduled \"{text}\" ({cad}); next run {next_str}."
+        )))
+    }
+}
+
+pub struct ListSchedulesTool {
+    store: Arc<dyn Store>,
+    tz: String,
+}
+
+impl ListSchedulesTool {
+    pub fn new(store: Arc<dyn Store>, tz: String) -> Self {
+        Self { store, tz }
+    }
+}
+
+#[async_trait]
+impl Tool for ListSchedulesTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "list_schedules".to_string(),
+            description: "List active scheduled jobs with cadence, next run, and the last two run outcomes (no internal ids).".to_string(),
+            parameters: json!({"type": "object", "properties": {}, "required": []}),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, _args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let rows = self
+            .store
+            .schedules_active()
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if rows.is_empty() {
+            return Ok(ToolOutput::ok("no scheduled jobs"));
+        }
+        let mut lines = Vec::new();
+        for s in rows {
+            let cad = crate::cron::cadence_words(s.every_seconds, s.cron.as_deref());
+            let next_str = stick_core::tz::fmt_in(&self.tz, s.next_due, "%a %H:%M")
+                .unwrap_or_else(|_| stick_core::tz::fmt_in("UTC", s.next_due, "%a %H:%M").unwrap());
+            let runs = self.store.schedule_runs(s.id, 2).unwrap_or_default();
+            let hist = if runs.is_empty() {
+                "never run yet".to_string()
+            } else {
+                let mut parts = Vec::new();
+                for (i, r) in runs.iter().enumerate() {
+                    let prefix = if i == 0 { "last run" } else { "before that" };
+                    let dur = if r.ms >= 1000 {
+                        format!(" ({})", stick_core::dates::dur(r.ms as f64 / 1000.0))
+                    } else {
+                        String::new()
+                    };
+                    let note = if r.note.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", r.note.trim())
+                    };
+                    parts.push(format!("{prefix}: {}{dur}{note}", r.status));
+                }
+                parts.join("; ")
+            };
+            lines.push(format!("\"{}\" ({cad}, next {next_str}) — {hist}", s.text));
+        }
+        Ok(ToolOutput::ok(lines.join("\n")))
+    }
+}
+
+pub struct IncidentsListTool {
+    store: Arc<dyn Store>,
+    tz: String,
+}
+
+impl IncidentsListTool {
+    pub fn new(store: Arc<dyn Store>, tz: String) -> Self {
+        Self { store, tz }
+    }
+}
+
+#[async_trait]
+impl Tool for IncidentsListTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "incidents_list".to_string(),
+            description: "List open scheduled-job failure incidents.".to_string(),
+            parameters: json!({"type": "object", "properties": {}, "required": []}),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, _args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let rows = self
+            .store
+            .incidents_open()
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if rows.is_empty() {
+            return Ok(ToolOutput::ok("No open schedule incidents."));
+        }
+        let mut out = Vec::new();
+        for r in rows.iter().take(10) {
+            let what = self
+                .store
+                .schedule_get(r.schedule_id)
+                .ok()
+                .flatten()
+                .map(|s| s.text.chars().take(40).collect::<String>())
+                .unwrap_or_else(|| "scheduled job".to_string());
+            let seen = stick_core::tz::fmt_in(&self.tz, r.last_seen, "%a %d %b %H:%M")
+                .unwrap_or_else(|_| stick_core::tz::fmt_in("UTC", r.last_seen, "%a %d %b %H:%M").unwrap());
+            let state = if r.acked.is_some() { "acknowledged" } else { "open" };
+            let err: String = r.error.chars().take(80).collect();
+            out.push(format!("{} (x{}), last seen {seen}, {state}: {what} - {err}", r.failure_type, r.count));
+        }
+        if rows.len() > 10 {
+            out.push(format!("and {} more", rows.len() - 10));
+        }
+        Ok(ToolOutput::ok(out.join("\n")))
+    }
+}
+
+pub struct IncidentAckTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+}
+
+impl IncidentAckTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+}
+
+#[async_trait]
+impl Tool for IncidentAckTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "incident_ack".to_string(),
+            description: "Acknowledge an open schedule incident by id.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {"id": {"type": "integer"}},
+                "required": ["id"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let id = args
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| ToolError::InvalidArgs("id is required".to_string()))?;
+        let ok = self
+            .store
+            .incident_ack(id, self.clock.now_unix())
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if ok {
+            Ok(ToolOutput::ok("Acknowledged that incident."))
+        } else {
+            Ok(ToolOutput::err("No incident found with that id."))
+        }
+    }
+}

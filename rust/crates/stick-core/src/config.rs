@@ -42,6 +42,7 @@ pub struct ProviderConfig {
     pub tpd: u32,
     pub price_in: f64,
     pub price_out: f64,
+    pub price_from_catalog: bool,
     pub keyless: bool,
     pub context: usize,
     pub max_inflight: usize,
@@ -122,6 +123,18 @@ pub struct Config {
     pub quiet_start: u8,
     pub quiet_end: u8,
     pub timezone: String,
+    pub heartbeat_minutes: u64,
+    pub selfmon_minutes: u64,
+    pub budget_minutes: u64,
+    pub brief_enabled: bool,
+    pub brief_hour: u8,
+    pub brief_minute: u8,
+    pub mem_pause_percent: u8,
+    pub mem_resume_percent: u8,
+    pub disk_warn_percent: u8,
+    pub jobs_poll_s: u64,
+    pub reminder_poll_s: u64,
+    pub daily_fire_cap: u32,
     pub key_setaside_after: u32,
     pub shell_sandbox_required: bool,
     pub approval_mode: String,
@@ -301,6 +314,21 @@ impl Config {
             quiet_start: get_u64(obj, "quiet_start", 23) as u8,
             quiet_end: get_u64(obj, "quiet_end", 7) as u8,
             timezone: get_str(obj, "timezone", "Asia/Calcutta"),
+            heartbeat_minutes: get_u64(obj, "heartbeat_minutes", 0),
+            selfmon_minutes: get_u64(obj, "selfmon_minutes", 10),
+            budget_minutes: get_u64(obj, "budget_minutes", 360),
+            brief_enabled: obj
+                .get("brief_enabled")
+                .map(|v| flag_value(v, true))
+                .unwrap_or(true),
+            brief_hour: get_u64(obj, "brief_hour", 8) as u8,
+            brief_minute: get_u64(obj, "brief_minute", 0) as u8,
+            mem_pause_percent: get_u64(obj, "mem_pause_percent", 85) as u8,
+            mem_resume_percent: get_u64(obj, "mem_resume_percent", 70) as u8,
+            disk_warn_percent: get_u64(obj, "disk_warn_percent", 85) as u8,
+            jobs_poll_s: get_u64(obj, "jobs_poll_s", 60),
+            reminder_poll_s: get_u64(obj, "reminder_poll", 20),
+            daily_fire_cap: get_u64(obj, "daily_fire_cap", 20) as u32,
             key_setaside_after: get_u64(obj, "key_setaside_after", 3) as u32,
             shell_sandbox_required,
             approval_mode,
@@ -347,6 +375,18 @@ impl Config {
         }
         if self.quiet_start > 23 || self.quiet_end > 23 {
             problems.push("quiet_start/quiet_end must be hours 0-23".to_string());
+        }
+        if self.brief_hour > 23 || self.brief_minute > 59 {
+            problems.push("brief_hour must be 0-23 and brief_minute 0-59".to_string());
+        }
+        if self.mem_pause_percent > 100 || self.mem_resume_percent > 100 {
+            problems.push("mem_pause_percent/mem_resume_percent must be 0-100".to_string());
+        }
+        if self.mem_pause_percent > 0 && self.mem_resume_percent >= self.mem_pause_percent {
+            problems.push("mem_resume_percent must be lower than mem_pause_percent".to_string());
+        }
+        if self.disk_warn_percent > 100 {
+            problems.push("disk_warn_percent must be 0-100".to_string());
         }
         if self.telegram_unknown_senders != "silent" && self.telegram_unknown_senders != "pair" {
             problems.push("telegram.unknown_senders is silent or pair".to_string());
@@ -599,6 +639,10 @@ fn build_provider(
         tpd: get_u64(obj, "tpd", 0) as u32,
         price_in: get_f64(obj, "price_in", 0.0),
         price_out: get_f64(obj, "price_out", 0.0),
+        price_from_catalog: obj
+            .get("price_from_catalog")
+            .map(|v| flag_value(v, true))
+            .unwrap_or(true),
         keyless: obj.get("keyless").map(|v| flag_value(v, false)).unwrap_or(false),
         context: get_u64(obj, "context", 0) as usize,
         max_inflight: get_u64(obj, "max_inflight", 0) as usize,

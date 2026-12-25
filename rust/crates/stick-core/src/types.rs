@@ -679,3 +679,116 @@ fn format_backup_hint(backup: &str) -> String {
         format!(" (the newest pre-migration backup is {backup})")
     }
 }
+
+// ---- Phase 5: reminders, schedules, incidents, quiet queue, usage ----
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReminderRow {
+    pub id: i64,
+    pub due: f64,
+    pub msg_id: Option<i64>,
+    pub text: String,
+    pub fired: bool,
+    pub attempts: i64,
+    pub last_try: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScheduleRow {
+    pub id: i64,
+    pub every_seconds: Option<i64>,
+    pub next_due: f64,
+    pub last_run_at: Option<f64>,
+    pub last_status: Option<String>,
+    pub delete_after_run: bool,
+    pub cron: Option<String>,
+    pub text: String,
+    pub active: bool,
+    pub creator: String,
+    pub time_from: String,
+    pub full_tools: bool,
+    pub fires_today: i64,
+    pub fires_day: String,
+    pub fired_pending: bool,
+    pub precheck: String,
+    pub deliver: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScheduleRunRow {
+    pub id: i64,
+    pub schedule_id: i64,
+    pub ts: f64,
+    pub status: String,
+    pub ms: i64,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScheduleIncidentRow {
+    pub id: i64,
+    pub schedule_id: i64,
+    pub sig: String,
+    pub state: String,
+    pub failure_type: String,
+    pub first_seen: f64,
+    pub last_seen: f64,
+    pub count: i64,
+    pub acked: Option<f64>,
+    pub closed: Option<f64>,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldMessageRow {
+    pub id: i64,
+    pub ts: f64,
+    pub text: String,
+    pub reply_to: Option<i64>,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BudgetCap {
+    pub usd: f64,
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UsageDayTotal {
+    pub calls: i64,
+    pub prompt: i64,
+    pub completion: i64,
+    pub tokens: i64,
+    pub cost: f64,
+    pub unpriced: i64,
+    pub estimated: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageProviderRow {
+    pub provider: String,
+    pub calls: i64,
+    pub prompt: i64,
+    pub completion: i64,
+    pub tokens: i64,
+    pub cost: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageDayRow {
+    pub day: String,
+    pub calls: i64,
+    pub prompt: i64,
+    pub completion: i64,
+    pub tokens: i64,
+    pub cost: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyOutEvent {
+    pub label: String,
+    pub until: f64,
+    pub reason: String,
+    pub fallback: Option<String>,
+}

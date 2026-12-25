@@ -3,10 +3,11 @@
 
 use crate::types::{
     AccessMode, AuditRow, ChannelError, ChatRequest, ChatResponse, DecisionRow, DeliveryRow,
-    DocumentChunk, FactHistoryChain, HistoryRow, InboundEvent, MemoryRow, MemoryWriteOutcome,
-    MemoryWriteRequest, OutboundMessage, ProviderError, RecallExplain, RecallOptions, SendReceipt,
+    DocumentChunk, FactHistoryChain, HeldMessageRow, HistoryRow, InboundEvent, MemoryRow,
+    MemoryWriteOutcome, MemoryWriteRequest, OutboundMessage, ProviderError, RecallExplain,
+    RecallOptions, ReminderRow, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, SendReceipt,
     SentFileRow, StoreError, TaskEvent, TaskNote, TaskRow, ToolContext, ToolError, ToolOutput,
-    ToolSpec,
+    ToolSpec, UsageDayRow, UsageDayTotal, UsageProviderRow,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -246,4 +247,245 @@ pub trait Store: Send + Sync {
 
     fn begin_turn_seq(&self) -> Result<i64, StoreError>;
     fn current_turn_seq(&self) -> Result<i64, StoreError>;
+
+    // ---- Phase 5: reminders, schedules, incidents, quiet queue, usage ----
+
+    fn reminder_add(
+        &self,
+        due: f64,
+        text: &str,
+        msg_id: Option<i64>,
+    ) -> Result<i64, StoreError> {
+        let _ = (due, text, msg_id);
+        Err(StoreError::Sqlite("reminders not supported".to_string()))
+    }
+    fn reminders_due(&self, now: f64) -> Result<Vec<ReminderRow>, StoreError> {
+        let _ = now;
+        Ok(Vec::new())
+    }
+    fn reminders_upcoming(&self, limit: usize) -> Result<Vec<ReminderRow>, StoreError> {
+        let _ = limit;
+        Ok(Vec::new())
+    }
+    fn reminder_mark_fired(&self, id: i64) -> Result<(), StoreError> {
+        let _ = id;
+        Ok(())
+    }
+    fn reminder_attempt_failed(&self, id: i64, now: f64) -> Result<(), StoreError> {
+        let _ = (id, now);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn schedule_add(
+        &self,
+        every_seconds: Option<i64>,
+        next_due: f64,
+        text: &str,
+        cron: Option<&str>,
+        delete_after_run: bool,
+        creator: &str,
+        time_from: &str,
+        full_tools: bool,
+    ) -> Result<i64, StoreError> {
+        let _ = (
+            every_seconds,
+            next_due,
+            text,
+            cron,
+            delete_after_run,
+            creator,
+            time_from,
+            full_tools,
+        );
+        Err(StoreError::Sqlite("schedules not supported".to_string()))
+    }
+    fn schedule_get(&self, id: i64) -> Result<Option<ScheduleRow>, StoreError> {
+        let _ = id;
+        Ok(None)
+    }
+    fn schedules_active(&self) -> Result<Vec<ScheduleRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn schedules_due(&self, now: f64) -> Result<Vec<ScheduleRow>, StoreError> {
+        let _ = now;
+        Ok(Vec::new())
+    }
+    fn schedule_set_options(
+        &self,
+        id: i64,
+        precheck: &str,
+        deliver: &str,
+    ) -> Result<bool, StoreError> {
+        let _ = (id, precheck, deliver);
+        Ok(false)
+    }
+    fn schedule_advance(
+        &self,
+        id: i64,
+        next_due: f64,
+        last_run_at: f64,
+        last_status: &str,
+        fired_pending: bool,
+    ) -> Result<(), StoreError> {
+        let _ = (id, next_due, last_run_at, last_status, fired_pending);
+        Ok(())
+    }
+    fn schedule_deactivate(&self, id: i64, last_status: &str, now: f64) -> Result<(), StoreError> {
+        let _ = (id, last_status, now);
+        Ok(())
+    }
+    fn schedule_record_fire(&self, id: i64, day: &str) -> Result<i64, StoreError> {
+        let _ = (id, day);
+        Ok(0)
+    }
+    fn schedule_run_start(&self, schedule_id: i64, ts: f64) -> Result<i64, StoreError> {
+        let _ = (schedule_id, ts);
+        Err(StoreError::Sqlite("schedule_runs not supported".to_string()))
+    }
+    fn schedule_run_finish(
+        &self,
+        run_id: i64,
+        status: &str,
+        note: &str,
+        ms: i64,
+    ) -> Result<(), StoreError> {
+        let _ = (run_id, status, note, ms);
+        Ok(())
+    }
+    fn schedule_run_add(
+        &self,
+        schedule_id: i64,
+        status: &str,
+        note: &str,
+        ms: i64,
+        ts: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (schedule_id, status, note, ms, ts);
+        Err(StoreError::Sqlite("schedule_runs not supported".to_string()))
+    }
+    fn schedule_runs(&self, schedule_id: i64, limit: usize) -> Result<Vec<ScheduleRunRow>, StoreError> {
+        let _ = (schedule_id, limit);
+        Ok(Vec::new())
+    }
+    fn schedule_run_sweep(&self) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
+    fn incident_record(
+        &self,
+        schedule_id: i64,
+        sig: &str,
+        failure_type: &str,
+        error: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (schedule_id, sig, failure_type, error, now);
+        Err(StoreError::Sqlite("schedule_incidents not supported".to_string()))
+    }
+    fn incidents_open(&self) -> Result<Vec<ScheduleIncidentRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn incident_ack(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        let _ = (id, now);
+        Ok(false)
+    }
+    fn incident_close(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        let _ = (id, now);
+        Ok(false)
+    }
+
+    fn held_add(
+        &self,
+        text: &str,
+        reply_to: Option<i64>,
+        kind: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (text, reply_to, kind, now);
+        Err(StoreError::Sqlite("held_messages not supported".to_string()))
+    }
+    fn held_all(&self) -> Result<Vec<HeldMessageRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn held_clear(&self) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn usage_record(
+        &self,
+        day: &str,
+        provider: &str,
+        task_id: Option<i64>,
+        owner: bool,
+        prompt: i64,
+        completion: i64,
+        cost: f64,
+        unpriced: bool,
+        estimated: bool,
+        prune_before_day: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let _ = (
+            day,
+            provider,
+            task_id,
+            owner,
+            prompt,
+            completion,
+            cost,
+            unpriced,
+            estimated,
+            prune_before_day,
+        );
+        Ok(())
+    }
+    fn usage_day_total(&self, day: &str) -> Result<UsageDayTotal, StoreError> {
+        let _ = day;
+        Ok(UsageDayTotal::default())
+    }
+    fn usage_span_total(&self, start_day: &str, end_day: &str) -> Result<UsageDayTotal, StoreError> {
+        let _ = (start_day, end_day);
+        Ok(UsageDayTotal::default())
+    }
+    fn usage_by_day(&self, since_day: &str) -> Result<Vec<UsageDayRow>, StoreError> {
+        let _ = since_day;
+        Ok(Vec::new())
+    }
+    fn usage_by_provider(&self, since_day: &str) -> Result<Vec<UsageProviderRow>, StoreError> {
+        let _ = since_day;
+        Ok(Vec::new())
+    }
+    fn usage_unpriced_providers(&self, day: &str) -> Result<Vec<String>, StoreError> {
+        let _ = day;
+        Ok(Vec::new())
+    }
+    fn usage_prune(&self, before_day: &str) -> Result<usize, StoreError> {
+        let _ = before_day;
+        Ok(0)
+    }
+
+    fn agent_job_get(&self, name: &str) -> Result<Option<(Option<f64>, Option<String>, f64, Option<f64>)>, StoreError> {
+        let _ = name;
+        Ok(None)
+    }
+    fn agent_job_mark_run(
+        &self,
+        name: &str,
+        interval_s: Option<f64>,
+        cron: Option<&str>,
+        grace_s: f64,
+        last_run: f64,
+    ) -> Result<(), StoreError> {
+        let _ = (name, interval_s, cron, grace_s, last_run);
+        Ok(())
+    }
+    fn kv_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, StoreError> {
+        let _ = prefix;
+        Ok(Vec::new())
+    }
+    fn kv_del_prefix_before(&self, prefix: &str, before_suffix: &str) -> Result<usize, StoreError> {
+        let _ = (prefix, before_suffix);
+        Ok(0)
+    }
 }

@@ -17,7 +17,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V05 **Telegram and the app are the front door.** WhatsApp is built and off. More channels are not the goal.  
       code: -  test: -
 - [ ] V06 **A small VPS is the home.** One process, about 1 core and 2 GB, free model tiers first. It should stay cheap to run and lean on tokens.  
-      code: -  test: -
+      code: stick-store/src/budget.rs::enforce; stick-agent/src/mempressure.rs::MemGuard; stick-agent/src/heartbeat.rs::tick; stick-agent/src/brief.rs::build  test: stick-store/tests/phase5.rs::budget_dry_run_rollups_memory_standing_protection_fts_and_logs; stick-agent/tests/phase5.rs::heartbeat_and_brief_behaviors (pending cargo test run; partial: free-tier ordering comes from config, full VPS RSS soak comes later)
 - [ ] V07 **Depth over breadth.** A feature is worth adding when it helps the owner in a real situation, not because a competitor has it.  
       code: -  test: -
 - [ ] V08 **Phone and desktop control are left out for now,** by the owner's word on 19 Dec 2026.  
@@ -119,15 +119,15 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 
 ## Doing
 - [ ] V51 **Upkeep happens on its own.** Compaction, context management, memory tidying, backups, health checks and retries all run without being asked. The owner never triggers them, the way nobody tells Claude to compress.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::Agent::start_background_loops; stick-agent/src/loops.rs::spawn_supervised; stick-store/src/budget.rs::enforce; stick-store/src/backup.rs::take_snapshot; stick/src/main.rs::run_daemon; stick/src/ops/health.rs::check; stick/src/ops/doctor.rs::check  test: stick-store/tests/phase5.rs::budget_dry_run_rollups_memory_standing_protection_fts_and_logs; stick-store/tests/phase5.rs::backups_classify_verdicts_rotate_restore_and_boot_line; stick-agent/tests/phase5.rs::loops_registry_supervision_and_jcode_helpers; stick/src/ops/health.rs::tests::reports_down_missing_key_loops_and_never_leaks_secret; stick/src/ops/doctor.rs::tests::check_and_repair_dry_run_vs_fix_and_safety_skipped (pending cargo test run)
 - [x] V52 **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.  
       code: stick-core/src/stop.rs::match_stop_intent; stick-core/src/stop.rs::match_targeted_stop; stick-agent/src/lib.rs::handle_message; stick-agent/src/lib.rs::stop_or_pause_all  test: stick-agent/tests/phase2.rs::test_v52_stop_cancels_live_worker_targeted_stop_and_ambiguous_question; stick-agent/tests/e2e.rs::e2e_allowlist_stop_words_failover_cooldown_and_reply
 - [ ] V53 **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.  
       code: -  test: -
 - [ ] V54 **It pauses new work before the box runs out of memory,** says so once, names what is held back, and resumes on its own without a restart.  
-      code: -  test: -
+      code: stick-agent/src/mempressure.rs::MemGuard; stick-agent/src/mempressure.rs::decide; stick-agent/src/lib.rs::delegate_inner; stick-agent/src/lib.rs::Agent::tick_mempressure  test: stick-agent/tests/phase5.rs::mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55 (pending cargo test run)
 - [ ] V55 **The memory limit it watches is the box's own,** and the line it says always names where that limit came from.  
-      code: -  test: -
+      code: stick-agent/src/mempressure.rs::real_limit_mb; stick-agent/src/mempressure.rs::format_line; stick-agent/src/mempressure.rs::MemGuard::allows  test: stick-agent/tests/phase5.rs::mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55 (pending cargo test run)
 - [x] V56 **A tool can be switched off by name or by glob,** and the refusal names the pattern that did it.  
       code: stick-agent/src/guard.rs::glob_matches; stick-agent/src/tools.rs::ToolRegistry::deny_match  test: stick-agent/tests/phase2.rs::test_v56_v57_tool_deny_glob_names_pattern
 - [x] V57 **A deny list only ever takes capability away.** There is no allow list unless the owner asks for one, because an empty allow list opens on an edit.  
@@ -149,7 +149,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V65 **It touches only what was named.**  
       code: -  test: -
 - [ ] V66 **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.  
-      code: -  test: -
+      code: stick-store/src/usage.rs::report; stick-llm/src/keys.rs::format_key_out_line; stick-agent/src/lib.rs::say_key_out_inner  test: stick-store/tests/phase5.rs::usage_caps_unpriced_notices_digest_and_yesterday_fix_v66; stick-llm/src/keys.rs::tests::groups_key_pool_and_formats_exhaustion_report_with_date; stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools (pending cargo test run)
 - [ ] V67 **Nothing streams to the chat:** one whole answer is sent, never a partial one. The app sees the text as it lands - that is what makes a long turn feel alive - and it is the one place deltas are allowed.  
       code: stick-telegram/src/lib.rs::send  test: - (half-done: Telegram whole-message delivery exists; app streaming deltas come last per V84)
 - [x] V68 **A provider in a cooldown is skipped until the cooldown ends.**  
@@ -161,7 +161,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V71 **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.  
       code: -  test: - (half-done: free-provider order supported via config; secret vault and key-scan test not yet built)
 - [ ] V72 **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.  
-      code: -  test: -
+      code: stick-llm/src/lib.rs::ProviderChain::record_failure; stick-llm/src/lib.rs::ProviderChain::drain_key_out_events; stick-llm/src/keys.rs::format_key_out_line; stick-agent/src/lib.rs::say_key_out_inner; stick/src/main.rs::run_daemon  test: stick-llm/src/lib.rs::tests::daily_exhaustion_benches_key_and_emits_single_event_even_as_only_key; stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools (pending cargo test run)
 - [ ] V73 **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.  
       code: -  test: -
 
@@ -191,7 +191,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 
 ## Decided not to guard
 - [ ] V85 **A silent schedule that produces a promise stays silent.** Nothing is delivered, and the run history is the record.  
-      code: -  test: -
+      code: stick-agent/src/lib.rs::tick_schedules_inner; stick-store/src/ops.rs::schedule_set_options_impl  test: stick-agent/tests/phase5.rs::key_out_report_v66_v72_and_silent_schedule_v85_and_phase5_tools (pending cargo test run)
 - [x] V86 **A job that finishes with a clarifying question is delivered as written:** it is a real answer to an ambiguous ask, and the next message carries it.  
       code: stick-agent/src/guard.rs::is_clarifying_question; stick-agent/src/lib.rs::deliver_task_result  test: stick-agent/tests/phase2.rs::test_v15_v16_clarifying_question_verbatim_and_long_prose_not_bounced
 - [x] V87 **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.  

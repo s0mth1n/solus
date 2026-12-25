@@ -168,6 +168,90 @@ fn recovery_line(n: usize) -> String {
     )
 }
 
+/// Find a safe compaction cutoff that never leaves a kept `Role::Tool` result
+/// without its matching `Role::Assistant` `tool_calls` entry (adapted from
+/// `jcode-compaction-core::safe_compaction_cutoff`). Handles interleaved
+/// user/system steering notes cleanly and returns `0` if unmatched.
+pub fn safe_compaction_cutoff_by_id(msgs: &[Message], initial_cutoff: usize) -> usize {
+    let mut cutoff = initial_cutoff.min(msgs.len());
+    let mut available_ids = std::collections::HashSet::new();
+    let mut missing_ids = std::collections::HashSet::new();
+
+    for m in &msgs[cutoff..] {
+        for tc in &m.tool_calls {
+            available_ids.insert(tc.id.clone());
+            missing_ids.remove(&tc.id);
+        }
+        if m.role == Role::Tool {
+            if let Some(ref tid) = m.tool_call_id {
+                if !available_ids.contains(tid) {
+                    missing_ids.insert(tid.clone());
+                }
+            }
+        }
+    }
+
+    if missing_ids.is_empty() {
+        return cutoff;
+    }
+
+    for (idx, m) in msgs[..cutoff].iter().enumerate().rev() {
+        for tc in &m.tool_calls {
+            available_ids.insert(tc.id.clone());
+            missing_ids.remove(&tc.id);
+        }
+        if m.role == Role::Tool {
+            if let Some(ref tid) = m.tool_call_id {
+                if !available_ids.contains(tid) {
+                    missing_ids.insert(tid.clone());
+                }
+            }
+        }
+        if missing_ids.is_empty() {
+            cutoff = idx;
+            return cutoff;
+        }
+    }
+    0
+}
+
+fn head_str_boundary(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes.min(value.len());
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+fn tail_str_boundary(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut start = value.len().saturating_sub(max_bytes);
+    while start < value.len() && !value.is_char_boundary(start) {
+        start += 1;
+    }
+    &value[start..]
+}
+
+/// Preserve both the leading header (50%) and trailing error/result lines (25%)
+/// on valid UTF-8 boundaries (adapted from
+/// `jcode-compaction-core::emergency_truncated_tool_result`).
+pub fn truncate_tool_result_head_tail(content: &str, max_chars: usize) -> String {
+    if content.len() <= max_chars {
+        return content.to_string();
+    }
+    let keep_head = max_chars / 2;
+    let keep_tail = max_chars / 4;
+    let head = head_str_boundary(content, keep_head);
+    let tail = tail_str_boundary(content, keep_tail);
+    let omitted = content.len().saturating_sub(head.len() + tail.len());
+    format!("{head} ... [{omitted} bytes omitted] ... {tail}")
+}
+
 /// Worker split: preserves system prompt + first user brief, plus newest tail.
 pub fn split_worker(msgs: &[Message], window: usize) -> (Vec<Message>, Vec<Message>, Vec<Message>) {
     let mut head_end = usize::from(msgs.first().map(|m| m.role == Role::System).unwrap_or(false));
@@ -189,10 +273,7 @@ pub fn split_worker(msgs: &[Message], window: usize) -> (Vec<Message>, Vec<Messa
         }
         cut = i;
     }
-    // Never split a tool result away from its assistant tool_call.
-    while cut < rest.len() && cut > 0 && rest[cut].role == Role::Tool {
-        cut -= 1;
-    }
+    cut = safe_compaction_cutoff_by_id(rest, cut);
     (head, rest[..cut].to_vec(), rest[cut..].to_vec())
 }
 
@@ -220,9 +301,7 @@ pub fn split_front(msgs: &[Message], window: usize) -> (Vec<Message>, Vec<Messag
         }
         cut = i;
     }
-    while cut < post.len() && cut > 0 && post[cut].role == Role::Tool {
-        cut -= 1;
-    }
+    cut = safe_compaction_cutoff_by_id(post, cut);
     let mut middle = pre.to_vec();
     middle.extend_from_slice(&post[..cut]);
     (head, middle, post[cut..].to_vec())
@@ -254,13 +333,11 @@ pub fn render_middle(middle: &[Message], cap: usize) -> String {
                 .and_then(|id| by_id.get(id))
                 .map(String::as_str)
                 .unwrap_or("?");
-            let res: String = redact_literals(&m.content)
+            let res_flat = redact_literals(&m.content)
                 .split_whitespace()
                 .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(500)
-                .collect();
+                .join(" ");
+            let res = truncate_tool_result_head_tail(&res_flat, 500);
             lines.push(format!("RESULT {name}: {res}"));
         } else if !m.content.trim().is_empty() {
             let role = match m.role {

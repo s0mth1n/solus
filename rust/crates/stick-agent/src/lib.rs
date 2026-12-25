@@ -13,11 +13,19 @@
 
 #![deny(unsafe_code)]
 
+pub mod backonline;
+pub mod brief;
+pub mod clockskew;
 pub mod compact;
+pub mod cron;
 pub mod evidence;
 pub mod figures;
 pub mod guard;
+pub mod heartbeat;
 pub mod lookup;
+pub mod loops;
+pub mod mempressure;
+pub mod quiet;
 pub mod research;
 pub mod sources;
 pub mod tools;
@@ -51,9 +59,11 @@ use tokio::task::JoinHandle;
 use tools::{
     new_handback_map, take_delegated_titles, AgentOps, AskDocumentTool, DecisionsTool,
     DelegateTaskTool, FactHistoryTool, FileDoneTool, ForgetTool, HandbackMap, HandbackTool,
-    HistorySearchTool, ListFilesTool, ListTasksTool, NeedAccessTool, NoteTaskTool, PendingHandback,
-    ReadFileTool, RecallTool, RecordDecisionTool, RedirectTaskTool, RememberTool, ResumeTaskTool,
-    StopTaskTool, TaskStatusTool, ToolRegistry, WaitNoteTool, WorkStateTool, WriteFileTool,
+    HistorySearchTool, IncidentAckTool, IncidentsListTool, ListFilesTool, ListRemindersTool,
+    ListSchedulesTool, ListTasksTool, NeedAccessTool, NoteTaskTool, PendingHandback, ReadFileTool,
+    RecallTool, RecordDecisionTool, RedirectTaskTool, RememberTool, ResumeTaskTool,
+    ScheduleJobTool, SetReminderTool, StopTaskTool, TaskStatusTool, ToolRegistry, WaitNoteTool,
+    WorkStateTool, WriteFileTool,
 };
 
 pub const CHAT_SESSION: &str = "chat";
@@ -109,6 +119,21 @@ struct AgentShared {
     trust_state: Arc<Mutex<evidence::MemoryTrustState>>,
     last_reading: Mutex<Option<(Option<i64>, String)>>,
     auto_remember_enabled: bool,
+    // Phase 5: timezone, quiet hours, memory pressure, heartbeat, brief, schedules, loops.
+    timezone: String,
+    quiet_start: u8,
+    quiet_end: u8,
+    brief_enabled: bool,
+    brief_hour: u8,
+    brief_minute: u8,
+    heartbeat_minutes: u64,
+    jobs_poll_s: u64,
+    reminder_poll_s: u64,
+    daily_fire_cap: u32,
+    mem_guard: Option<Arc<mempressure::MemGuard>>,
+    schedule_runs: Mutex<HashSet<i64>>,
+    loop_registry: Option<loops::LoopRegistry>,
+    mono_epoch: std::time::Instant,
 }
 
 /// Weak wrapper so built-in front tools call back into `AgentShared` without
@@ -251,6 +276,20 @@ impl Agent {
             trust_state,
             last_reading: Mutex::new(None),
             auto_remember_enabled: false,
+            timezone: "UTC".to_string(),
+            quiet_start: 23,
+            quiet_end: 7,
+            brief_enabled: true,
+            brief_hour: 8,
+            brief_minute: 0,
+            heartbeat_minutes: 0,
+            jobs_poll_s: 60,
+            reminder_poll_s: 20,
+            daily_fire_cap: 20,
+            mem_guard: None,
+            schedule_runs: Mutex::new(HashSet::new()),
+            loop_registry: None,
+            mono_epoch: std::time::Instant::now(),
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -297,6 +336,32 @@ impl Agent {
             )));
             front.register(Arc::new(DecisionsTool::new(Arc::clone(&shared.store))));
             front.register(Arc::new(HistorySearchTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(SetReminderTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+                shared.timezone.clone(),
+            )));
+            front.register(Arc::new(ListRemindersTool::new(
+                Arc::clone(&shared.store),
+                shared.timezone.clone(),
+            )));
+            front.register(Arc::new(ScheduleJobTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+                shared.timezone.clone(),
+            )));
+            front.register(Arc::new(ListSchedulesTool::new(
+                Arc::clone(&shared.store),
+                shared.timezone.clone(),
+            )));
+            front.register(Arc::new(IncidentsListTool::new(
+                Arc::clone(&shared.store),
+                shared.timezone.clone(),
+            )));
+            front.register(Arc::new(IncidentAckTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+            )));
         }
 
         Self { shared }
@@ -316,28 +381,7 @@ impl Agent {
         inner.max_workers = max_workers.max(1);
         inner.worker_sem = Arc::new(Semaphore::new(inner.max_workers));
         let shared = Arc::new(inner);
-        // Re-bind weak ops to the newly allocated Arc.
-        let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
-        {
-            let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
-            front.register(Arc::new(DelegateTaskTool::new(Arc::clone(&ops))));
-            front.register(Arc::new(StopTaskTool::new(
-                Arc::clone(&ops),
-                Arc::clone(&shared.store),
-            )));
-            front.register(Arc::new(NoteTaskTool::new(
-                Arc::clone(&ops),
-                Arc::clone(&shared.store),
-            )));
-            front.register(Arc::new(RedirectTaskTool::new(
-                Arc::clone(&ops),
-                Arc::clone(&shared.store),
-            )));
-            front.register(Arc::new(ResumeTaskTool::new(
-                Arc::clone(&ops),
-                Arc::clone(&shared.store),
-            )));
-        }
+        rebind_ops(&shared);
         Self { shared }
     }
 
@@ -378,9 +422,334 @@ impl Agent {
             panic!("with_auto_remember must be called before cloning or running Agent")
         });
         inner.auto_remember_enabled = enabled;
-        Self {
-            shared: Arc::new(inner),
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_timezone(self, tz_name: impl Into<String>) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_timezone must be called before cloning or running Agent")
+        });
+        inner.timezone = tz_name.into();
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_quiet_hours(self, start: u8, end: u8) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_quiet_hours must be called before cloning or running Agent")
+        });
+        inner.quiet_start = start;
+        inner.quiet_end = end;
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_brief_config(self, enabled: bool, hour: u8, minute: u8) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_brief_config must be called before cloning or running Agent")
+        });
+        inner.brief_enabled = enabled;
+        inner.brief_hour = hour;
+        inner.brief_minute = minute;
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_schedule_limits(
+        self,
+        jobs_poll_s: u64,
+        reminder_poll_s: u64,
+        daily_fire_cap: u32,
+        heartbeat_minutes: u64,
+    ) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_schedule_limits must be called before cloning or running Agent")
+        });
+        inner.jobs_poll_s = jobs_poll_s.max(1);
+        inner.reminder_poll_s = reminder_poll_s.max(1);
+        inner.daily_fire_cap = daily_fire_cap.max(1);
+        inner.heartbeat_minutes = heartbeat_minutes;
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_mem_guard(self, guard: Arc<mempressure::MemGuard>) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_mem_guard must be called before cloning or running Agent")
+        });
+        inner.mem_guard = Some(guard);
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    pub fn with_loop_registry(self, registry: loops::LoopRegistry) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_loop_registry must be called before cloning or running Agent")
+        });
+        inner.loop_registry = Some(registry);
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    /// Gate and send an autonomous message through quiet hours (reminders and
+    /// answers are never held; failures/money/safety explain why they broke through).
+    pub async fn autonomous_say(
+        &self,
+        text: &str,
+        kind: &str,
+        reply_to: Option<i64>,
+        thread_id: Option<i64>,
+    ) -> bool {
+        autonomous_say_inner(&self.shared, text, kind, reply_to, thread_id).await
+    }
+
+    /// Deliver all held quiet-hours messages as one batched morning message.
+    /// Keeps rows in the store if the transport send fails.
+    pub async fn flush_held(&self) -> bool {
+        flush_held_inner(&self.shared).await
+    }
+
+    /// Fire all due reminders immediately (never held by quiet hours).
+    pub async fn tick_reminders(&self) -> usize {
+        tick_reminders_inner(&self.shared).await
+    }
+
+    /// Advance one tick of the schedule runner (clock skew guard, missed slot
+    /// detection, quiet-hours hold, overlap skip, daily fire cap, silent deliver).
+    pub async fn tick_schedules(&self) -> usize {
+        tick_schedules_inner(&self.shared).await
+    }
+
+    /// Run one heartbeat review tick when due.
+    pub async fn tick_heartbeat(&self) -> heartbeat::HeartbeatOutcome {
+        let now = self.shared.clock.now_unix();
+        let out = heartbeat::tick(
+            self.shared.store.as_ref(),
+            self.shared.provider.as_ref(),
+            &self.shared.timezone,
+            self.shared.quiet_start,
+            self.shared.quiet_end,
+            now,
+        )
+        .await;
+        if let heartbeat::HeartbeatOutcome::Sent(ref text) = out {
+            let _ = autonomous_say_inner(&self.shared, text, "heartbeat", None, None).await;
         }
+        out
+    }
+
+    /// Build and deliver the daily brief once per local day outside quiet hours.
+    pub async fn tick_brief(&self) -> bool {
+        tick_brief_inner(&self.shared).await
+    }
+
+    /// Sample memory pressure and announce any state change once (VISION V54, V55).
+    pub async fn tick_mempressure(&self) -> Option<mempressure::MemState> {
+        let guard = self.shared.mem_guard.as_ref()?;
+        let (state, _reading, line) = guard.sample();
+        if !line.is_empty() {
+            let _ = autonomous_say_inner(&self.shared, &line, "safety", None, None).await;
+        }
+        Some(state)
+    }
+
+    /// Announce exhausted shared keys once per `(label, reset_day)` (VISION V66, V72).
+    pub async fn say_key_out(&self, events: Vec<stick_core::KeyOutEvent>) -> usize {
+        say_key_out_inner(&self.shared, events).await
+    }
+
+    /// Mark an owner-initiated task/schedule run as in flight (overlap guard).
+    pub fn mark_schedule_running(&self, schedule_id: i64, running: bool) {
+        let mut g = self
+            .shared
+            .schedule_runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if running {
+            g.insert(schedule_id);
+        } else {
+            g.remove(&schedule_id);
+        }
+    }
+
+    /// Write `alive_ts` and flush the loop registry snapshot for `health`.
+    pub fn write_pulse(&self) {
+        let now = self.shared.clock.now_unix();
+        let _ = self.shared.store.kv_set("alive_ts", &format!("{now}"));
+        if let Some(ref reg) = self.shared.loop_registry {
+            reg.beat("alive", now);
+            reg.flush_to_store(self.shared.store.as_ref(), now);
+        }
+    }
+
+    /// Spawn supervised maintenance loops (`alive`, `schedule`, `mempressure`,
+    /// `heartbeat`) sharing the agent's `LoopRegistry` and `InterruptSignal`.
+    pub fn start_background_loops(&self, shutdown: InterruptSignal) -> Vec<JoinHandle<()>> {
+        let reg = self.shared.loop_registry.clone().unwrap_or_else(|| {
+            loops::LoopRegistry::new(
+                self.shared.clock.now_unix(),
+                loops::default_specs(self.shared.jobs_poll_s, self.shared.heartbeat_minutes, 0),
+            )
+        });
+        let mut handles = Vec::new();
+
+        // 1. liveness pulse (every 20s)
+        {
+            let sh_outer = Arc::clone(&self.shared);
+            let clock = Arc::clone(&sh_outer.clock);
+            handles.push(loops::spawn_supervised(
+                "alive",
+                reg.clone(),
+                clock,
+                shutdown.clone(),
+                10,
+                move |r, sd| {
+                    let sh = Arc::clone(&sh_outer);
+                    async move {
+                        loop {
+                            if sd.is_set() {
+                                return Ok(());
+                            }
+                            let now = sh.clock.now_unix();
+                            let _ = sh.store.kv_set("alive_ts", &format!("{now}"));
+                            r.beat("alive", now);
+                            r.flush_to_store(sh.store.as_ref(), now);
+                            r.waiting("alive", "sleeping between pulses", Some(20.0));
+                            tokio::select! {
+                                _ = sd.notified() => return Ok(()),
+                                _ = sh.clock.sleep(Duration::from_secs(20)) => {}
+                            }
+                        }
+                    }
+                },
+            ));
+        }
+
+        // 2. schedule + reminder + held flush + brief loop
+        {
+            let sh_outer = Arc::clone(&self.shared);
+            let clock = Arc::clone(&sh_outer.clock);
+            let poll_s = sh_outer.reminder_poll_s.max(5);
+            handles.push(loops::spawn_supervised(
+                "schedule",
+                reg.clone(),
+                clock,
+                shutdown.clone(),
+                10,
+                move |r, sd| {
+                    let sh = Arc::clone(&sh_outer);
+                    async move {
+                        let _ = sh.store.schedule_run_sweep();
+                        loop {
+                            if sd.is_set() {
+                                return Ok(());
+                            }
+                            r.beat("schedule", sh.clock.now_unix());
+                            let _ = tick_reminders_inner(&sh).await;
+                            let _ = tick_schedules_inner(&sh).await;
+                            let _ = flush_held_inner(&sh).await;
+                            let _ = tick_brief_inner(&sh).await;
+                            r.waiting("schedule", "waiting for next poll", Some(poll_s as f64));
+                            tokio::select! {
+                                _ = sd.notified() => return Ok(()),
+                                _ = sh.clock.sleep(Duration::from_secs(poll_s)) => {}
+                            }
+                        }
+                    }
+                },
+            ));
+        }
+
+        // 3. memory pressure monitor (every 30s)
+        if self.shared.mem_guard.is_some() {
+            let sh_outer = Arc::clone(&self.shared);
+            let clock = Arc::clone(&sh_outer.clock);
+            handles.push(loops::spawn_supervised(
+                "mempressure",
+                reg.clone(),
+                clock,
+                shutdown.clone(),
+                10,
+                move |r, sd| {
+                    let sh = Arc::clone(&sh_outer);
+                    async move {
+                        loop {
+                            if sd.is_set() {
+                                return Ok(());
+                            }
+                            r.beat("mempressure", sh.clock.now_unix());
+                            if let Some(ref g) = sh.mem_guard {
+                                let (_st, _m, line) = g.sample();
+                                if !line.is_empty() {
+                                    let _ = autonomous_say_inner(&sh, &line, "safety", None, None).await;
+                                }
+                            }
+                            r.waiting("mempressure", "watching memory", Some(30.0));
+                            tokio::select! {
+                                _ = sd.notified() => return Ok(()),
+                                _ = sh.clock.sleep(Duration::from_secs(30)) => {}
+                            }
+                        }
+                    }
+                },
+            ));
+        }
+
+        // 4. optional heartbeat review loop
+        if self.shared.heartbeat_minutes > 0 {
+            let sh_outer = Arc::clone(&self.shared);
+            let clock = Arc::clone(&sh_outer.clock);
+            let interval_s = sh_outer.heartbeat_minutes * 60;
+            handles.push(loops::spawn_supervised(
+                "heartbeat",
+                reg,
+                clock,
+                shutdown,
+                5,
+                move |r, sd| {
+                    let sh = Arc::clone(&sh_outer);
+                    async move {
+                        heartbeat::ensure_file(sh.store.data_dir());
+                        loop {
+                            if sd.is_set() {
+                                return Ok(());
+                            }
+                            let now = sh.clock.now_unix();
+                            r.beat("heartbeat", now);
+                            if heartbeat::is_due(sh.store.as_ref(), sh.heartbeat_minutes, now) {
+                                if let heartbeat::HeartbeatOutcome::Sent(text) = heartbeat::tick(
+                                    sh.store.as_ref(),
+                                    sh.provider.as_ref(),
+                                    &sh.timezone,
+                                    sh.quiet_start,
+                                    sh.quiet_end,
+                                    now,
+                                )
+                                .await
+                                {
+                                    let _ = autonomous_say_inner(&sh, &text, "heartbeat", None, None).await;
+                                }
+                            }
+                            r.waiting("heartbeat", "sleeping between reviews", Some(interval_s as f64));
+                            tokio::select! {
+                                _ = sd.notified() => return Ok(()),
+                                _ = sh.clock.sleep(Duration::from_secs(interval_s.min(300))) => {}
+                            }
+                        }
+                    }
+                },
+            ));
+        }
+
+        handles
     }
 
     /// Inspect whether a confirmed fact reached the model via `recall` (VISION V50).
@@ -1110,6 +1479,9 @@ fn delegate_inner(
     role_restricted: bool,
     parent_id: Option<i64>,
 ) -> Result<i64, String> {
+    if let Some(ref mg) = shared.mem_guard {
+        mg.allows(title)?;
+    }
     let now = shared.clock.now_unix();
     let depth = if let Some(pid) = parent_id {
         shared
@@ -2789,4 +3161,430 @@ fn user_facing_error(err: &ProviderError) -> String {
         ),
         other => format!("Could not reach the model: {other}"),
     }
+}
+
+// ---------------- Phase 5 autonomous runtime helpers ----------------
+
+fn rebind_ops(shared: &Arc<AgentShared>) {
+    let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
+    let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
+    front.register(Arc::new(DelegateTaskTool::new(Arc::clone(&ops))));
+    front.register(Arc::new(StopTaskTool::new(
+        Arc::clone(&ops),
+        Arc::clone(&shared.store),
+    )));
+    front.register(Arc::new(NoteTaskTool::new(
+        Arc::clone(&ops),
+        Arc::clone(&shared.store),
+    )));
+    front.register(Arc::new(RedirectTaskTool::new(
+        Arc::clone(&ops),
+        Arc::clone(&shared.store),
+    )));
+    front.register(Arc::new(ResumeTaskTool::new(
+        Arc::clone(&ops),
+        Arc::clone(&shared.store),
+    )));
+    front.register(Arc::new(SetReminderTool::new(
+        Arc::clone(&shared.store),
+        Arc::clone(&shared.clock),
+        shared.timezone.clone(),
+    )));
+    front.register(Arc::new(ListRemindersTool::new(
+        Arc::clone(&shared.store),
+        shared.timezone.clone(),
+    )));
+    front.register(Arc::new(ScheduleJobTool::new(
+        Arc::clone(&shared.store),
+        Arc::clone(&shared.clock),
+        shared.timezone.clone(),
+    )));
+    front.register(Arc::new(ListSchedulesTool::new(
+        Arc::clone(&shared.store),
+        shared.timezone.clone(),
+    )));
+    front.register(Arc::new(IncidentsListTool::new(
+        Arc::clone(&shared.store),
+        shared.timezone.clone(),
+    )));
+}
+
+async fn autonomous_say_inner(
+    shared: &AgentShared,
+    text: &str,
+    kind: &str,
+    reply_to: Option<i64>,
+    thread_id: Option<i64>,
+) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let now = shared.clock.now_unix();
+    let hour = quiet::local_hour(&shared.timezone, Some(now)).unwrap_or(12);
+    let win = quiet::window(shared.quiet_start, shared.quiet_end);
+    match quiet::hold(trimmed, kind, hour, win) {
+        quiet::HoldDecision::Hold => {
+            let _ = shared.store.held_add(trimmed, reply_to, kind, now);
+            let mut fields = Map::new();
+            fields.insert("kind".to_string(), json!(kind));
+            log_line(shared.store.data_dir(), "quiet_held", now, fields);
+            false
+        }
+        quiet::HoldDecision::Send => {
+            let final_text = if quiet::in_window(hour, win)
+                && !quiet::NEVER_HELD.contains(&kind.to_ascii_lowercase().as_str())
+                && quiet::is_urgent(trimmed, kind)
+            {
+                format!("{trimmed}\n{}", quiet::why_now(trimmed, kind))
+            } else {
+                trimmed.to_string()
+            };
+            let chat_id = shared.channel.owner_id().unwrap_or(0);
+            if chat_id == 0 {
+                return false;
+            }
+            send_and_record(shared, chat_id, reply_to, thread_id, &final_text, true).await
+        }
+    }
+}
+
+async fn flush_held_inner(shared: &AgentShared) -> bool {
+    let now = shared.clock.now_unix();
+    let hour = quiet::local_hour(&shared.timezone, Some(now)).unwrap_or(12);
+    let win = quiet::window(shared.quiet_start, shared.quiet_end);
+    if quiet::in_window(hour, win) {
+        return false;
+    }
+    let held = shared.store.held_all().unwrap_or_default();
+    if held.is_empty() {
+        return false;
+    }
+    let body = quiet::morning_line(&held);
+    let chat_id = shared.channel.owner_id().unwrap_or(0);
+    if chat_id == 0 {
+        return false;
+    }
+    let sent = send_and_record(shared, chat_id, held[0].reply_to, None, &body, true).await;
+    if sent {
+        let _ = shared.store.held_clear();
+        let today = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
+        let at = stick_core::tz::fmt_in(&shared.timezone, now, "%H:%M").unwrap_or_default();
+        let _ = shared.store.kv_set(
+            "quiet_flush",
+            &json!({"n": held.len(), "date": today, "at": at}).to_string(),
+        );
+    }
+    sent
+}
+
+async fn tick_reminders_inner(shared: &AgentShared) -> usize {
+    let now = shared.clock.now_unix();
+    let due = shared.store.reminders_due(now).unwrap_or_default();
+    let mut fired = 0usize;
+    for rem in due {
+        let msg = format!("Reminder: {}", rem.text);
+        let ok = autonomous_say_inner(shared, &msg, "reminder", rem.msg_id, None).await;
+        if ok {
+            let _ = shared.store.reminder_mark_fired(rem.id);
+            fired += 1;
+        } else {
+            let _ = shared.store.reminder_attempt_failed(rem.id, now);
+        }
+    }
+    fired
+}
+
+fn next_schedule_due(s: &stick_core::ScheduleRow, after: f64, tz_name: &str) -> Option<f64> {
+    if s.delete_after_run {
+        return None;
+    }
+    if let Some(ref expr) = s.cron {
+        if !expr.trim().is_empty() {
+            return cron::cron_next(expr, after, tz_name).ok();
+        }
+    }
+    let every = s.every_seconds.unwrap_or(0);
+    if every > 0 {
+        let mut nxt = s.next_due;
+        if nxt <= after {
+            let step = every as f64;
+            let k = ((after - nxt) / step).floor() + 1.0;
+            nxt += k * step;
+        }
+        return Some(nxt);
+    }
+    None
+}
+
+async fn tick_schedules_inner(shared: &AgentShared) -> usize {
+    let now = shared.clock.now_unix();
+    let mono = shared.mono_epoch.elapsed().as_secs_f64();
+    let (ok_clock, clock_why) = clockskew::allows_run(shared.store.as_ref(), now, mono);
+    if !ok_clock {
+        let line = clockskew::line(shared.store.as_ref(), now, mono);
+        if !line.is_empty() {
+            let _ = autonomous_say_inner(shared, &line, "safety", None, None).await;
+        }
+        let mut fields = Map::new();
+        fields.insert("why".to_string(), json!(clock_why));
+        log_line(shared.store.data_dir(), "schedule_clock_held", now, fields);
+        return 0;
+    }
+
+    let due = shared.store.schedules_due(now).unwrap_or_default();
+    let day_key = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
+    let hour = quiet::local_hour(&shared.timezone, Some(now)).unwrap_or(12);
+    let win = quiet::window(shared.quiet_start, shared.quiet_end);
+    let mut handled = 0usize;
+
+    for s in due {
+        let overdue = (now - s.next_due).max(0.0);
+        let when_str = stick_core::tz::fmt_in(&shared.timezone, s.next_due, "%H:%M")
+            .unwrap_or_else(|_| "scheduled".to_string());
+
+        // Overlap check: skip once without flooding run history.
+        let overlaps = shared
+            .schedule_runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&s.id);
+        if overlaps {
+            let already_logged = shared
+                .store
+                .schedule_runs(s.id, 1)
+                .ok()
+                .and_then(|v| v.first().map(|r| r.status.starts_with("skipped (previous run")))
+                .unwrap_or(false);
+            if !already_logged {
+                let _ = shared.store.schedule_run_add(
+                    s.id,
+                    "skipped (previous run still running)",
+                    "",
+                    0,
+                    now,
+                );
+            }
+            continue;
+        }
+
+        // Missed slot beyond catch-up window: advance and record honestly.
+        if overdue > backonline::CATCHUP_WINDOW_S && !s.delete_after_run {
+            let missed_status = format!("missed {when_str} (down)");
+            let next_opt = next_schedule_due(&s, now, &shared.timezone);
+            if let Some(nxt) = next_opt {
+                let _ = shared
+                    .store
+                    .schedule_advance(s.id, nxt, now, &missed_status, false);
+                let nxt_str =
+                    stick_core::tz::fmt_in(&shared.timezone, nxt, "%a %H:%M").unwrap_or_default();
+                let count = s
+                    .every_seconds
+                    .filter(|&e| e > 0)
+                    .map(|e| ((overdue / e as f64).floor() as usize).max(1))
+                    .unwrap_or(1);
+                let note = backonline::missed_line(&s.text, &when_str, &nxt_str, count);
+                let _ = shared
+                    .store
+                    .schedule_run_add(s.id, &missed_status, &note, 0, now);
+                if s.deliver != "silent" {
+                    let _ = autonomous_say_inner(shared, &note, "task", None, None).await;
+                }
+            } else {
+                let _ = shared.store.schedule_deactivate(s.id, &missed_status, now);
+                let _ = shared
+                    .store
+                    .schedule_run_add(s.id, &missed_status, "", 0, now);
+            }
+            handled += 1;
+            continue;
+        }
+
+        // Daily fire cap (keyed by owner's local day, not box UTC day).
+        let fires_today = if s.fires_day == day_key {
+            s.fires_today
+        } else {
+            0
+        };
+        if fires_today >= shared.daily_fire_cap as i64 {
+            let status = "paused: daily fire cap";
+            let already_logged = shared
+                .store
+                .schedule_runs(s.id, 1)
+                .ok()
+                .and_then(|v| v.first().map(|r| r.status == status))
+                .unwrap_or(false);
+            if !already_logged {
+                let _ = shared.store.schedule_run_add(s.id, status, "", 0, now);
+            }
+            continue;
+        }
+
+        // Quiet hours hold for non-owner-timed jobs (VISION V85 / owner 12-21 rule).
+        if quiet::in_window(hour, win) && s.deliver != "silent" {
+            if let Some((_, end_h)) = win {
+                let until = format!("{end_h:02}:00");
+                let note = backonline::held_line(&s.text, &when_str, &until);
+                let _ = shared.store.held_add(&note, None, "schedule", now);
+                if let Some(nxt) = next_schedule_due(&s, now, &shared.timezone) {
+                    let _ = shared
+                        .store
+                        .schedule_advance(s.id, nxt, now, "held (quiet hours)", false);
+                } else if s.delete_after_run {
+                    let _ = shared
+                        .store
+                        .schedule_deactivate(s.id, "held (quiet hours)", now);
+                }
+                let _ = shared
+                    .store
+                    .schedule_run_add(s.id, "held (quiet hours)", &note, 0, now);
+                handled += 1;
+                continue;
+            }
+        }
+
+        // Mark running & advance next_due before invoking the model.
+        let started_at = std::time::Instant::now();
+        let run_id = shared.store.schedule_run_start(s.id, now).ok();
+        let _ = shared.store.schedule_record_fire(s.id, &day_key);
+        shared
+            .schedule_runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(s.id);
+
+        if s.delete_after_run {
+            let _ = shared.store.schedule_deactivate(s.id, "fired", now);
+        } else if let Some(nxt) = next_schedule_due(&s, now, &shared.timezone) {
+            let _ = shared.store.schedule_advance(s.id, nxt, now, "running", true);
+        }
+
+        let req = ChatRequest {
+            messages: vec![
+                Message::system(
+                    "You are Stick running a scheduled check for your owner. Answer concisely with the concrete result only.",
+                ),
+                Message::user(s.text.as_str()),
+            ],
+            light: !s.full_tools,
+            background: true,
+            ..Default::default()
+        };
+        let res = shared.provider.chat(&req).await;
+        shared
+            .schedule_runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&s.id);
+
+        let ms = started_at.elapsed().as_millis() as i64;
+        let finish_now = shared.clock.now_unix();
+        match res {
+            Ok(resp) => {
+                let text = resp.content.trim().to_string();
+                let is_promise = guard::needs_bounce(&text).is_some();
+                if let Some(rid) = run_id {
+                    let _ = shared.store.schedule_run_finish(rid, "ok", &text, ms);
+                }
+                if s.deliver == "silent" {
+                    // VISION V85: a silent schedule (even producing a promise) stays silent;
+                    // the run history row is the record.
+                    let _ = is_promise;
+                } else if !text.is_empty() {
+                    let _ = autonomous_say_inner(shared, &text, "task", None, None).await;
+                }
+            }
+            Err(err) => {
+                let why = user_facing_error(&err);
+                if let Some(rid) = run_id {
+                    let _ = shared
+                        .store
+                        .schedule_run_finish(rid, "error", &why, ms);
+                }
+                let _ = shared
+                    .store
+                    .incident_record(s.id, "provider_error", "error", &why, finish_now);
+                // Failures are delivered even on silent schedules (matches test_cron_gate.py).
+                let msg = format!("Scheduled check \"{}\" failed: {why}", s.text);
+                let _ = autonomous_say_inner(shared, &msg, "failure", None, None).await;
+            }
+        }
+        handled += 1;
+    }
+    handled
+}
+
+async fn tick_brief_inner(shared: &AgentShared) -> bool {
+    let now = shared.clock.now_unix();
+    if !brief::is_due(
+        shared.store.as_ref(),
+        shared.brief_enabled,
+        shared.brief_hour,
+        shared.brief_minute,
+        shared.quiet_start,
+        shared.quiet_end,
+        &shared.timezone,
+        now,
+    ) {
+        return false;
+    }
+    let approvals: Vec<(String, String)> = shared
+        .pending_approvals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(id, p)| (id.clone(), format!("approval for {}", p.handback.tool_name)))
+        .collect();
+    let text = brief::build(shared.store.as_ref(), &shared.timezone, &approvals, now);
+    let today = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
+    let _ = shared.store.kv_set("brief_last", &today);
+    if text.is_empty() {
+        return false;
+    }
+    autonomous_say_inner(shared, &text, "brief", None, None).await
+}
+
+async fn say_key_out_inner(shared: &AgentShared, events: Vec<stick_core::KeyOutEvent>) -> usize {
+    let mut sent_count = 0usize;
+    let running_titles: Vec<String> = active_tasks(shared.store.as_ref())
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    for ev in events {
+        let reset_day = stick_core::tz::day_in(&shared.timezone, ev.until)
+            .unwrap_or_else(|_| stick_core::tz::day_in("UTC", ev.until).unwrap());
+        let key = format!("key_out_said:{}:{reset_day}", ev.label);
+        if shared.store.kv_get(&key).ok().flatten().is_some() {
+            continue;
+        }
+        let reset_str = stick_core::tz::fmt_in(&shared.timezone, ev.until, "%Y-%m-%d %H:%M %Z")
+            .unwrap_or_else(|_| {
+                stick_core::tz::fmt_in("UTC", ev.until, "%Y-%m-%d %H:%M UTC").unwrap()
+            });
+        let head = format!(
+            "The {} key hit its daily allowance and is paused until {reset_str}.",
+            ev.label
+        );
+        let line = if running_titles.is_empty() {
+            match &ev.fallback {
+                Some(fb) => format!("{head} New work uses {fb} until then."),
+                None => format!("{head} No fallback key is ready, so work waits until then."),
+            }
+        } else {
+            let jobs = running_titles
+                .iter()
+                .map(|t| format!("\"{t}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            match &ev.fallback {
+                Some(fb) => format!("{head} {jobs} now runs on {fb}."),
+                None => format!("{head} {jobs} waits until then."),
+            }
+        };
+        if autonomous_say_inner(shared, &line, "failure", None, None).await {
+            let _ = shared.store.kv_set(&key, "1");
+            sent_count += 1;
+        }
+    }
+    sent_count
 }

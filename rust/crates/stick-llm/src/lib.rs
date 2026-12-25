@@ -1,8 +1,11 @@
 //! OpenAI-compatible provider chain with failover, cooldown ladders,
 //! `Retry-After` & daily-cap detection, error classification, SSE body fallback,
-//! key parking, and persisted pool state matching `backend/stick/llm.py`.
+//! key parking, key-pool reporting, and persisted pool state matching
+//! `backend/stick/llm.py`.
 
 #![deny(unsafe_code)]
+
+pub mod keys;
 
 use async_trait::async_trait;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
@@ -16,7 +19,8 @@ use stick_core::env::{EnvSource, OsEnv};
 use stick_core::redact::redact_with_key;
 use stick_core::types::ToolCallFunction;
 use stick_core::{
-    ChatRequest, ChatResponse, Provider, ProviderConfig, ProviderError, Store, ToolCall, Usage,
+    ChatRequest, ChatResponse, KeyOutEvent, Provider, ProviderConfig, ProviderError, Store,
+    ToolCall, Usage,
 };
 
 pub const POOL_STATE_KEY: &str = "llm_pool_state";
@@ -50,6 +54,8 @@ struct PoolState {
     last_wait: HashMap<String, f64>,
     last_served: Option<String>,
     empties_seen: u32,
+    key_out_events: Vec<KeyOutEvent>,
+    key_out_emitted: HashMap<String, f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +124,43 @@ impl ProviderChain {
             .unwrap_or_else(|e| e.into_inner())
             .last_served
             .clone()
+    }
+
+    pub fn key_report(&self) -> String {
+        let now = self.clock.now_unix();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let rows = keys::describe(&self.providers, &st.down_until, &st.parked, now, true);
+        keys::report_line(&rows)
+    }
+
+    pub fn fallback_for(&self, name: &str) -> Option<String> {
+        let now = self.clock.now_unix();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.providers
+            .iter()
+            .find(|q| {
+                q.name != name
+                    && q.enabled
+                    && !st.parked.contains_key(&q.name)
+                    && q.has_usable_credential(&self.env_overrides, self.env.as_ref())
+                    && st.down_until.get(&q.name).copied().unwrap_or(0.0) <= now
+                    && st.setaside.get(&q.name).copied().unwrap_or(0.0) <= now
+            })
+            .map(|q| q.name.clone())
+    }
+
+    pub fn drain_key_out_events(&self) -> Vec<KeyOutEvent> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut st.key_out_events)
+    }
+
+    pub fn provider_configs(&self) -> &[ProviderConfig] {
+        &self.providers
+    }
+
+    /// Expose whether a provider entry is currently usable (used by tests and ops).
+    pub fn available_names(&self, light: bool) -> Vec<String> {
+        self.available(light).into_iter().map(|p| p.name).collect()
     }
 
     pub fn provider_states(&self) -> Vec<ProviderStatus> {
@@ -240,7 +283,7 @@ impl ProviderChain {
         })
     }
 
-    fn record_failure(&self, p: &ProviderConfig, kind: &str, server_wait: f64) -> f64 {
+    fn record_failure(&self, p: &ProviderConfig, kind: &str, server_wait: f64, daily: bool) -> f64 {
         let now = self.clock.now_unix();
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let down_kind = if kind == "429" || kind == "billing" {
@@ -271,7 +314,7 @@ impl ProviderChain {
             base.max(rung)
         };
 
-        if kind == "billing" || n >= 4 {
+        if kind == "billing" || (n >= 4 && !daily) {
             let why = if kind == "billing" {
                 "bad API key / quota".to_string()
             } else {
@@ -279,6 +322,40 @@ impl ProviderChain {
             };
             st.parked.insert(p.name.clone(), why.clone());
             st.down_reason.insert(p.name.clone(), format!("parked: {why}"));
+        }
+
+        // Daily exhaustion ALWAYS stops using that key until reset, even when
+        // it is the only key, and emits one KeyOutEvent (VISION V72).
+        if daily {
+            let until = now + wait;
+            st.down_until.insert(p.name.clone(), until);
+            st.setaside.insert(p.name.clone(), until);
+            st.setaside_reason
+                .insert(p.name.clone(), "daily allowance exhausted".to_string());
+            let prev = st.key_out_emitted.get(&p.name).copied().unwrap_or(0.0);
+            if (until - prev).abs() > 60.0 {
+                let fallback = self
+                    .providers
+                    .iter()
+                    .find(|q| {
+                        q.name != p.name
+                            && q.enabled
+                            && !st.parked.contains_key(&q.name)
+                            && q.has_usable_credential(&self.env_overrides, self.env.as_ref())
+                            && st.down_until.get(&q.name).copied().unwrap_or(0.0) <= now
+                            && st.setaside.get(&q.name).copied().unwrap_or(0.0) <= now
+                    })
+                    .map(|q| q.name.clone());
+                st.key_out_emitted.insert(p.name.clone(), until);
+                st.key_out_events.push(KeyOutEvent {
+                    label: p.name.clone(),
+                    until,
+                    reason: "daily allowance exhausted".to_string(),
+                    fallback,
+                });
+            }
+            self.save_pool_state(&st);
+            return wait;
         }
 
         if !self.others_can_serve(&p.name, &st, now) {
@@ -598,7 +675,7 @@ impl Provider for ProviderChain {
                             self.clock.sleep(Duration::from_secs(2)).await;
                             continue;
                         }
-                        let wait = self.record_failure(p, "429", retry_after_secs);
+                        let wait = self.record_failure(p, "429", retry_after_secs, daily);
                         let reason = if daily {
                             "daily cap, back at UTC midnight".to_string()
                         } else if message.is_empty() {
@@ -622,7 +699,7 @@ impl Provider for ProviderChain {
                     Err(e @ ProviderError::Billing { .. })
                     | Err(e @ ProviderError::Auth { .. }) => {
                         if !req.background {
-                            let _ = self.record_failure(p, "billing", 0.0);
+                            let _ = self.record_failure(p, "billing", 0.0, false);
                             let msg = if matches!(e, ProviderError::Auth { .. }) {
                                 "bad API key, disabled"
                             } else {
@@ -698,7 +775,7 @@ impl Provider for ProviderChain {
                             } => *retry_after_secs,
                             _ => 0.0,
                         };
-                        let _ = self.record_failure(p, "5xx", server_wait);
+                        let _ = self.record_failure(p, "5xx", server_wait, false);
                         self.state
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -908,6 +985,94 @@ fn daily_cap_wait(body: &str, now: f64) -> f64 {
     ((midnight as f64) - now).max(60.0)
 }
 
+/// Adapted from `jcode-compaction-core`: distinguish token context overflow
+/// from HTTP 413 payload-size errors and 429 rate limits (so "exceeded by 413
+/// tokens" is not misread as HTTP 413).
+pub fn is_context_limit_error(error: &str) -> bool {
+    let low = error.to_ascii_lowercase();
+    if has_rate_limit_marker(&low) {
+        return false;
+    }
+    if has_explicit_context_marker(&low) {
+        return true;
+    }
+    if has_payload_size_marker(&low) {
+        return false;
+    }
+    low.contains("token limit")
+        || low.contains("too many tokens")
+        || low.contains("length limit")
+        || low.contains("maximum tokens")
+        || (low.contains("exceeded") && low.contains("tokens"))
+        || ((low.contains("token") || low.contains("length") || low.contains("window"))
+            && (low.contains("exceed")
+                || low.contains("reduce")
+                || low.contains("too long")
+                || low.contains("maximum")
+                || low.contains("limit")))
+}
+
+/// Adapted from `jcode-compaction-core`: detect serialized body-too-large (413)
+/// without tripping on token counts like "413 tokens".
+pub fn is_payload_too_large_error(error: &str) -> bool {
+    let low = error.to_ascii_lowercase();
+    !has_explicit_context_marker(&low)
+        && !has_rate_limit_marker(&low)
+        && has_payload_size_marker(&low)
+}
+
+fn has_explicit_context_marker(low: &str) -> bool {
+    low.contains("context length")
+        || low.contains("context_length_exceeded")
+        || low.contains("prompt_too_large")
+        || low.contains("context is too large")
+        || low.contains("context window")
+        || low.contains("maximum context")
+        || low.contains("max context")
+        || low.contains("prompt is too long")
+        || low.contains("input is too long")
+}
+
+fn has_rate_limit_marker(low: &str) -> bool {
+    ["rate limit", "rate_limit", "too many requests", "tokens per min", "tokens/min"]
+        .iter()
+        .any(|m| low.contains(m))
+        || has_http_status(low, "429")
+}
+
+fn has_payload_size_marker(low: &str) -> bool {
+    low.contains("request_too_large")
+        || low.contains("request too large")
+        || low.contains("payload too large")
+        || low.contains("request entity too large")
+        || low.contains("request exceeds the maximum size")
+        || low.contains("exceeds the maximum size")
+        || has_http_status(low, "413")
+        || (contains_independent_status_code(low, "413") && !low.contains("tokens"))
+}
+
+fn has_http_status(low: &str, code: &str) -> bool {
+    low.match_indices(code).any(|(i, _)| {
+        let prefix = low[..i].trim_end();
+        let suffix = &low[i + code.len()..];
+        (prefix.is_empty()
+            || ["http", "api error", "api error (", "status", "status:"]
+                .iter()
+                .any(|p| prefix.ends_with(p)))
+            && !suffix.starts_with(|c: char| c.is_ascii_alphanumeric())
+    })
+}
+
+fn contains_independent_status_code(haystack: &str, code: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    haystack.match_indices(code).any(|(start, _)| {
+        let before_ok = start == 0 || !bytes[start - 1].is_ascii_digit();
+        let end = start + code.len();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_digit();
+        before_ok && after_ok
+    })
+}
+
 fn classify_400(name: &str, body: &str) -> ProviderError {
     let low = body.to_ascii_lowercase();
     if low.contains("content_filter") || low.contains("content policy") {
@@ -917,15 +1082,7 @@ fn classify_400(name: &str, body: &str) -> ProviderError {
             body: format!("content filter: {}", truncate(body, 200)),
         };
     }
-    let talks_about_len = (low.contains("context")
-        && (low.contains("too long") || low.contains("maximum")))
-        || ((low.contains("token") || low.contains("length") || low.contains("window"))
-            && (low.contains("exceed")
-                || low.contains("reduce")
-                || low.contains("too long")
-                || low.contains("maximum")
-                || low.contains("limit")));
-    if talks_about_len {
+    if is_context_limit_error(body) {
         ProviderError::ContextTooLong {
             provider: name.to_string(),
         }
@@ -1102,6 +1259,7 @@ mod tests {
             tpd: 0,
             price_in: 0.0,
             price_out: 0.0,
+            price_from_catalog: true,
             keyless: false,
             context: 0,
             max_inflight: 0,
@@ -1210,5 +1368,43 @@ mod tests {
             classify_400("p", "invalid parameter foo"),
             ProviderError::Request { status: 400, .. }
         ));
+        assert!(!is_payload_too_large_error("token limit exceeded by 413 tokens"));
+        assert!(is_context_limit_error("token limit exceeded by 413 tokens"));
+        assert!(is_payload_too_large_error("HTTP 413 Request Entity Too Large"));
+        assert!(!is_context_limit_error("HTTP 429 rate limit: token limit reached"));
+    }
+
+    #[tokio::test]
+    async fn daily_exhaustion_benches_key_and_emits_single_event_even_as_only_key() {
+        let (u1, _h1) = spawn_fake_openai(vec![(
+            429,
+            vec![],
+            r#"{"error":{"message":"free-models-per-day exceeded"}}"#.to_string(),
+        )])
+        .await;
+        let clock = Arc::new(FakeClock::new(1_766_620_800.0));
+        let env = Arc::new(MapEnv::from_pairs([("K1", "secret-key-one-1234")]));
+        let chain = ProviderChain::new(
+            vec![mk_provider("nim", &u1, "K1", "m1")],
+            BTreeMap::new(),
+            env,
+            clock.clone(),
+            None,
+        )
+        .unwrap();
+        let req = ChatRequest {
+            messages: vec![Message::user("hi")],
+            ..Default::default()
+        };
+        assert!(chain.chat(&req).await.is_err());
+        assert!(chain.available_names(false).is_empty());
+        let events = chain.drain_key_out_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].label, "nim");
+        assert!(events[0].fallback.is_none());
+        assert!(chain.key_report().contains("nim: 0 of 1 keys usable"));
+        // After reset window elapses, key is usable again.
+        clock.advance(Duration::from_secs(86_400));
+        assert_eq!(chain.available_names(false), vec!["nim".to_string()]);
     }
 }

@@ -3,13 +3,18 @@
 
 #![deny(unsafe_code)]
 
+pub mod backup;
+pub mod budget;
 pub mod decay;
 pub mod ftsquery;
 pub mod memory;
 pub mod memory_rules;
 pub mod migrations;
+pub mod ops;
 pub mod provenance;
+pub mod rollup;
 pub mod schema;
+pub mod usage;
 
 use migrations::MigrationReport;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -19,9 +24,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use stick_core::redact::redact_literals;
 use stick_core::{
-    AuditRow, DecisionRow, DeliveryRow, DocumentChunk, FactHistoryChain, HistoryRow, MemoryRow,
-    MemoryWriteOutcome, MemoryWriteRequest, RecallExplain, RecallOptions, SentFileRow, Store,
-    StoreError, TaskEvent, TaskNote, TaskRow,
+    AuditRow, DecisionRow, DeliveryRow, DocumentChunk, FactHistoryChain, HeldMessageRow,
+    HistoryRow, MemoryRow, MemoryWriteOutcome, MemoryWriteRequest, RecallExplain, RecallOptions,
+    ReminderRow, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, SentFileRow, Store, StoreError,
+    TaskEvent, TaskNote, TaskRow, UsageDayRow, UsageDayTotal, UsageProviderRow,
 };
 
 const WAL_AUTOCHECKPOINT_PAGES: i64 = 1000;
@@ -49,6 +55,8 @@ pub struct SqliteStore {
     db_path: PathBuf,
     conn: Mutex<Connection>,
     pub migration: MigrationReport,
+    pub recovered_from: Option<String>,
+    pub restored_backup: Option<String>,
 }
 
 impl SqliteStore {
@@ -67,6 +75,44 @@ impl SqliteStore {
         let _ = carry_old_db(&data_dir)?;
 
         let db_path = data_dir.join("stick.db");
+        let mut recovered_from: Option<String> = None;
+        let mut restored_backup: Option<String> = None;
+
+        // Detect confirmed corruption before opening for DDL; never rename on
+        // permission or transient I/O errors.
+        if db_path.exists() {
+            if let backup::CorruptVerdict::Corrupt(why) = backup::corrupt_verdict(&db_path) {
+                let now_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let stamp = stick_core::log::stamp_utc(now_secs);
+                let aside = format!("{}.corrupt-{stamp}", db_path.display());
+                for suf in ["", "-wal", "-shm"] {
+                    let src = PathBuf::from(format!("{}{suf}", db_path.display()));
+                    if src.exists() {
+                        let dst = PathBuf::from(format!("{aside}{suf}"));
+                        let _ = fs::rename(&src, &dst);
+                    }
+                }
+                recovered_from = Some(aside.clone());
+                restored_backup = backup::restore_newest_good(&data_dir, &db_path);
+                let mut fields = serde_json::Map::new();
+                fields.insert("aside".to_string(), serde_json::json!(aside));
+                fields.insert("why".to_string(), serde_json::json!(why));
+                fields.insert(
+                    "restored".to_string(),
+                    serde_json::json!(restored_backup.as_deref().unwrap_or("empty")),
+                );
+                stick_core::log::log_line(
+                    &data_dir,
+                    "store_corruption_set_aside",
+                    now_secs as f64,
+                    fields,
+                );
+            }
+        }
+
         let conn = Connection::open(&db_path).map_err(|e| StoreError::Sqlite(e.to_string()))?;
         let _ = conn.execute_batch(&format!(
             "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES};"
@@ -114,7 +160,51 @@ impl SqliteStore {
             db_path,
             conn: Mutex::new(conn),
             migration: report,
+            recovered_from,
+            restored_backup,
         })
+    }
+
+    /// Take an integrity-checked online snapshot of the live store.
+    pub fn take_backup_snapshot(&self, now: f64) -> Result<backup::SnapshotOutcome, StoreError> {
+        backup::take_snapshot(&self.db_path, &self.data_dir, now)
+    }
+
+    /// Undoable manual restore from a named restore point in `data/backups`.
+    pub fn restore_from_point(&mut self, name: &str) -> Result<(String, String), StoreError> {
+        let mut g = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        // Close the live WAL connection before replacing stick.db and deleting -wal/-shm.
+        let placeholder =
+            Connection::open_in_memory().map_err(|e| StoreError::Sqlite(e.to_string()))?;
+        let old = std::mem::replace(&mut *g, placeholder);
+        drop(old);
+        let (from, safety) = match backup::restore_named_point(&self.data_dir, &self.db_path, name) {
+            Ok(pair) => pair,
+            Err(e) => {
+                if let Ok(reopened) = Connection::open(&self.db_path) {
+                    let _ = reopened.execute_batch(&format!(
+                        "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES};"
+                    ));
+                    *g = reopened;
+                }
+                return Err(e);
+            }
+        };
+        let fresh =
+            Connection::open(&self.db_path).map_err(|e| StoreError::Sqlite(e.to_string()))?;
+        let _ = fresh.execute_batch(&format!(
+            "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES};"
+        ));
+        fresh
+            .execute_batch(SCHEMA)
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+        self.migration = migrations::apply(&fresh, &self.db_path, &self.data_dir, SCHEMA)?;
+        let _ = migrations::add_missing_columns(&fresh, SCHEMA)?;
+        migrations::ensure_post_adoption_indexes(&fresh)?;
+        migrations::ensure_vault_triggers(&fresh)?;
+        *g = fresh;
+        self.restored_backup = Some(from.clone());
+        Ok((from, safety))
     }
 
     pub fn db_path(&self) -> &Path {
@@ -1017,6 +1107,244 @@ impl Store for SqliteStore {
 
     fn current_turn_seq(&self) -> Result<i64, StoreError> {
         self.current_turn_seq_impl()
+    }
+
+    fn reminder_add(&self, due: f64, text: &str, msg_id: Option<i64>) -> Result<i64, StoreError> {
+        self.reminder_add_impl(due, text, msg_id)
+    }
+
+    fn reminders_due(&self, now: f64) -> Result<Vec<ReminderRow>, StoreError> {
+        self.reminders_due_impl(now)
+    }
+
+    fn reminders_upcoming(&self, limit: usize) -> Result<Vec<ReminderRow>, StoreError> {
+        self.reminders_upcoming_impl(limit)
+    }
+
+    fn reminder_mark_fired(&self, id: i64) -> Result<(), StoreError> {
+        self.reminder_mark_fired_impl(id)
+    }
+
+    fn reminder_attempt_failed(&self, id: i64, now: f64) -> Result<(), StoreError> {
+        self.reminder_attempt_failed_impl(id, now)
+    }
+
+    fn schedule_add(
+        &self,
+        every_seconds: Option<i64>,
+        next_due: f64,
+        text: &str,
+        cron: Option<&str>,
+        delete_after_run: bool,
+        creator: &str,
+        time_from: &str,
+        full_tools: bool,
+    ) -> Result<i64, StoreError> {
+        self.schedule_add_impl(
+            every_seconds,
+            next_due,
+            text,
+            cron,
+            delete_after_run,
+            creator,
+            time_from,
+            full_tools,
+        )
+    }
+
+    fn schedule_get(&self, id: i64) -> Result<Option<ScheduleRow>, StoreError> {
+        self.schedule_get_impl(id)
+    }
+
+    fn schedules_active(&self) -> Result<Vec<ScheduleRow>, StoreError> {
+        self.schedules_active_impl()
+    }
+
+    fn schedules_due(&self, now: f64) -> Result<Vec<ScheduleRow>, StoreError> {
+        self.schedules_due_impl(now)
+    }
+
+    fn schedule_set_options(
+        &self,
+        id: i64,
+        precheck: &str,
+        deliver: &str,
+    ) -> Result<bool, StoreError> {
+        self.schedule_set_options_impl(id, precheck, deliver)
+    }
+
+    fn schedule_advance(
+        &self,
+        id: i64,
+        next_due: f64,
+        last_run_at: f64,
+        last_status: &str,
+        fired_pending: bool,
+    ) -> Result<(), StoreError> {
+        self.schedule_advance_impl(id, next_due, last_run_at, last_status, fired_pending)
+    }
+
+    fn schedule_deactivate(&self, id: i64, last_status: &str, now: f64) -> Result<(), StoreError> {
+        self.schedule_deactivate_impl(id, last_status, now)
+    }
+
+    fn schedule_record_fire(&self, id: i64, day: &str) -> Result<i64, StoreError> {
+        self.schedule_record_fire_impl(id, day)
+    }
+
+    fn schedule_run_start(&self, schedule_id: i64, ts: f64) -> Result<i64, StoreError> {
+        self.schedule_run_start_impl(schedule_id, ts)
+    }
+
+    fn schedule_run_finish(
+        &self,
+        run_id: i64,
+        status: &str,
+        note: &str,
+        ms: i64,
+    ) -> Result<(), StoreError> {
+        self.schedule_run_finish_impl(run_id, status, note, ms)
+    }
+
+    fn schedule_run_add(
+        &self,
+        schedule_id: i64,
+        status: &str,
+        note: &str,
+        ms: i64,
+        ts: f64,
+    ) -> Result<i64, StoreError> {
+        self.schedule_run_add_impl(schedule_id, status, note, ms, ts)
+    }
+
+    fn schedule_runs(
+        &self,
+        schedule_id: i64,
+        limit: usize,
+    ) -> Result<Vec<ScheduleRunRow>, StoreError> {
+        self.schedule_runs_impl(schedule_id, limit)
+    }
+
+    fn schedule_run_sweep(&self) -> Result<usize, StoreError> {
+        self.schedule_run_sweep_impl()
+    }
+
+    fn incident_record(
+        &self,
+        schedule_id: i64,
+        sig: &str,
+        failure_type: &str,
+        error: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.incident_record_impl(schedule_id, sig, failure_type, error, now)
+    }
+
+    fn incidents_open(&self) -> Result<Vec<ScheduleIncidentRow>, StoreError> {
+        self.incidents_open_impl()
+    }
+
+    fn incident_ack(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        self.incident_ack_impl(id, now)
+    }
+
+    fn incident_close(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        self.incident_close_impl(id, now)
+    }
+
+    fn held_add(
+        &self,
+        text: &str,
+        reply_to: Option<i64>,
+        kind: &str,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.held_add_impl(text, reply_to, kind, now)
+    }
+
+    fn held_all(&self) -> Result<Vec<HeldMessageRow>, StoreError> {
+        self.held_all_impl()
+    }
+
+    fn held_clear(&self) -> Result<usize, StoreError> {
+        self.held_clear_impl()
+    }
+
+    fn usage_record(
+        &self,
+        day: &str,
+        provider: &str,
+        task_id: Option<i64>,
+        owner: bool,
+        prompt: i64,
+        completion: i64,
+        cost: f64,
+        unpriced: bool,
+        estimated: bool,
+        prune_before_day: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.usage_record_impl(
+            day,
+            provider,
+            task_id,
+            owner,
+            prompt,
+            completion,
+            cost,
+            unpriced,
+            estimated,
+            prune_before_day,
+        )
+    }
+
+    fn usage_day_total(&self, day: &str) -> Result<UsageDayTotal, StoreError> {
+        self.usage_day_total_impl(day)
+    }
+
+    fn usage_span_total(&self, start_day: &str, end_day: &str) -> Result<UsageDayTotal, StoreError> {
+        self.usage_span_total_impl(start_day, end_day)
+    }
+
+    fn usage_by_day(&self, since_day: &str) -> Result<Vec<UsageDayRow>, StoreError> {
+        self.usage_by_day_impl(since_day)
+    }
+
+    fn usage_by_provider(&self, since_day: &str) -> Result<Vec<UsageProviderRow>, StoreError> {
+        self.usage_by_provider_impl(since_day)
+    }
+
+    fn usage_unpriced_providers(&self, day: &str) -> Result<Vec<String>, StoreError> {
+        self.usage_unpriced_providers_impl(day)
+    }
+
+    fn usage_prune(&self, before_day: &str) -> Result<usize, StoreError> {
+        self.usage_prune_impl(before_day)
+    }
+
+    fn agent_job_get(
+        &self,
+        name: &str,
+    ) -> Result<Option<(Option<f64>, Option<String>, f64, Option<f64>)>, StoreError> {
+        self.agent_job_get_impl(name)
+    }
+
+    fn agent_job_mark_run(
+        &self,
+        name: &str,
+        interval_s: Option<f64>,
+        cron: Option<&str>,
+        grace_s: f64,
+        last_run: f64,
+    ) -> Result<(), StoreError> {
+        self.agent_job_mark_run_impl(name, interval_s, cron, grace_s, last_run)
+    }
+
+    fn kv_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, StoreError> {
+        self.kv_prefix_impl(prefix)
+    }
+
+    fn kv_del_prefix_before(&self, prefix: &str, before_suffix: &str) -> Result<usize, StoreError> {
+        self.kv_del_prefix_before_impl(prefix, before_suffix)
     }
 }
 
