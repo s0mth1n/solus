@@ -528,3 +528,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// (id, name, telegram chat) of the people a name points at: the exact one,
+/// or else everyone whose name has that word in it.
+pub fn matches(store: &dyn Store, name: &str) -> Vec<(i64, String, Option<i64>)> {
+    let Ok(conn) = open_db(store) else {
+        return Vec::new();
+    };
+    let wanted = clean_name(name).to_lowercase();
+    let Ok(mut stmt) = conn.prepare("SELECT id, name, tg_chat_id FROM people WHERE merged_into IS NULL")
+    else {
+        return Vec::new();
+    };
+    let all: Vec<(i64, String, Option<i64>)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    let exact: Vec<_> = all.iter().filter(|p| p.1.to_lowercase() == wanted).cloned().collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    all.into_iter()
+        .filter(|p| p.1.to_lowercase().split_whitespace().any(|w| w == wanted))
+        .collect()
+}
+
+/// One attempt to reach someone, whatever happened to it.
+#[allow(clippy::too_many_arguments)]
+pub fn ledger_add(
+    store: &dyn Store,
+    person_id: i64,
+    name: &str,
+    address: &str,
+    words: &str,
+    added: &str,
+    status: &str,
+    error: &str,
+    now: f64,
+) -> Result<(), String> {
+    open_db(store)?
+        .execute(
+            "INSERT INTO outbound(person_id, name, channel, address, words, added, status, error, ts) VALUES (?,?,'telegram',?,?,?,?,?,?)",
+            rusqlite::params![person_id, name, address, words, added, status, error, now],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The Telegram chat he can be sent to at, once that person has started the bot.
+pub fn set_telegram(store: &dyn Store, person_id: i64, chat_id: i64) -> Result<bool, String> {
+    let conn = open_db(store)?;
+    let n = conn
+        .execute(
+            "UPDATE people SET tg_chat_id=? WHERE id=?",
+            rusqlite::params![chat_id, person_id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}

@@ -64,6 +64,7 @@ mod tools_code;
 mod cmdrecord;
 mod workstate;
 mod front_surface;
+mod tools_send;
 mod tools_files;
 mod tools_google;
 mod tools_money;

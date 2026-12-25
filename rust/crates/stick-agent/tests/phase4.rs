@@ -705,3 +705,46 @@ async fn an_edit_tools_test_command_gets_the_shells_checks() {
     assert!(out.text.contains("did not run the tests") || out.text.contains("not run"), "{}", out.text);
     assert!(out.text.contains("git"), "{}", out.text);
 }
+
+/// Words for another person leave only after he taps the card, and the card
+/// shows exactly those words (VISION: nothing to other people without a yes).
+#[tokio::test]
+async fn words_for_another_person_wait_for_his_tap() {
+    let tmp = TempDir::new("sendperson");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let meera = stick_knowledge::people::ensure(store.as_ref(), "Meera", None, 1.0).unwrap();
+    stick_knowledge::people::set_telegram(store.as_ref(), meera, 777).unwrap();
+    let chan = Arc::new(MockChannel::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_call_resp("c1", "send_person", json!({"name": "meera", "words": "Dinner at eight?"})),
+        text_resp("I put it on a card for you."),
+    ]));
+    let agent = Agent::new(
+        10,
+        store,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&chan) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_700_000_000.0)),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent
+        .process_batch(vec![msg_event(1, "ask Meera if dinner at eight works")])
+        .await;
+    let to_her = |c: &MockChannel| -> Vec<String> {
+        c.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m.chat_id == 777)
+            .map(|m| m.text.clone())
+            .collect()
+    };
+    assert!(to_her(&chan).is_empty(), "nothing may leave before the tap");
+    assert!(chan.texts().iter().any(|t| t.contains("Dinner at eight?")));
+    let pending = agent.app_approval_pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    let id = pending[0]["id"].as_str().unwrap().to_string();
+    agent.app_approval_decide(&id, true, None, None).await.unwrap();
+    assert_eq!(to_her(&chan), vec!["Dinner at eight?".to_string()]);
+}
