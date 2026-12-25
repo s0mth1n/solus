@@ -220,6 +220,7 @@ fn msg_event(mid: i64, text: &str) -> InboundEvent {
         forwarded_kind: None,
         mentioned: false,
         ts: Some(1_700_000_000.0),
+        attachment: None,
     }
 }
 
@@ -245,6 +246,7 @@ fn cb_event(cb_id: &str, data: &str) -> InboundEvent {
         forwarded_kind: None,
         mentioned: false,
         ts: Some(1_700_000_000.0),
+        attachment: None,
     }
 }
 

@@ -80,6 +80,13 @@ pub trait Channel: Send + Sync {
         text: &str,
         verbatim: bool,
     ) -> Result<bool, ChannelError>;
+    /// Download a file the owner sent, at most `max_bytes` long.
+    async fn fetch_file(&self, _file_id: &str, _max_bytes: usize) -> Result<Vec<u8>, ChannelError> {
+        Err(ChannelError::Api {
+            code: None,
+            message: "this channel cannot fetch files".to_string(),
+        })
+    }
     fn commit_offset(&self);
     fn rollback_offset(&self);
     fn allowed_users(&self) -> Vec<i64>;

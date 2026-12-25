@@ -14,6 +14,7 @@
 #![deny(unsafe_code)]
 
 pub mod access;
+mod attach;
 pub mod backonline;
 pub mod brief;
 pub mod checkpoint;
@@ -937,6 +938,7 @@ impl Agent {
             forwarded_kind: None,
             mentioned: true,
             ts: Some(self.shared.clock.now_unix()),
+            attachment: None,
         };
         self.handle_message(&ev).await;
     }
@@ -1011,6 +1013,7 @@ impl Agent {
             forwarded_kind: None,
             mentioned: true,
             ts: Some(self.shared.clock.now_unix()),
+            attachment: None,
         };
         handle_callback(&self.shared, &ev, &format!("app-{id}"), &data).await;
         if let Some(ref sink) = self.shared.app_sink {
@@ -1739,6 +1742,18 @@ impl Agent {
     }
 
     async fn handle_message(&self, ev: &InboundEvent) {
+        let prepared;
+        let ev = if ev.attachment.is_some() {
+            match attach::prepare(&self.shared, ev).await {
+                Some(e) => {
+                    prepared = e;
+                    &prepared
+                }
+                None => return,
+            }
+        } else {
+            ev
+        };
         let raw_text = ev.text.trim();
         if raw_text.is_empty() {
             return;
@@ -2740,6 +2755,9 @@ async fn run_front_loop(
         }
     } else {
         messages.push(Message::user(plain_text));
+    }
+    if let Some(att) = ev.attachment.as_ref().filter(|a| !a.note.is_empty()) {
+        messages.push(Message::system(att.note.clone()));
     }
 
     // Document follow-up grounding (VISION V17): inject passages from recently

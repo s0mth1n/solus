@@ -215,6 +215,7 @@ fn owner_msg(mid: i64, text: &str) -> InboundEvent {
         forwarded_kind: None,
         mentioned: false,
         ts: Some(NOON_UTC),
+        attachment: None,
     }
 }
 

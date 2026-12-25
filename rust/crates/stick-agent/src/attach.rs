@@ -1,0 +1,187 @@
+//! Files the owner sends: fetched, saved under `data/inbox`, and read or
+//! transcribed before the model sees the turn (Python `_save_inbound`).
+
+use crate::web_tools::wrap_untrusted_web;
+use crate::{send_and_record, AgentShared};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use stick_core::types::{Attachment, AttachmentKind};
+use stick_core::InboundEvent;
+use stick_media::asr::{self, AsrConfig, ReqwestAsrTransport};
+
+/// The Bot API hands a bot nothing larger than this.
+const MAX_BYTES: usize = 20 * 1024 * 1024;
+/// How much of a document goes into the turn; the rest is indexed.
+const EXCERPT_CHARS: usize = 12_000;
+
+fn safe_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' })
+        .collect();
+    let cleaned = cleaned.trim_start_matches(['.', '-']);
+    let tail: String = cleaned.chars().rev().take(80).collect::<Vec<_>>().into_iter().rev().collect();
+    if tail.is_empty() { "file".to_string() } else { tail }
+}
+
+fn save(data_dir: &Path, update_id: i64, now: f64, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let inbox = data_dir.join("inbox");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&inbox)?;
+    let path = inbox.join(format!("{}-{update_id}-{}", now as i64, safe_name(name)));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)?;
+    f.write_all(bytes)?;
+    Ok(path)
+}
+
+fn asr_config(shared: &AgentShared) -> AsrConfig {
+    let mut out = AsrConfig::default();
+    out.env = std::env::vars().collect();
+    let guard = shared.cfg_snapshot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(cfg) = guard.as_ref() {
+        out.engine = cfg.asr_engine.clone();
+        out.language = cfg.asr_language.clone();
+        out.prompt = cfg.asr_prompt.clone();
+        out.max_mb = cfg.voice_max_mb;
+        out.max_seconds = cfg.voice_max_seconds;
+        out.env.extend(cfg.env_overrides.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    out
+}
+
+/// Answer for a file that cannot be used: the owner always hears why.
+async fn refuse(shared: &AgentShared, ev: &InboundEvent, line: &str) -> Option<InboundEvent> {
+    let now = shared.clock.now_unix();
+    if let Some(mid) = ev.message_id {
+        if !ev.edited && matches!(shared.store.claim_message(mid, now), Ok(false)) {
+            return None;
+        }
+    }
+    send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, line, false).await;
+    None
+}
+
+/// The event as the rest of the agent should see it, or `None` when the owner
+/// has already been told why nothing more will happen.
+pub(crate) async fn prepare(shared: &AgentShared, ev: &InboundEvent) -> Option<InboundEvent> {
+    let att: Attachment = ev.attachment.clone()?;
+    let what = match att.kind {
+        AttachmentKind::Voice => "voice note",
+        AttachmentKind::Photo => "picture",
+        AttachmentKind::Document => "file",
+    };
+    if att.size as usize > MAX_BYTES {
+        let line = format!("That {what} is over 20 MB, which Telegram will not hand to me. Send a smaller one?");
+        return refuse(shared, ev, &line).await;
+    }
+    let asr_cfg = asr_config(shared);
+    if att.kind == AttachmentKind::Voice && asr::resolve_provider(&asr_cfg).is_none() {
+        let line = "I can't listen to voice notes yet: no speech key is set on this box. Type it for me?";
+        return refuse(shared, ev, line).await;
+    }
+    let bytes = match shared.channel.fetch_file(&att.file_id, MAX_BYTES).await {
+        Ok(b) => b,
+        Err(e) => {
+            let line = format!("I could not fetch that {what} ({e}). Send it again?");
+            return refuse(shared, ev, &line).await;
+        }
+    };
+    let mut out = ev.clone();
+    if att.kind == AttachmentKind::Voice {
+        let duration = (att.duration_s > 0).then_some(att.duration_s as f64);
+        let mime = if att.mime.is_empty() { "audio/ogg" } else { att.mime.as_str() };
+        let heard = asr::transcribe_bytes(
+            &asr_cfg,
+            &ReqwestAsrTransport::new(),
+            &safe_name(&att.name),
+            mime,
+            bytes,
+            duration,
+            &[1, 3],
+        )
+        .await;
+        return match heard {
+            Ok(text) if !text.trim().is_empty() => {
+                out.text = text;
+                out.attachment = None;
+                Some(out)
+            }
+            Ok(_) => refuse(shared, ev, "I heard nothing in that voice note. Type it for me?").await,
+            Err(e) => {
+                let line = format!("I could not make out that voice note ({e}). Type it for me?");
+                refuse(shared, ev, &line).await
+            }
+        };
+    }
+    let now = shared.clock.now_unix();
+    let data_dir = shared.store.data_dir().to_path_buf();
+    let path = match save(&data_dir, ev.update_id, now, &att.name, &bytes) {
+        Ok(p) => p,
+        Err(e) => {
+            let line = format!("I could not save that {what}: {e}.");
+            return refuse(shared, ev, &line).await;
+        }
+    };
+    let name = safe_name(&att.name);
+    let caption = ev.text.trim().to_string();
+    let shown = path.display();
+    let note = if att.kind == AttachmentKind::Photo {
+        if caption.is_empty() {
+            let line = "I saved the picture, but I can't look at pictures yet. Tell me what it says?";
+            return refuse(shared, ev, line).await;
+        }
+        format!("The owner attached the picture {name}, saved at {shown}. You cannot see its contents: say so if the answer depends on them.")
+    } else {
+        let read_path = path.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            match stick_safety::untrusted::refuse_reason(&read_path) {
+                Some(why) => Err(why),
+                None => stick_media::docread::read_document(&read_path, 0, EXCERPT_CHARS)
+                    .map(|r| r.text)
+                    .map_err(|e| e.to_string()),
+            }
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        match read {
+            Ok(text) => {
+                let _ = stick_media::docindex::index_document(shared.store.as_ref(), &name, &path, now);
+                format!(
+                    "The owner attached {name}, saved at {shown}.\n{}",
+                    wrap_untrusted_web("FILE", "", &text)
+                )
+            }
+            Err(why) => format!(
+                "The owner attached {name}, saved at {shown}, but it could not be read: {why}. Tell them that."
+            ),
+        }
+    };
+    out.text = if caption.is_empty() {
+        format!("I sent you the file {name}.")
+    } else {
+        caption
+    };
+    if let Some(a) = out.attachment.as_mut() {
+        a.note = note;
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_name;
+
+    #[test]
+    fn a_file_name_cannot_leave_the_inbox() {
+        assert_eq!(safe_name("../../etc/passwd"), "etc-passwd");
+        assert_eq!(safe_name(".bashrc"), "bashrc");
+        assert_eq!(safe_name("///"), "file");
+        assert_eq!(safe_name("q3 report (final).pdf"), "q3-report--final-.pdf");
+        assert!(safe_name(&"a".repeat(500)).len() <= 80);
+    }
+}

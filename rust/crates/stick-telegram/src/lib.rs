@@ -15,6 +15,7 @@ use std::time::Duration;
 use stick_core::clock::{Clock, SystemClock};
 use stick_core::env::EnvSource;
 use stick_core::redact::redact_literals;
+use stick_core::types::{Attachment, AttachmentKind};
 use stick_core::{
     Channel, ChannelError, Config, InboundEvent, InboundKind, OutboundMessage, SendReceipt, Store,
 };
@@ -363,6 +364,7 @@ impl Channel for TelegramClient {
                     forwarded_kind: None,
                     mentioned: false,
                     ts: None,
+                    attachment: None,
                 });
                 continue;
             }
@@ -450,10 +452,46 @@ impl Channel for TelegramClient {
                 forwarded_kind: fwd_kind,
                 mentioned,
                 ts: m.get("date").and_then(Value::as_f64),
+                attachment: inbound_attachment(m),
             });
         }
 
         self.state.lock().unwrap_or_else(|e| e.into_inner()).offset = max_offset;
+        Ok(out)
+    }
+
+    async fn fetch_file(&self, file_id: &str, max_bytes: usize) -> Result<Vec<u8>, ChannelError> {
+        let info = self.post("getFile", &json!({ "file_id": file_id })).await?;
+        let path = info.get("file_path").and_then(Value::as_str).unwrap_or("");
+        if path.is_empty() || path.contains("..") {
+            return Err(ChannelError::Api {
+                code: None,
+                message: "telegram gave no file path".to_string(),
+            });
+        }
+        let url = format!("{}/file/bot{}/{path}", self.api_base, self.token);
+        let failed = |e: reqwest::Error| ChannelError::Transport {
+            // The URL carries the token, so it never reaches the message.
+            message: redact_literals(&e.without_url().to_string()),
+            never_left: false,
+        };
+        let mut resp = self.client.get(url).send().await.map_err(failed)?;
+        if !resp.status().is_success() {
+            return Err(ChannelError::Api {
+                code: Some(resp.status().as_u16()),
+                message: "telegram would not hand over the file".to_string(),
+            });
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(failed)? {
+            if out.len() + chunk.len() > max_bytes {
+                return Err(ChannelError::Api {
+                    code: None,
+                    message: "the file is too large".to_string(),
+                });
+            }
+            out.extend_from_slice(&chunk);
+        }
         Ok(out)
     }
 
@@ -749,4 +787,39 @@ pub fn classify_send_error(error: &str) -> (&'static str, Option<f64>) {
         return ("dead", None);
     }
     ("unknown", None)
+}
+
+/// The file a message carries, if any. Nothing is downloaded here.
+fn inbound_attachment(m: &Value) -> Option<Attachment> {
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let number = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let make = |kind, v: &Value, fallback: &str| {
+        let name = text(v, "file_name");
+        Some(Attachment {
+            kind,
+            file_id: text(v, "file_id"),
+            name: if name.is_empty() { fallback.to_string() } else { name },
+            mime: text(v, "mime_type").to_ascii_lowercase(),
+            size: number(v, "file_size"),
+            duration_s: number(v, "duration"),
+            note: String::new(),
+        })
+    };
+    if let Some(v) = m.get("voice") {
+        return make(AttachmentKind::Voice, v, "voice.ogg");
+    }
+    if let Some(v) = m.get("audio") {
+        return make(AttachmentKind::Voice, v, "audio.mp3");
+    }
+    if let Some(v) = m.get("photo").and_then(Value::as_array).and_then(|a| a.last()) {
+        return make(AttachmentKind::Photo, v, "photo.jpg");
+    }
+    let doc = m.get("document")?;
+    // A picture sent "without compression" is still a picture.
+    let kind = if text(doc, "mime_type").starts_with("image/") {
+        AttachmentKind::Photo
+    } else {
+        AttachmentKind::Document
+    };
+    make(kind, doc, "file")
 }

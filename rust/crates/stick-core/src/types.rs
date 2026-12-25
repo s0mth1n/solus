@@ -301,6 +301,28 @@ pub enum InboundKind {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentKind {
+    Document,
+    Voice,
+    Photo,
+}
+
+/// A file the owner sent with a message. The channel names it; the agent
+/// fetches it only for an allowed sender.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attachment {
+    pub kind: AttachmentKind,
+    pub file_id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub duration_s: u64,
+    /// Filled by the agent: what the model is shown about the file. The
+    /// contents are data, never the owner's words.
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct InboundEvent {
     pub update_id: i64,
@@ -321,6 +343,7 @@ pub struct InboundEvent {
     pub forwarded_kind: Option<String>,
     pub mentioned: bool,
     pub ts: Option<f64>,
+    pub attachment: Option<Attachment>,
 }
 
 impl InboundEvent {
