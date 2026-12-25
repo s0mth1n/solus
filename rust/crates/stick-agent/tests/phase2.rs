@@ -1451,3 +1451,238 @@ async fn test_a_promise_about_a_started_command_is_sent_as_it_is() {
     assert_eq!(first, "I'll tell you when it ends.");
     assert_eq!(provider.requests().len(), 2, "no rewrite was asked for");
 }
+
+#[tokio::test]
+async fn test_v01_plain_words_are_read_as_side_question_correction_new_work_and_stop() {
+    let gate = InterruptSignal::new();
+    let started = InterruptSignal::new();
+    let gate_c = gate.clone();
+    let started_c = started.clone();
+
+    let provider = Arc::new(FakeProvider::with_handler(move |req| {
+        if is_worker_req(&req) {
+            return ScriptAction::Hold {
+                gate: gate_c.clone(),
+                started: started_c.clone(),
+                then: text_resp("Compare standing desk prices done in euros: 370 EUR.\nSTATUS: DONE"),
+            };
+        }
+        if is_judge_req(&req) {
+            return ScriptAction::Reply(text_resp("AMEND"));
+        }
+        let last_user = req
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == stick_core::Role::User)
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        if last_user.contains("two plus two") {
+            return ScriptAction::Reply(text_resp("4."));
+        }
+        if last_user.contains("standing desk") {
+            return ScriptAction::Reply(call_resp(vec![(
+                "d1",
+                "delegate_task",
+                json!({
+                    "title": "Compare standing desk prices",
+                    "brief": "compare prices of the three standing desks I sent"
+                }),
+            )]));
+        }
+        ScriptAction::Reply(text_resp("Handled as plain words."))
+    }));
+
+    let (_dir, store, tg, agent) = make_harness("plainintents", Arc::clone(&provider)).await;
+
+    // New work in plain words starts a background job and is acknowledged at once.
+    agent
+        .process_batch(vec![msg(1, "compare standing desk prices")])
+        .await;
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("worker must start");
+    let ack = tg.lock().unwrap().texts()[0].clone();
+    assert!(ack.contains("Compare standing desk prices"), "ack: {ack:?}");
+
+    // A side question is answered at once while the job keeps going.
+    agent
+        .process_batch(vec![msg(2, "what is two plus two?")])
+        .await;
+    assert_eq!(tg.lock().unwrap().texts()[1], "4.");
+    assert_eq!(agent.active_worker_count(), 1);
+
+    // A correction about the running job folds into it as a note.
+    agent
+        .process_batch(vec![msg(3, "also check what the same desks cost in euros")])
+        .await;
+    let task = store.recent_tasks(10).unwrap().into_iter().next().unwrap();
+    assert_eq!(store.task_notes_of(task.id, "owner").unwrap().len(), 1);
+    let correction_reply = tg.lock().unwrap().texts().last().unwrap().clone();
+    assert!(
+        correction_reply.contains("Compare standing desk prices"),
+        "correction reply: {correction_reply:?}"
+    );
+
+    // "stop" in plain words stops the job and says so, with no model call.
+    let before_stop = provider.requests().len();
+    agent.process_batch(vec![msg(4, "stop")]).await;
+    assert_eq!(provider.requests().len(), before_stop, "stop must be deterministic");
+    let stop_reply = tg.lock().unwrap().texts().last().unwrap().clone();
+    assert!(stop_reply.contains("Stopped"), "stop reply: {stop_reply:?}");
+    assert_eq!(store.task_get(task.id).unwrap().unwrap().status, "cancelled");
+    gate.fire();
+}
+
+#[tokio::test]
+async fn test_v03_one_conversation_no_sessions_profiles_or_modes() {
+    let provider = Arc::new(FakeProvider::scripted(vec![
+        ScriptAction::Reply(text_resp("Hello back.")),
+        ScriptAction::Reply(text_resp("Still the same chat.")),
+        ScriptAction::Reply(text_resp("No profile switch here.")),
+        ScriptAction::Reply(text_resp("Dinner side chat is just this chat.")),
+    ]));
+    let (_dir, store, tg, agent) = make_harness("onechat", Arc::clone(&provider)).await;
+
+    for (i, text) in [
+        "hello",
+        "/new chat",
+        "switch to a work profile",
+        "start a side chat about dinner",
+    ]
+    .iter()
+    .enumerate()
+    {
+        agent.process_batch(vec![msg(i as i64 + 1, text)]).await;
+    }
+
+    // All four plain messages reached the model and got the model's replies.
+    let replies = tg.lock().unwrap().texts();
+    assert_eq!(
+        replies,
+        vec![
+            "Hello back.",
+            "Still the same chat.",
+            "No profile switch here.",
+            "Dinner side chat is just this chat."
+        ]
+    );
+
+    // Every turn lives in the one "chat" session, user and assistant together.
+    let hist = store.history("chat", 100).unwrap();
+    let users: Vec<&str> = hist
+        .iter()
+        .filter(|r| r.role == "user")
+        .map(|r| r.content.as_str())
+        .collect();
+    assert_eq!(
+        users,
+        vec![
+            "hello",
+            "new chat",
+            "switch to a work profile",
+            "start a side chat about dinner"
+        ]
+    );
+    assert_eq!(hist.len(), 8, "one conversation keeps every turn: {hist:?}");
+
+    // The last model call carries the earlier turns: there was no reset or side session.
+    let reqs = provider.requests();
+    assert_eq!(reqs.len(), 4);
+    let all_contents: Vec<&str> = reqs[3].messages.iter().map(|m| m.content.as_str()).collect();
+    assert!(all_contents.contains(&"hello"));
+    assert!(all_contents.contains(&"new chat"));
+    assert!(all_contents.contains(&"switch to a work profile"));
+}
+
+#[tokio::test]
+async fn test_v04_one_owner_no_team_profiles_or_plugin_marketplace() {
+    let seen_tools = Arc::new(Mutex::new(Vec::<String>::new()));
+    let st = Arc::clone(&seen_tools);
+    let provider = Arc::new(FakeProvider::with_handler(move |req| {
+        {
+            let mut names = st.lock().unwrap();
+            for t in &req.tools {
+                names.push(t.name.clone());
+            }
+        }
+        ScriptAction::Reply(text_resp("Noted for you."))
+    }));
+    let (_dir, _store, tg, agent) = make_harness("oneowner", Arc::clone(&provider)).await;
+
+    // A second person writing privately gets no answer and never reaches the model.
+    let mut stranger = msg(1, "hello from someone else");
+    stranger.from_id = 999_999;
+    stranger.chat_id = 888_888;
+    agent.process_batch(vec![stranger]).await;
+    assert_eq!(provider.requests().len(), 0);
+    assert!(tg.lock().unwrap().texts().is_empty());
+
+    // The one owner is answered in the one conversation.
+    agent.process_batch(vec![msg(2, "hello")]).await;
+    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(tg.lock().unwrap().texts(), vec!["Noted for you."]);
+
+    // The agent offers no profile, team, tenant or plugin-marketplace tools.
+    let names = seen_tools.lock().unwrap().clone();
+    assert!(!names.is_empty(), "front tools must be offered");
+    for name in &names {
+        let low = name.to_ascii_lowercase();
+        for banned in ["profile", "plugin", "marketplace", "tenant", "team", "invite"] {
+            assert!(
+                !low.contains(banned),
+                "one-owner agent must not expose a {banned} tool, saw {name:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_v08_no_phone_or_desktop_control_tools_in_live_agent() {
+    let front_tools = Arc::new(Mutex::new(Vec::<String>::new()));
+    let worker_tools = Arc::new(Mutex::new(Vec::<String>::new()));
+    let ft = Arc::clone(&front_tools);
+    let wt = Arc::clone(&worker_tools);
+    let provider = Arc::new(FakeProvider::with_handler(move |req| {
+        let names: Vec<String> = req.tools.iter().map(|t| t.name.clone()).collect();
+        if req.background {
+            wt.lock().unwrap().extend(names);
+            return ScriptAction::Reply(text_resp("Worker done.\nSTATUS: DONE"));
+        }
+        let saw_tool = req.messages.iter().any(|m| m.role == stick_core::Role::Tool);
+        if !saw_tool {
+            ft.lock().unwrap().extend(names);
+            return ScriptAction::Reply(call_resp(vec![(
+                "d1",
+                "delegate_task",
+                json!({"title": "Desk check", "brief": "check something"}),
+            )]));
+        }
+        ScriptAction::Reply(text_resp("Handed that off."))
+    }));
+    let (_dir, _store, _tg, agent) = make_harness("nodevice", Arc::clone(&provider)).await;
+    agent
+        .process_batch(vec![msg(1, "please take care of that")])
+        .await;
+    assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+
+    let banned = [
+        "phone", "desktop", "android", "screen", "tap", "click", "mouse", "keyboard", "adb",
+        "computer", "gui", "appium", "xdotool",
+    ];
+    for (label, list) in [
+        ("front", front_tools.lock().unwrap().clone()),
+        ("worker", worker_tools.lock().unwrap().clone()),
+    ] {
+        assert!(!list.is_empty(), "{label} tools must be listed");
+        for name in &list {
+            let low = name.to_ascii_lowercase();
+            for b in banned {
+                assert!(
+                    !low.contains(b),
+                    "{label} agent must not expose {b:?} control, saw {name:?}"
+                );
+            }
+        }
+    }
+}

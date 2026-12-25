@@ -127,6 +127,7 @@ impl Channel for MockChannel {
 struct MockProvider {
     requests: Mutex<Vec<ChatRequest>>,
     replies: Mutex<VecDeque<Result<ChatResponse, ProviderError>>>,
+    window: usize,
 }
 
 impl MockProvider {
@@ -134,6 +135,17 @@ impl MockProvider {
         Self {
             requests: Mutex::new(Vec::new()),
             replies: Mutex::new(VecDeque::from(items)),
+            window: 0,
+        }
+    }
+    fn scripted_with_window(
+        items: Vec<Result<ChatResponse, ProviderError>>,
+        window: usize,
+    ) -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+            replies: Mutex::new(VecDeque::from(items)),
+            window,
         }
     }
     fn requests(&self) -> Vec<ChatRequest> {
@@ -148,6 +160,9 @@ impl Provider for MockProvider {
     }
     fn model(&self) -> &str {
         "mock-1"
+    }
+    fn context_window(&self) -> usize {
+        self.window
     }
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
         self.requests.lock().unwrap().push(req.clone());
@@ -798,4 +813,103 @@ async fn test_v82_owner_word_wins_and_record_still_checked_against_world() {
     };
     let decision = lookup::decide(&his_price);
     assert!(decision.fetch, "stored record must still be checked: {decision:?}");
+}
+
+#[tokio::test]
+async fn test_v32_compaction_and_recall_end_to_end_without_visible_reset() {
+    let summary = "## Goal\nBook a Goa flight.\n## Done\nCompared fares.\n## Facts\nFare limit Rs 9,000; prefer morning departures.\n## Pending\nBook morning flight.\n## Unverified\nNone.";
+    let provider = Arc::new(MockProvider::scripted_with_window(
+        vec![
+            Ok(reply(summary)),
+            Ok(reply("Booked Indigo for 8,500.")),
+        ],
+        100,
+    ));
+    let (_dir, store, ch, agent) = make_agent("compacte2e", Arc::clone(&provider));
+
+    // Long history with a condition in the middle and a fact recall can find.
+    let seed = [
+        ("user", "Book a flight to Goa"),
+        ("assistant", "Sure, when do you want to go?"),
+        ("user", "when the fare is above Rs 9,000 ask me first"),
+        ("assistant", "I will search fares."),
+        ("user", "prefer morning departures"),
+        ("assistant", "Checking Indigo 6E-123."),
+        ("user", "status?"),
+        ("assistant", "Still searching."),
+        ("user", "any update?"),
+    ];
+    for (i, (role, text)) in seed.iter().enumerate() {
+        store
+            .add_message("chat", role, text, Some(i as i64 + 1), NOW + i as f64)
+            .unwrap();
+    }
+
+    agent
+        .process_batch(vec![owner_msg(100, "book the morning one")])
+        .await;
+
+    // Compaction ran first, in the background of the turn, then the front answered.
+    let reqs = provider.requests();
+    assert_eq!(reqs.len(), 2, "summary call then front call: {}", reqs.len());
+    assert!(reqs[0].messages[0].content.contains(compact::COMPACT_PROMPT));
+    let front = &reqs[1].messages;
+    let checkpoint = front
+        .iter()
+        .find(|m| m.content.starts_with(compact::CHECKPOINT_PREFIX))
+        .expect("compacted history must be carried as a checkpoint");
+    assert!(checkpoint.content.contains("when the fare is above Rs 9,000 ask me first"));
+    assert!(checkpoint.content.contains(compact::VERBATIM_HEADING));
+    assert!(checkpoint.content.contains("Book a Goa flight") || checkpoint.content.contains("Book morning"));
+    assert!(front.iter().any(|m| m.role == stick_core::Role::User && m.content == "book the morning one"));
+
+    // The owner sees one normal answer, with no reset or compaction banner.
+    let texts = ch.texts();
+    assert_eq!(texts, vec!["Booked Indigo for 8,500.".to_string()]);
+    assert!(!texts[0].to_lowercase().contains("reset"));
+    assert!(!texts[0].to_lowercase().contains("compact"));
+
+    // Long history stays searchable by recall after compaction.
+    let archived = store.history_search("fare", 10).unwrap();
+    assert!(archived.iter().any(|r| r.content.contains("Rs 9,000")), "recall lost the condition: {archived:?}");
+}
+
+#[test]
+fn test_v38_checked_claim_without_check_is_removed_and_marked_unverified() {
+    let no_fetch = TurnEvidence::default();
+    let out = run_evidence_chain(
+        "I checked the fare and it is Rs 4,200 for Tuesday.",
+        &no_fetch,
+        EvidenceWhere::Front,
+    );
+    assert!(
+        !out.to_ascii_lowercase().contains("i checked"),
+        "must not say I checked without a check: {out:?}"
+    );
+    assert!(
+        out.to_ascii_lowercase().contains("i have not checked"),
+        "an unchecked figure must be marked unchecked: {out:?}"
+    );
+
+    // A real fetch does keep the checked claim and cites the host it read.
+    let fetched = TurnEvidence {
+        fetched_ok: true,
+        fetched_hosts: vec!["airline.example".to_string()],
+        ..Default::default()
+    };
+    let real = run_evidence_chain(
+        "I checked the fare and it is Rs 4,200.",
+        &fetched,
+        EvidenceWhere::Front,
+    );
+    assert!(real.contains("Checked against: airline.example (read this turn)."), "{real:?}");
+    assert!(real.to_ascii_lowercase().contains("i checked"), "{real:?}");
+
+    // Never invents a result: an unbacked "completed" sentence is dropped.
+    let (cleaned, dropped) = verify_result_claims(
+        "Completed the booking. Reference 8,500 is confirmed.",
+        &TurnEvidence::default(),
+    );
+    assert!(dropped.contains(&ResultWord::Completed));
+    assert!(!cleaned.to_ascii_lowercase().contains("completed"), "{cleaned:?}");
 }

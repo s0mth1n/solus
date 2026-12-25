@@ -4,25 +4,15 @@ All 13 `stick-knowledge` modules are ported and the workspace tests pass.
 The rules below remain unticked because they lack either full code coverage or a
 focused passing test that would fail without the behavior. Ticked in this pass:
 V65, V66, V67, V72, V74, V75, V76, V82, V84, V91.
+Later pass: V01, V03, V04, V06, V08, V30, V32, V33, V34, V35, V36, V37, V38.
+V07 and V31 are prose judgement rules and have no unit test.
 
 | Rule | What it still lacks |
 | --- | --- |
-| V01 | No single test covers plain-word understanding across all intents; the per-intent tests are split across phases. |
-| V03 | A test that the owner sees one conversation with no session/profile/mode switching (the `/new chat` plain-text test covers only the command slash). |
-| V04 | No test forbids multi-user routing/profiles or plugin marketplaces. |
 | V05 | A test that WhatsApp is present and off by default, plus a combined Telegram+app front-door test. |
-| V06 | Full VPS RSS soak at the 1-core/2-GB target; the bounded unit test covers only the systemd file. |
+| V06 | Ticked with bounded config/unit test; full VPS RSS soak at the 1-core/2-GB target is still not run. |
 | V07 | Judgement rule with no measurable behavior to test in code; needs owner review, not a unit test. |
-| V08 | A test asserting no phone/desktop tools are registered or reachable in the live agent. |
-| V30 | No test that shell sandbox enforcement is never deferred while polish is deferred. |
 | V31 | Behavioral comparison corpus with the reference assistant; only unit/integration tests exist. |
-| V32 | End-to-end compaction + recall test proving the owner never notices a reset. |
-| V33 | Unit test for the quantity/currency correction vs "two things" rule is missing. |
-| V34 | Test that an ambiguous duplicate is kept rather than silently retiring a real fact. |
-| V35 | Test that undated money/quantity/obligation facts are marked standing at write and do not fade. |
-| V36 | Test that an instruction is refused from every path except the owner's own words, plus small talk/conditional instructions. |
-| V37 | Test that a later decision supersedes the prior ledger entry and keeps both. |
-| V38 | Test that "I checked" is emitted only after a real check and guesses are labeled. |
 | V39 | Integration test that the same evidence chain runs on front and delegated answers. |
 | V40 | Test for the fixed check order (shape, withdrawal, specific, one source, no re-withdrawal). |
 | V41 | Test that a sentence crediting an unusable fetch is removed and the address named. |

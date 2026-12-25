@@ -694,3 +694,29 @@ fn test_v06_rust_unit_is_one_bounded_process_for_a_small_vps() {
     assert!(unit.contains("MemoryMax=350M"), "{unit}");
     assert!(!unit.contains("python"), "Rust unit must not run Python: {unit}");
 }
+
+#[test]
+fn test_v06_small_vps_one_process_capped_and_lean() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let unit = fs::read_to_string(manifest.join("../../../deploy/stick-rust.service"))
+        .expect("deploy/stick-rust.service must exist");
+    // One process: a single ExecStart, managed by systemd.
+    assert_eq!(unit.matches("ExecStart=").count(), 1, "one agent process: {unit}");
+    assert!(unit.contains("Type=simple"));
+    assert!(unit.contains("Restart=always"));
+    // Capped well under the 2 GB VPS target.
+    let mem_line = unit
+        .lines()
+        .find(|l| l.trim_start().starts_with("MemoryMax="))
+        .expect("MemoryMax must be set");
+    let mem_mb: u64 = mem_line
+        .trim_start()
+        .trim_start_matches("MemoryMax=")
+        .trim_end_matches('M')
+        .parse()
+        .expect("MemoryMax in MB");
+    assert!(mem_mb > 0 && mem_mb < 2048, "cap must fit a 2 GB box: {mem_mb}");
+    // Request bodies and briefs stay bounded so the box stays lean.
+    assert!(stick_integrations::appapi::MAX_BODY <= 20 * 1024 * 1024);
+    assert!(brief::CAP <= 900);
+}

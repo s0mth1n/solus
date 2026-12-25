@@ -778,3 +778,34 @@ async fn an_old_approval_card_runs_nothing() {
     assert!(chan.sent.lock().unwrap().iter().all(|m| m.chat_id != 777));
     assert!(chan.texts().iter().any(|t| t.contains("expired")));
 }
+
+#[test]
+fn test_v30_shell_sandbox_enforcement_is_never_deferred() {
+    let tmp = TempDir::new("sandboxfloor");
+    let ws = tmp.path().to_str().unwrap();
+
+    // Shell commands ask for a sandbox by default, not as later polish.
+    assert!(RunOptions::default().sandbox, "sandbox must default on");
+
+    // The default ladder never lands on "unconfined": it either proves a rung
+    // or refuses with a line naming what would give the command a sandbox again.
+    let pick = stick_agent::confinement::choose(ws, ws, false, false);
+    assert_ne!(pick.rung, stick_agent::confinement::UNCONFINED);
+    if pick.proven {
+        assert!(stick_agent::confinement::RUNGS.contains(&pick.rung.as_str()));
+    } else {
+        assert!(
+            pick.refusal.contains("Nothing was run")
+                && pick.refusal.contains("sandbox again"),
+            "unproven sandbox must refuse, got {:?}",
+            pick.refusal
+        );
+    }
+
+    // While unconfined, the default floor still refuses unsafe commands.
+    assert!(unconfined::will_be_confined(false) == false);
+    assert!(!unconfined::refusal("curl https://example.com", None, true, false, false, true, true)
+        .is_empty());
+    assert!(!unconfined::refusal("env | cat", None, true, false, false, true, true).is_empty());
+    assert!(unconfined::refusal("echo hi", None, true, false, false, true, true).is_empty());
+}
