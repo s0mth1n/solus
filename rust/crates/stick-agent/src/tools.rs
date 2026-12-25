@@ -2461,13 +2461,61 @@ impl Tool for CodeExecTool {
     }
 }
 
+/// Run a test command under the shell's rules: the same refusals and sandbox,
+/// no network, and nothing that would need his approval.
+pub(crate) async fn run_gated_tests(
+    command: &str,
+    cwd: &Path,
+    ctx: &ToolContext,
+    cfg: &ShellConfig,
+) -> crate::codepatch::TestResult {
+    if let Some(refused) = crate::codepatch::test_refusal(command) {
+        return refused;
+    }
+    let cmd = command.trim();
+    let args = json!({ "command": cmd });
+    let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
+    let will_confine = crate::unconfined::will_be_confined(cfg.sandbox);
+    let unconfined = crate::unconfined::refusal(
+        cmd,
+        cfg.deny_cfg.as_ref(),
+        cfg.unconfined_refuse,
+        will_confine,
+        cfg.network_unsandboxed.unwrap_or(false),
+        true,
+        true,
+    );
+    let why = deny::refuse_command(cmd, cfg.deny_cfg.as_ref())
+        .or_else(|| egress::inspect_shell("shell", &args, cfg.deny_cfg.as_ref()))
+        .or_else(|| (!unconfined.is_empty()).then_some(unconfined));
+    if let Some(why) = why {
+        return crate::codepatch::not_run(cmd, why);
+    }
+    let tier = risk::classify_shell(cmd, &risk::default_high_patterns(), &data_dir_s);
+    if tier == risk::BLOCK
+        || secondfactor::gates(cmd, &data_dir_s)
+        || risk::needs_ask(tier, &cfg.approval_mode)
+    {
+        return crate::codepatch::not_run(
+            cmd,
+            "that test command needs your approval, so run it with the shell tool",
+        );
+    }
+    let scope = ctx
+        .task_id
+        .map(|id| format!("task:{id}"))
+        .unwrap_or_else(|| "front".to_string());
+    let out = run_shell_raw(cmd, cwd, &ctx.data_dir, cfg, &scope, false, cfg.timeout_s).await;
+    crate::codepatch::judge(cmd, out.ok, &out.text)
+}
+
 pub struct CodePatchTool {
-    deny_cfg: Option<deny::DenyConfig>,
+    cfg: ShellConfig,
 }
 
 impl CodePatchTool {
-    pub fn new(deny_cfg: Option<deny::DenyConfig>) -> Self {
-        Self { deny_cfg }
+    pub fn new(cfg: ShellConfig) -> Self {
+        Self { cfg }
     }
 }
 
@@ -2512,7 +2560,7 @@ impl Tool for CodePatchTool {
         let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
         if let Some(why) = deny::refuse(
             &target.to_string_lossy(),
-            self.deny_cfg.as_ref(),
+            self.cfg.deny_cfg.as_ref(),
             Some(&data_dir_s),
         ) {
             return Err(ToolError::Denied(why));
@@ -2529,7 +2577,7 @@ impl Tool for CodePatchTool {
             record_produced_file(ctx, &target);
         }
         let tests = if res.ok && !test_cmd.trim().is_empty() {
-            Some(crate::codepatch::run_tests(test_cmd, Some(&ctx.work_dir)))
+            Some(run_gated_tests(test_cmd, &ctx.work_dir, ctx, &self.cfg).await)
         } else {
             None
         };
@@ -2544,12 +2592,12 @@ impl Tool for CodePatchTool {
 }
 
 pub struct EditSetTool {
-    deny_cfg: Option<deny::DenyConfig>,
+    cfg: ShellConfig,
 }
 
 impl EditSetTool {
-    pub fn new(deny_cfg: Option<deny::DenyConfig>) -> Self {
-        Self { deny_cfg }
+    pub fn new(cfg: ShellConfig) -> Self {
+        Self { cfg }
     }
 }
 
@@ -2605,7 +2653,7 @@ impl Tool for EditSetTool {
             let target = confine_to_work_dir(&ctx.work_dir, raw_path)?;
             if let Some(why) = deny::refuse(
                 &target.to_string_lossy(),
-                self.deny_cfg.as_ref(),
+                self.cfg.deny_cfg.as_ref(),
                 Some(&data_dir_s),
             ) {
                 return Err(ToolError::Denied(why));
@@ -2620,8 +2668,13 @@ impl Tool for EditSetTool {
             .get("test_command")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let res = crate::editset::edit_set(&edits, test_cmd, &ctx.work_dir)
+        let mut res = crate::editset::edit_set(&edits, test_cmd, &ctx.work_dir)
             .map_err(ToolError::Failed)?;
+        if !res.tests.command.is_empty() {
+            let tests =
+                run_gated_tests(&res.tests.command, &res.test_dir, ctx, &self.cfg).await;
+            res.set_tests(tests);
+        }
         if res.applied {
             for f in &res.files {
                 record_produced_file(ctx, f);

@@ -453,8 +453,8 @@ impl Agent {
                 Some(Arc::clone(&broker)),
             )));
             worker.register(Arc::new(CodeExecTool::new(sh_cfg.clone())));
-            worker.register(Arc::new(CodePatchTool::new(shared.deny_cfg.clone())));
-            worker.register(Arc::new(EditSetTool::new(shared.deny_cfg.clone())));
+            worker.register(Arc::new(CodePatchTool::new(shared.shell_config())));
+            worker.register(Arc::new(EditSetTool::new(shared.shell_config())));
             worker.register(Arc::new(UndoTaskTool));
             worker.register(Arc::new(ExplainCommandTool));
         }
@@ -4829,8 +4829,8 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
             Some(Arc::clone(&broker)),
         )));
         worker.register(Arc::new(CodeExecTool::new(sh_cfg.clone())));
-        worker.register(Arc::new(CodePatchTool::new(shared.deny_cfg.clone())));
-        worker.register(Arc::new(EditSetTool::new(shared.deny_cfg.clone())));
+        worker.register(Arc::new(CodePatchTool::new(shared.shell_config())));
+        worker.register(Arc::new(EditSetTool::new(shared.shell_config())));
         worker.register(Arc::new(UndoTaskTool));
         worker.register(Arc::new(ExplainCommandTool));
         worker.register(Arc::new(web_tools::WebSearchTool::new(Arc::clone(

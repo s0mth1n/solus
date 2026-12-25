@@ -246,78 +246,59 @@ pub fn apply(path: &Path, old: &str, new: &str, keep_dir: Option<&Path>, root: O
     })
 }
 
-pub fn run_tests(command: &str, cwd: Option<&Path>) -> TestResult {
-    static MISSING_RE: OnceLock<Regex> = OnceLock::new();
+/// A result for a test command that was not run, and why.
+pub fn not_run(command: &str, why: impl Into<String>) -> TestResult {
+    TestResult {
+        ran: false,
+        ok: false,
+        why: why.into(),
+        output: String::new(),
+        command: command.to_string(),
+    }
+}
+
+/// Why this command is never run as a test, whatever else allows it.
+pub fn test_refusal(command: &str) -> Option<TestResult> {
     let trimmed = command.trim();
     if trimmed.is_empty() {
-        return TestResult {
-            ran: false,
-            ok: false,
-            why: "no test command was named or found near the file".to_string(),
-            output: String::new(),
-            command: String::new(),
-        };
+        return Some(not_run("", "no test command was named or found near the file"));
     }
-    if git_write_re().is_match(trimmed) {
-        return TestResult {
-            ran: false,
-            ok: false,
-            why: "that test command writes to git, and committing is your call, so I have not run it".to_string(),
-            output: String::new(),
-            command: trimmed.to_string(),
-        };
-    }
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg("-c").arg(trimmed);
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    let out = match cmd.output() {
-        Ok(o) => o,
-        Err(e) => {
-            return TestResult {
-                ran: false,
-                ok: false,
-                why: format!("I could not start the tests: {e}"),
-                output: String::new(),
-                command: trimmed.to_string(),
-            };
-        }
-    };
-    let mut combined = String::new();
-    combined.push_str(&String::from_utf8_lossy(&out.stdout));
-    combined.push_str(&String::from_utf8_lossy(&out.stderr));
-    let combined = combined.trim();
+    git_write_re().is_match(trimmed).then(|| {
+        not_run(
+            trimmed,
+            "that test command writes to git, and committing is your call, so I have not run it",
+        )
+    })
+}
+
+/// Read what a test command printed. Running it is the caller's job: it goes
+/// through the shell's checks and sandbox, never from here.
+pub fn judge(command: &str, ok: bool, output: &str) -> TestResult {
+    static MISSING_RE: OnceLock<Regex> = OnceLock::new();
+    let combined = output.trim();
     let tail: String = {
         let cs: Vec<char> = combined.chars().collect();
         cs[cs.len().saturating_sub(4000)..].iter().collect()
     };
-    if MISSING_RE
+    let missing = MISSING_RE
         .get_or_init(|| {
             Regex::new(r"(?i)No module named (?:pytest|jest|vitest)|command not found|is not recognized as an internal")
                 .unwrap()
         })
-        .is_match(combined)
-    {
-        return TestResult {
-            ran: false,
-            ok: false,
-            why: "the test runner is not available here, so the tests did not run".to_string(),
-            output: tail,
-            command: trimmed.to_string(),
-        };
-    }
-    let code = out.status.code().unwrap_or(1);
+        .is_match(combined);
+    let why = if missing {
+        "the test runner is not available here, so the tests did not run".to_string()
+    } else if ok {
+        String::new()
+    } else {
+        "the tests failed".to_string()
+    };
     TestResult {
-        ran: true,
-        ok: code == 0,
-        why: if code == 0 {
-            String::new()
-        } else {
-            format!("the tests failed (exit {code})")
-        },
+        ran: !missing,
+        ok: ok && !missing,
+        why,
         output: tail,
-        command: trimmed.to_string(),
+        command: command.trim().to_string(),
     }
 }
 

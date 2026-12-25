@@ -40,6 +40,8 @@ pub struct SetResult {
     pub changed_lines: usize,
     pub tests: TestResult,
     pub per_file: BTreeMap<String, String>,
+    /// Where `tests.command` belongs.
+    pub test_dir: PathBuf,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -161,6 +163,7 @@ pub fn apply(p: &SetPlan) -> SetResult {
             changed_lines: p.changed_lines,
             tests: TestResult::default(),
             per_file: BTreeMap::new(),
+            test_dir: PathBuf::new(),
         };
     }
     let entries: Vec<JournalEntry> = p
@@ -189,6 +192,7 @@ pub fn apply(p: &SetPlan) -> SetResult {
                 changed_lines: p.changed_lines,
                 tests: TestResult::default(),
                 per_file: BTreeMap::new(),
+                test_dir: PathBuf::new(),
             };
         }
     }
@@ -208,6 +212,7 @@ pub fn apply(p: &SetPlan) -> SetResult {
             changed_lines: p.changed_lines,
             tests: TestResult::default(),
             per_file: BTreeMap::new(),
+            test_dir: PathBuf::new(),
         };
     }
 
@@ -229,6 +234,7 @@ pub fn apply(p: &SetPlan) -> SetResult {
                 changed_lines: p.changed_lines,
                 tests: TestResult::default(),
                 per_file: BTreeMap::new(),
+                test_dir: PathBuf::new(),
             };
         }
         written.push(target.to_path_buf());
@@ -249,6 +255,7 @@ pub fn apply(p: &SetPlan) -> SetResult {
                 changed_lines: p.changed_lines,
                 tests: TestResult::default(),
                 per_file: BTreeMap::new(),
+                test_dir: PathBuf::new(),
             };
         }
     }
@@ -263,6 +270,7 @@ pub fn apply(p: &SetPlan) -> SetResult {
         changed_lines: p.changed_lines,
         tests: TestResult::default(),
         per_file: BTreeMap::new(),
+        test_dir: PathBuf::new(),
     }
 }
 
@@ -303,8 +311,9 @@ pub fn edit_set(edits: &[FileEdit], test: &str, root: &Path) -> Result<SetResult
     };
     if !cmd.is_empty() {
         let scoped = repo::scoped_test(cmd, &res.files, &conv.cwd);
-        res.tests = codepatch::run_tests(&scoped, Some(&conv.cwd));
-        res.per_file = per_file_status(&res.tests.output, &res.files);
+        // Only named here; the tool runs it through the shell's checks.
+        res.tests.command = scoped;
+        res.test_dir = conv.cwd.clone();
     }
     Ok(res)
 }
@@ -342,4 +351,12 @@ pub fn render_result(res: &SetResult) -> String {
         lines.push(res.tests.output.clone());
     }
     lines.join("\n")
+}
+
+impl SetResult {
+    /// Attach what running `tests.command` showed.
+    pub fn set_tests(&mut self, tests: TestResult) {
+        self.per_file = per_file_status(&tests.output, &self.files);
+        self.tests = tests;
+    }
 }

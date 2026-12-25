@@ -418,8 +418,8 @@ fn test_codepatch_editset_checkpoints_and_codeexec() {
     fs::write(&dup, "x = 1\nx = 1\n").unwrap();
     assert!(codepatch::locate("x = 1\nx = 1\n", "x = 1").is_err());
 
-    // run_tests refuses git writes.
-    let tr = codepatch::run_tests("git commit -am oops", Some(&work));
+    // A test command that writes to git is never run.
+    let tr = codepatch::test_refusal("git commit -am oops").unwrap();
     assert!(!tr.ran);
     assert!(tr.why.contains("git"));
 
@@ -682,4 +682,26 @@ async fn test_leakguard_retries_once_and_explain_never_runs() {
     assert!(shown.contains("\\u202e"));
 
     let _ = Duration::from_secs(0);
+}
+
+#[tokio::test]
+async fn an_edit_tools_test_command_gets_the_shells_checks() {
+    let tmp = TempDir::new("gated-tests");
+    let work = tmp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    let file = work.join("a.txt");
+    fs::write(&file, "one").unwrap();
+    let ctx = ToolContext::worker(tmp.path().to_path_buf(), work.clone(), 1, None, 1, None, false);
+    let tool = stick_agent::tools::CodePatchTool::new(ShellConfig::default());
+    let marker = work.join("ran");
+    let out = tool
+        .call(
+            json!({"path": "a.txt", "old": "one", "new": "two",
+                   "test_command": format!("rm -rf {}; git commit -am x", marker.display())}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert!(out.text.contains("did not run the tests") || out.text.contains("not run"), "{}", out.text);
+    assert!(out.text.contains("git"), "{}", out.text);
 }
