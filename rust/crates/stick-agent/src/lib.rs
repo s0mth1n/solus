@@ -41,6 +41,7 @@ pub mod loops;
 pub mod mempressure;
 pub mod offline;
 pub mod quiet;
+pub mod reacts;
 pub mod repo;
 pub mod research;
 pub mod sandbox;
@@ -1893,6 +1894,15 @@ impl Agent {
             return;
         }
 
+        // A thank-you or a "you there?" is answered by the reaction alone.
+        if let (Some(emoji), Some(mid)) = (reacts::whole_reply(raw_text), ev.message_id) {
+            if !ev.is_forwarded() && active_tasks(self.shared.store.as_ref()).is_empty() {
+                let _ = self.shared.store.add_message(CHAT_SESSION, "user", raw_text, ev.message_id, now);
+                let _ = self.shared.channel.react(ev.chat_id, mid, emoji).await;
+                return;
+            }
+        }
+
         // 1b. Deterministic targeted stop/pause ("stop the goa task", "pause desk").
         if let Some((intent, target)) = match_targeted_stop(raw_text, ev.is_forwarded()) {
             let active = active_tasks(self.shared.store.as_ref());
@@ -2379,6 +2389,14 @@ impl Agent {
         let sent_ok =
             send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, stage == "answered").await;
         let made: Vec<String> = made.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let (Some(mid), false) = (ev.message_id, ev.is_forwarded()) {
+            let emoji = if made.iter().any(|m| m.starts_with("__delegated__:")) {
+                reacts::work(plain_text)
+            } else {
+                reacts::classify(plain_text).unwrap_or(reacts::CHAT)
+            };
+            let _ = self.shared.channel.react(ev.chat_id, mid, emoji).await;
+        }
         let folder = self.shared.store.data_dir().join("out");
         send_produced(&self.shared, &folder, &made, ev.chat_id, ev.message_id, ev.thread_id, None).await;
         if let Some(ref sink) = self.shared.app_sink {
@@ -4304,6 +4322,16 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
         .flatten()
         .and_then(|v| serde_json::from_str(&v).ok())
         .unwrap_or_default();
+    if let (Some(mid), true) = (task.origin_msg, chat_id != 0 && task.result_kind != "question") {
+        let emoji = if matches!(task.status.as_str(), "failed" | "error") {
+            reacts::FAILED
+        } else if names.is_empty() {
+            reacts::DONE
+        } else {
+            reacts::DONE_BIG
+        };
+        let _ = shared.channel.react(chat_id, mid, emoji).await;
+    }
     if !names.is_empty() && chat_id != 0 {
         // Taken before sending, so a redelivery never sends a file twice.
         let _ = shared.store.kv_del(&task_files_key(task_id));
