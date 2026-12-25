@@ -2,9 +2,10 @@
 
 Last updated: 26 Dec 2026. Branch `work/rust`. Nothing has been pushed.
 
-**Read this first:** nothing here has run against real Telegram, a real model,
-or a real server. "Works" below means it passed against a fake Telegram and a
-fake model on this computer. Nothing is called perfect.
+**Read this first:** nothing here has run against real Telegram or a real
+server. "Works" below means it passed against a fake Telegram. A real model has
+now been tried: NVIDIA's Nemotron 120B answered six of six test messages
+correctly. Nothing is called perfect.
 
 | Mark | Meaning |
 | --- | --- |
@@ -58,7 +59,7 @@ fake model on this computer. Nothing is called perfect.
 | ✅ | Deleting something unrecoverable needs an authenticator, or is refused with the reason |
 | ✅ | Dangerous commands are refused outright |
 | 🟡 | Test commands given to the code tools run in the shell sandbox with its checks (until 26 Dec they ran unchecked, with your keys visible) |
-| 🟡 | Command checking matches Python on the test list, except 7 cases where Rust is less strict |
+| ✅ | Command checking matches Python on 1597 test commands, apart from two sentences Python fails to parse |
 | 🟡 | Sandbox works on an Ubuntu 24.04 container; background commands not yet tried inside it |
 
 ## Memory
@@ -74,7 +75,7 @@ fake model on this computer. Nothing is called perfect.
 | ⬜ | Search by meaning: a question sharing no word with the fact can still miss |
 | ⬜ | Nightly tidy-up of memory (merging, cleaning) |
 | 🟠 | A correction like "no wait, 7pm not 6" relies on the model (Python handles it in code) |
-| 🟠 | Vault, people, timeline: being ported by `freebuff`; not merged |
+| 🟡 | Vault, people, groups, timeline, memory files: merged (ported by `freebuff`) |
 
 How well facts are picked out of a message depends on the model, and no real
 model has been tried. The recall test is small (21 questions, invented).
@@ -86,7 +87,8 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | 54 more tools merged (Google mail, calendar, Drive, weather, money, skills), written by `agy`; code tests pass |
 | ✅ | Turning something on asks first, including when "undo" would turn it back on |
 | 🟡 | Those 54 were reviewed for approvals and command running, not line by line |
-| 🟠 | Every message sends all 74 front tools to the model (about 31,000 characters); free models may struggle. Python loads them in groups |
+| 🟡 | Photos of receipts are read and checked (`read_receipt`) |
+| 🟠 | About 37 Python tools are still missing: code review and fixing, managing memory by chat, people and groups, a few everyday ones. Being ported |
 | 🟠 | Google tools have never run against a real account |
 | 🟡 | Web search and page reading (never tried on the real internet from Rust) |
 
@@ -98,6 +100,21 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | Install script, systemd unit, rollback, database backup before replacing Python (tried into a temporary folder, not a real server) |
 | 🟡 | Disk guards, config rollback, crash notes, key rotation, folder permissions |
 | ⬜ | Trial run on your server with your bot |
+
+## Found with a real model and fixed
+
+| | What |
+| --- | --- |
+| ✅ | A set reminder was reported as "not recorded", and links were replaced as "misattributed" |
+| ✅ | A reminder for "in 2 hours" could fire immediately |
+| ✅ | "I'll tell you when it ends" after starting a command was sent back as an empty promise |
+
+## Memory use (measured 26 Dec, this laptop)
+
+| | Rust | Python |
+| --- | --- | --- |
+| Idle after one chat | 22 MB | 116 MB |
+| 8 agents working | 30 MB (94 MB with their 8 shell commands) | not measured |
 
 ## The name
 
@@ -112,14 +129,15 @@ desktop and phone control. See `PORT.md`.
 
 ## Not checked yet
 
-- The 95 rules in `docs/VISION.md`: 34 are ticked for Rust in
-  `VISION_CHECKLIST.md`. Many of the other 61 may work but have no proof yet.
+- The 95 rules in `docs/VISION.md`: 44 are ticked for Rust in
+  `VISION_CHECKLIST.md`. The other 51 may work but have no proof yet; see
+  `VISION_GAPS.md`.
 - Old branches: not yet sorted into keep or delete.
 
 ## Numbers
 
-- Tests: 363 passing, 0 failing.
-- Code: about 98,000 lines of Rust; the Python it replaces is about 186,000.
+- Tests: 388 passing, 0 failing.
+- Code: about 102,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
 
