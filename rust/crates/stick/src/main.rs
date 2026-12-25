@@ -388,6 +388,11 @@ struct DaemonAppHooks {
 
 #[async_trait]
 impl AppHooks for DaemonAppHooks {
+    fn on_secret_saved(&self, name: &str) {
+        let (agent, name) = (Arc::clone(&self.agent), name.to_string());
+        tokio::spawn(async move { agent.secret_saved(&name).await });
+    }
+
     async fn on_message(&self, text: String, msg_id: Option<i64>) {
         self.agent.handle_app_message(&text, msg_id).await;
     }

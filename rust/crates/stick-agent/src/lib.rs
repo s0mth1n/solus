@@ -882,11 +882,24 @@ impl Agent {
                 .shared
                 .store
                 .task_set_status(rec.task_id, "parked", Some("access granted"));
-            let _ = resume_inner(Arc::clone(&self.shared), rec.task_id, chat_id, thread_id);
+            let note = format!(
+                "\n\nRetry: access granted ({}). Cover the WHOLE original task above, not only the part that was blocked.",
+                rec.label
+            );
+            let _ = resume_with(Arc::clone(&self.shared), rec.task_id, chat_id, thread_id, &note);
             send_and_record(&self.shared, chat_id, None, thread_id, &line, true).await;
             lines.push(line);
         }
         lines
+    }
+
+    /// A secret he was asked for arrived through its form: say so, without
+    /// the value, and resume whatever was waiting on it (VISION V78, V81).
+    pub async fn secret_saved(&self, name: &str) {
+        let chat = self.shared.channel.owner_id().unwrap_or(0);
+        let line = format!("Saved {name}. I can use it where you allowed, and I never see the value.");
+        send_and_record(&self.shared, chat, None, None, &line, true).await;
+        self.grant_access(name, chat, None).await;
     }
 
     /// Run one sustained-goal revisit tick (VISION V63). Settles finished passes
@@ -2348,6 +2361,35 @@ impl Agent {
             return;
         }
 
+        // 6a. "It is in place, carry on" resumes the job that was waiting.
+        if !ev.is_forwarded() {
+            match access::read_grant(self.shared.store.as_ref(), plain_text) {
+                access::GrantReply::NotOne => {}
+                access::GrantReply::Which(ask) => {
+                    let _ = self
+                        .shared
+                        .store
+                        .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+                    send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &ask, true)
+                        .await;
+                    return;
+                }
+                access::GrantReply::Grant(labels) => {
+                    let _ = self
+                        .shared
+                        .store
+                        .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+                    let mut resumed = 0;
+                    for label in labels {
+                        resumed += self.grant_access(&label, ev.chat_id, ev.thread_id).await.len();
+                    }
+                    if resumed > 0 {
+                        return;
+                    }
+                }
+            }
+        }
+
         // 6b. Plain-word standing-rule revocation (VISION V64).
         if !ev.is_forwarded() {
             let low = plain_text.to_ascii_lowercase();
@@ -2870,6 +2912,17 @@ fn resume_inner(
     chat_id: i64,
     thread_id: Option<i64>,
 ) -> Result<String, String> {
+    resume_with(shared, task_id, chat_id, thread_id, "")
+}
+
+/// Resume a parked or blocked job, adding `note` to its brief.
+fn resume_with(
+    shared: Arc<AgentShared>,
+    task_id: i64,
+    chat_id: i64,
+    thread_id: Option<i64>,
+    note: &str,
+) -> Result<String, String> {
     let row = shared
         .store
         .task_get(task_id)
@@ -2896,7 +2949,7 @@ fn resume_inner(
     let worker_interrupt = InterruptSignal::new();
     let worker_soft_queue = new_soft_interrupt_queue();
     let title_owned = row.title.clone();
-    let brief_owned = row.brief.clone();
+    let brief_owned = format!("{}{note}", row.brief);
     let origin_msg = row.origin_msg;
 
     let shared_c = Arc::clone(&shared);

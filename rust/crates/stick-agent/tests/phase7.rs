@@ -1223,3 +1223,44 @@ async fn the_front_prompt_carries_the_rules_the_date_and_his_notes() {
     }
     let _ = fs::remove_dir_all(&tmp);
 }
+
+/// A blocked job starts again from his own words, with the whole ask.
+#[tokio::test]
+async fn saying_the_access_is_in_place_resumes_the_blocked_job() {
+    let tmp = TempDir::new("grantwords");
+    let store = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let task = store
+        .task_create("Download the bank statement", "fetch the March statement", None, 1, None, 1.0)
+        .unwrap();
+    store.task_set_status(task, "blocked", None).unwrap();
+    stick_agent::access::record_block(
+        store.as_ref(),
+        task,
+        "Download the bank statement",
+        "login",
+        "HDFC netbanking",
+        "",
+        "",
+        "",
+        "fetch the March statement",
+        1.0,
+    );
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(StreamProvider::new(vec!["Done."])) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.handle_app_message("ok it's in place now", Some(7)).await;
+    let said = channel.sent_texts();
+    assert!(
+        said.iter().any(|t| t.contains("is granted; resuming")),
+        "{said:?}"
+    );
+    let row = store.task_get(task).unwrap().unwrap();
+    assert_ne!(row.status, "blocked", "the job must have been started again");
+}
