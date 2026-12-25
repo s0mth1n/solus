@@ -57,6 +57,7 @@ fake model on this computer. Nothing is called perfect.
 | ✅ | Approval cards; only your tap counts |
 | ✅ | Deleting something unrecoverable needs an authenticator, or is refused with the reason |
 | ✅ | Dangerous commands are refused outright |
+| 🟡 | Test commands given to the code tools run in the shell sandbox with its checks (until 26 Dec they ran unchecked, with your keys visible) |
 | 🟡 | Command checking matches Python on the test list, except 7 cases where Rust is less strict |
 | 🟡 | Sandbox works on an Ubuntu 24.04 container; background commands not yet tried inside it |
 
@@ -82,8 +83,11 @@ model has been tried. The recall test is small (21 questions, invented).
 
 | | What |
 | --- | --- |
-| 🟠 | Python has about 141, Rust has about 40 |
-| 🟡 | 54 more (Google mail, calendar, Drive, weather, money, skills) written by `agy`; code tests pass; **not yet reviewed or merged** |
+| 🟡 | 54 more tools merged (Google mail, calendar, Drive, weather, money, skills), written by `agy`; code tests pass |
+| ✅ | Turning something on asks first, including when "undo" would turn it back on |
+| 🟡 | Those 54 were reviewed for approvals and command running, not line by line |
+| 🟠 | Every message sends all 74 front tools to the model (about 31,000 characters); free models may struggle. Python loads them in groups |
+| 🟠 | Google tools have never run against a real account |
 | 🟡 | Web search and page reading (never tried on the real internet from Rust) |
 
 ## Upkeep and deployment
@@ -114,7 +118,7 @@ desktop and phone control. See `PORT.md`.
 
 ## Numbers
 
-- Tests: 343 passing, 0 failing (`agy`'s unmerged tools add 18).
+- Tests: 363 passing, 0 failing.
 - Code: about 98,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
