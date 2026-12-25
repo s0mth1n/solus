@@ -25,3 +25,17 @@ the database to `data/backups/before-rust-*` first. To go back to Python, run
 Deleting something that cannot be brought back needs an authenticator code, and
 the code is typed on a web page. That needs `services.app_api: true` and a
 `public_base_url` in `config.yaml`; without them such deletes are refused.
+
+## Optional: voice, pictures, speech
+
+These are off until the matching setting exists. Stick says so when asked to
+use one.
+
+- **Voice notes from you**: add `GROQ_API_KEY` or `OPENAI_API_KEY` to the
+  secrets file.
+- **Pictures**: needs a provider in `config.yaml` with `vision: true`
+  (`config.example.yaml` has `nim-vision`, which needs its own key).
+- **Spoken replies**: set `voice.tts_base_url`, `voice.tts_key_env` and, if the
+  endpoint needs it, `voice.tts_model`.
+
+Files you send (up to 20 MB) are kept in `data/inbox/`.
