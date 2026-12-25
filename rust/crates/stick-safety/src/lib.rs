@@ -34,4 +34,5 @@ pub mod shellshape;
 pub mod shlexutil;
 pub mod untrusted;
 pub mod vaultgate;
+pub mod fernet;
 pub mod visible;

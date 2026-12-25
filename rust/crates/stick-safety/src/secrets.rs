@@ -1,8 +1,8 @@
 //! Model-blind named secrets, ported from `backend/stick/secrets.py`.
 //!
-//! The Python store can encrypt its envelope with Fernet when the optional
-//! `cryptography` package is present.  This port uses the 0600 plaintext
-//! fallback and keeps the same public boundary, validation and binding rules.
+//! At rest the store is Python's Fernet envelope, with the key in
+//! `secrets.key` beside it (0600), so either build reads what the other wrote.
+//! A plaintext file from before is encrypted the first time it is read.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -278,8 +278,47 @@ fn entry_to_value(e: &Entry) -> Value {
     Value::Object(o)
 }
 
-/// Read a plaintext store.  An encrypted envelope has no key here and reads
-/// as empty (the encrypting backend is not linked into this lean crate).
+fn key_path(store: &Path) -> PathBuf {
+    store.with_file_name("secrets.key")
+}
+
+/// The key, 0600, made on first use when `create` is set.
+fn key(store: &Path, create: bool) -> Option<Vec<u8>> {
+    let path = key_path(store);
+    if let Ok(raw) = fs::read(&path) {
+        let trimmed = raw.trim_ascii().to_vec();
+        if trimmed.len() >= 32 {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            }
+            return Some(trimmed);
+        }
+    }
+    if !create {
+        return None;
+    }
+    let made = crate::fernet::new_key()?.into_bytes();
+    write_private(&path, &made).ok()?;
+    Some(made)
+}
+
+fn envelope_token(value: &Value) -> Option<&str> {
+    let map = value.as_object()?;
+    if map.get("v").and_then(Value::as_u64) != Some(ENVELOPE_V) {
+        return None;
+    }
+    map.get("data").and_then(Value::as_str)
+}
+
+fn open_envelope(store: &Path, token: &str) -> Option<Value> {
+    let plain = crate::fernet::decrypt(&key(store, false)?, token)?;
+    serde_json::from_slice(&plain).ok()
+}
+
+/// Read the store. One that cannot be opened reads as empty; `write_store`
+/// keeps a copy of it before writing over it.
 fn read_store(path: &Path) -> Vec<(String, Entry)> {
     let raw = match fs::read(path) {
         Ok(b) => b,
@@ -289,10 +328,18 @@ fn read_store(path: &Path) -> Vec<(String, Entry)> {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
-    let obj: Value = match serde_json::from_str(&text) {
+    let mut obj: Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
     };
+    let mut plaintext = true;
+    if let Some(token) = envelope_token(&obj) {
+        plaintext = false;
+        match open_envelope(path, token) {
+            Some(opened) => obj = opened,
+            None => return Vec::new(),
+        }
+    }
     let map = match obj.as_object() {
         Some(m) => m,
         None => return Vec::new(),
@@ -308,6 +355,11 @@ fn read_store(path: &Path) -> Vec<(String, Entry)> {
             out.push((name.clone(), ent));
         }
     }
+    if plaintext && !out.is_empty() {
+        // Leave no plain copy behind. If it cannot be rewritten the values
+        // still work for this run.
+        let _ = write_store(path, &out);
+    }
     out
 }
 
@@ -316,13 +368,33 @@ fn write_store(path: &Path, entries: &[(String, Entry)]) -> Result<(), SecretErr
     for (name, ent) in entries {
         root.insert(name.clone(), entry_to_value(ent));
     }
-    let body = serde_json::to_string(&Value::Object(root))
+    let plain = serde_json::to_string(&Value::Object(root))
         .map_err(|e| SecretError(e.to_string()))?;
+    // Never write over a store that could not be opened: keep it aside.
+    if let Ok(old) = fs::read(path) {
+        let unreadable = serde_json::from_slice::<Value>(&old)
+            .ok()
+            .and_then(|v| envelope_token(&v).map(|t| open_envelope(path, t).is_none()))
+            .unwrap_or(false);
+        if unreadable {
+            let aside = path.with_file_name(format!("secrets.json.unreadable-{}", unix_now()));
+            fs::rename(path, aside).map_err(|e| SecretError(e.to_string()))?;
+        }
+    }
+    let cannot = || SecretError("the secret store could not be encrypted".to_string());
+    let key = key(path, true).ok_or_else(cannot)?;
+    let token = crate::fernet::encrypt(&key, plain.as_bytes(), unix_now()).ok_or_else(cannot)?;
+    let body = serde_json::json!({"v": ENVELOPE_V, "alg": "fernet", "data": token}).to_string();
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|e| SecretError(e.to_string()))?;
         }
     }
+    write_private(path, body.as_bytes())
+}
+
+/// Atomically, readable by the service user only.
+fn write_private(path: &Path, body: &[u8]) -> Result<(), SecretError> {
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp = PathBuf::from(tmp_os);
@@ -335,7 +407,7 @@ fn write_store(path: &Path, entries: &[(String, Entry)]) -> Result<(), SecretErr
             opts.mode(0o600);
         }
         let mut file = opts.open(&tmp).map_err(|e| SecretError(e.to_string()))?;
-        file.write_all(body.as_bytes())
+        file.write_all(body)
             .map_err(|e| SecretError(e.to_string()))?;
     }
     #[cfg(unix)]
@@ -352,10 +424,16 @@ fn write_store(path: &Path, entries: &[(String, Entry)]) -> Result<(), SecretErr
     Ok(())
 }
 
-/// True when the optional crypto dependency is installed.  This lean port has
-/// none, so the plaintext 0600 fallback is always live.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Encryption is built in.
 pub fn available() -> bool {
-    false
+    true
 }
 
 /// True when values are stored encrypted at rest.
@@ -1143,5 +1221,28 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         reset();
+    }
+
+    #[test]
+    fn the_store_is_encrypted_and_an_unreadable_one_is_never_lost() {
+        let dir = std::env::temp_dir().join(format!("stick-secrets-rest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let store = dir.join("secrets.json");
+        fs::write(&store, r#"{"wifi":{"value":"made-up-value","hosts":["example.com"]}}"#).unwrap();
+        let read = read_store(&store);
+        assert_eq!(read.len(), 1, "a plain file is still read");
+        let on_disk = fs::read_to_string(&store).unwrap();
+        assert!(!on_disk.contains("made-up-value"), "and then encrypted: {on_disk}");
+        assert_eq!(read_store(&store)[0].1.value, "made-up-value");
+        fs::remove_file(dir.join("secrets.key")).unwrap();
+        assert!(read_store(&store).is_empty());
+        write_store(&store, &read).unwrap();
+        let kept = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with("secrets.json.unreadable-"));
+        assert!(kept, "the old envelope was not thrown away");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
