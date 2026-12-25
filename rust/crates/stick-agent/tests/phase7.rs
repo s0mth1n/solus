@@ -1149,3 +1149,23 @@ async fn a_background_command_lost_in_a_restart_is_mentioned() {
         "{said:?}"
     );
 }
+
+#[test]
+fn test_v84_app_is_present_but_off_by_default_and_never_steals_chat() {
+    let dir = TempDir::new("applast");
+    let base = format!(
+        "paths:\n  data: {}\nquiet_start: 23\nquiet_end: 7\ntimezone: UTC\n\
+         telegram:\n  enabled: true\n  allowed_users: [42]\n\
+         providers:\n  - name: local\n    base_url: http://127.0.0.1:9/v1\n    api_key_env: \"\"\n    model: local\n    keyless: true\n",
+        dir.path().display()
+    );
+    // Default config keeps the app front door off; it is the last queue item.
+    let cfg_default = Config::parse_str(&base, false, &MapEnv::default()).unwrap();
+    assert!(!cfg_default.app_api, "app API must be off unless enabled");
+
+    // It stays available: the same config with services.app_api turns it on.
+    let with_app = format!("{base}services:\n  app_api: true\n  app_port: 8787\n");
+    let cfg_app = Config::parse_str(&with_app, false, &MapEnv::default()).unwrap();
+    assert!(cfg_app.app_api, "app API must remain available when enabled");
+    assert_eq!(cfg_app.app_port, 8787);
+}

@@ -110,6 +110,10 @@ pub trait Channel: Send + Sync {
 
 pub trait Store: Send + Sync {
     fn data_dir(&self) -> &Path;
+    /// Side modules open the store's SQLite file through this path when present.
+    fn db_path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     fn schema_version(&self) -> Result<i64, StoreError>;
 
     fn kv_get(&self, key: &str) -> Result<Option<String>, StoreError>;

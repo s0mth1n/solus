@@ -77,6 +77,14 @@ pub struct ProviderChain {
     front_reasoning: String,
 }
 
+/// VISION V06/V71: a free model tier is keyless, a `:free` model id, or
+/// configured at zero price without catalog pricing.
+fn is_free_tier(p: &ProviderConfig) -> bool {
+    p.keyless
+        || p.model.ends_with(":free")
+        || (p.price_in == 0.0 && p.price_out == 0.0 && !p.price_from_catalog)
+}
+
 impl ProviderChain {
     pub fn new(
         providers: Vec<ProviderConfig>,
@@ -271,9 +279,9 @@ impl ProviderChain {
             .filter(|p| p.has_usable_credential(&self.env_overrides, self.env.as_ref()))
             .cloned()
             .collect();
-        if light && out.iter().any(|p| p.light) {
-            out.sort_by_key(|p| !p.light);
-        }
+        // VISION V06/V71: free model tiers are tried before paid ones.
+        // Stable sort keeps the configured order inside each group.
+        out.sort_by_key(|p| (!is_free_tier(p), light && !p.light));
         out
     }
 
@@ -1463,5 +1471,53 @@ mod tests {
         // After reset window elapses, key is usable again.
         clock.advance(Duration::from_secs(86_400));
         assert_eq!(chain.available_names(false), vec!["nim".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn free_tier_providers_are_tried_before_paid() {
+        let (u1, _h1) = spawn_fake_openai(vec![(
+            200,
+            vec![],
+            r#"{"choices":[{"message":{"content":"paid"}}]}"#.to_string(),
+        )])
+        .await;
+        let (u2, _h2) = spawn_fake_openai(vec![(
+            200,
+            vec![],
+            r#"{"choices":[{"message":{"content":"free"}}]}"#.to_string(),
+        )])
+        .await;
+        let clock = Arc::new(FakeClock::new(1_766_620_800.0));
+        let env = Arc::new(MapEnv::from_pairs([
+            ("PAID_KEY", "secret-paid-key-1234"),
+            ("FREE_KEY", "secret-free-key-5678"),
+        ]));
+        // Paid key is configured first; free keyless model is configured last.
+        let mut paid = mk_provider("paid", &u1, "PAID_KEY", "paid-model");
+        paid.price_in = 2.0;
+        paid.price_out = 6.0;
+        let mut free = mk_provider("free", &u2, "FREE_KEY", "community-model:free");
+        free.price_in = 0.0;
+        free.price_out = 0.0;
+        free.price_from_catalog = false;
+        let chain = ProviderChain::new(
+            vec![paid, free],
+            BTreeMap::new(),
+            env,
+            clock,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            chain.available_names(false),
+            vec!["free".to_string(), "paid".to_string()]
+        );
+        let req = ChatRequest {
+            messages: vec![Message::user("hi")],
+            ..Default::default()
+        };
+        let out = chain.chat(&req).await.unwrap();
+        assert_eq!(out.content, "free");
+        assert_eq!(out.provider, "free");
     }
 }

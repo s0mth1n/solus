@@ -1611,6 +1611,100 @@ impl Agent {
             ));
         }
 
+        // 4b. knowledge upkeep: nightly dream, consolidation, day fold (every 6h)
+        {
+            let sh_outer = Arc::clone(&self.shared);
+            let clock = Arc::clone(&sh_outer.clock);
+            handles.push(loops::spawn_supervised(
+                "knowledge",
+                reg.clone(),
+                clock,
+                shutdown.clone(),
+                10,
+                move |r, sd| {
+                    let sh = Arc::clone(&sh_outer);
+                    async move {
+                        loop {
+                            if sd.is_set() {
+                                return Ok(());
+                            }
+                            let now = sh.clock.now_unix();
+                            r.beat("knowledge", now);
+                            if !sh.paused_auto.load(Ordering::SeqCst) {
+                                let last: f64 = sh
+                                    .store
+                                    .kv_get("knowledge_upkeep_ts")
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|s| s.parse().ok())
+                                    .unwrap_or(now);
+                                if now - last >= 21_600.0 {
+                                    let chat = |sys: String, user: String| {
+                                        let provider = Arc::clone(&sh.provider);
+                                        async move {
+                                            let req = ChatRequest {
+                                                messages: vec![
+                                                    Message::system(sys),
+                                                    Message::user(user),
+                                                ],
+                                                light: true,
+                                                ..Default::default()
+                                            };
+                                            match provider.chat(&req).await {
+                                                Ok(resp) => {
+                                                    let tok = if resp.usage.total_tokens > 0 {
+                                                        Some(resp.usage.total_tokens)
+                                                    } else {
+                                                        None
+                                                    };
+                                                    Ok((resp.content, tok))
+                                                }
+                                                Err(e) => Err(e.to_string()),
+                                            }
+                                        }
+                                    };
+                                    let today = stick_knowledge::owner_day(now, &sh.timezone);
+                                    let _ = stick_knowledge::dream::dream(
+                                        sh.store.as_ref(),
+                                        &today,
+                                        now,
+                                        chat.clone(),
+                                    )
+                                    .await;
+                                    let _ = stick_knowledge::dream::consolidate(
+                                        sh.store.as_ref(),
+                                        now,
+                                        80,
+                                        chat.clone(),
+                                    )
+                                    .await;
+                                    let mut gate = stick_knowledge::periods::NightGate::default();
+                                    let tz = sh.timezone.clone();
+                                    let _ = stick_knowledge::periods::fold_day(
+                                        sh.store.as_ref(),
+                                        None,
+                                        &tz,
+                                        now,
+                                        &mut gate,
+                                        "light",
+                                        chat,
+                                    )
+                                    .await;
+                                    let _ =
+                                        sh.store.kv_set("knowledge_upkeep_ts", &now.to_string());
+                                }
+                            }
+                            r.waiting("knowledge", "sleeping between upkeep passes", Some(600.0));
+                            tokio::select! {
+                                _ = sd.notified() => return Ok(()),
+                                _ = sh.clock.sleep(Duration::from_secs(600)) => {}
+                            }
+                        }
+                    }
+                },
+            ));
+        }
+
         // 5. page watch loop (every 60s; skipped when paused_auto)
         {
             let sh_outer = Arc::clone(&self.shared);
@@ -1916,6 +2010,30 @@ impl Agent {
         }
         let now = self.shared.clock.now_unix();
         let chat_key = format!("tg:{}", ev.chat_id);
+        stick_knowledge::memfiles::seed(self.shared.store.data_dir());
+
+        // Group chats are opt-in: only enabled groups that address Stick get a reply.
+        if ev.chat_id < 0 {
+            stick_knowledge::groups::log_message(
+                self.shared.store.as_ref(),
+                ev.chat_id,
+                ev.message_id,
+                ev.from_id,
+                &ev.from_name,
+                raw_text,
+                now,
+            );
+            let (_hit, respond) = stick_knowledge::groups::gate(
+                self.shared.store.as_ref(),
+                ev.chat_id,
+                raw_text,
+                "Stick",
+                now,
+            );
+            if !respond {
+                return;
+            }
+        }
 
         // 0. Dedupe redelivered non-edited messages across restarts.
         if !ev.edited {
@@ -2477,6 +2595,15 @@ impl Agent {
             .shared
             .store
             .add_message(CHAT_SESSION, "user", plain_text, ev.message_id, now);
+        for (name, what) in stick_knowledge::people::promises_in(plain_text) {
+            let _ = stick_knowledge::people::follow_up(
+                self.shared.store.as_ref(),
+                &name,
+                &what,
+                None,
+                now,
+            );
+        }
 
         let typing = Typing::start(Arc::clone(&self.shared.channel), ev.chat_id, ev.thread_id);
         let made: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -2486,6 +2613,7 @@ impl Agent {
             Some(pfx) => format!("{pfx}\n{raw_reply}"),
             None => raw_reply,
         };
+        let combined = stick_knowledge::style::clean_reply(&combined, plain_text);
         let store_ref = Arc::clone(&self.shared.store);
         let reply = clean_visible(&combined, self.shared.store.data_dir(), &|n| {
             store_ref.task_get(n).ok().flatten().is_some()
@@ -2917,6 +3045,44 @@ async fn run_front_loop(
     files: &Arc<Mutex<Vec<String>>>,
 ) -> (String, &'static str) {
     let status_block = format_jobs_status(shared.store.as_ref());
+    let mut sys = match shared
+        .cfg_snapshot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        Some(cfg) => {
+            let names: Vec<String> = shared
+                .front_tools
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .specs(false)
+                .into_iter()
+                .map(|s| s.name)
+                .collect();
+            stick_knowledge::prompts::front_system(&cfg, "", &names)
+        }
+        None => SYSTEM_PROMPT.to_string(),
+    };
+    sys.push_str(&format!("\n\nCurrent jobs:\n{status_block}"));
+    let now_unix = shared.clock.now_unix();
+    let today = stick_knowledge::owner_day(now_unix, &shared.timezone);
+    let utc = stick_core::tz::fmt_in("UTC", now_unix, "%H:%M").unwrap_or_default();
+    let local = stick_core::tz::fmt_in(&shared.timezone, now_unix, "%H:%M").unwrap_or_default();
+    sys.push_str(&stick_knowledge::prompts::now_block(
+        &today,
+        &shared.timezone,
+        &local,
+        &utc,
+        &ev
+            .message_id
+            .map(|m| m.to_string())
+            .unwrap_or_else(|| "unset".to_string()),
+    ));
+    let notes_block = stick_knowledge::memfiles::prompt_block(shared.store.data_dir());
+    if !notes_block.is_empty() {
+        sys.push_str(&notes_block);
+    }
     let mut sys = format!("{SYSTEM_PROMPT}\n\nCurrent jobs:\n{status_block}");
     for (id, cmd) in bgjob::running(shared.store.data_dir()) {
         sys.push_str(&format!("\nBackground command #{id} is running: {cmd}"));
@@ -3433,8 +3599,15 @@ async fn run_worker(
         .unwrap_or_else(|e| e.into_inner())
         .specs(false);
 
+    let mut worker_sys = WORKER_SYSTEM_PROMPT.to_string();
+    let skill_ctx =
+        stick_knowledge::curator::context_for(shared.store.as_ref(), &brief, 3);
+    if !skill_ctx.is_empty() {
+        worker_sys.push_str("\n\n");
+        worker_sys.push_str(&skill_ctx);
+    }
     let mut messages = vec![
-        Message::system(WORKER_SYSTEM_PROMPT),
+        Message::system(worker_sys),
         Message::user(format!("Task: {title}\nBrief: {brief}")),
     ];
     {
@@ -3895,8 +4068,8 @@ async fn run_worker(
         .store
         .task_finish(task_id, final_status, &final_body, &files_json, result_kind, now);
 
-    remove_worker_handle(&shared, task_id);
     deliver_task_result(&shared, task_id).await;
+    remove_worker_handle(&shared, task_id);
 }
 
 async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> Result<String, String> {
@@ -4759,6 +4932,14 @@ async fn maybe_compact_messages(
         compact::compact_messages(messages, window, is_front, summary.as_deref());
     if changed {
         *messages = new_msgs;
+        let note = stick_knowledge::dream::recovery_note(
+            shared.store.as_ref(),
+            shared.clock.now_unix(),
+            &shared.timezone,
+        );
+        if !note.is_empty() {
+            messages.insert(1, Message::system(note));
+        }
     }
 }
 
@@ -4815,6 +4996,13 @@ fn auto_remember_apply_inner(
                 {
                     stored.push((id, fact_text));
                 }
+                let tz = shared.timezone.clone();
+                let _ = stick_knowledge::vault::append_fact(
+                    shared.store.as_ref(),
+                    &req.text,
+                    now,
+                    &tz,
+                );
             }
         }
     }
