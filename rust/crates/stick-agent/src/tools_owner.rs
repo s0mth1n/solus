@@ -480,53 +480,14 @@ impl ChangeTool {
         )))
     }
 
-    async fn change_update(
-        &self,
-        clean_args: Value,
-        approved: bool,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutput, ToolError> {
-        let prefix = std::env::var("STICK_PREFIX")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ctx.data_dir.clone()));
-        let installer = prefix.join("deploy").join("install.sh");
-        if !prefix.is_dir() {
-            return Ok(ToolOutput::err(format!(
-                "This box cannot update itself: there is no install at {}.",
-                prefix.display()
-            )));
-        }
-        if !prefix.join(".git").is_dir() {
-            return Ok(ToolOutput::err(format!(
-                "This box cannot update itself: {} is not a git checkout, so this box was not installed by the installer and has nothing to update from.",
-                prefix.display()
-            )));
-        }
-        if !installer.is_file() {
-            return Ok(ToolOutput::err(format!(
-                "This box cannot update itself: {} has no deploy/install.sh, so the upgrade has nothing to run.",
-                prefix.display()
-            )));
-        }
-        let cmd = format!("bash {} --upgrade", installer.display());
-        if !approved {
-            return self
-                .nonces
-                .ask_card(
-                    self.broker.as_deref(),
-                    ctx,
-                    "change",
-                    clean_args,
-                    cmd.clone(),
-                    cmd,
-                )
-                .await;
-        }
-        Ok(ToolOutput::err(format!(
-            "error: in-place self-update is not executed from the Rust agent process; run `{cmd}` on the host instead. Nothing was updated."
-        )))
+    /// There is no release to fetch and no privileged upgrade path yet, so
+    /// this says how to update and shows no card: a tap that does nothing
+    /// teaches him to tap without reading.
+    fn change_update(&self) -> ToolOutput {
+        ToolOutput::err(
+            "error: I cannot update myself in this version. Someone with root on the server runs: \
+             sudo bash deploy/install-rust.sh --binary <new stick binary> --upgrade. Nothing was updated.",
+        )
     }
 }
 
@@ -535,7 +496,7 @@ impl Tool for ChangeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "change".to_string(),
-            description: "Change something he already has, in his own words. kind 'unschedule': cancel a scheduled job, named in 'query' the way he says it ('the water filter one', 'the 7am news'), not by id. kind 'restore': put back an earlier copy of his data, named in 'name'. kind 'memory_restore': restore one memory page from its history, given in 'ref' as kind/slug or in the words it is about, with 'rev' for which version. kind 'update': update the installed version. Every one of them is destructive and is shown to him on a card first: nothing changes until he taps it, and a denial, an expired card or a second tap changes nothing. An ambiguous name comes back to ask about; nothing changes then either.".to_string(),
+            description: "Change something he already has, in his own words. kind 'unschedule': cancel a scheduled job, named in 'query' the way he says it ('the water filter one', 'the 7am news'), not by id. kind 'restore': put back an earlier copy of his data, named in 'name'. kind 'memory_restore': restore one memory page from its history, given in 'ref' as kind/slug or in the words it is about, with 'rev' for which version. kind 'update': how to update the installed version. The others are destructive and is shown to him on a card first: nothing changes until he taps it, and a denial, an expired card or a second tap changes nothing. An ambiguous name comes back to ask about; nothing changes then either.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -575,7 +536,7 @@ impl Tool for ChangeTool {
             "unschedule" => self.change_unschedule(clean_args, approved, ctx).await,
             "restore" => self.change_restore(clean_args, approved, ctx).await,
             "memory_restore" => self.change_memory_restore(clean_args, approved, ctx).await,
-            "update" => self.change_update(clean_args, approved, ctx).await,
+            "update" => Ok(self.change_update()),
             _ => unreachable!(),
         }
     }
