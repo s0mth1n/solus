@@ -1331,3 +1331,116 @@ async fn a_request_refused_as_too_long_is_folded_and_sent_again() {
     assert!(seen.len() >= 2 && seen[1] < seen[0], "{seen:?}");
     assert!(channel.sent_texts().iter().any(|t| t.contains("Shorter now.")));
 }
+
+/// A channel that hands over a long request, then a short question while the
+/// request is still being worked on.
+struct Staggered {
+    polls: AtomicUsize,
+    inner: FakeChannel,
+}
+
+#[async_trait]
+impl Channel for Staggered {
+    async fn setup(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+        let say = |mid: i64, text: &str| InboundEvent {
+            update_id: mid,
+            kind: stick_core::InboundKind::Message,
+            message_id: Some(mid),
+            chat_id: 42,
+            chat_type: "private".to_string(),
+            chat_title: String::new(),
+            from_id: 42,
+            from_name: "owner".to_string(),
+            text: text.to_string(),
+            edited: false,
+            thread_id: None,
+            reply_to_mid: None,
+            reply_to_bot: false,
+            forwarded_from: None,
+            forwarded_kind: None,
+            mentioned: false,
+            ts: None,
+            attachment: None,
+        };
+        match self.polls.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(vec![say(1, "read through all of my notes and sum them up")]),
+            1 => {
+                tokio::time::sleep(Duration::from_millis(2300)).await;
+                Ok(vec![say(2, "what is the capital of France?")])
+            }
+            _ => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok(Vec::new())
+            }
+        }
+    }
+    async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
+        self.inner.send(msg).await
+    }
+    async fn react(&self, chat_id: i64, message_id: i64, emoji: &str) -> Result<bool, ChannelError> {
+        self.inner.react(chat_id, message_id, emoji).await
+    }
+    async fn answer_callback(&self, id: &str, text: &str) -> Result<(), ChannelError> {
+        self.inner.answer_callback(id, text).await
+    }
+    async fn edit_message(&self, c: i64, m: i64, t: &str, v: bool) -> Result<bool, ChannelError> {
+        self.inner.edit_message(c, m, t, v).await
+    }
+    fn commit_offset(&self) {}
+    fn rollback_offset(&self) {}
+    fn allowed_users(&self) -> Vec<i64> {
+        vec![42]
+    }
+    fn owner_id(&self) -> Option<i64> {
+        Some(42)
+    }
+}
+
+struct SlowThenQuick;
+
+#[async_trait]
+impl Provider for SlowThenQuick {
+    fn name(&self) -> &str {
+        "slow"
+    }
+    fn model(&self) -> &str {
+        "slow-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let quick = req.light && req.tools.is_empty();
+        if !quick {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+        }
+        Ok(ChatResponse {
+            content: if quick { "Paris." } else { "Your notes, summed up." }.to_string(),
+            ..ChatResponse::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_short_question_is_answered_while_a_long_turn_runs() {
+    let dir = TempDir::new("quicklane");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(Staggered {
+        polls: AtomicUsize::new(0),
+        inner: FakeChannel::new(42),
+    });
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(SlowThenQuick) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let _ = tokio::time::timeout(Duration::from_millis(4500), agent.run_until(InterruptSignal::new())).await;
+    let said = channel.inner.sent_texts();
+    let quick = said.iter().position(|t| t.contains("Paris"));
+    let long = said.iter().position(|t| t.contains("summed up"));
+    assert!(quick.is_some() && long.is_some() && quick < long, "{said:?}");
+}

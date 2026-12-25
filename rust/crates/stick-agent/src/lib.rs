@@ -13,6 +13,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod quicklane;
 pub mod access;
 mod attach;
 pub mod backonline;
@@ -1925,6 +1926,10 @@ impl Agent {
         let mut urgent: VecDeque<InboundEvent> = VecDeque::new();
         let mut turn: Option<Running<'_>> = None;
         let mut aside: Option<Running<'_>> = None;
+        // Questions answered beside a long turn; one that cannot be comes back.
+        type Quick<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Option<InboundEvent>> + Send + 'a>>;
+        let mut quick: Option<Quick<'_>> = None;
+        let mut turn_started = 0.0f64;
         let mut unconfirmed = false;
         let mut poll = Box::pin(self.next_batch(0));
         while !shutdown.is_set() {
@@ -1935,11 +1940,12 @@ impl Agent {
             }
             if turn.is_none() {
                 if let Some(ev) = waiting.pop_front() {
+                    turn_started = self.shared.clock.now_unix();
                     turn = Some(Box::pin(async move { self.handle_event(&ev).await }));
                 }
             }
             // The offset is stored once nothing read is still waiting.
-            if unconfirmed && turn.is_none() && aside.is_none() {
+            if unconfirmed && turn.is_none() && aside.is_none() && quick.is_none() {
                 self.shared.channel.commit_offset();
                 unconfirmed = false;
             }
@@ -1947,6 +1953,15 @@ impl Agent {
                 _ = shutdown.notified() => break,
                 _ = async { if let Some(t) = turn.as_mut() { t.await } }, if turn.is_some() => turn = None,
                 _ = async { if let Some(a) = aside.as_mut() { a.await } }, if aside.is_some() => aside = None,
+                back = async {
+                    match quick.as_mut() {
+                        Some(q) => q.await,
+                        None => None,
+                    }
+                }, if quick.is_some() => {
+                    quick = None;
+                    waiting.extend(back);
+                }
                 res = &mut poll => {
                     match res {
                         Ok(events) => {
@@ -1972,6 +1987,14 @@ impl Agent {
                                         urgent.push_back(ev)
                                     }
                                     InboundKind::Callback { .. } => urgent.push_back(ev),
+                                    InboundKind::Message
+                                        if quick.is_none()
+                                            && turn.is_some()
+                                            && self.shared.clock.now_unix() - turn_started >= quicklane::AFTER_S
+                                            && self.quick_candidate(&ev) =>
+                                    {
+                                        quick = Some(Box::pin(self.quick_lane(ev)));
+                                    }
                                     _ => waiting.push_back(ev),
                                 }
                             }
@@ -1994,6 +2017,66 @@ impl Agent {
             let _ = tokio::time::timeout(Duration::from_secs(8), t).await;
         }
         Ok(())
+    }
+
+    fn quick_candidate(&self, ev: &InboundEvent) -> bool {
+        ev.chat_id > 0
+            && ev.attachment.is_none()
+            && !ev.is_forwarded()
+            && !self.shared.setup_mode.load(Ordering::SeqCst)
+            && stick_safety::redact::scrub_ingest(&ev.text).1 == 0
+            && quicklane::candidate(&ev.text)
+    }
+
+    /// Answer now with no tools, or hand the message back for a normal turn.
+    async fn quick_lane(&self, ev: InboundEvent) -> Option<InboundEvent> {
+        let shared = &self.shared;
+        let text = ev.text.trim().to_string();
+        let now = shared.clock.now_unix();
+        let cfg = shared.cfg_snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut sys = match cfg {
+            Some(cfg) => stick_knowledge::prompts::front_system(&cfg, "", &[]),
+            None => SYSTEM_PROMPT.to_string(),
+        };
+        sys.push_str(&stick_knowledge::memfiles::prompt_block(shared.store.data_dir()));
+        sys.push_str(&recollect::recollect(shared.store.as_ref(), &text, now).text);
+        sys.push_str(quicklane::NOTE);
+        let mut messages = vec![Message::system(sys)];
+        for row in shared.store.history(CHAT_SESSION, 6).unwrap_or_default() {
+            messages.push(match row.role.as_str() {
+                "assistant" => Message::assistant(row.content),
+                _ => Message::user(row.content),
+            });
+        }
+        messages.push(Message::user(text.as_str()));
+        let req = ChatRequest {
+            messages,
+            max_tokens: Some(300),
+            light: true,
+            ..ChatRequest::default()
+        };
+        let asked = tokio::time::timeout(Duration::from_secs(25), shared.provider.chat(&req)).await;
+        let Ok(Ok(out)) = asked else {
+            return Some(ev);
+        };
+        let reply = out.content.trim();
+        // A live figure from a lane with no tools cannot be honest.
+        if reply.is_empty()
+            || !out.tool_calls.is_empty()
+            || reply.to_ascii_uppercase().starts_with("DEFER")
+            || reply.chars().count() > quicklane::MAX_REPLY
+            || lookup::states_live_value(reply)
+        {
+            return Some(ev);
+        }
+        if let Some(mid) = ev.message_id {
+            if let Ok(false) = shared.store.claim_message(mid, now) {
+                return None;
+            }
+        }
+        let _ = shared.store.add_message(CHAT_SESSION, "user", &text, ev.message_id, now);
+        send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, reply, true).await;
+        None
     }
 
     /// Background commands do not survive a restart, and he is told which.

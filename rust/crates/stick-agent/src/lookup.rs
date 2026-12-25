@@ -650,6 +650,22 @@ pub fn from_user(sentence: &str, user_text: &str) -> bool {
     !mine.is_empty() && mine.iter().all(|m| his.contains(m))
 }
 
+/// True when the ask names a subject a stored answer cannot own.
+pub fn live_ask(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    has_live_cue(&low)
+        || ["weather", "score", "status", "in stock", "out of stock", "running now", "running today", "open now"]
+            .iter()
+            .any(|w| low.contains(w))
+}
+
+/// Whether a reply states a figure that only a fetch could back.
+pub fn states_live_value(reply: &str) -> bool {
+    split_sentences_with_seps(reply)
+        .iter()
+        .any(|(sentence, _)| matches_claim_shape(sentence))
+}
+
 fn matches_claim_shape(s: &str) -> bool {
     if has_money_shape(s) && has_live_cue(s) {
         return true;
