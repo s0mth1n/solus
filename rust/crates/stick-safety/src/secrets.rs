@@ -620,14 +620,18 @@ pub fn kind_of(name: &str) -> String {
 
 pub fn scrub(text: &str) -> String {
     let mut out = text.to_string();
-    let st = state().lock().unwrap_or_else(|e| e.into_inner());
-    for (_, ent) in &st.entries {
-        if !ent.has_value {
-            continue;
-        }
-        let v = ent.value.as_str();
-        if v.chars().count() >= SCRUB_MIN && out.contains(v) {
-            out = out.replace(v, "[secret]");
+    let mut vals: Vec<String> = {
+        let st = state().lock().unwrap_or_else(|e| e.into_inner());
+        st.entries
+            .iter()
+            .filter(|(_, ent)| ent.has_value && ent.value.chars().count() >= SCRUB_MIN)
+            .map(|(_, ent)| ent.value.clone())
+            .collect()
+    };
+    vals.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()));
+    for v in vals {
+        if out.contains(&v) {
+            out = out.replace(&v, "[secret]");
         }
     }
     out
@@ -1035,6 +1039,9 @@ mod tests {
         assert_eq!(names(), vec!["SHOP_PW".to_string()]);
         assert_eq!(secret_literal_masked("x s3cr3t-value-123 y"), "x [redacted] y");
         assert_eq!(scrub("x s3cr3t-value-123 y"), "x [secret] y");
+        save("SHORT_PART", "s3cr3t-v", &hosts, None).unwrap();
+        assert_eq!(scrub("x s3cr3t-value-123 y"), "x [secret] y");
+        assert!(delete("SHORT_PART").unwrap());
 
         let ph = "use {{secret:SHOP_PW}} now";
         assert!(has_placeholder(ph));

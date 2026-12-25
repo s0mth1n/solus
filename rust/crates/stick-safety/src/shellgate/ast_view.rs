@@ -1036,18 +1036,34 @@ fn scan_substitutions_inner(
     in_heredoc: bool,
     depth: usize,
 ) -> (Vec<String>, Vec<String>, bool) {
+    scan_substitutions_ctx(src, in_heredoc, false, false, depth)
+}
+
+fn scan_substitutions_ctx(
+    src: &str,
+    in_heredoc: bool,
+    initial_dquote: bool,
+    dquote_brace: bool,
+    depth: usize,
+) -> (Vec<String>, Vec<String>, bool) {
+    if depth > MAX_PARSE_DEPTH {
+        return (Vec::new(), Vec::new(), true);
+    }
     let chars: Vec<char> = src.chars().collect();
     let n = chars.len();
     let mut raws = Vec::new();
     let mut inners = Vec::new();
     let mut has_error = false;
-    let mut in_dquote = false;
+    let mut in_dquote = initial_dquote;
     let mut i = 0usize;
     while i < n {
         let c = chars[i];
         if c == '\\' {
-            if in_heredoc || in_dquote {
-                if i + 1 < n && (matches!(chars[i + 1], '$' | '`' | '\\') || (in_dquote && chars[i + 1] == '"')) {
+            if in_heredoc || in_dquote || dquote_brace {
+                if i + 1 < n
+                    && (matches!(chars[i + 1], '$' | '`' | '\\')
+                        || ((in_dquote || dquote_brace) && chars[i + 1] == '"'))
+                {
                     i += 2;
                     continue;
                 }
@@ -1060,7 +1076,7 @@ fn scan_substitutions_inner(
             }
             continue;
         }
-        if !in_heredoc && !in_dquote && c == '\'' {
+        if !in_heredoc && !in_dquote && !dquote_brace && c == '\'' {
             i += 1;
             while i < n && chars[i] != '\'' {
                 i += 1;
@@ -1073,9 +1089,37 @@ fn scan_substitutions_inner(
             continue;
         }
         if !in_heredoc && c == '"' {
-            in_dquote = !in_dquote;
+            if !dquote_brace {
+                in_dquote = !in_dquote;
+            }
             i += 1;
             continue;
+        }
+        if !in_heredoc && c == '$' && chars.get(i + 1) == Some(&'{') {
+            match match_brace_chars(&chars, i + 1, depth) {
+                Some(end) => {
+                    let body: String = chars[i + 2..end - 1].iter().collect();
+                    let (sub_raws, sub_inners, sub_err) = scan_substitutions_ctx(
+                        &body,
+                        false,
+                        in_dquote || dquote_brace,
+                        in_dquote || dquote_brace,
+                        depth + 1,
+                    );
+                    raws.extend(sub_raws);
+                    inners.extend(sub_inners);
+                    if sub_err {
+                        has_error = true;
+                    }
+                    i = end;
+                    continue;
+                }
+                None => {
+                    has_error = true;
+                    i += 2;
+                    continue;
+                }
+            }
         }
         if c == '$' && chars.get(i + 1) == Some(&'(') {
             if chars.get(i + 2) == Some(&'(') {
@@ -1135,7 +1179,7 @@ fn scan_substitutions_inner(
                 }
             }
         }
-        if !in_dquote && !in_heredoc && (c == '<' || c == '>') && chars.get(i + 1) == Some(&'(') {
+        if !in_dquote && !dquote_brace && !in_heredoc && (c == '<' || c == '>') && chars.get(i + 1) == Some(&'(') {
             match match_paren_chars(&chars, i + 1, depth) {
                 Some(end) => {
                     let raw: String = chars[i..end].iter().collect();
@@ -1726,13 +1770,19 @@ impl<'a> Parser<'a> {
             if Self::is_op_tok(&t, "{") || Self::is_op_tok(&t, "}") {
                 break;
             }
-            if let TokKind::Word(w) = &t.kind {
-                if !saw_header_word && !is_ident(&w.text) {
+            match &t.kind {
+                TokKind::Word(w) => {
+                    if !saw_header_word && !is_ident(&w.text) {
+                        self.has_error = true;
+                    }
+                    saw_header_word = true;
+                    let (_, subs) = self.parse_subst_inners(&w.text, false);
+                    sub_stmts.extend(subs);
+                }
+                TokKind::Op(op) if matches!(op.as_str(), ";" | "\n") => {}
+                _ => {
                     self.has_error = true;
                 }
-                saw_header_word = true;
-                let (_, subs) = self.parse_subst_inners(&w.text, false);
-                sub_stmts.extend(subs);
             }
             self.pos += 1;
         }
@@ -2394,6 +2444,16 @@ fn simple_command_of(stmt: &Stmt, cwd: Option<String>) -> Option<Command> {
                 .extend(redirects.iter().map(|r| r.redirect.clone()));
             Some(cmd)
         }
+        Stmt::Compound {
+            kind, children, ..
+        } if matches!(*kind, "subshell" | "block") => {
+            if let [Stmt::List(items)] = children.as_slice() {
+                if let [only] = items.as_slice() {
+                    return simple_command_of(only, cwd);
+                }
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -2622,6 +2682,15 @@ mod tests {
         assert_eq!(cmd_names("const s = `rm -rf ~`"), vec!["const", "rm"]);
         assert_eq!(cmd_names("echo \"it's $(rm -rf /)\""), vec!["echo", "rm"]);
         assert_eq!(cmd_names("echo \"it's `rm -rf /`\""), vec!["echo", "rm"]);
+        assert_eq!(
+            cmd_names("echo \"${x:-\"it's $(rm -rf /)\"}\""),
+            vec!["echo", "rm"]
+        );
+        assert_eq!(
+            cmd_names("echo \"${x:-'$(rm -rf /)'}\""),
+            vec!["echo", "rm"]
+        );
+        assert_eq!(cmd_names("echo ${x:-'$(rm -rf /)'}"), vec!["echo"]);
         assert_eq!(cmd_names("echo $(reboot)"), vec!["echo", "reboot"]);
         assert_eq!(cmd_names("diff <(rm -rf /) <(ls)"), vec!["diff", "rm", "ls"]);
         assert_eq!(cmd_names("echo hi > >(cat)"), vec!["echo", "cat"]);
@@ -2667,6 +2736,11 @@ mod tests {
         assert!(!p3.has_error);
         let cmds3 = iter_commands(&p3, Some("/work"));
         assert_eq!(cmds3[0].redirects[0].heredoc.as_deref(), Some("rm -rf /x\n"));
+
+        let p4 = parse("cat <<'EOF' | (sh)\nrm -rf /\nEOF");
+        assert_eq!(iter_pipelines(&p4).len(), 1);
+        let p5 = parse("cat <<'EOF' | { sh; }\nrm -rf /\nEOF");
+        assert_eq!(iter_pipelines(&p5).len(), 1);
     }
 
     #[test]
@@ -2721,6 +2795,8 @@ mod tests {
         assert!(parse("[ -f foo").has_error);
         assert!(parse("[[ -f foo").has_error);
         assert!(parse("for 123 in a; do echo ok; done").has_error);
+        assert!(parse("for x in a && echo b; do echo ok; done").has_error);
+        assert!(parse("for x in a > /tmp/f; do echo ok; done").has_error);
         assert!(parse("case x in a|) echo 1;; esac").has_error);
         assert!(parse("case x in |a) echo 1;; esac").has_error);
         assert!(!parse("[ -f foo ]").has_error);

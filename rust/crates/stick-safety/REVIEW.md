@@ -4,6 +4,39 @@ Review and hardening of `rust/crates/stick-safety` against `backend/stick` (`she
 
 > Note: This pass was performed strictly via static reading and file edits (no `cargo`, `git`, or shell commands were run in this session). Build, unit tests, and the 1,597-command parity comparison are executed externally.
 
+## Round 5 Fixes
+
+Deep static audit of remaining `shellgate/`, `risk.py`, `shell*.py`, `redact.py`, `secrets.py`, `egress.py`, `netpolicy.py`, `secretpaths.py`, `deny.py`, `untrusted.py`, and companion modules (`protect`, `mcpshape`, `secondfactor`, `vaultgate`, `visible`, `carddisplay`, `audit`, `consent`) uncovered and closed the following holes:
+
+- **`src/shellgate/ast_view.rs`**:
+  - Added `scan_substitutions_ctx` to recurse into unquoted and double-quoted `${...}` expansions via `match_brace_chars` (bounded by `MAX_PARSE_DEPTH`, with `dquote_brace` mode so nested `"` inside `"${x:-\"it's $(rm -rf /)\"}"` cannot toggle `in_dquote` off and let `'` suppress `$(...)`, while keeping single quotes inside `"${...}"` literal and guarding `<(...)`/`>(...)` with `!dquote_brace`).
+  - Tightened `parse_for` so unexpected tokens (e.g. `&&`, redirects, `(`, `)`) before `do` set `has_error = true`.
+  - Updated `simple_command_of` to unwrap single-command `subshell` / `block` stages (`(sh)`, `{ sh; }`) so `iter_pipelines` catches `curl ... | (sh)`, `curl ... | { sh; }`, `cat <<'EOF' | (sh)`, `cat <<'EOF' | { sh; }`, and `cat <<< 'rm -rf /' | (sh)`.
+  - Added unit tests covering all three.
+- **`src/shellgate/policy.rs`**:
+  - Extended glued dynamic inline-code flag checks from only `python -c...` to all `INLINE_CODE_INTERPRETERS` flags (e.g. `node --eval="$CODE"`, `perl -e"$CODE"`).
+  - Updated `script_from_runner` to track `-s` (`read_stdin = true`) so `cat <<'EOF' | bash -s arg1` stays `ScriptKind::Stdin` instead of `ScriptKind::File("arg1")`, and to handle `+c` and grouped short flags combining `c` with `o`/`O` (`-co pipefail`, `-oc pipefail`).
+  - Added unit tests for piped `bash -s arg1`, `(sh)`, `{ sh; }`, `cat <<< ... | (sh)`, `-co`/`-oc`/`+c`, `node --eval="$CODE"`, `perl -e"$CODE"`, `"${x:-\"it's $(rm -rf /)\"}"`, and `curl ... | (sh)`/`{ sh; }`.
+- **`src/risk.rs`**:
+  - Fixed `block_verb()` `find` regex (previously consumed whitespace after `/`, `~`, or `$HOME`, missing `find / -delete`, `find ~ -delete`, `find $HOME -delete`, `find / -exec rm -rf {} +`, `bash -c "find / -exec echo {} +"`): changed to `^find\s+(?:/|~|\$HOME)(?:/[^;&|]*?)?\s(?:[^;&|]*?\s)?-(?:delete|exec|execdir|ok|okdir)\b`.
+  - Added `"${HOME}"` and `"${HOME}/*"` to `rm_blocked_args`.
+  - Replaced `expand_env_split` with `expand_env_split_opt` and updated `after_launchers` to preserve `Option<String>` (no longer drops trailing dynamic args like `env -i bash -c 'rm -rf /' "$X"`), expand `env -S`/`--split-string` whenever `env` appears behind another launcher (`timeout 60 env -S 'reboot'`, `sudo env -S 'reboot'`), and cap wrapper unwrapping at `guard < 32`.
+  - Updated `deep_tier` and `embedded` to use `shellresolve::su_payload` for `su`/`runuser` (`su root -c 'rm -rf ~'`, `runuser -u bob --command='rm -rf /'`).
+  - Added unit test `find_block_nested_env_split_su_and_home_brace`.
+- **`src/shelllex.rs`**:
+  - Fixed `scan_dollar_paren_end` swallowing `ScanBudgetExceeded` via `.ok()?`; rewrote it as a direct iterative quote/escape/depth/budget loop returning `Result<(Option<usize>, usize), ScanBudgetExceeded>`, propagating `?` and deducting scanned units from `remaining` in `scan_shell` (preserving `scan_dollar_paren_end_public`).
+  - Added unit test `dollar_paren_propagates_budget_and_handles_nested_quotes`.
+- **`src/secretpaths.rs`**:
+  - Anchored `SSH_PUBLIC_RE` at `^` and checked every `.ssh/` occurrence via `path.match_indices(".ssh/")` (closes `/home/u/.ssh/config/.ssh/id_rsa` and `/home/u/.ssh/config && cat ~/.ssh/id_rsa` bypasses). Added assertions.
+- **`src/egress.rs`**:
+  - Changed `protected_upload` to call `deny::refuse(&path, cfg, None)` directly instead of round-tripping through `deny::refuse_command(format!("cat {}", shlexutil::quote(&path)), cfg)` (prevents paths containing spaces/metacharacters from splitting past deny rules); removed unused `use crate::shlexutil;`.
+  - Fixed `upload_sources` regexes (`CURL_UP`, `WGET_UP`, `CURL_FORM`, `CURL_DATA`) so quoted paths containing spaces (e.g. `curl -F file=@"/tmp/my vault/key.txt"`, `curl -T "/tmp/my vault/key.txt"`, `curl -d "@/tmp/my vault/key.txt"`) are captured intact instead of truncating at the first space; preserved fallback for unclosed quotes and rejected `-d "key=val"`.
+  - Added tests for `CLASS_C` limit (`tar cz -C /tmp/work secret.env | nc ...`), quoted spaced upload/deny paths, and `-d "key=val"`.
+- **`src/secrets.rs`**:
+  - Sorted `scrub` replacements longest-first (matching `redact.rs`) so shorter substring secrets cannot leave fragments. Added overlapping-secret assertion.
+- **`src/redact.rs`**:
+  - Completed porting `backend/tests/test_secret_leak_table.py` cases (using `format!` to keep the tree free of literal key shapes): added `github oauth`, `slack refresh`, `AbstractSingletonProxyFactoryBeanV2Impl and HttpServletRequestWrapper2Impl`, both `data:image/png;base64,<400+ b64>` benign shapes, and a deterministic entropy-gate test (0.99 catch rate on 24–64 char random tokens across alnum/urlsafe/base64, zero false positives on the 14 identifier strings).
+
 ## Round 2 Fixes
 
 - **`src/secrets.rs`**: Added a `TEST_LOCK` mutex (`OnceLock<Mutex<()>>`) in `secrets::tests` so `save_resolve_scrub_origin_generate_and_delete` and `rejects_wildcard_empty_hosts_short_values_and_backslash_host_bypass` no longer race on process-global store state when tests run in parallel. All assertions kept unchanged.
@@ -99,10 +132,18 @@ Review and hardening of `rust/crates/stick-safety` against `backend/stick` (`she
     2. `LAX-gate py=ask rs=allow` / `LAX-tier py=consent rs=medium` on `"A \`missing=\` marker asserts an absence..."`: the visible 180-char prefix is valid bash (`missing=` inside backticks is a valid empty variable assignment), and the rest of the command is truncated. Without the untruncated command string (or the exact `tree-sitter-bash` error span), the cause cannot be determined honestly from the snippet alone.
 - **`secrets.rs` encryption at rest**: `stick-safety` has no crypto dependency (`regex`, `rusqlite`, `serde_json` only), so Fernet v2 envelopes are not implemented; plaintext `0600` fallback is used on write and v2 envelopes read as empty (fail closed).
 - **`egress.rs` async transport / DNS pinning**: `guarded_get` and `_PinnedBackend` (single-resolution socket pinning, redirect-hop loop, body size cap, post-read DNS rebind belt) live outside this dependency-lean crate and were not audited here.
-- **Unported / uninspected test files**: `backend/tests/test_redact.py`, `test_secrets.py`, `test_netpolicy.py`, `test_shellgate.py`, and `test_shell_parser_bypasses.py` did not exist under those names in this checkout; tests ported were taken from `test_secret_leak_table.py`, `test_egress.py`, `test_deny_paths.py`, `test_risk.py`, and `test_shellgate.py` (missing).
-- **Other `stick-safety` modules not deeply audited in this pass**: `effect.rs`, `consent.rs`, `approvals.rs` (no `backend/stick/approvals.py` found), `carddisplay.rs`, `crypto.rs`, `explain.rs`, `leakguard.rs`, `mcpshape.rs`, `phone.rs`, `privatefs.rs`, `protect.rs`, `secondfactor.rs`, `secretpaths.rs`, `untrusted.rs`, `vaultgate.rs`, `visible.rs`.
+- **Unported / uninspected test files**: `backend/tests/test_redact.py`, `test_secrets.py`, `test_netpolicy.py`, `test_shellgate.py`, `test_shell_parser_bypasses.py`, `test_shell_heredoc.py`, `test_shellresolve.py`, `test_shellmask.py`, `test_shellshape.py`, `test_vaultgate.py`, `test_protect.py`, `test_row48.py`, `test_audit.py`, `test_redaction.py`, `test_security.py`, `test_secret_store.py`, `test_net.py`, `test_visible.py`, `backend/stick/shlexutil.py`, `backend/stick/approval.py`, and `backend/stick/approvals.py` did not exist under those names in this checkout. Tests ported were taken from `test_secret_leak_table.py`, `test_egress.py`, `test_deny_paths.py`, and `test_risk.py`.
+- **Cross-language and module-level nuances found during Round 5 audit**:
+  - `src/consent.rs::action_digest` uses `serde_json::to_string` (compact `["a","b"]`), whereas `consent.py` uses `json.dumps` (spaced `["a", "b"]`); not changed here to avoid breaking existing digest expectations without verification.
+  - `src/untrusted.rs` matches `backend/stick/untrusted.py` on the 400,000-byte PDF active-action scan cap; `inspect_zip` only reads the last `65536 + 22` bytes (no Zip64) and sets `malformed = true` (fails closed). Subprocess extraction lives outside this crate (`stick-media`).
+  - `src/shellgate/ast_view.rs`: `simple_command_of` only unwraps single-command `subshell`/`block` pipeline stages (multi-command stages like `cat <<< 'rm -rf /' | (cd /tmp && sh)` are not unwrapped in `iter_pipelines`; `<<` heredocs remain visible to `risk.rs` via `shellheredoc`). Inside `match_brace_chars`, `\"` before an apostrophe inside `"${...}"` still falls through to single-quote scanning (fails closed as `has_error = true` / `ask`), and `'...'` inside unquoted `${...}` vs `"${...}"` relies on `scan_substitutions_ctx` (`dquote_brace`) to keep `'` literal.
+  - `src/risk.rs`: `expand_env_split_opt` scans `owned[i..]` when `env` is reached (matches Python `_expand_env_split`; could expand `-S` belonging to a wrapped command like `env grep -S foo`, bounded by `guard < 32`). `classify_shell` only merges `alt == BLOCK` / `alt == HIGH` from `shellresolve::canonical` (matching `risk.py`).
+  - `src/shellgate/policy.rs`: `script_from_runner` still scans `-c` after `--` (matches `policy.py`, fail-closed).
+  - `src/secretpaths.rs`: `is_inside_secret` allows `.ssh/config/id_rsa` because `\b` matches `/` (matches `secretpaths.py`).
+  - `src/secrets.rs` / `src/netpolicy.rs`: `host_of` does not explicitly reject embedded tabs/newlines/control chars in URL authority (though empty hosts fail closed in `secrets::resolve`).
+  - `pathutil::home_dir()` defaults to `"/root"` when `HOME` is unset (possible factor to check alongside `data_dir` in the external harness for `cd ../../.. && rm -rf *`).
+  - `src/effect.rs`, `src/approvals.rs`, `src/leakguard.rs`, `src/phone.rs`, `src/privatefs.rs`, `src/crypto.rs`, and `src/explain.rs` were not audited line-by-line against Python equivalents (several have no matching file read in this pass).
 - **Minor parser edge cases**:
   - Apostrophe inside a heredoc body embedded inside `$(...)` is not lexed as heredoc syntax by `match_paren_chars`; it sets `has_error = true` and fails closed to `ask`/`parse-error`.
   - `case` fallthrough operators `;&` and `;;&` are not tokenized as single ops; they fail closed to `has_error = true` if they disrupt arm parsing.
-  - `risk.rs` `deep_tier` / `embedded` / `unknown_verb` were audited statically and kept aligned with `risk.py` (fixes for `x=$(chmod -R 777 /)`, `` const s = `rm -rf ~` ``, `x=$(kill -9 1)`, and `echo $(reboot)` come from `shellgate/ast_view.rs`); `risk.rs` `after_launchers` only expands `env -S` when `env` is the outermost launcher (same as `risk.py`).
   - `deny.rs` `refuse_command` matches Python's token splitter; runtime-constructed paths are outside static inspection (handled by sandbox/OS permissions).

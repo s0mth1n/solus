@@ -65,8 +65,8 @@ pub fn is_inside_secret(path: &str) -> bool {
         return true;
     }
     let ssh_pub = SSH_PUBLIC_RE
-        .get_or_init(|| Regex::new(r"\.ssh/(?:config|known_hosts)\b").unwrap());
-    if let Some(pos) = path.find(".ssh/") {
+        .get_or_init(|| Regex::new(r"^\.ssh/(?:config|known_hosts)\b").unwrap());
+    for (pos, _) in path.match_indices(".ssh/") {
         if !ssh_pub.is_match(&path[pos..]) {
             return true;
         }
@@ -94,6 +94,9 @@ mod tests {
         assert!(is_inside_secret("/home/u/.ssh/id_rsa"));
         assert!(!is_inside_secret("/home/u/.ssh/config"));
         assert!(!is_inside_secret("/home/u/.ssh/known_hosts"));
+        assert!(is_inside_secret("/home/u/.ssh/config/.ssh/id_rsa"));
+        assert!(is_inside_secret("/home/u/.ssh/config && cat ~/.ssh/id_rsa"));
+        assert!(is_inside_secret("/home/u/.ssh/config_private"));
         assert!(is_inside_secret("/home/u/.aws/credentials"));
     }
 }

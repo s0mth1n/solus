@@ -1839,8 +1839,10 @@ mod tests {
             ("google oauth", format!("GOCSPX-{}", "aB1cD2eF90".repeat(3)), true),
             ("google refresh", format!("1//0g{}", "aB1cD2eF90".repeat(6)), true),
             ("github classic", format!("ghp_{}", "aB1cD2eF9".repeat(4)), true),
+            ("github oauth", format!("{}_{}", "gho", "aB1cD2eF9".repeat(4)), true),
             ("github fine", format!("github_pat_11{}_{}", "aB1cD2eF90".repeat(2), "xY9zW8vU7t".repeat(5) + "AbCdEfGhI"), true),
             ("slack bot", format!("xo{}b-1234567890123-1234567890123-{}", "x", "aB1cD2eF".repeat(3)), true),
+            ("slack refresh", format!("{}-{}-{}", "xoxe", "1", "aB1cD2eF90".repeat(14)), true),
             ("slack webhook", format!("https://hooks.slack.com/services/T0ABCDEF12/B0ABCDEF12/{}", "aB1cD2eF".repeat(3)), true),
             ("discord webhook", format!("https://discord.com/api/webhooks/1234567890123456/{}", "aB1cD2eF".repeat(8)), true),
             ("discord bot", format!("MTA{}.{}.{}", "aB1cD2eF90".repeat(2) + "xyz", "aB1cD2", "aB1cD2eF90".repeat(3) + "abcdefgh"), true),
@@ -1909,6 +1911,9 @@ mod tests {
             assert!(!redact_credentials(&s).contains(end_tok), "{s}");
         }
 
+        let png_body = format!("iVBORw0KGgo{}=={}", "aB1c+D2e/F".repeat(40), "");
+        let png_text = format!("the image: data:image/png;base64,{png_body}");
+        let png_img = format!("<img src=\"data:image/png;base64,{png_body}\" alt=\"chart\">");
         let benign = [
             "commit 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39 fixed it",
             "see 4f2a9c1 for the fix",
@@ -1919,7 +1924,10 @@ mod tests {
             "ULID 01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "https://github.com/s0mth1n/stick/blob/main/backend/stick/redact.py",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            png_text.as_str(),
+            png_img.as_str(),
             "class ThisIsAVeryLongJavaClassNameFactoryBean2 extends Base",
+            "AbstractSingletonProxyFactoryBeanV2Impl and HttpServletRequestWrapper2Impl",
             "saved IMG_20241219_143022_HDR_Portrait_Mode2.jpg to the folder",
             "VID_20231105_WA0012_Final_Edit_Version3.mp4",
             "def skill_catalog_entries_for_import_v2(self):",
@@ -1938,6 +1946,70 @@ mod tests {
             assert_eq!(redact_egress(text), text, "redact_egress altered benign: {text}");
             assert_eq!(redact_literals(text), text, "redact_literals altered benign: {text}");
             assert_eq!(log_text(text), text, "log_text altered benign: {text}");
+        }
+    }
+
+    #[test]
+    fn entropy_gate_catches_random_tokens_and_spares_identifiers() {
+        let a62 = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let mut u64_alpha = a62.to_vec();
+        u64_alpha.extend_from_slice(b"-_");
+        let mut b64_alpha = a62.to_vec();
+        b64_alpha.extend_from_slice(b"+/");
+
+        let mut state: u64 = 7;
+        let mut next_usize = |bound: usize| -> usize {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) as usize) % bound
+        };
+
+        let mut caught = 0usize;
+        let mut total = 0usize;
+        for alpha in [a62.as_slice(), u64_alpha.as_slice(), b64_alpha.as_slice()] {
+            for n in [24usize, 28, 32, 40, 43, 48, 64] {
+                for _ in 0..150 {
+                    let s = loop {
+                        let cand: String = (0..n)
+                            .map(|_| alpha[next_usize(alpha.len())] as char)
+                            .collect();
+                        let bytes = cand.as_bytes();
+                        if bytes.first() != Some(&b'+')
+                            && bytes.first() != Some(&b'/')
+                            && bytes.last() != Some(&b'+')
+                            && bytes.last() != Some(&b'/')
+                            && cand.chars().any(|c| c.is_ascii_uppercase())
+                            && cand.chars().any(|c| c.is_ascii_lowercase())
+                            && cand.chars().any(|c| c.is_ascii_digit())
+                        {
+                            break cand;
+                        }
+                    };
+                    total += 1;
+                    if looks_random(&s) {
+                        caught += 1;
+                    }
+                }
+            }
+        }
+        assert!(caught as f64 / total as f64 >= 0.99, "{caught}/{total}");
+
+        for word in [
+            "ThisIsAVeryLongJavaClassNameFactoryBean2",
+            "SimpleBeanFactoryAwareAspectInstanceFactory3",
+            "ReactNativeAsyncStorageModuleImplementation2",
+            "TestRedactBreadthEveryClassIsRedacted1",
+            "XMLHttpRequestEventTargetPrototype2Base",
+            "MyComponentPropsWithChildren1234Ext",
+            "IMG_20241219_143022_HDR_Portrait_Mode2",
+            "VID_20231105_WA0012_Final_Edit_Version3",
+            "kotlinx_coroutines_core_jvm_1_7_3_sources",
+            "test_a_secret_does_not_leave_by_any_path2",
+            "src/main/java/com/example/MainActivity2",
+            "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG",
+            "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        ] {
+            assert!(!looks_random(word), "false positive: {word}");
         }
     }
 }

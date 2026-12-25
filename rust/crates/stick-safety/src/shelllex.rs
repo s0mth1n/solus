@@ -137,7 +137,9 @@ pub fn scan_shell(text: &str, opts: &ScanOptions) -> Result<Vec<Step>, ScanBudge
                     scan_backtick_end(text, i, n)
                 }
             } else if starts_with_at(text, i, "$(", n) {
-                scan_dollar_paren_end(text, i, n)
+                let (c, spent) = scan_dollar_paren_end(text, i, n, remaining.max(0) as usize)?;
+                remaining -= spent as i64;
+                c
             } else {
                 let after = next_boundary(text, next_boundary(text, i, n), n);
                 text[after..n].find('}').map(|k| after + k + 1)
@@ -183,30 +185,47 @@ pub fn scan_shell_simple(text: &str, subst: &str, brace: bool, comments: bool) -
     )
 }
 
-fn scan_dollar_paren_end(command: &str, start: usize, limit: usize) -> Option<usize> {
-    // start points at `$`.
+fn scan_dollar_paren_end(
+    command: &str,
+    start: usize,
+    limit: usize,
+    budget: usize,
+) -> Result<(Option<usize>, usize), ScanBudgetExceeded> {
+    // start points at `$`; track quote/escape state without allocating or
+    // swallowing `ScanBudgetExceeded`.
     let mut depth: isize = 1;
-    let i = start + 2;
-    let opts = ScanOptions {
-        start: i.min(limit),
-        end: Some(limit),
-        ..Default::default()
-    };
-    let steps = scan_shell(command, &opts).ok()?;
-    for step in steps {
-        if step.kind == "char" && step.quote.is_none() {
-            if starts_with_at(command, step.i, "$(", limit) {
+    let mut i = start + 2;
+    let mut quote: Option<char> = None;
+    let mut spent = 0usize;
+    let mut remaining = budget as i64;
+    while i < limit {
+        remaining -= 1;
+        spent += 1;
+        if remaining < 0 {
+            return Err(ScanBudgetExceeded(format!(
+                "one scan spent its {budget} unit budget"
+            )));
+        }
+        let ch = command[i..].chars().next().unwrap();
+        let mut j = next_boundary(command, i, limit);
+        if quote != Some('\'') && ch == '\\' && char_after(command, i, limit, 1).is_some() {
+            j = next_boundary(command, j, limit);
+        } else if Some(ch) == quote || (quote.is_none() && (ch == '\'' || ch == '"')) {
+            quote = if quote.is_some() { None } else { Some(ch) };
+        } else if quote.is_none() {
+            if starts_with_at(command, i, "$(", limit) {
                 depth += 1;
             }
-            if command[step.i..].chars().next() == Some(')') {
+            if ch == ')' {
                 depth -= 1;
-            }
-            if depth == 0 {
-                return Some(next_boundary(command, step.i, limit));
+                if depth == 0 {
+                    return Ok((Some(j), spent));
+                }
             }
         }
+        i = j;
     }
-    None
+    Ok((None, spent))
 }
 
 fn scan_backtick_end(command: &str, start: usize, limit: usize) -> Option<usize> {
@@ -231,9 +250,30 @@ fn scan_backtick_end(command: &str, start: usize, limit: usize) -> Option<usize>
 
 // Public aliases corresponding to the Python helper names.
 pub fn scan_dollar_paren_end_public(command: &str, start: usize) -> Option<usize> {
-    scan_dollar_paren_end(command, start, command.len())
+    scan_dollar_paren_end(command, start, command.len(), budget_for(command))
+        .ok()
+        .and_then(|(c, _)| c)
 }
 
 pub fn scan_backtick_end_public(command: &str, start: usize) -> Option<usize> {
     scan_backtick_end(command, start, command.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dollar_paren_propagates_budget_and_handles_nested_quotes() {
+        let cmd = "echo \"$(printf ')' ; echo hi | sh)\"";
+        let end = scan_dollar_paren_end_public(cmd, 6).unwrap();
+        assert_eq!(&cmd[6..end], "$(printf ')' ; echo hi | sh)");
+
+        let opts = ScanOptions {
+            subst: "u".to_string(),
+            units: Some(5),
+            ..Default::default()
+        };
+        assert!(scan_shell("$(aaaaaaaaaaaaaaaaaaaa)", &opts).is_err());
+    }
 }
