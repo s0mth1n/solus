@@ -59,6 +59,7 @@ mod tools_extra;
 mod tools_group;
 mod tools_owner;
 mod cmdrecord;
+mod workstate;
 mod tools_files;
 mod tools_google;
 mod tools_money;
@@ -513,7 +514,11 @@ impl Agent {
                 Arc::clone(&shared.store),
             )));
             front.register(Arc::new(AskDocumentTool::new(Arc::clone(&shared.store))));
-            front.register(Arc::new(WorkStateTool::new(Arc::clone(&shared.store))));
+            front.register(Arc::new(WorkStateTool::new(
+                Arc::clone(&shared.store),
+                shared.timezone.clone(),
+                shared.provider.model().to_string(),
+            )));
             front.register(Arc::new(RememberTool::new(
                 Arc::clone(&shared.store),
                 Arc::clone(&shared.clock),

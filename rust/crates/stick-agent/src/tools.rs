@@ -1127,11 +1127,13 @@ impl Tool for AskDocumentTool {
 
 pub struct WorkStateTool {
     store: Arc<dyn Store>,
+    timezone: String,
+    model: String,
 }
 
 impl WorkStateTool {
-    pub fn new(store: Arc<dyn Store>) -> Self {
-        Self { store }
+    pub fn new(store: Arc<dyn Store>, timezone: String, model: String) -> Self {
+        Self { store, timezone, model }
     }
 }
 
@@ -1140,11 +1142,12 @@ impl Tool for WorkStateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "work_state".to_string(),
-            description: "Read current work state by kind (tasks, status, history).".to_string(),
+            description: format!("Read what Stick is doing and has done, or what is set up. One readout chosen by kind; nothing is changed. kinds: {}. For runs, give a scheduled job's id.", crate::workstate::KINDS),
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string"}
+                    "kind": {"type": "string"},
+                    "id": {"type": "string"}
                 },
                 "required": ["kind"]
             }),
@@ -1156,32 +1159,29 @@ impl Tool for WorkStateTool {
     }
 
     async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let kind = args
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("tasks")
-            .to_ascii_lowercase();
-        match kind.as_str() {
-            "history" => {
-                let rows = self.store.recent_tasks(10).unwrap_or_default();
-                if rows.is_empty() {
-                    return Ok(ToolOutput::ok("No recent tasks."));
-                }
-                let lines: Vec<String> = rows
-                    .iter()
-                    .map(|t| {
-                        let st = if t.status == "parked" {
-                            "parked (paused)"
-                        } else {
-                            t.status.as_str()
-                        };
-                        format!("{}: {st}", t.title)
-                    })
-                    .collect();
-                Ok(ToolOutput::ok(lines.join("\n")))
-            }
-            _ => Ok(ToolOutput::ok(format_jobs_status(self.store.as_ref()))),
-        }
+        let kind = args.get("kind").and_then(Value::as_str).unwrap_or("tasks");
+        let id = args.get("id").and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok()))
+        });
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let facts = crate::workstate::Facts {
+            store: self.store.as_ref(),
+            timezone: &self.timezone,
+            now,
+            paused: self.store.kv_get("auto_paused").ok().flatten().as_deref() == Some("1"),
+            model: &self.model,
+        };
+        Ok(match crate::workstate::readout(&facts, kind, id) {
+            Some(text) => ToolOutput::ok(text),
+            None => ToolOutput::err(format!(
+                "error: there is no {kind} readout. kinds: {}. Nothing was changed.",
+                crate::workstate::KINDS
+            )),
+        })
     }
 }
 
