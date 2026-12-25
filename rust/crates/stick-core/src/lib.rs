@@ -27,8 +27,9 @@ pub use types::{
     AccessMode, AuditRow, BudgetCap, Button, ChatRequest, ChatResponse, ChannelError, DecisionRow,
     DeliveryRow, DocumentChunk, FactHistoryChain, FactHistoryEntry, HeldMessageRow, HistoryRow,
     InboundEvent, InboundKind, KeyOutEvent, MemoryRow, MemoryWriteOutcome, MemoryWriteRequest,
-    Message, OutboundMessage, ProviderError, RecallConflict, RecallExplain, RecallOptions,
-    ReminderRow, Role, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, ScoredFact, SendReceipt,
-    SentFileRow, SourceEntry, StoreError, TaskEvent, TaskNote, TaskRow, ToolCall, ToolContext,
-    ToolError, ToolOutput, ToolSpec, Usage, UsageDayRow, UsageDayTotal, UsageProviderRow,
+    Message, OutboundMessage, PhotoCacheRow, ProviderError, RecallConflict, RecallExplain,
+    RecallOptions, ReminderRow, Role, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow,
+    ScoredFact, SendReceipt, SentFileRow, SourceEntry, StoreError, TaskEvent, TaskNote, TaskRow,
+    ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage, UsageDayRow, UsageDayTotal,
+    UsageProviderRow, WatchRow,
 };

@@ -147,6 +147,25 @@ pub struct Config {
     pub tool_deny: Vec<String>,
     pub public_base_url: String,
     pub approval_mode: String,
+    // Phase 6: web search, browser, voice, and MCP config paths (all optional).
+    pub search_chain: Vec<String>,
+    pub search_results_max: usize,
+    pub search_keenable_url: String,
+    pub search_searxng_url: String,
+    pub browser_enabled: bool,
+    pub browser_endpoint: String,
+    pub browser_max_contexts: usize,
+    pub asr_engine: String,
+    pub asr_language: String,
+    pub asr_prompt: String,
+    pub voice_max_mb: u64,
+    pub voice_max_seconds: u64,
+    pub tts_base_url: String,
+    pub tts_key_env: String,
+    pub tts_model: String,
+    pub speech_chunk_chars: usize,
+    pub speech_max_notes: usize,
+    pub mcp_config_path: String,
     pub loaded_from: Option<PathBuf>,
     /// Secrets carried in JSON config `env:` maps, registered with redactor.
     pub env_overrides: BTreeMap<String, String>,
@@ -336,6 +355,74 @@ impl Config {
             .trim_end_matches('/')
             .to_string();
 
+        let search_cfg = obj.get("search").and_then(Value::as_object);
+        let browser_cfg = obj.get("browser").and_then(Value::as_object);
+        let voice_cfg = obj.get("voice").and_then(Value::as_object);
+        let mcp_cfg = obj.get("mcp").and_then(Value::as_object);
+        let search_chain_raw = str_list(search_cfg, "chain");
+        let search_chain = if search_chain_raw.is_empty() {
+            vec!["ddgs".to_string(), "keenable".to_string()]
+        } else {
+            search_chain_raw
+        };
+        let search_results_max = search_cfg
+            .map(|m| get_u64(m, "results_max", 6))
+            .unwrap_or(6)
+            .clamp(1, 20) as usize;
+        let search_keenable_url = search_cfg
+            .map(|m| get_str(m, "keenable_url", ""))
+            .unwrap_or_default();
+        let search_searxng_url = search_cfg
+            .map(|m| get_str(m, "searxng_url", ""))
+            .unwrap_or_default();
+        let browser_enabled = browser_cfg
+            .and_then(|m| m.get("enabled"))
+            .map(|v| flag_value(v, false))
+            .unwrap_or(false);
+        let browser_endpoint = browser_cfg
+            .map(|m| get_str(m, "endpoint", ""))
+            .unwrap_or_default();
+        let browser_max_contexts = browser_cfg
+            .map(|m| get_u64(m, "max_contexts", 2))
+            .unwrap_or(2) as usize;
+        let asr_engine = voice_cfg
+            .map(|m| get_str(m, "asr_engine", ""))
+            .unwrap_or_default();
+        let asr_language = voice_cfg
+            .map(|m| get_str(m, "asr_language", ""))
+            .unwrap_or_default();
+        let asr_prompt = voice_cfg
+            .map(|m| get_str(m, "asr_prompt", ""))
+            .unwrap_or_default();
+        let voice_max_mb = voice_cfg
+            .map(|m| get_u64(m, "max_mb", 25))
+            .unwrap_or(25)
+            .max(1);
+        let voice_max_seconds = voice_cfg
+            .map(|m| get_u64(m, "max_seconds", 1800))
+            .unwrap_or(1800)
+            .max(10);
+        let tts_base_url = voice_cfg
+            .map(|m| get_str(m, "tts_base_url", ""))
+            .unwrap_or_default();
+        let tts_key_env = voice_cfg
+            .map(|m| get_str(m, "tts_key_env", ""))
+            .unwrap_or_default();
+        let tts_model = voice_cfg
+            .map(|m| get_str(m, "tts_model", ""))
+            .unwrap_or_default();
+        let speech_chunk_chars = voice_cfg
+            .map(|m| get_u64(m, "speech_chunk_chars", 600))
+            .unwrap_or(600)
+            .max(120) as usize;
+        let speech_max_notes = voice_cfg
+            .map(|m| get_u64(m, "speech_max_notes", 3))
+            .unwrap_or(3)
+            .clamp(1, 10) as usize;
+        let mcp_config_path = mcp_cfg
+            .map(|m| get_str(m, "config", ""))
+            .unwrap_or_default();
+
         let cfg = Self {
             deployment: get_str(obj, "deployment", ""),
             telegram_on,
@@ -392,6 +479,24 @@ impl Config {
             tool_deny,
             public_base_url,
             approval_mode,
+            search_chain,
+            search_results_max,
+            search_keenable_url,
+            search_searxng_url,
+            browser_enabled,
+            browser_endpoint,
+            browser_max_contexts,
+            asr_engine,
+            asr_language,
+            asr_prompt,
+            voice_max_mb,
+            voice_max_seconds,
+            tts_base_url,
+            tts_key_env,
+            tts_model,
+            speech_chunk_chars,
+            speech_max_notes,
+            mcp_config_path,
             loaded_from: None,
             env_overrides,
         };

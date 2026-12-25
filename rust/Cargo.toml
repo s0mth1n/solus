@@ -2,10 +2,13 @@
 resolver = "2"
 members = [
     "crates/stick-core",
+    "crates/stick-web",
     "crates/stick-safety",
     "crates/stick-store",
     "crates/stick-llm",
     "crates/stick-telegram",
+    "crates/stick-media",
+    "crates/stick-integrations",
     "crates/stick-agent",
     "crates/stick",
 ]
@@ -27,10 +30,13 @@ thiserror = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "io-util"] }
 
 stick-core = { path = "crates/stick-core" }
+stick-web = { path = "crates/stick-web" }
 stick-safety = { path = "crates/stick-safety" }
 stick-store = { path = "crates/stick-store" }
 stick-llm = { path = "crates/stick-llm" }
 stick-telegram = { path = "crates/stick-telegram" }
+stick-media = { path = "crates/stick-media" }
+stick-integrations = { path = "crates/stick-integrations" }
 stick-agent = { path = "crates/stick-agent" }
 
 [profile.release]

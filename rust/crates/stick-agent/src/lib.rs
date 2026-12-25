@@ -22,6 +22,7 @@ pub mod codepatch;
 pub mod compact;
 pub mod confinement;
 pub mod cron;
+pub mod delivery;
 pub mod editset;
 pub mod evidence;
 pub mod figures;
@@ -39,6 +40,8 @@ pub mod shellrun;
 pub mod sources;
 pub mod tools;
 pub mod unconfined;
+pub mod watches;
+pub mod web_tools;
 
 use async_trait::async_trait;
 use guard::{
@@ -166,6 +169,7 @@ struct AgentShared {
     schedule_runs: Mutex<HashSet<i64>>,
     loop_registry: Option<loops::LoopRegistry>,
     mono_epoch: std::time::Instant,
+    web_runtime: Arc<web_tools::WebRuntime>,
 }
 
 impl AgentShared {
@@ -310,6 +314,19 @@ impl Agent {
         worker_reg.register(Arc::new(HistorySearchTool::new(Arc::clone(&store))));
 
         let data_dir_s = store.data_dir().to_string_lossy().into_owned();
+        let web_runtime = Arc::new(web_tools::WebRuntime::system(
+            Arc::clone(&store),
+            Arc::clone(&clock),
+            Vec::new(),
+            Vec::new(),
+        ));
+        worker_reg.register(Arc::new(web_tools::WebSearchTool::new(Arc::clone(&web_runtime))));
+        worker_reg.register(Arc::new(web_tools::WebFetchTool::new(Arc::clone(&web_runtime))));
+        worker_reg.register(Arc::new(web_tools::WebResearchTool::new(Arc::clone(&web_runtime))));
+        worker_reg.register(Arc::new(web_tools::WorldFactsTool::new(
+            Arc::clone(&clock),
+            "UTC".to_string(),
+        )));
         let shared = Arc::new(AgentShared {
             history_limit: history_limit.max(1),
             front_max_steps: DEFAULT_FRONT_MAX_STEPS,
@@ -358,6 +375,7 @@ impl Agent {
             schedule_runs: Mutex::new(HashSet::new()),
             loop_registry: None,
             mono_epoch: std::time::Instant::now(),
+            web_runtime,
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -462,6 +480,29 @@ impl Agent {
                 Arc::clone(&shared.store),
                 Arc::clone(&shared.clock),
             )));
+            front.register(Arc::new(web_tools::WebSearchTool::new(Arc::clone(
+                &shared.web_runtime,
+            ))));
+            front.register(Arc::new(web_tools::WebFetchTool::new(Arc::clone(
+                &shared.web_runtime,
+            ))));
+            front.register(Arc::new(web_tools::WebResearchTool::new(Arc::clone(
+                &shared.web_runtime,
+            ))));
+            front.register(Arc::new(web_tools::WorldFactsTool::new(
+                Arc::clone(&shared.clock),
+                shared.timezone.clone(),
+            )));
+            front.register(Arc::new(watches::WatchAddTool::new(
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+            )));
+            front.register(Arc::new(watches::WatchListTool::new(Arc::clone(
+                &shared.store,
+            ))));
+            front.register(Arc::new(watches::WatchStopTool::new(Arc::clone(
+                &shared.store,
+            ))));
         }
 
         Self { shared }
@@ -702,6 +743,33 @@ impl Agent {
         tick_brief_inner(&self.shared).await
     }
 
+    /// Check due page watches and deliver any real (noise-masked) changes or rule hits.
+    pub async fn tick_watches(&self) -> usize {
+        let now = self.shared.clock.now_unix();
+        let alerts = watches::tick_watches(
+            self.shared.store.as_ref(),
+            &self.shared.web_runtime.egress,
+            &self.shared.web_runtime.allowed_hosts,
+            now,
+        )
+        .await;
+        let count = alerts.len();
+        for (_wid, msg) in alerts {
+            let _ = autonomous_say_inner(&self.shared, &msg, "watch", None, None).await;
+        }
+        count
+    }
+
+    pub fn with_web_runtime(self, rt: Arc<web_tools::WebRuntime>) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_web_runtime must be called before cloning or running Agent")
+        });
+        inner.web_runtime = rt;
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
     /// Sample memory pressure and announce any state change once (VISION V54, V55).
     pub async fn tick_mempressure(&self) -> Option<mempressure::MemState> {
         let guard = self.shared.mem_guard.as_ref()?;
@@ -861,9 +929,9 @@ impl Agent {
             let interval_s = sh_outer.heartbeat_minutes * 60;
             handles.push(loops::spawn_supervised(
                 "heartbeat",
-                reg,
+                reg.clone(),
                 clock,
-                shutdown,
+                shutdown.clone(),
                 5,
                 move |r, sd| {
                     let sh = Arc::clone(&sh_outer);
@@ -893,6 +961,46 @@ impl Agent {
                             tokio::select! {
                                 _ = sd.notified() => return Ok(()),
                                 _ = sh.clock.sleep(Duration::from_secs(interval_s.min(300))) => {}
+                            }
+                        }
+                    }
+                },
+            ));
+        }
+
+        // 5. page watch loop (every 60s)
+        {
+            let sh_outer = Arc::clone(&self.shared);
+            let clock = Arc::clone(&sh_outer.clock);
+            handles.push(loops::spawn_supervised(
+                "watches",
+                reg,
+                clock,
+                shutdown,
+                10,
+                move |r, sd| {
+                    let sh = Arc::clone(&sh_outer);
+                    async move {
+                        loop {
+                            if sd.is_set() {
+                                return Ok(());
+                            }
+                            let now = sh.clock.now_unix();
+                            r.beat("watches", now);
+                            let alerts = watches::tick_watches(
+                                sh.store.as_ref(),
+                                &sh.web_runtime.egress,
+                                &sh.web_runtime.allowed_hosts,
+                                now,
+                            )
+                            .await;
+                            for (_wid, msg) in alerts {
+                                let _ = autonomous_say_inner(&sh, &msg, "watch", None, None).await;
+                            }
+                            r.waiting("watches", "waiting for next watch poll", Some(60.0));
+                            tokio::select! {
+                                _ = sd.notified() => return Ok(()),
+                                _ = sh.clock.sleep(Duration::from_secs(60)) => {}
                             }
                         }
                     }
@@ -1199,6 +1307,34 @@ impl Agent {
                     return;
                 }
             }
+        }
+
+        // 1c. Deterministic stop-watching interception before any model call.
+        if let Some(target) = watches::match_stop_watch(raw_text, ev.is_forwarded()) {
+            let stopped = watches::stop_matching_watches(self.shared.store.as_ref(), &target);
+            let reply = if stopped.is_empty() {
+                format!("No active watch matched '{target}'.")
+            } else {
+                let names: Vec<String> = stopped
+                    .iter()
+                    .map(|w| w.topic.clone().unwrap_or_else(|| w.url.clone()))
+                    .collect();
+                format!("Stopped watching: {}.", names.join(", "))
+            };
+            let _ = self
+                .shared
+                .store
+                .add_message(CHAT_SESSION, "user", raw_text, ev.message_id, now);
+            send_and_record(
+                &self.shared,
+                ev.chat_id,
+                ev.message_id,
+                ev.thread_id,
+                &reply,
+                true,
+            )
+            .await;
+            return;
         }
 
         // 2. Telegram /help answers in plain words and lists no commands.
@@ -3696,6 +3832,19 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
         worker.register(Arc::new(EditSetTool::new(shared.deny_cfg.clone())));
         worker.register(Arc::new(UndoTaskTool));
         worker.register(Arc::new(ExplainCommandTool));
+        worker.register(Arc::new(web_tools::WebSearchTool::new(Arc::clone(
+            &shared.web_runtime,
+        ))));
+        worker.register(Arc::new(web_tools::WebFetchTool::new(Arc::clone(
+            &shared.web_runtime,
+        ))));
+        worker.register(Arc::new(web_tools::WebResearchTool::new(Arc::clone(
+            &shared.web_runtime,
+        ))));
+        worker.register(Arc::new(web_tools::WorldFactsTool::new(
+            Arc::clone(&shared.clock),
+            shared.timezone.clone(),
+        )));
     }
     let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
     front.with_deny_config(shared.deny_cfg.clone());
@@ -3749,6 +3898,19 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     )));
     front.register(Arc::new(IncidentsListTool::new(
         Arc::clone(&shared.store),
+        shared.timezone.clone(),
+    )));
+    front.register(Arc::new(web_tools::WebSearchTool::new(Arc::clone(
+        &shared.web_runtime,
+    ))));
+    front.register(Arc::new(web_tools::WebFetchTool::new(Arc::clone(
+        &shared.web_runtime,
+    ))));
+    front.register(Arc::new(web_tools::WebResearchTool::new(Arc::clone(
+        &shared.web_runtime,
+    ))));
+    front.register(Arc::new(web_tools::WorldFactsTool::new(
+        Arc::clone(&shared.clock),
         shared.timezone.clone(),
     )));
 }

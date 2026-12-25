@@ -11,6 +11,7 @@ pub mod memory;
 pub mod memory_rules;
 pub mod migrations;
 pub mod ops;
+pub mod phase6;
 pub mod provenance;
 pub mod rollup;
 pub mod schema;
@@ -25,9 +26,10 @@ use std::sync::Mutex;
 use stick_core::redact::redact_literals;
 use stick_core::{
     AuditRow, DecisionRow, DeliveryRow, DocumentChunk, FactHistoryChain, HeldMessageRow,
-    HistoryRow, MemoryRow, MemoryWriteOutcome, MemoryWriteRequest, RecallExplain, RecallOptions,
-    ReminderRow, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, SentFileRow, Store, StoreError,
-    TaskEvent, TaskNote, TaskRow, UsageDayRow, UsageDayTotal, UsageProviderRow,
+    HistoryRow, MemoryRow, MemoryWriteOutcome, MemoryWriteRequest, PhotoCacheRow, RecallExplain,
+    RecallOptions, ReminderRow, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, SentFileRow,
+    Store, StoreError, TaskEvent, TaskNote, TaskRow, UsageDayRow, UsageDayTotal, UsageProviderRow,
+    WatchRow,
 };
 
 const WAL_AUTOCHECKPOINT_PAGES: i64 = 1000;
@@ -1381,6 +1383,116 @@ impl Store for SqliteStore {
                 .map_err(|e| StoreError::Sqlite(e.to_string()))?;
             Ok(changed > 0)
         })
+    }
+
+    fn watch_add(
+        &self,
+        url: &str,
+        mode: &str,
+        pattern: Option<&str>,
+        every_seconds: i64,
+        next_due: f64,
+        action: Option<&str>,
+        cooldown_seconds: i64,
+        fire_each: bool,
+        kind: &str,
+        topic: Option<&str>,
+        ignore_text: Option<&str>,
+        focus_text: Option<&str>,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.watch_add_impl(
+            url,
+            mode,
+            pattern,
+            every_seconds,
+            next_due,
+            action,
+            cooldown_seconds,
+            fire_each,
+            kind,
+            topic,
+            ignore_text,
+            focus_text,
+            now,
+        )
+    }
+
+    fn watch_get(&self, id: i64) -> Result<Option<WatchRow>, StoreError> {
+        self.watch_get_impl(id)
+    }
+
+    fn watches_active(&self) -> Result<Vec<WatchRow>, StoreError> {
+        self.watches_active_impl()
+    }
+
+    fn watches_due(&self, now: f64) -> Result<Vec<WatchRow>, StoreError> {
+        self.watches_due_impl(now)
+    }
+
+    fn watch_update_state(
+        &self,
+        id: i64,
+        state: Option<&str>,
+        last_text: Option<&str>,
+        last_status: i64,
+        failures: i64,
+        next_due: f64,
+        last_fired: Option<f64>,
+    ) -> Result<(), StoreError> {
+        self.watch_update_state_impl(id, state, last_text, last_status, failures, next_due, last_fired)
+    }
+
+    fn watch_stop(&self, id: i64) -> Result<bool, StoreError> {
+        self.watch_stop_impl(id)
+    }
+
+    fn search_cache_get(&self, qkey: &str, min_ts: f64) -> Result<Option<String>, StoreError> {
+        self.search_cache_get_impl(qkey, min_ts)
+    }
+
+    fn search_cache_put(&self, qkey: &str, body: &str, now: f64) -> Result<(), StoreError> {
+        self.search_cache_put_impl(qkey, body, now)
+    }
+
+    fn search_cache_prune(
+        &self,
+        max_age_s: f64,
+        max_rows: usize,
+        now: f64,
+    ) -> Result<usize, StoreError> {
+        self.search_cache_prune_impl(max_age_s, max_rows, now)
+    }
+
+    fn photo_cache_keep(
+        &self,
+        path: &str,
+        conversation: &str,
+        message_id: Option<&str>,
+        bytes: i64,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        self.photo_cache_keep_impl(path, conversation, message_id, bytes, now)
+    }
+
+    fn photo_cache_list(&self, conversation: Option<&str>) -> Result<Vec<PhotoCacheRow>, StoreError> {
+        self.photo_cache_list_impl(conversation)
+    }
+
+    fn photo_cache_delete(&self, path: &str) -> Result<bool, StoreError> {
+        self.photo_cache_delete_impl(path)
+    }
+
+    fn photo_message_live(&self, message_id: &str) -> Result<bool, StoreError> {
+        self.photo_message_live_impl(message_id)
+    }
+
+    fn delete_document_chunks(&self, document: &str) -> Result<usize, StoreError> {
+        self.delete_document_chunks_impl(document)
+    }
+
+    fn document_all_names(&self) -> Result<Vec<(String, String, f64)>, StoreError> {
+        self.document_all_names_impl()
     }
 }
 

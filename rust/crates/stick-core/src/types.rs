@@ -792,3 +792,39 @@ pub struct KeyOutEvent {
     pub reason: String,
     pub fallback: Option<String>,
 }
+
+// ---- Phase 6: page watches & photo cache ----
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WatchRow {
+    pub id: i64,
+    pub action: Option<String>,
+    pub url: String,
+    pub mode: String,
+    pub pattern: Option<String>,
+    pub state: Option<String>,
+    pub failures: i64,
+    pub every_seconds: i64,
+    pub next_due: f64,
+    pub active: bool,
+    pub cooldown_seconds: i64,
+    pub last_fired: f64,
+    pub fire_each: bool,
+    pub kind: String,
+    pub topic: Option<String>,
+    pub last_text: Option<String>,
+    pub last_status: i64,
+    pub ignore_text: Option<String>,
+    pub focus_text: Option<String>,
+    pub created: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhotoCacheRow {
+    pub id: i64,
+    pub path: String,
+    pub conversation: String,
+    pub message_id: Option<String>,
+    pub bytes: i64,
+    pub added: f64,
+}

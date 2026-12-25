@@ -7,7 +7,7 @@ use crate::types::{
     MemoryWriteOutcome, MemoryWriteRequest, OutboundMessage, ProviderError, RecallExplain,
     RecallOptions, ReminderRow, ScheduleIncidentRow, ScheduleRow, ScheduleRunRow, SendReceipt,
     SentFileRow, StoreError, TaskEvent, TaskNote, TaskRow, ToolContext, ToolError, ToolOutput,
-    ToolSpec, UsageDayRow, UsageDayTotal, UsageProviderRow,
+    ToolSpec, UsageDayRow, UsageDayTotal, UsageProviderRow, WatchRow, PhotoCacheRow,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -500,5 +500,120 @@ pub trait Store: Send + Sync {
     fn rule_revoke(&self, action_key: &str) -> Result<bool, StoreError> {
         let _ = action_key;
         Ok(false)
+    }
+
+    // ---- Phase 6: watches, search cache, photo cache, doc re-indexing ----
+    #[allow(clippy::too_many_arguments)]
+    fn watch_add(
+        &self,
+        url: &str,
+        mode: &str,
+        pattern: Option<&str>,
+        every_seconds: i64,
+        next_due: f64,
+        action: Option<&str>,
+        cooldown_seconds: i64,
+        fire_each: bool,
+        kind: &str,
+        topic: Option<&str>,
+        ignore_text: Option<&str>,
+        focus_text: Option<&str>,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (
+            url,
+            mode,
+            pattern,
+            every_seconds,
+            next_due,
+            action,
+            cooldown_seconds,
+            fire_each,
+            kind,
+            topic,
+            ignore_text,
+            focus_text,
+            now,
+        );
+        Err(StoreError::Sqlite("watches not supported".to_string()))
+    }
+    fn watch_get(&self, id: i64) -> Result<Option<WatchRow>, StoreError> {
+        let _ = id;
+        Ok(None)
+    }
+    fn watches_active(&self) -> Result<Vec<WatchRow>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn watches_due(&self, now: f64) -> Result<Vec<WatchRow>, StoreError> {
+        let _ = now;
+        Ok(Vec::new())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn watch_update_state(
+        &self,
+        id: i64,
+        state: Option<&str>,
+        last_text: Option<&str>,
+        last_status: i64,
+        failures: i64,
+        next_due: f64,
+        last_fired: Option<f64>,
+    ) -> Result<(), StoreError> {
+        let _ = (id, state, last_text, last_status, failures, next_due, last_fired);
+        Ok(())
+    }
+    fn watch_stop(&self, id: i64) -> Result<bool, StoreError> {
+        let _ = id;
+        Ok(false)
+    }
+
+    fn search_cache_get(&self, qkey: &str, min_ts: f64) -> Result<Option<String>, StoreError> {
+        let _ = (qkey, min_ts);
+        Ok(None)
+    }
+    fn search_cache_put(&self, qkey: &str, body: &str, now: f64) -> Result<(), StoreError> {
+        let _ = (qkey, body, now);
+        Ok(())
+    }
+    fn search_cache_prune(
+        &self,
+        max_age_s: f64,
+        max_rows: usize,
+        now: f64,
+    ) -> Result<usize, StoreError> {
+        let _ = (max_age_s, max_rows, now);
+        Ok(0)
+    }
+
+    fn photo_cache_keep(
+        &self,
+        path: &str,
+        conversation: &str,
+        message_id: Option<&str>,
+        bytes: i64,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let _ = (path, conversation, message_id, bytes, now);
+        Err(StoreError::Sqlite("photo_cache not supported".to_string()))
+    }
+    fn photo_cache_list(&self, conversation: Option<&str>) -> Result<Vec<PhotoCacheRow>, StoreError> {
+        let _ = conversation;
+        Ok(Vec::new())
+    }
+    fn photo_cache_delete(&self, path: &str) -> Result<bool, StoreError> {
+        let _ = path;
+        Ok(false)
+    }
+    fn photo_message_live(&self, message_id: &str) -> Result<bool, StoreError> {
+        let _ = message_id;
+        Ok(false)
+    }
+
+    fn delete_document_chunks(&self, document: &str) -> Result<usize, StoreError> {
+        let _ = document;
+        Ok(0)
+    }
+    fn document_all_names(&self) -> Result<Vec<(String, String, f64)>, StoreError> {
+        Ok(Vec::new())
     }
 }

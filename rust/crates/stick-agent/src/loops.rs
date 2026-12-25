@@ -77,6 +77,13 @@ pub fn default_specs(jobs_poll_s: u64, heartbeat_minutes: u64, budget_minutes: u
             stale_s: 180.0,
             period_s: 30.0,
         },
+        LoopSpec {
+            name: "watches",
+            label: "the page watcher",
+            does: "checks watched web pages and conditions",
+            stale_s: 300.0,
+            period_s: 60.0,
+        },
     ];
     if heartbeat_minutes > 0 {
         specs.push(LoopSpec {

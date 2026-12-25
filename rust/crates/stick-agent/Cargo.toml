@@ -10,7 +10,10 @@ regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 stick-core.workspace = true
+stick-integrations.workspace = true
+stick-media.workspace = true
 stick-safety.workspace = true
+stick-web.workspace = true
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]

@@ -109,7 +109,7 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [ ] V46 **A stored copy whose origin cannot answer the question is not evidence.**  
       code: stick-agent/src/lookup.rs::origin_of; stick-agent/src/lookup.rs::decide  test: stick-agent/tests/phase3.rs::test_v46_v47_origin_rules_and_research_presentation (pending cargo test run)
 - [ ] V47 **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.  
-      code: stick-agent/src/research.rs::format_research_answer; stick-agent/src/research.rs::check_research_claims; stick-agent/src/figures.rs::figures  test: stick-agent/tests/phase3.rs::test_v46_v47_origin_rules_and_research_presentation (pending cargo test run)
+      code: stick-agent/src/research.rs::format_research_answer; stick-agent/src/research.rs::check_research_claims; stick-agent/src/figures.rs::figures; stick-agent/src/web_tools.rs::WebRuntime::research  test: stick-agent/tests/phase3.rs::test_v46_v47_origin_rules_and_research_presentation; stick-agent/tests/phase6.rs::live_stick_web_search_cache_fetch_and_research (pending cargo test run)
 - [ ] V48 **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it.  
       code: stick-agent/src/evidence.rs::likeliest_reading; stick-agent/src/evidence.rs::is_destructive_order; stick-agent/src/evidence.rs::missing_referent; stick-agent/src/lib.rs::handle_message  test: stick-agent/tests/phase3.rs::test_v48_likeliest_reading_destructive_guard_and_correction_fold (pending cargo test run)
 - [ ] V49 **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.  
@@ -135,13 +135,13 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 - [x] V58 **Each job writes in its own folder,** so two jobs running at once cannot see each other's files.  
       code: stick-agent/src/lib.rs::delegate_inner; stick-agent/src/tools.rs::confine_to_work_dir  test: stick-agent/tests/phase2.rs::test_v58_each_job_writes_in_its_own_folder_isolated
 - [ ] V59 **A file keeps the name it has on disk.** Only a junk scratch name takes the job's title.  
-      code: -  test: -
+      code: stick-agent/src/delivery.rs::is_scratch_name; stick-agent/src/delivery.rs::display_filename  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
 - [ ] V60 **A file message always carries its own text,** documents go one per message, photos as one album, and a zip only when he asked for one.  
-      code: -  test: -
+      code: stick-agent/src/delivery.rs::plan_file_delivery  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
 - [ ] V61 **Nothing outside the working folder is sent,** and no path reaches a spoken line.  
-      code: stick-agent/src/tools.rs::confine_to_work_dir; stick-agent/src/guard.rs::clean_visible  test: - (half-done: clean_visible leaves relative paths like out/w34/r.md and outbound file delivery is not yet built)
+      code: stick-agent/src/tools.rs::confine_to_work_dir; stick-agent/src/delivery.rs::ensure_inside_workdir; stick-agent/src/delivery.rs::spoken_safe  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
 - [ ] V62 **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.  
-      code: -  test: -
+      code: stick-agent/src/delivery.rs::finalize_file_delivery  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
 - [ ] V63 **A keep-going loop runs until it is told to stop,** and leaves a checkpoint behind so a restart does not lose the thread.  
       code: -  test: -
 - [ ] V64 **A standing rule is stated once when it is made,** then applied without asking again.  
