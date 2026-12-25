@@ -87,6 +87,24 @@ pub trait Channel: Send + Sync {
             message: "this channel cannot fetch files".to_string(),
         })
     }
+    /// Send 2 to 10 pictures as one album. Without album support each goes
+    /// on its own.
+    async fn send_album(
+        &self,
+        chat_id: i64,
+        paths: &[std::path::PathBuf],
+        reply_to: Option<i64>,
+        thread_id: Option<i64>,
+    ) -> Result<SendReceipt, ChannelError> {
+        let mut last = Err(ChannelError::Api {
+            code: None,
+            message: "there is nothing to send".to_string(),
+        });
+        for path in paths {
+            last = Ok(self.send_file(chat_id, path, reply_to, thread_id).await?);
+        }
+        last
+    }
     /// Send a file from disk as a document, or as a voice note.
     async fn send_file(
         &self,

@@ -4851,21 +4851,82 @@ async fn send_produced(
     task_id: Option<i64>,
 ) {
     const MAX_SEND: u64 = 50 * 1024 * 1024;
+    const MAX_PHOTO: u64 = 10 * 1024 * 1024;
     let Ok(root) = folder.canonicalize() else {
         return;
     };
+    let title = task_id
+        .and_then(|id| shared.store.task_get(id).ok().flatten())
+        .map(|t| t.title);
+    let mut photos: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut singles: Vec<(String, Result<std::path::PathBuf, String>)> = Vec::new();
     for name in names.iter().filter(|n| !n.starts_with("__delegated__:")) {
+        let mut size = 0;
         let checked = match root.join(name).canonicalize() {
             Ok(path) if path.starts_with(&root) => match std::fs::metadata(&path) {
                 Ok(m) if !m.is_file() => Err("it is not a file".to_string()),
                 Ok(m) if m.len() == 0 => Err("it is empty".to_string()),
                 Ok(m) if m.len() > MAX_SEND => Err("it is over Telegram's 50 MB limit".to_string()),
-                Ok(_) => Ok(path),
+                Ok(m) => {
+                    size = m.len();
+                    Ok(path)
+                }
                 Err(e) => Err(e.to_string()),
             },
             Ok(_) => Err("it points outside its folder".to_string()),
             Err(_) => Err("it is no longer on disk".to_string()),
         };
+        // A scratch name is replaced by the job's title (VISION V59).
+        let checked = checked.map(|path| match &title {
+            Some(title) => delivery::renamed_for_sending(&path, &root, title),
+            None => path,
+        });
+        let photo = matches!(
+            checked.as_ref().ok().and_then(|p| p.extension()).and_then(|e| e.to_str()),
+            Some("jpg" | "jpeg" | "png" | "webp")
+        );
+        match checked {
+            Ok(path) if photo && size <= MAX_PHOTO => photos.push((name.clone(), path)),
+            other => singles.push((name.clone(), other)),
+        }
+    }
+    let log = |name: &str, path: &std::path::Path, kind: &str, sent| {
+        delivery::finalize_file_delivery(
+            shared.store.as_ref(),
+            kind,
+            name,
+            path,
+            sent,
+            task_id,
+            shared.clock.now_unix(),
+        )
+    };
+    // Several pictures are one album (VISION V60); a lone one is a document,
+    // which keeps it at full quality.
+    if photos.len() == 1 {
+        singles.extend(photos.drain(..).map(|(n, p)| (n, Ok(p))));
+    }
+    for batch in photos.chunks(10) {
+        let paths: Vec<std::path::PathBuf> = batch.iter().map(|(_, p)| p.clone()).collect();
+        let sent = if paths.len() == 1 {
+            shared.channel.send_file(chat_id, &paths[0], reply_to, thread_id).await
+        } else {
+            shared.channel.send_album(chat_id, &paths, reply_to, thread_id).await
+        };
+        let sent = sent
+            .map(|r| r.message_id.map(|m| m.to_string()))
+            .map_err(|e| e.to_string());
+        let mut failed = None;
+        for (name, path) in batch {
+            if let Err(line) = log(name, path, "photo", sent.clone()) {
+                failed = Some(line);
+            }
+        }
+        if let Some(line) = failed {
+            send_and_record(shared, chat_id, reply_to, thread_id, &format!("{line}."), true).await;
+        }
+    }
+    for (name, checked) in singles {
         let (path, sent) = match checked {
             Ok(path) => {
                 let sent = match shared.channel.send_file(chat_id, &path, reply_to, thread_id).await {
@@ -4874,17 +4935,9 @@ async fn send_produced(
                 };
                 (path, sent)
             }
-            Err(why) => (root.join(name), Err(why)),
+            Err(why) => (root.join(&name), Err(why)),
         };
-        if let Err(line) = delivery::finalize_file_delivery(
-            shared.store.as_ref(),
-            "document",
-            name,
-            &path,
-            sent,
-            task_id,
-            shared.clock.now_unix(),
-        ) {
+        if let Err(line) = log(&name, &path, "document", sent) {
             send_and_record(shared, chat_id, reply_to, thread_id, &format!("{line}."), true).await;
         }
     }

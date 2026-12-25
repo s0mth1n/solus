@@ -46,6 +46,44 @@ pub struct TelegramClient {
 }
 
 impl TelegramClient {
+    async fn upload(
+        &self,
+        method: &str,
+        form: reqwest::multipart::Form,
+    ) -> Result<SendReceipt, ChannelError> {
+        let failed = |e: reqwest::Error| ChannelError::Transport {
+            never_left: e.is_connect(),
+            message: redact_literals(&e.without_url().to_string()),
+        };
+        let resp = self
+            .client
+            .post(self.url(method))
+            .timeout(std::time::Duration::from_secs(180))
+            .multipart(form)
+            .send()
+            .await
+            .map_err(failed)?;
+        let status = resp.status().as_u16();
+        let data: Value = resp.json().await.map_err(failed)?;
+        if !data.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            let why = data.get("description").and_then(Value::as_str).unwrap_or("refused");
+            return Err(ChannelError::Api {
+                code: Some(status),
+                message: redact_literals(why),
+            });
+        }
+        // An album answers with a list of messages.
+        Ok(SendReceipt {
+            message_id: data
+                .pointer("/result/message_id")
+                .or_else(|| data.pointer("/result/0/message_id"))
+                .and_then(Value::as_i64),
+            ambiguous: false,
+            chunks_sent: 1,
+            queued_tail: false,
+        })
+    }
+
     pub fn new(
         api_base: impl Into<String>,
         token: impl Into<String>,
@@ -535,29 +573,48 @@ impl Channel for TelegramClient {
             never_left: e.is_connect(),
             message: redact_literals(&e.without_url().to_string()),
         };
-        let resp = self
-            .client
-            .post(self.url(method))
-            .timeout(std::time::Duration::from_secs(180))
-            .multipart(form)
-            .send()
-            .await
-            .map_err(failed)?;
-        let status = resp.status().as_u16();
-        let data: Value = resp.json().await.map_err(failed)?;
-        if !data.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-            let why = data.get("description").and_then(Value::as_str).unwrap_or("refused");
-            return Err(ChannelError::Api {
-                code: Some(status),
-                message: redact_literals(why),
-            });
+        self.upload(method, form).await
+    }
+
+    async fn send_album(
+        &self,
+        chat_id: i64,
+        paths: &[std::path::PathBuf],
+        reply_to: Option<i64>,
+        thread_id: Option<i64>,
+    ) -> Result<SendReceipt, ChannelError> {
+        let mut form = reqwest::multipart::Form::new().text("chat_id", chat_id.to_string());
+        let mut media = Vec::new();
+        for (i, path) in paths.iter().enumerate() {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("photo{i}"));
+            let bytes = std::fs::read(path).map_err(|e| ChannelError::Api {
+                code: None,
+                message: format!("could not read {name}: {e}"),
+            })?;
+            let field = format!("f{i}");
+            media.push(json!({"type": "photo", "media": format!("attach://{field}")}));
+            form = form.part(field, reqwest::multipart::Part::bytes(bytes).file_name(name));
         }
-        Ok(SendReceipt {
-            message_id: data.pointer("/result/message_id").and_then(Value::as_i64),
-            ambiguous: false,
-            chunks_sent: 1,
-            queued_tail: false,
-        })
+        // The album carries its own text: the names he reads (VISION V60).
+        if let Some(first) = media.first_mut() {
+            let names: Vec<String> = paths
+                .iter()
+                .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .collect();
+            first["caption"] = Value::String(redact_literals(&names.join(", ")));
+        }
+        form = form.text("media", Value::Array(media).to_string());
+        if let Some(mid) = reply_to {
+            let value = json!({ "message_id": mid, "allow_sending_without_reply": true });
+            form = form.text("reply_parameters", value.to_string());
+        }
+        if let Some(thread) = thread_id {
+            form = form.text("message_thread_id", thread.to_string());
+        }
+        self.upload("sendMediaGroup", form).await
     }
 
     async fn typing(&self, chat_id: i64, thread_id: Option<i64>) {

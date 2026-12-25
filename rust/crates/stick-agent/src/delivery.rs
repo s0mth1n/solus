@@ -40,6 +40,29 @@ fn is_photo_path(p: &Path) -> bool {
     )
 }
 
+/// The path to send: a copy under the job's title when the file has a
+/// throwaway name, the file itself otherwise (VISION V59).
+pub(crate) fn renamed_for_sending(path: &Path, root: &Path, title: &str) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return path.to_path_buf();
+    };
+    if !is_scratch_name(name) {
+        return path.to_path_buf();
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let mut better = slug_title(title);
+    if !ext.is_empty() {
+        better = format!("{better}.{ext}");
+    }
+    let dir = root.join(".send");
+    let target = dir.join(&better);
+    let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(path, &target));
+    match copied {
+        Ok(_) => target,
+        Err(_) => path.to_path_buf(),
+    }
+}
+
 /// Detect junk scratch filenames (`tmp123.pdf`, `out.txt`, `output.md`, hex ids).
 pub fn is_scratch_name(name: &str) -> bool {
     let stem = Path::new(name)
@@ -219,5 +242,24 @@ pub fn finalize_file_delivery(
             "Could not send {display_name}: {}",
             why.trim().trim_end_matches('.')
         )),
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    #[test]
+    fn a_throwaway_name_takes_the_job_title_and_a_real_one_stays() {
+        let root = std::env::temp_dir().join(format!("stick-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("output.md"), "x").unwrap();
+        std::fs::write(root.join("budget.md"), "x").unwrap();
+        let sent = renamed_for_sending(&root.join("output.md"), &root, "Phone comparison");
+        assert_eq!(sent.file_name().unwrap(), "phone-comparison.md");
+        assert!(sent.is_file());
+        let kept = renamed_for_sending(&root.join("budget.md"), &root, "Phone comparison");
+        assert_eq!(kept.file_name().unwrap(), "budget.md");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
