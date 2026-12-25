@@ -113,12 +113,37 @@ if [ "$MODE" = "rollback" ]; then
   exit 0
 fi
 
+# Host packages the agent needs at run time (the same set Python's install.sh
+# adds, minus Python itself). Without bubblewrap no shell command is confined.
+if [ -z "$ROOT" ]; then
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    run apt-get update -qq
+    run apt-get install -y -qq git bubblewrap util-linux ca-certificates ffmpeg apparmor sudo
+  elif command -v dnf >/dev/null 2>&1; then
+    run dnf install -y -q git bubblewrap util-linux ca-certificates ffmpeg sudo
+  elif command -v apk >/dev/null 2>&1; then
+    run apk add --no-cache git bubblewrap util-linux ca-certificates ffmpeg sudo
+  else
+    echo "no apt-get, dnf or apk: install git and bubblewrap, then re-run" >&2; exit 1
+  fi
+  # Ubuntu 24.04 blocks unprivileged user namespaces; this grants them to bwrap only.
+  if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] \
+     && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1" ]; then
+    run install -m 0644 "$REPO_ROOT/deploy/bwrap.apparmor" /etc/apparmor.d/bwrap
+    run apparmor_parser -r /etc/apparmor.d/bwrap \
+      || echo "the bwrap AppArmor profile did not load: shell commands will be refused" >&2
+  fi
+fi
+
 # Locate or build release binary.
 if [ -z "$BINARY_SRC" ]; then
   if [ "$DRY" = "1" ]; then
     BINARY_SRC="$REPO_ROOT/rust/target/release/stick"
     printf '  would build: cargo build --release --manifest-path %s/rust/Cargo.toml\n' "$REPO_ROOT"
   else
+    command -v cargo >/dev/null 2>&1 || {
+      echo "no cargo on this box: build with deploy/build-rust.sh elsewhere and pass --binary PATH" >&2; exit 1; }
     SHA="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo dev)"
     STICK_BUILD_SHA="$SHA" cargo build --release --manifest-path "$REPO_ROOT/rust/Cargo.toml"
     BINARY_SRC="$REPO_ROOT/rust/target/release/stick"
@@ -136,6 +161,16 @@ fi
 
 run mkdir -p "$BIN_HOME" "$ETC" "$DATADIR/out" "$DATADIR/backups" "$UNIT_DIR" "$CTL_DIR"
 run chmod 0700 "$DATADIR"
+if [ -z "$ROOT" ]; then run chown -R "$USER_NAME:$USER_NAME" "$DATA"; fi
+
+# First Rust binary over an existing (Python) install: stop it and keep a copy
+# of the database as it was, before anything new touches it.
+if [ ! -x "$BIN_HOME/stick" ] && [ -f "$DATADIR/stick.db" ]; then
+  [ -n "$ROOT" ] || run systemctl stop stick || true
+  KEEP="$DATADIR/backups/before-rust-$(date +%Y%m%d-%H%M%S)"
+  run mkdir -p "$KEEP"
+  run cp -a "$DATADIR"/stick.db* "$KEEP"/
+fi
 
 # Preserve previous binary for atomic rollback.
 if [ -x "$BIN_HOME/stick" ]; then
@@ -168,6 +203,7 @@ providers:
     model: nvidia/nemotron-3-nano-30b-a3b:free
 YAML
     chmod 0640 "$ETC/config.yaml"
+    [ -n "$ROOT" ] || chgrp "$USER_NAME" "$ETC/config.yaml"
     record "$ETC/config.yaml"
   fi
 fi
@@ -177,10 +213,18 @@ if [ ! -f "$ETC/stick.env" ]; then
     printf '  would write %s/stick.env (0600)\n' "$ETC"
   else
     install -m 0600 /dev/null "$ETC/stick.env"
-    for k in STICK_TG_TOKEN OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY ZAI_API_KEY; do
+    # Every setting from --secrets (legacy SOLUS_ names renamed), then the
+    # well-known keys from this shell's environment for an install without one.
+    if [ -n "$SEEN_SECRETS" ]; then
+      sed -n 's/^[[:space:]]*\(export[[:space:]]\+\)\?\([A-Za-z_][A-Za-z0-9_]*=.*\)$/\2/p' "$SEEN_SECRETS" \
+        | sed 's/^SOLUS_/STICK_/' >> "$ETC/stick.env"
+    fi
+    for k in STICK_TG_TOKEN STICK_TG_ALLOWED_USERS OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY ZAI_API_KEY; do
       val="$(eval "printf %s \"\${${k}:-}\"")"
-      [ -n "$val" ] && printf '%s=%s\n' "$k" "$val" >> "$ETC/stick.env"
+      [ -n "$val" ] && ! grep -q "^${k}=" "$ETC/stick.env" && printf '%s=%s\n' "$k" "$val" >> "$ETC/stick.env"
     done
+    grep -q '^STICK_REQUIRE_SANDBOX=' "$ETC/stick.env" || echo 'STICK_REQUIRE_SANDBOX=1' >> "$ETC/stick.env"
+    [ -n "$ROOT" ] || chown "$USER_NAME:$USER_NAME" "$ETC/stick.env"
     record "$ETC/stick.env"
   fi
 fi

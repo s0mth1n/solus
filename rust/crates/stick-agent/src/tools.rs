@@ -2033,7 +2033,7 @@ fn factor_refusal(data_dir: &std::path::Path) -> Option<String> {
     if enrolled && has_page {
         return None;
     }
-    let lead = "denied: this deletes something that cannot be brought back,";
+    let lead = "this deletes something that cannot be brought back,";
     if enrolled {
         return Some(format!(
             "{lead} and the code has to be entered on its page. This box has no \

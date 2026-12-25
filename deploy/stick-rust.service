@@ -17,9 +17,10 @@ RestartSec=5
 StartLimitIntervalSec=300
 StartLimitBurst=5
 TimeoutStopSec=30
-# Sized for the single Rust binary on a 1 core / 2 GB VPS (drop-in from Python 350M).
-MemoryMax=128M
-TasksMax=128
+# The cap covers every shell command and tool the agent starts, not just the
+# binary, so it is the same as the Python unit.
+MemoryMax=350M
+TasksMax=256
 # Allows dropping privileges to the separate shell user when bwrap/landlock runs.
 AmbientCapabilities=CAP_SETUID CAP_SETGID
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID
