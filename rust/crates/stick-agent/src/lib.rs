@@ -84,6 +84,7 @@ mod tools_google;
 mod tools_home;
 mod tools_mcp;
 mod tools_money;
+mod tools_search;
 mod tools_skills;
 mod tools_todo;
 mod tools_update;
