@@ -182,7 +182,7 @@ fn drop_restated_opening(text: &str, user_text: &str) -> String {
         Some((h, r)) => (h, "\n", r),
         None => (text, "", ""),
     };
-    let re = Regex::new(r"(?s)^(\s*)(.*?[.!?])(\s*)(.*)$").unwrap();
+    let re = Regex::new(r"(?s)^(\s*)(.*?[.!?])(\s+)(.*)$").unwrap();
     let Some(c) = re.captures(head) else {
         return text.to_string();
     };
@@ -299,5 +299,16 @@ mod tests {
         assert!(narrates_machinery("Step 1: search the fares").contains("search"));
         assert!(narrates_machinery("The worker is running now.").contains("worker"));
         assert!(narrates_machinery("The workers at the site are on strike.").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn a_dot_inside_an_address_is_not_the_end_of_a_sentence() {
+        let said = "The site example.org is reachable.";
+        assert_eq!(clean_reply(said, "look at my site example.org"), said);
     }
 }

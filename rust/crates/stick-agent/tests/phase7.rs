@@ -3362,3 +3362,50 @@ async fn a_cut_turn_that_started_a_job_is_left_to_the_job() {
         assert_eq!(warned, !has_job, "{said:?}");
     }
 }
+
+struct Claims(&'static str);
+
+#[async_trait]
+impl Provider for Claims {
+    fn name(&self) -> &str {
+        "claims"
+    }
+    fn model(&self) -> &str {
+        "claims-1"
+    }
+    async fn chat(&self, _: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        Ok(ChatResponse {
+            content: self.0.to_string(),
+            ..ChatResponse::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_result_word_with_nothing_run_behind_it_never_reaches_him_v49() {
+    for (ask, claim) in [
+        ("send the report to Ravi", "Delivered the report to Ravi."),
+        ("keep this: gate code is in the drawer", "Saved your note about the gate code."),
+        ("back up my photos", "Completed the backup of your photos."),
+        ("look at my site example.org", "The site example.org is reachable and up."),
+        ("look over my rent terms", "I checked your rent terms and they are fine."),
+        ("remind me about the bill", "I will check back on the bill later."),
+    ] {
+        let dir = TempDir::new("resultword");
+        let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+        let channel = Arc::new(FakeChannel::new(42));
+        let agent = Agent::new(
+            10,
+            store as Arc<dyn Store>,
+            Arc::new(Claims(claim)) as Arc<dyn Provider>,
+            Arc::clone(&channel) as Arc<dyn Channel>,
+            Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent.handle_app_message(ask, Some(5)).await;
+        let said = channel.sent_texts();
+        assert!(!said.is_empty() && !said.iter().any(|t| t == claim), "{claim}: {said:?}");
+        assert!(!said.iter().any(|t| t.starts_with("Org ")), "{said:?}");
+    }
+}

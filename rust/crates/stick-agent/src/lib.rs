@@ -4717,6 +4717,8 @@ const NOTHING_CHANGED: &str = "I did not actually do that: nothing was changed. 
 fn unbacked_claim(reply: &str, asked: &str, ev: &InboundEvent) -> bool {
     !evidence::is_question_or_tag(asked)
         && (guard::claims_a_change(reply)
+            // nothing ran, so nothing was reached
+            || reply.to_ascii_lowercase().contains(" is reachable")
             || (ev.attachment.is_none() && guard::claims_saved_or_done(reply)))
 }
 

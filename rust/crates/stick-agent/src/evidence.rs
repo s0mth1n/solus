@@ -744,8 +744,10 @@ fn guard_rule_clash(text: &str, ev: &TurnEvidence, where_: EvidenceWhere) -> Str
         return text.to_string();
     }
     if !ev.fetched_ok && !ev.checked_confirmed && text.to_ascii_lowercase().contains("i checked") {
-        let mut out = text.replace("I checked and ", "");
-        out = out.replace("I checked ", "");
+        // The claim goes; what is left still reads as a sentence.
+        let out = ["I checked and ", "I checked ", "I have checked ", "I've checked "]
+            .iter()
+            .fold(text.to_string(), |t, claim| t.replace(claim, "Not checked: "));
         return out.trim().to_string();
     }
     text.to_string()

@@ -562,7 +562,15 @@ pub fn claims_a_change(text: &str) -> bool {
     matches!(
         verb,
         "added" | "cancelled" | "canceled" | "deleted" | "removed" | "moved" | "scheduled" | "marked"
-    ) || low.starts_with("reminder set")
+    ) || [
+        "reminder set",
+        "completed the ",
+        "completed your ",
+        "backed up the ",
+        "backed up your ",
+    ]
+    .iter()
+    .any(|opening| low.starts_with(opening))
 }
 
 /// "Saved." or "Done." as the whole answer, or an opening "Saved that ...".
