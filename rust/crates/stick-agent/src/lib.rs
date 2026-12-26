@@ -5222,6 +5222,16 @@ async fn run_worker(
 /// A card for the same action is not sent again while the first is fresh.
 const CARD_FRESH_S: f64 = 600.0;
 
+/// The named deletion a command card asks for, without a listing tacked on:
+/// `rm a`, `rm -f a` and `rm a && ls` are one question to him, not three.
+fn deletion_asked(summary: &str) -> Option<&str> {
+    let act = match summary.split_once(", then lists ") {
+        Some((head, tail)) if !tail.contains(", then ") => head,
+        _ => summary,
+    };
+    (act.starts_with("deletes ") && !act.contains("does not say which")).then_some(act)
+}
+
 async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> Result<String, String> {
     let waiting = shared
         .pending_approvals
@@ -5233,8 +5243,11 @@ async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> R
                 && p.thread_id == req.thread_id
                 && p.task_id == req.task_id
                 && p.tool_name == req.tool_name
-                && p.command == req.command
-                && p.args == req.args
+                && ((p.command == req.command && p.args == req.args)
+                    || (req.task_id.is_some()
+                        && req.tool_name == "shell"
+                        && deletion_asked(&req.summary).is_some()
+                        && deletion_asked(&req.summary) == deletion_asked(&p.summary)))
                 && shared.clock.now_unix() - p.asked_at < CARD_FRESH_S
         });
     if waiting {
@@ -5402,6 +5415,17 @@ async fn run_handbacks(
         let now = shared.clock.now_unix();
         if hb.needs_owner {
             waiting_on_owner = true;
+            let carded = hb.tool_name == "shell"
+                && shared
+                    .pending_approvals
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .any(|p| p.task_id == Some(task_id) && p.tool_name == "shell" && !p.is_handback);
+            if carded {
+                sentences.push("It is waiting on your tap on the card above.".to_string());
+                continue;
+            }
             let ap_id = format!("ap-{task_id}-{idx}");
             let note = format!(
                 "Handed off {} (waiting on your tap: {}).",
@@ -8031,6 +8055,16 @@ mod jobs_memory_tests {
             assert!(!guard::claims_a_change(said), "{said}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_deletion_is_one_question() {
+        let first = super::deletion_asked("deletes scratch.txt");
+        assert!(first.is_some());
+        assert_eq!(first, super::deletion_asked("deletes scratch.txt, then lists what is in your folder"));
+        assert_ne!(first, super::deletion_asked("deletes scratch.txt, then deletes notes.txt"));
+        assert_ne!(first, super::deletion_asked("deletes scratch.txt, then lists what is in your folder, then deletes b"));
+        assert_eq!(super::deletion_asked("deletes files, and the command does not say which"), None);
     }
 
     #[test]
