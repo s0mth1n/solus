@@ -3738,7 +3738,7 @@ async fn run_front_loop(
             } else if let Some(why) = egress::inspect(name, &parsed_args, deny_cfg.as_ref()) {
                 Err(stick_core::ToolError::Denied(why))
             } else if let Some(t) = tool {
-                t.call(parsed_args.clone(), &ctx).await
+                checkpoints::call_tracked(t.as_ref(), parsed_args.clone(), &ctx).await
             } else {
                 Err(stick_core::ToolError::Failed(format!("unknown tool '{name}'")))
             };
@@ -4265,7 +4265,7 @@ async fn run_worker(
                 .unwrap_or_else(|e| e.into_inner())
                 .get(name);
             let res = if let Some(t) = tool {
-                t.call(parsed_args.clone(), &ctx).await
+                checkpoints::call_tracked(t.as_ref(), parsed_args.clone(), &ctx).await
             } else {
                 Err(stick_core::ToolError::Failed(format!("unknown tool '{name}'")))
             };
@@ -4730,7 +4730,7 @@ async fn run_handbacks(
                 hb.tool_name
             )))
         } else if let Some(t) = tool {
-            t.call(hb.args, &front_ctx).await
+            checkpoints::call_tracked(t.as_ref(), hb.args, &front_ctx).await
         } else {
             Err(stick_core::ToolError::Failed(format!(
                 "no front tool named '{}'",
@@ -5087,7 +5087,7 @@ async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &
             .unwrap_or_else(|e| e.into_inner())
             .get(&item.tool_name);
         match tool {
-            Some(t) => match t.call(item.args, &front_ctx).await {
+            Some(t) => match checkpoints::call_tracked(t.as_ref(), item.args, &front_ctx).await {
                 Ok(out) if out.ok => {
                     if let Some(tid) = item.task_id {
                         let note = format!(

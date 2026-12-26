@@ -1974,3 +1974,91 @@ async fn a_note_comes_in_when_the_message_touches_it() {
     agent.process_batch(vec![ask(2, "what rhymes with orange")]).await;
     assert!(provider.0.lock().unwrap().iter().all(|s| !s.contains(note)));
 }
+
+/// What a job changed can be put back.
+#[tokio::test]
+async fn what_a_job_changed_can_be_undone() {
+    struct Edits;
+    #[async_trait]
+    impl Provider for Edits {
+        fn name(&self) -> &str {
+            "edits"
+        }
+        fn model(&self) -> &str {
+            "edits-1"
+        }
+        async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+            let call = |name: &str, args: serde_json::Value| ChatResponse {
+                tool_calls: vec![stick_core::types::ToolCall {
+                    id: format!("c-{name}"),
+                    kind: "function".to_string(),
+                    function: stick_core::types::ToolCallFunction {
+                        name: name.to_string(),
+                        arguments: args.to_string(),
+                    },
+                }],
+                ..ChatResponse::default()
+            };
+            let done = req.messages.iter().any(|m| m.role == stick_core::Role::Tool);
+            let asked = req
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == stick_core::Role::User)
+                .map(|m| m.content.clone())
+                .unwrap_or_default();
+            let undo = asked.contains("undo");
+            let text = |t: &str| ChatResponse { content: t.to_string(), ..ChatResponse::default() };
+            Ok(if done {
+                text(if req.background { "Finished.\nSTATUS: DONE" } else { "On it." })
+            } else if req.background && undo {
+                call("task_changes", json!({"action": "undo"}))
+            } else if req.background {
+                call("write_file", json!({"path": "list.txt", "content": "new words"}))
+            } else {
+                let brief = if undo { "undo the last change" } else { "rewrite list.txt" };
+                call("delegate_task", json!({"title": brief, "brief": brief}))
+            })
+        }
+    }
+    let dir = TempDir::new("undo");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let file = dir.path().join("out").join("w1").join("list.txt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "old words").unwrap();
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(Edits) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let ask = |mid: i64, text: &str| InboundEvent {
+        update_id: mid,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![ask(1, "rewrite list.txt with the new words")]).await;
+    assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new words");
+    agent.process_batch(vec![ask(2, "undo what the last job changed")]).await;
+    assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "old words");
+}

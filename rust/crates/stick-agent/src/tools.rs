@@ -2939,7 +2939,7 @@ impl Tool for UndoTaskTool {
             return Err(ToolError::Failed(format!("unknown checkpoint key '{key}'")));
         };
         let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
-        let allowed = vec![ctx.work_dir.clone()];
+        let allowed = vec![ctx.work_dir.clone(), ctx.data_dir.join("out")];
         let targets: Vec<String> = if let Some(p) = args.get("path").and_then(Value::as_str) {
             vec![p.to_string()]
         } else {

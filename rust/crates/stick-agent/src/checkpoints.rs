@@ -820,3 +820,71 @@ pub fn task_undo_one(
         why: String::new(),
     }
 }
+
+// ---- recording what a call changed ----
+
+const WALK_MAX: usize = 20_000;
+const WALK_SKIP: [&str; 8] = [".git", "node_modules", ".venv", "venv", "target", "__pycache__", ".cache", "dist"];
+
+/// Every regular file under `root` with its size and time, links left alone.
+fn folder_state(root: &Path) -> BTreeMap<String, [u64; 2]> {
+    let mut out = BTreeMap::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.path().symlink_metadata() else { continue };
+            if meta.is_dir() {
+                if !WALK_SKIP.contains(&entry.file_name().to_string_lossy().as_ref()) {
+                    dirs.push(entry.path());
+                }
+            } else if meta.is_file() && out.len() < WALK_MAX {
+                let at = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos() as u64);
+                out.insert(entry.path().to_string_lossy().into_owned(), [meta.len(), at]);
+            }
+        }
+    }
+    out
+}
+
+/// Run a tool, keeping a copy of the working files first when it can write, so
+/// "undo what that task changed" has something to put back.
+pub(crate) async fn call_tracked(
+    tool: &dyn stick_core::Tool,
+    args: serde_json::Value,
+    ctx: &stick_core::ToolContext,
+) -> Result<stick_core::ToolOutput, stick_core::ToolError> {
+    let name = tool.spec().name;
+    if tool.access_mode() != stick_core::AccessMode::Write || name == "task_changes" || name == "restore_file" {
+        return tool.call(args, ctx).await;
+    }
+    let (key, label) = match (ctx.task_id, ctx.origin_msg) {
+        (Some(id), _) => (format!("task-{id}"), format!("task {id}")),
+        (None, Some(mid)) if mid >= 0 => (format!("turn-{mid}"), "a chat turn".to_string()),
+        _ => return tool.call(args, ctx).await,
+    };
+    let root = ctx.data_dir.join("out");
+    let before = folder_state(&root);
+    let first = read_task(&ctx.data_dir, &key).map_or(true, |m| m.changes.is_empty());
+    task_prepare(&ctx.data_dir, &key, &before, &label);
+    let result = tool.call(args, ctx).await;
+    let after = folder_state(&root);
+    let changed = task_record(&ctx.data_dir, &key, &before, &after, |_| root.clone(), &label);
+    // A call that changed nothing leaves no record to push real ones out.
+    if first && changed.is_empty() {
+        let _ = fs::remove_file(tasks_dir(&ctx.data_dir).join(format!("{key}.json")));
+    }
+    match result {
+        Ok(mut out) if first && !changed.is_empty() => {
+            let hint = undo_hint(&ctx.data_dir, &key);
+            if !hint.is_empty() {
+                out.text = format!("{}\n note: {hint}", out.text);
+            }
+            Ok(out)
+        }
+        other => other,
+    }
+}
