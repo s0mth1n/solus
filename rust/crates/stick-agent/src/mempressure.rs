@@ -249,6 +249,8 @@ pub struct MemGuard {
     probe: Arc<dyn MemoryProbe>,
     pause_percent: u8,
     resume_percent: u8,
+    /// How often a held job looks again.
+    recheck: std::time::Duration,
     inner: Mutex<GuardInner>,
 }
 
@@ -270,6 +272,7 @@ impl MemGuard {
             probe,
             pause_percent: if pause_percent == 0 { 85 } else { pause_percent },
             resume_percent: if resume_percent == 0 { 70 } else { resume_percent },
+            recheck: std::time::Duration::from_secs(10),
             inner: Mutex::new(GuardInner {
                 state: initial,
                 held: Vec::new(),
@@ -322,6 +325,15 @@ impl MemGuard {
         (next, m, line)
     }
 
+    pub fn with_recheck(mut self, every: std::time::Duration) -> Self {
+        self.recheck = every;
+        self
+    }
+
+    pub fn recheck(&self) -> std::time::Duration {
+        self.recheck
+    }
+
     /// Gate new work. Returns `Ok(())` when permitted, or `Err(plain_reason)`
     /// naming the limit source, held-back item, and resume threshold.
     pub fn allows(&self, what: &str) -> Result<(), String> {
@@ -337,7 +349,7 @@ impl MemGuard {
         }
         let pct = m.used_percent.unwrap_or(0.0);
         Err(format!(
-            "memory is tight: {pct}% of the {} MB limit in use (limit from {}), so I have not started {what}. It starts again on its own once it drops under {}%.",
+            "memory is tight: {pct}% of the {} MB limit in use (limit from {}), so I have not started {what}. It starts on its own once it drops under {}%.",
             m.limit_mb, m.limit_from, self.resume_percent
         ))
     }

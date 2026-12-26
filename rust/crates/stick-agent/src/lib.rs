@@ -287,6 +287,11 @@ impl bgjob::JobNotice for WeakAgentOps {
 
 #[async_trait]
 impl AgentOps for WeakAgentOps {
+    fn waiting_reason(&self, task_id: i64) -> Option<String> {
+        let row = self.0.upgrade()?.store.task_get(task_id).ok()??;
+        (row.status == "waiting").then_some(row.result).flatten()
+    }
+
     async fn delegate(
         &self,
         title: &str,
@@ -2759,6 +2764,9 @@ impl Agent {
                     false,
                     None,
                 ) {
+                    Ok(id) if task_is_held(&self.shared, id) => format!(
+                        "Stopped {old_title}. Memory is tight, so {new_title} waits and starts on its own."
+                    ),
                     Ok(_) => format!("Stopped {old_title} and started {new_title}."),
                     Err(e) => format!("Stopped {old_title}, but could not start the new job: {e}."),
                 };
@@ -3141,9 +3149,8 @@ fn delegate_inner(
     role_restricted: bool,
     parent_id: Option<i64>,
 ) -> Result<i64, String> {
-    if let Some(ref mg) = shared.mem_guard {
-        mg.allows(title)?;
-    }
+    // Short of memory the job is still taken: it waits, and starts by itself.
+    let held = shared.mem_guard.as_ref().and_then(|mg| mg.allows(title).err());
     let now = shared.clock.now_unix();
     let depth = if let Some(pid) = parent_id {
         shared
@@ -3161,6 +3168,10 @@ fn delegate_inner(
         .task_create(title, brief, origin_msg, depth, parent_id, now)
         .map_err(|e| e.to_string())?;
     shellrun::revive_scope(&format!("task:{task_id}"));
+    if let Some(why) = &held {
+        let _ = shared.store.task_set_status(task_id, "waiting", Some(why));
+        let _ = shared.store.task_note_add(task_id, why, "wait", now);
+    }
 
     // Isolated folder per job (VISION V58).
     let work_dir = shared.store.data_dir().join("out").join(format!("w{task_id}"));
@@ -3214,6 +3225,10 @@ fn delegate_inner(
             },
         );
     Ok(task_id)
+}
+
+fn task_is_held(shared: &AgentShared, task_id: i64) -> bool {
+    matches!(shared.store.task_get(task_id), Ok(Some(row)) if row.status == "waiting")
 }
 
 fn resume_inner(
@@ -3937,6 +3952,43 @@ async fn run_front_loop(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Hold a new job while memory is tight. Says so once; false when the job was
+/// stopped while it waited.
+async fn wait_for_memory(
+    shared: &AgentShared,
+    task_id: i64,
+    title: &str,
+    interrupt: &InterruptSignal,
+    start_stop_gen: u64,
+) -> bool {
+    let Some(mg) = shared.mem_guard.clone() else {
+        return true;
+    };
+    let mut held = false;
+    while let Err(why) = mg.allows(title) {
+        if !held {
+            held = true;
+            let _ = shared.store.task_set_status(task_id, "waiting", Some(&why));
+            let _ = autonomous_say_inner(shared, &why, "safety", None, None).await;
+        }
+        tokio::select! {
+            _ = interrupt.notified() => {}
+            _ = tokio::time::sleep(mg.recheck()) => {}
+        }
+        if interrupt.is_set() || shared.stop_gen.load(Ordering::SeqCst) != start_stop_gen {
+            mg.note_finished(title);
+            return false;
+        }
+    }
+    if held {
+        mg.note_finished(title);
+        let _ = shared
+            .store
+            .task_set_status(task_id, "running", Some("memory is free again"));
+    }
+    true
+}
+
 async fn run_worker(
     shared: Arc<AgentShared>,
     task_id: i64,
@@ -3956,6 +4008,11 @@ async fn run_worker(
     let is_stopped = || {
         worker_interrupt.is_set() || shared.stop_gen.load(Ordering::SeqCst) != start_stop_gen
     };
+
+    if !wait_for_memory(&shared, task_id, &title, &worker_interrupt, start_stop_gen).await {
+        remove_worker_handle(&shared, task_id);
+        return;
+    }
 
     // Wait for a worker slot; report waiting truthfully if all slots are busy.
     let _permit = match Arc::clone(&shared.worker_sem).try_acquire_owned() {

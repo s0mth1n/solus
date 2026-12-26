@@ -436,7 +436,10 @@ async fn mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55() {
         used_percent: Some(90.0),
         available_mb: 100,
     })));
-    let guard = Arc::new(MemGuard::new(store.clone(), probe.clone(), 85, 70));
+    let guard = Arc::new(
+        MemGuard::new(store.clone(), probe.clone(), 85, 70)
+            .with_recheck(Duration::from_millis(20)),
+    );
 
     // Unreadable reading keeps prior state.
     assert_eq!(
@@ -477,11 +480,17 @@ async fn mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55() {
     assert!(ch.texts()[0].contains("cgroup memory.max"), "{}", ch.texts()[0]);
     assert!(ch.texts()[0].contains("70%"), "{}", ch.texts()[0]);
 
-    // Refuses new delegation while paused and names what is held back.
-    let err = agent
+    // A job asked for now is taken but not started, and that is said once,
+    // naming the limit and what is held.
+    let tid = agent
         .delegate_task_direct("Heavy report", "build it", None, OWNER, None, false)
-        .unwrap_err();
-    assert!(err.contains("cgroup memory.max") && err.contains("Heavy report"), "{err}");
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let row = store.task_get(tid).unwrap().unwrap();
+    assert_eq!(row.status, "waiting");
+    assert_eq!(ch.texts().len(), 2, "{:?}", ch.texts());
+    let said = ch.texts()[1].clone();
+    assert!(said.contains("cgroup memory.max") && said.contains("Heavy report"), "{said}");
 
     // Between 70% and 85%: stays paused (hysteresis).
     *probe.0.lock().unwrap() = MemReading {
@@ -504,10 +513,9 @@ async fn mempressure_hysteresis_blocks_delegate_and_resumes_v54_v55() {
         available_mb: 400,
     };
     assert_eq!(agent.tick_mempressure().await, Some(MemState::Ok));
-    assert!(agent
-        .delegate_task_direct("Heavy report", "build it", None, OWNER, None, false)
-        .is_ok());
+    // The held job starts by itself and finishes.
     assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+    assert_eq!(store.task_get(tid).unwrap().unwrap().status, "done");
 }
 
 #[tokio::test]

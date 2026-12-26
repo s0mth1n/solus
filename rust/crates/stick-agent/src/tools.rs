@@ -52,6 +52,11 @@ pub trait AgentOps: Send + Sync {
 
     async fn stop_task_by_id(&self, task_id: i64, reason: &str) -> Result<String, String>;
 
+    /// Why a job that was just taken has not started, if it has not.
+    fn waiting_reason(&self, _task_id: i64) -> Option<String> {
+        None
+    }
+
     async fn redirect_task(
         &self,
         old_task_id: i64,
@@ -723,6 +728,11 @@ impl Tool for DelegateTaskTool {
             .await
             .map_err(ToolError::Failed)?;
         record_delegated_title(ctx, title);
+        if let Some(why) = self.ops.waiting_reason(tid) {
+            return Ok(ToolOutput::ok(format!(
+                "Took job '{title}' (id {tid}) but it has NOT started: {why} Tell him exactly that."
+            )));
+        }
         Ok(ToolOutput::ok(format!(
             "Started background job '{title}' (id {tid}). Acknowledge it in words right now and do not wait for it."
         )))
