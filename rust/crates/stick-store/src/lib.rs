@@ -909,6 +909,33 @@ impl Store for SqliteStore {
         })
     }
 
+    fn said_add(&self, mid: i64, asked: Option<i64>, text: &str, now: f64) -> Result<(), StoreError> {
+        let kept: String = redact_literals(text).chars().take(2000).collect();
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO said(mid, turn_id, text, ts) VALUES (?1, \
+                 (SELECT id FROM turns WHERE msg_id=?2 ORDER BY id DESC LIMIT 1), ?3, ?4)",
+                params![mid.to_string(), asked, kept, now],
+            )
+            .map(|_| ())
+            .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    fn said_find(&self, mid: Option<i64>) -> Result<Option<(String, Option<i64>)>, StoreError> {
+        let mid = mid.map(|m| m.to_string());
+        self.with_conn(|c| {
+            c.query_row(
+                "SELECT s.text, t.msg_id FROM said s LEFT JOIN turns t ON t.id = s.turn_id \
+                 WHERE (?1 IS NULL AND s.turn_id IS NOT NULL) OR s.mid = ?1 ORDER BY s.id DESC LIMIT 1",
+                params![mid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()
+            .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
     fn delivery_add(
         &self,
         transport: &str,

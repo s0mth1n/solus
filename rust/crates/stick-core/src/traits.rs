@@ -257,6 +257,13 @@ pub trait Store: Send + Sync {
     ) -> Result<i64, StoreError>;
     fn turn_finish(&self, turn_id: i64, stage: &str) -> Result<(), StoreError>;
 
+    /// A line that went to him: `mid` is what a reply to it points at, `asked`
+    /// is his message it answered.
+    fn said_add(&self, mid: i64, asked: Option<i64>, text: &str, now: f64) -> Result<(), StoreError>;
+
+    /// The line with that id (or the newest answer), and his message behind it.
+    fn said_find(&self, mid: Option<i64>) -> Result<Option<(String, Option<i64>)>, StoreError>;
+
     fn delivery_add(
         &self,
         transport: &str,

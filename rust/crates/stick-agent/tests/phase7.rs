@@ -2182,3 +2182,62 @@ async fn a_home_device_changes_only_after_his_tap() {
     assert_eq!(posted.len(), 1, "{posted:?}");
     assert!(posted[0].starts_with("POST /api/services/light/turn_off "), "{posted:?}");
 }
+
+/// Asked why, it answers from the record of that turn without asking a model.
+#[tokio::test]
+async fn why_is_answered_from_the_records() {
+    struct Once(AtomicUsize);
+    #[async_trait]
+    impl Provider for Once {
+        fn name(&self) -> &str {
+            "once"
+        }
+        fn model(&self) -> &str {
+            "once-1"
+        }
+        async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(ChatResponse { content: "The shop shuts at nine.".to_string(), ..ChatResponse::default() })
+        }
+    }
+    let dir = TempDir::new("why");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let calls = Arc::new(Once(AtomicUsize::new(0)));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::clone(&calls) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let ask = |mid: i64, text: &str| InboundEvent {
+        update_id: mid,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![ask(100, "when does the shop shut?")]).await;
+    let before = calls.0.load(Ordering::SeqCst);
+    agent.process_batch(vec![ask(101, "why did you say that?")]).await;
+    assert_eq!(calls.0.load(Ordering::SeqCst), before, "no model was asked");
+    let said = channel.sent_texts().last().cloned().unwrap();
+    assert!(said.starts_with("That was: \"The shop shuts at nine.\""), "{said}");
+    assert!(said.contains("when does the shop shut?"), "{said}");
+}

@@ -15,6 +15,7 @@
 
 pub mod quicklane;
 pub mod access;
+mod why;
 mod attach;
 pub mod backonline;
 pub mod bgjob;
@@ -2932,6 +2933,13 @@ impl Agent {
             }
         }
 
+        // "Why did you say that" is answered from the records, never by the model.
+        if !ev.is_forwarded() && (ev.reply_to_mid.is_none() || ev.reply_to_bot) && why::asks_why(plain_text) {
+            let line = why::answer(&self.shared, ev.reply_to_mid);
+            send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &line, true).await;
+            return;
+        }
+
         // 9. Front tool-calling turn.
         let turn_id = self
             .shared
@@ -5501,10 +5509,11 @@ async fn send_and_record(
     let safe_text = safe_redact::redact(text);
     let mut out = OutboundMessage::plain(chat_id, &safe_text, reply_to);
     out.thread_id = thread_id;
-    let sent_ok = match shared.channel.send(&out).await {
-        Ok(receipt) => receipt.message_id.is_some(),
-        Err(_) => false,
-    };
+    let sent_mid = shared.channel.send(&out).await.ok().and_then(|receipt| receipt.message_id);
+    let sent_ok = sent_mid.is_some();
+    if let Some(mid) = sent_mid {
+        let _ = shared.store.said_add(mid, reply_to, &safe_text, shared.clock.now_unix());
+    }
     if sent_ok && record_assistant {
         let _ = shared.store.add_message(
             CHAT_SESSION,
