@@ -174,10 +174,17 @@ pub fn build_pdf(title: &str, body: &str, kind: &str, sources: &[String]) -> Vec
     }
 
     let allow_tables = kind != "prose";
+    // A body that opens by naming itself would print the title twice.
+    let mut first = true;
     for raw in cleaned.lines() {
         let line = raw.trim();
         if line.is_empty() {
             y -= 8.0;
+            continue;
+        }
+        if std::mem::take(&mut first)
+            && line.trim_start_matches(['#', ' ']).trim_matches('*').trim().eq_ignore_ascii_case(title.trim())
+        {
             continue;
         }
         if let Some(h) = line.strip_prefix("### ") {
@@ -380,4 +387,17 @@ pub fn build_pdf_with_images(pages: &[(Vec<u8>, u32, u32, String)]) -> Result<Ve
     .into_bytes();
     objects[2] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec();
     Ok(assemble_pdf(objects))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_that_repeats_the_title_prints_it_once() {
+        let pdf = build_pdf("Goa Packing List", "# Goa packing list\n\nSocks", "doc", &[]);
+        let text = String::from_utf8_lossy(&pdf).to_ascii_lowercase();
+        assert_eq!(text.matches("(goa packing list) tj").count(), 1);
+        assert!(text.contains("(socks) tj"));
+    }
 }
