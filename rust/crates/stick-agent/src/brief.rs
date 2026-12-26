@@ -10,6 +10,8 @@ use stick_core::tz;
 use stick_core::Store;
 
 pub const CAP: usize = 900;
+/// How much of a message held over the daily limit the brief repeats.
+pub const CAPPED_SHOWN: usize = 300;
 pub const DEFAULT_HOUR: u8 = 8;
 
 #[derive(Debug, Clone, Default)]
@@ -128,7 +130,7 @@ pub fn collect_sections(
     }
     for h in store.held_all().unwrap_or_default() {
         let capped = h.kind == "capped";
-        let limit = if capped { 300 } else { 70 };
+        let limit = if capped { CAPPED_SHOWN } else { 70 };
         let short: String = h.text.chars().take(limit).collect();
         let prefix = if capped {
             "Held back (over your daily limit): "

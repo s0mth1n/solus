@@ -7019,7 +7019,7 @@ async fn autonomous_say_inner(
                 return false;
             }
             let sent = send_and_record(shared, chat_id, reply_to, thread_id, &final_text, true).await;
-            if sent && !quiet::NEVER_HELD.contains(&kind.to_ascii_lowercase().as_str()) {
+            if sent && kind != "brief" && !quiet::NEVER_HELD.contains(&kind.to_ascii_lowercase().as_str()) {
                 count_unprompted(shared.store.as_ref(), &shared.timezone, now);
             }
             sent
@@ -7373,13 +7373,12 @@ async fn tick_brief_inner(shared: &AgentShared) -> bool {
         .iter()
         .map(|(id, p)| (id.clone(), format!("approval for {}", p.tool_name)))
         .collect();
-    let capped_ids: Vec<i64> = shared
+    let capped: Vec<_> = shared
         .store
         .held_all()
         .unwrap_or_default()
         .into_iter()
         .filter(|h| h.kind == "capped")
-        .map(|h| h.id)
         .collect();
     let text = brief::build(shared.store.as_ref(), &shared.timezone, &approvals, now);
     let today = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
@@ -7390,8 +7389,14 @@ async fn tick_brief_inner(shared: &AgentShared) -> bool {
     let sent = autonomous_say_inner(shared, &text, "brief", None, None).await;
     if sent {
         let _ = shared.store.kv_set("brief_last", &today);
-        if !capped_ids.is_empty() {
-            let _ = shared.store.held_drop(&capped_ids);
+        // Only what the brief had room to show is done with.
+        let shown: Vec<i64> = capped
+            .iter()
+            .filter(|h| text.contains(&h.text.chars().take(brief::CAPPED_SHOWN).collect::<String>()))
+            .map(|h| h.id)
+            .collect();
+        if !shown.is_empty() {
+            let _ = shared.store.held_drop(&shown);
         }
     }
     sent
@@ -7649,6 +7654,40 @@ mod jobs_memory_tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn the_brief_is_not_capped_and_keeps_what_it_could_not_show() {
+        let dir = std::env::temp_dir().join(format!("stick-briefcap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let now = 1_766_664_000.0; // 12:00 UTC
+        store.kv_set("unprompted_per_day", "1").unwrap();
+        count_unprompted(store.as_ref(), "UTC", now);
+        for i in 0..5 {
+            let text = format!("note {i} {}", "word ".repeat(50));
+            store.held_add(text.trim(), None, "capped", now).unwrap();
+        }
+        let channel = Arc::new(CaptureChannel {
+            sent: Mutex::new(Vec::new()),
+        });
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            Arc::new(SeqProvider::new(Vec::new())),
+            channel.clone(),
+            Arc::new(FakeClock::new(now)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        assert!(agent.tick_brief().await, "the brief was held by the daily limit");
+        assert!(!agent.tick_brief().await);
+        assert_eq!(channel.sent.lock().unwrap().len(), 1);
+        let left = store.held_all().unwrap();
+        let said = channel.sent.lock().unwrap()[0].clone();
+        assert!(!left.is_empty() && left.len() < 5, "{left:?}");
+        assert!(left.iter().all(|h| h.kind == "capped" && !said.contains(&h.text[..6])), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

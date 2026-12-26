@@ -105,7 +105,8 @@ pub fn over_cap(n: usize, cap: usize, text: &str, kind: &str) -> bool {
         return false;
     }
     let k = kind.trim().to_ascii_lowercase();
-    if NEVER_HELD.contains(&k.as_str()) {
+    // The daily brief is where held messages are read, so it is never one.
+    if NEVER_HELD.contains(&k.as_str()) || k == "brief" {
         return false;
     }
     !is_urgent(text, kind) && n >= cap
