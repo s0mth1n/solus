@@ -605,9 +605,23 @@ impl HisThingsTool {
             }
             return format!("No passages in your documents matched \"{words}\".");
         }
+        // "Files" can mean either way round, so both are always shown.
+        let day_of = |ts: f64| tz::fmt_in(&self.tz, ts, "%Y-%m-%d").unwrap_or_else(|_| "date unknown".to_string());
+        let sent: Vec<String> = self
+            .store
+            .recent_sent_files(10)
+            .unwrap_or_default()
+            .iter()
+            .map(|f| format!("- {} ({})", f.name, day_of(f.ts)))
+            .collect();
+        let sent = if sent.is_empty() {
+            "I have not sent you any files.".to_string()
+        } else {
+            format!("Files I sent you:\n{}", sent.join("\n"))
+        };
         let mut names = self.store.document_all_names().unwrap_or_default();
         if names.is_empty() {
-            return "No documents indexed yet.".to_string();
+            return format!("No documents of yours are indexed yet.\n{sent}");
         }
         names.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
         let lines: Vec<String> = names
@@ -618,7 +632,7 @@ impl HisThingsTool {
                 format!("- {doc} ({day})")
             })
             .collect();
-        format!("Documents ({}):\n{}", names.len(), lines.join("\n"))
+        format!("Documents you sent ({}):\n{}\n{sent}", names.len(), lines.join("\n"))
     }
 
     fn his_backups(&self, data_dir: &Path, words: &str) -> String {
@@ -872,7 +886,7 @@ impl Tool for HisThingsTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "his_things".to_string(),
-            description: "His own things, read only: docs (files he sent; words find a passage), backups (copies he can go back to; 'all' for older), archives (archived chats; a page number or 'search <words>'), skills, memory (what is remembered, with ids), memory-log (memory change history), rules (standing approvals), todo, project, goal, help (what this build can do). Nothing is changed.".to_string(),
+            description: "His own things, read only: docs (files he sent and files sent to him; words find a passage in his), backups (copies he can go back to; 'all' for older), archives (archived chats; a page number or 'search <words>'), skills, memory (what is remembered, with ids), memory-log (memory change history), rules (standing approvals), todo, project, goal, help (what this build can do). Nothing is changed.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
