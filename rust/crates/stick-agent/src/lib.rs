@@ -75,6 +75,7 @@ mod tools_home;
 mod tools_mcp;
 mod tools_money;
 mod tools_skills;
+mod tools_todo;
 pub mod turnlog;
 pub mod unconfined;
 pub mod watches;

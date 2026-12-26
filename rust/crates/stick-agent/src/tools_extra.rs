@@ -230,6 +230,12 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         tz.clone(),
     ));
 
+    let todo: Arc<dyn Tool> = Arc::new(crate::tools_todo::TodoTool::new(
+        Arc::clone(&shared.store),
+        Arc::clone(&shared.clock),
+    ));
+    shared.front_tools.lock().unwrap_or_else(|e| e.into_inner()).register(todo);
+
     // Register on front_tools.
     {
         let mut front = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());

@@ -2426,3 +2426,88 @@ async fn a_message_cut_by_a_crash_is_answered_or_reported_and_chats_do_not_colli
     agent.process_batch(vec![said(7, "what did I say")]).await;
     assert_eq!(channel.sent_texts().len(), 2);
 }
+
+#[tokio::test]
+async fn a_todo_can_be_added_and_finished_from_the_chat() {
+    let dir = TempDir::new("todos");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let call = |name: &str, args: serde_json::Value| ChatResponse {
+        tool_calls: vec![stick_core::ToolCall {
+            id: "c1".to_string(),
+            kind: "function".to_string(),
+            function: stick_core::types::ToolCallFunction {
+                name: name.to_string(),
+                arguments: args.to_string(),
+            },
+        }],
+        ..ChatResponse::default()
+    };
+    let text = |t: &str| ChatResponse {
+        content: t.to_string(),
+        ..ChatResponse::default()
+    };
+    let model = Arc::new(Scripted(std::sync::Mutex::new(std::collections::VecDeque::from(vec![
+        call("todo", json!({"action": "add", "text": "buy milk", "project": "Home"})),
+        text("Added."),
+        call("todo", json!({"action": "done", "id": 1})),
+        text("Ticked off."),
+    ]))));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        model as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.process_batch(vec![owner_says(1, "add a todo: buy milk, under Home")]).await;
+    let open = store.todos_open().unwrap();
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(open[0].text, "buy milk");
+    assert_eq!(store.projects_summary().unwrap()[0].name, "Home");
+    agent.process_batch(vec![owner_says(2, "done with the milk")]).await;
+    assert!(store.todos_open().unwrap().is_empty());
+}
+
+struct Scripted(std::sync::Mutex<std::collections::VecDeque<ChatResponse>>);
+
+#[async_trait]
+impl Provider for Scripted {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    fn model(&self) -> &str {
+        "scripted"
+    }
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        Ok(self.0.lock().unwrap().pop_front().unwrap_or_else(|| ChatResponse {
+            content: "ok".to_string(),
+            ..ChatResponse::default()
+        }))
+    }
+}
+
+fn owner_says(mid: i64, text: &str) -> InboundEvent {
+    InboundEvent {
+        update_id: mid,
+        kind: InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: true,
+        ts: Some(1_766_664_000.0),
+        attachment: None,
+    }
+}

@@ -1111,6 +1111,63 @@ impl SqliteStore {
         })
     }
 
+    pub(crate) fn todo_add_impl(
+        &self,
+        text: &str,
+        priority: &str,
+        project_id: Option<i64>,
+        now: f64,
+    ) -> Result<i64, StoreError> {
+        let text: String = text.chars().take(500).collect();
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO todos(text, created, project_id, priority) VALUES (?, ?, ?, ?)",
+                rusqlite::params![text, now, project_id, priority],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    pub(crate) fn todo_done_impl(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        self.with_conn(|c| {
+            c.execute(
+                "UPDATE todos SET done=1, done_at=? WHERE id=? AND done=0",
+                rusqlite::params![now, id],
+            )
+            .map(|n| n > 0)
+            .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    pub(crate) fn todo_remove_impl(&self, id: i64) -> Result<bool, StoreError> {
+        self.with_conn(|c| {
+            c.execute("DELETE FROM todos WHERE id=? AND done=0", rusqlite::params![id])
+                .map(|n| n > 0)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    pub(crate) fn project_add_impl(&self, name: &str, now: f64) -> Result<i64, StoreError> {
+        let name: String = name.trim().chars().take(80).collect();
+        self.with_conn(|c| {
+            let found = c.query_row(
+                "SELECT id FROM projects WHERE lower(name)=lower(?) LIMIT 1",
+                rusqlite::params![name],
+                |r| r.get::<_, i64>(0),
+            );
+            if let Ok(id) = found {
+                return Ok(id);
+            }
+            c.execute(
+                "INSERT INTO projects(name, created) VALUES (?, ?)",
+                rusqlite::params![name, now],
+            )
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
     pub(crate) fn projects_summary_impl(&self) -> Result<Vec<ProjectRow>, StoreError> {
         self.with_conn(|c| {
             let mut stmt = c

@@ -926,6 +926,24 @@ pub trait Store: Send + Sync {
     fn projects_summary(&self) -> Result<Vec<ProjectRow>, StoreError> {
         Ok(Vec::new())
     }
+    fn todo_add(&self, text: &str, priority: &str, project_id: Option<i64>, now: f64) -> Result<i64, StoreError> {
+        let _ = (text, priority, project_id, now);
+        Ok(0)
+    }
+    /// False when there was no open todo of that id.
+    fn todo_done(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        let _ = (id, now);
+        Ok(false)
+    }
+    fn todo_remove(&self, id: i64) -> Result<bool, StoreError> {
+        let _ = id;
+        Ok(false)
+    }
+    /// The project of that name, made if there is none.
+    fn project_add(&self, name: &str, now: f64) -> Result<i64, StoreError> {
+        let _ = (name, now);
+        Ok(0)
+    }
     fn schedule_set_active(&self, id: i64, active: bool) -> Result<bool, StoreError> {
         let _ = (id, active);
         Ok(false)

@@ -1756,6 +1756,22 @@ impl Store for SqliteStore {
         self.projects_summary_impl()
     }
 
+    fn todo_add(&self, text: &str, priority: &str, project_id: Option<i64>, now: f64) -> Result<i64, StoreError> {
+        self.todo_add_impl(text, priority, project_id, now)
+    }
+
+    fn todo_done(&self, id: i64, now: f64) -> Result<bool, StoreError> {
+        self.todo_done_impl(id, now)
+    }
+
+    fn todo_remove(&self, id: i64) -> Result<bool, StoreError> {
+        self.todo_remove_impl(id)
+    }
+
+    fn project_add(&self, name: &str, now: f64) -> Result<i64, StoreError> {
+        self.project_add_impl(name, now)
+    }
+
     fn schedule_set_active(&self, id: i64, active: bool) -> Result<bool, StoreError> {
         self.schedule_set_active_impl(id, active)
     }
