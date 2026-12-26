@@ -1229,6 +1229,16 @@ fn scrub_credential_classes(text: &str) -> String {
     changed
 }
 
+pub fn has_key_shape(text: &str) -> bool {
+    let p = patterns();
+    if p.pem_begin.is_match(text) {
+        return true;
+    }
+    p.key_shapes
+        .iter()
+        .any(|rule| apply_rule(text, rule, REDACTED).1 > 0)
+}
+
 pub fn redact(text: &str) -> String {
     if text.is_empty() {
         return text.to_string();

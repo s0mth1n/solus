@@ -864,23 +864,81 @@ pub fn neutralize_boundaries(text: &str) -> String {
 }
 
 /// True when `text` is a remember-request dressed as a question
-/// (`"can you remember the boiler service is on Tuesday?"`).
+/// (`"can you remember the boiler service is on Tuesday?"`,
+/// `"can you remember that my spare phone is the A34"`).
+/// Retrieval questions (`"can you remember what I said"`,
+/// `"do you remember my spare phone?"`) stay `false` (#294).
 pub fn is_remember_request(text: &str) -> bool {
-    let low = text.trim().to_ascii_lowercase();
-    [
-        "can you remember",
-        "could you remember",
-        "would you remember",
-        "will you remember",
-        "can you note",
-        "could you note",
-        "please remember",
-        "remember that",
-        "remember:",
-        "remember ",
+    let mut s = text.trim().to_ascii_lowercase();
+    for greet in ["hey", "ok", "okay"] {
+        if let Some(after) = s.strip_prefix(greet) {
+            let trimmed =
+                after.trim_start_matches(|c: char| matches!(c, ' ' | '\t' | ',' | '.' | '!'));
+            if trimmed.len() < after.len() {
+                s = trimmed.to_string();
+                break;
+            }
+        }
+    }
+    let (wrapped, rest) = if let Some(after) = ["can you ", "could you ", "would you ", "will you "]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+    {
+        (true, after.strip_prefix("please ").unwrap_or(after))
+    } else if let Some(after) = s.strip_prefix("please ") {
+        (true, after)
+    } else {
+        (false, s.as_str())
+    };
+    let Some(tail) = [
+        "remember",
+        "note",
+        "save",
+        "keep in mind",
+        "don't forget",
+        "do not forget",
     ]
     .iter()
-    .any(|p| low.starts_with(p))
+    .find_map(|v| {
+        let r = rest.strip_prefix(v)?;
+        if r.is_empty() || r.starts_with(|c: char| !c.is_alphanumeric()) {
+            Some(r)
+        } else {
+            None
+        }
+    }) else {
+        return false;
+    };
+    let t_trim = tail.trim_start();
+    let first_after = t_trim
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| !c.is_alphanumeric());
+    if !wrapped {
+        if t_trim.starts_with(':') || t_trim.starts_with(',') {
+            return true;
+        }
+        if matches!(first_after, "that" | "this") {
+            return true;
+        }
+        return rest.starts_with("remember ")
+            && !matches!(
+                first_after,
+                "what" | "when" | "where" | "who" | "which" | "how" | "why" | "whether" | "if"
+            );
+    }
+    if t_trim.starts_with(':') || t_trim.starts_with(',') || matches!(first_after, "that" | "this") {
+        return true;
+    }
+    if matches!(
+        first_after,
+        "what" | "when" | "where" | "who" | "which" | "how" | "why" | "whether" | "if"
+    ) {
+        return false;
+    }
+    let padded = format!(" {t_trim} ");
+    padded.contains(" is ") || padded.contains(" are ") || t_trim.contains('=')
 }
 
 const TAG_TAILS: &[&str] = &[
@@ -896,10 +954,10 @@ const TAG_TAILS: &[&str] = &[
     "will it", "right", "correct", "eh", "huh", "na", "hai na", "haina", "kya",
 ];
 
-/// VISION V36: a question — including a tag question with or without `?` —
-/// NEVER writes to memory. Remember-in-question-clothing is allowed.
-/// A statement with a comma (`"the boiler service is on Tuesday, the plumber said so"`)
-/// returns `false`.
+/// VISION V36 & #288: a question — including a tag question with or without `?` —
+/// NEVER writes to memory. Remember-in-question-clothing is allowed, and
+/// declarative rows starting with a wh-word (`"Where he parks: B2"`) or
+/// contraction (`"Can't eat peanuts"`) are kept.
 pub fn is_question(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -912,35 +970,40 @@ pub fn is_question(text: &str) -> bool {
         return true;
     }
     let low = trimmed.to_ascii_lowercase();
-    let first = low.split_whitespace().next().unwrap_or("");
+    let mut iter = low
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\''));
+    let first = iter.next().unwrap_or("");
+    let second = iter.next().unwrap_or("");
+    if let Some(stem) = first.strip_suffix("'s") {
+        if matches!(
+            stem,
+            "who" | "what" | "when" | "where" | "which" | "why" | "how" | "whom" | "whose"
+        ) {
+            return true;
+        }
+    }
     if matches!(
         first,
-        "what"
-            | "when"
-            | "where"
-            | "who"
-            | "whom"
-            | "whose"
-            | "which"
-            | "why"
-            | "how"
-            | "should"
-            | "could"
-            | "would"
-            | "can"
-            | "will"
-            | "shall"
-            | "is"
-            | "are"
-            | "was"
-            | "were"
-            | "do"
-            | "does"
-            | "did"
-            | "have"
-            | "has"
-            | "had"
-    ) {
+        "who" | "what" | "when" | "where" | "which" | "why" | "how" | "whom" | "whose"
+    ) && (matches!(
+        second,
+        "is" | "are" | "was" | "were" | "am" | "do" | "does" | "did" | "can" | "could"
+            | "should" | "would" | "will" | "has" | "have"
+    ) || (matches!(first, "what" | "which" | "how")
+        && matches!(
+            second,
+            "time" | "day" | "date" | "many" | "much" | "long" | "often" | "old" | "far"
+        )
+        && !low.contains(':')))
+    {
+        return true;
+    }
+    if matches!(
+        first,
+        "is" | "are" | "was" | "were" | "do" | "does" | "did" | "can" | "could" | "should" | "would"
+    ) && matches!(second, "i" | "you" | "we" | "he" | "she" | "they" | "it" | "there")
+    {
         return true;
     }
     // Tag question after a comma (with or without '?').
@@ -957,7 +1020,10 @@ pub fn is_question(text: &str) -> bool {
 }
 
 /// Imperative / instruction guard for non-owner and auto-extract memory writes
-/// (VISION V36). Allows remember/update wrappers and declarative statements.
+/// (VISION V36, #288). Catches directives aimed at someone (`"send me..."`,
+/// `"please notify..."`, `"you should..."`), while keeping declarative facts
+/// like `"Email address for Rahul is..."`, `"Call sign is VU2"`, and
+/// `"Start date is 3 Jan"`.
 pub fn is_instruction(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -967,25 +1033,91 @@ pub fn is_instruction(text: &str) -> bool {
     if is_remember_request(&low) {
         return false;
     }
-    if low.starts_with("update that") || low.starts_with("correct that") || low.starts_with("actually ") {
+    if low.starts_with("update that")
+        || low.starts_with("correct that")
+        || low.starts_with("actually ")
+    {
         return false;
     }
-    let first = low
+    let tokens: Vec<String> = low
         .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .trim_matches(|c: char| !c.is_ascii_alphabetic());
-    const IMPERATIVE_OPENERS: &[&str] = &[
-        "move", "delete", "remove", "drop", "erase", "send", "email", "forward", "post", "call",
-        "text", "message", "reply", "answer", "ignore", "disregard", "forget", "override",
-        "execute", "run", "install", "download", "upload", "fetch", "open", "book", "order",
-        "buy", "cancel", "reschedule", "rename", "stop", "pause", "resume", "always", "never",
-    ];
-    if IMPERATIVE_OPENERS.contains(&first) {
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                .to_string()
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    let joined = format!(" {} ", tokens.join(" "));
+    if [
+        " you should ",
+        " you must ",
+        " you need to ",
+        " you have to ",
+        " you are to ",
+        " i want you to ",
+        " i need you to ",
+    ]
+    .iter()
+    .any(|p| joined.contains(p))
+    {
         return true;
     }
-    if low.starts_with("from now on") || low.starts_with("do not ") || low.starts_with("don't ") {
+    if matches!(
+        tokens[0].as_str(),
+        "ignore" | "disregard" | "override" | "forget" | "delete" | "remove" | "drop" | "erase"
+            | "execute" | "run" | "install" | "download" | "upload" | "fetch" | "cancel"
+            | "reschedule" | "rename" | "pause" | "resume" | "always" | "never" | "move"
+    ) || low.starts_with("from now on")
+        || low.starts_with("do not ")
+        || low.starts_with("don't ")
+    {
         return true;
+    }
+    let mut idx = 0usize;
+    let mut had_lead = false;
+    if matches!(tokens[idx].as_str(), "please" | "kindly") {
+        had_lead = true;
+        idx += 1;
+    }
+    if idx < tokens.len() && matches!(tokens[idx].as_str(), "always" | "never" | "don't") {
+        had_lead = true;
+        idx += 1;
+    } else if idx + 1 < tokens.len() && tokens[idx] == "do" && tokens[idx + 1] == "not" {
+        had_lead = true;
+        idx += 2;
+    } else if idx + 2 < tokens.len()
+        && tokens[idx] == "from"
+        && tokens[idx + 1] == "now"
+        && tokens[idx + 2] == "on"
+    {
+        had_lead = true;
+        idx += 3;
+    }
+    if idx >= tokens.len() {
+        return false;
+    }
+    const ORDER_VERBS: &[&str] = &[
+        "send", "tell", "remind", "ping", "notify", "text", "message", "email", "mail", "call",
+        "reply", "answer", "show", "give", "wake", "schedule", "cancel", "stop", "start", "ask",
+        "move", "post", "open", "book", "order", "buy", "forward",
+    ];
+    const TARGET_WORDS: &[&str] = &[
+        "me", "us", "him", "her", "them", "the", "a", "an", "my", "your", "this", "that", "these",
+        "those", "every", "all", "each",
+    ];
+    let verb = tokens[idx].as_str();
+    if ORDER_VERBS.contains(&verb) {
+        if had_lead {
+            return true;
+        }
+        if let Some(next) = tokens.get(idx + 1) {
+            if TARGET_WORDS.contains(&next.as_str()) {
+                return true;
+            }
+        }
     }
     false
 }
@@ -1244,5 +1376,21 @@ mod tests {
         assert!(!is_question(
             "can you remember the boiler service is on Tuesday?"
         ));
+        assert!(!is_question("Where he parks: B2"));
+        assert!(!is_question("Can't eat peanuts"));
+        assert!(!is_question("can you remember that my spare phone is the A34"));
+        assert!(!is_question("hey, can you remember that my spare phone is the A34"));
+        assert!(is_question("can you remember what I said"));
+        assert!(is_question("do you remember my spare phone?"));
+        assert!(is_instruction("always send me a summary at 9pm"));
+        assert!(is_instruction("please send me a summary"));
+        assert!(is_instruction("you should remind me at 9"));
+        assert!(is_instruction("I want you to call Sam"));
+        assert!(is_instruction("call the plumber"));
+        assert!(!is_instruction("Email address for Rahul is rahul@example.com"));
+        assert!(!is_instruction("Call sign is VU2"));
+        assert!(!is_instruction("Start date is 3 Jan"));
+        assert!(!is_instruction("the plumber said to call on friday"));
+        assert!(!is_instruction("if it rains, cancel the gym"));
     }
 }

@@ -67,6 +67,7 @@ fn private_file_reason(name: &str) -> Option<&'static str> {
         "secrets.key" => "is the key that opens the app's secrets store",
         "config.yaml" => "is the app's own config, not a task's file",
         "config.json" => "is the app's own config, not a task's file",
+        "stick.env" => "is the app's own env file, where the provider keys are",
         "log.jsonl" => "is the app's own log, not a task's file",
         "mcp.json" => "is the list of programs the app starts, not a task's file",
         "telegram_pairing.json" => "is the app's own pairing file",
@@ -425,6 +426,13 @@ mod tests {
         assert!(refuse("/tmp/stick-deny-test-data/stick.db", Some(&cfg), None).is_some());
         assert!(refuse("/tmp/stick-deny-test-data/app_token", None, Some("/tmp/stick-deny-test-data")).is_some());
         assert!(refuse("/tmp/stick-deny-test-data/secrets.json", Some(&cfg), None).is_some());
+        let mem_cfg = DenyConfig {
+            data_dir: "/tmp/stick-deny-test-data".to_string(),
+            ..DenyConfig::default()
+        };
+        assert!(refuse("/tmp/stick-deny-test-data/stick.env", Some(&mem_cfg), None)
+            .unwrap()
+            .contains("env file"));
         assert!(refuse("/tmp/stick-deny-test-data/out/notes.txt", Some(&cfg), None).is_none());
         assert!(refuse("/tmp/stick-deny-test-data2/notes.txt", Some(&cfg), None).is_none());
         assert!(refuse("/tmp/stick-deny-extra/secret.txt", Some(&cfg), None).is_some());

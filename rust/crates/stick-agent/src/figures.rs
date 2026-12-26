@@ -399,8 +399,19 @@ fn unit_after(s: &str, end: usize) -> (Option<(&'static str, Vec<&'static str>, 
     if let Some(&code) = CUR_CODES.iter().find(|&&c| c == w) {
         return (Some(("cur", vec![code], 1)), we);
     }
+    if w == "rs" {
+        return (Some(("cur", vec!["inr"], 1)), we);
+    }
     if let Some(cs) = cur_word_codes(&w) {
-        return (Some(("cur", cs, 1)), we);
+        let mut stop = we;
+        if cs.as_slice() == ["gbp"] {
+            if let Some((w2, _, w2e)) = next_word_at(s, we) {
+                if w2 == "sterling" {
+                    stop = w2e;
+                }
+            }
+        }
+        return (Some(("cur", cs, 1)), stop);
     }
     // Check pin word like "us dollars"
     if let Some((w2, _, w2e)) = next_word_at(s, we) {
@@ -592,6 +603,125 @@ fn parse_dates(s: &str, spans: &mut Vec<(usize, usize)>, out: &mut Vec<Figure>) 
             }
         }
     }
+
+    // 3. Slash dates: d/m/yyyy or yearless d/m (skipping fractions, 24/7, and ratings).
+    static SLASH_FULL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SLASH_DM: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static FRACTION_AFTER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SCORE_BEFORE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let full_re = SLASH_FULL
+        .get_or_init(|| regex::Regex::new(r"(\d{1,2})/(\d{1,2})/(\d{2,4})").unwrap());
+    let dm_re = SLASH_DM.get_or_init(|| regex::Regex::new(r"(\d{1,2})/(\d{1,2})").unwrap());
+    let frac_re = FRACTION_AFTER.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)^\s*(?:cups?|tsp|tbsp|teaspoons?|tablespoons?|oz|ounces?|lb|lbs|pounds?|grams?|g|kg|ml|litres?|liters?|miles?|km|metres?|meters?|inches?|ft|feet|hours?|minutes?|seconds?|percent)\b",
+        )
+        .unwrap()
+    });
+    let score_re = SCORE_BEFORE
+        .get_or_init(|| regex::Regex::new(r"(?i)\b(?:rated|rating|score[sd]?|stars?)\b[^\d\n]{0,8}$").unwrap());
+    for cap in full_re.captures_iter(s) {
+        let m = cap.get(0).unwrap();
+        let (st, en) = (m.start(), m.end());
+        if (st > 0 && (bytes[st - 1].is_ascii_digit() || bytes[st - 1] == b'/'))
+            || (en < bytes.len() && bytes[en].is_ascii_digit())
+            || overlaps((st, en), spans)
+        {
+            continue;
+        }
+        let Ok(a) = cap[1].parse::<u32>() else { continue };
+        let Ok(b) = cap[2].parse::<u32>() else { continue };
+        let Ok(mut y) = cap[3].parse::<i32>() else { continue };
+        if y < 100 {
+            y += 2000;
+        }
+        let mut dates = Vec::new();
+        if (1..=31).contains(&a) && (1..=12).contains(&b) {
+            dates.push((Some(y), Some(b), Some(a)));
+        }
+        if (1..=31).contains(&b) && (1..=12).contains(&a) && !dates.contains(&(Some(y), Some(a), Some(b))) {
+            dates.push((Some(y), Some(a), Some(b)));
+        }
+        if !dates.is_empty() {
+            spans.push((st, en));
+            out.push(Figure {
+                text: m.as_str().to_string(),
+                kind: "date",
+                value: None,
+                codes: Vec::new(),
+                dates,
+                span: (st, en),
+                unit: "",
+            });
+        }
+    }
+    for cap in dm_re.captures_iter(s) {
+        let m = cap.get(0).unwrap();
+        let (st, en) = (m.start(), m.end());
+        if (st > 0 && (bytes[st - 1].is_ascii_digit() || matches!(bytes[st - 1], b'/' | b'.')))
+            || (en < bytes.len() && (bytes[en].is_ascii_digit() || bytes[en] == b'/'))
+            || overlaps((st, en), spans)
+            || m.as_str() == "24/7"
+        {
+            continue;
+        }
+        let tail_end = s[en..].char_indices().nth(20).map(|(i, _)| en + i).unwrap_or(s.len());
+        if frac_re.is_match(&s[en..tail_end]) {
+            continue;
+        }
+        let mut head_start = st.saturating_sub(16);
+        while head_start > 0 && !s.is_char_boundary(head_start) {
+            head_start -= 1;
+        }
+        if score_re.is_match(&s[head_start..st]) {
+            continue;
+        }
+        let Ok(a) = cap[1].parse::<u32>() else { continue };
+        let Ok(b) = cap[2].parse::<u32>() else { continue };
+        let mut dates = Vec::new();
+        if (1..=31).contains(&a) && (1..=12).contains(&b) {
+            dates.push((None, Some(b), Some(a)));
+        }
+        if (1..=31).contains(&b) && (1..=12).contains(&a) && !dates.contains(&(None, Some(a), Some(b))) {
+            dates.push((None, Some(a), Some(b)));
+        }
+        if !dates.is_empty() {
+            spans.push((st, en));
+            out.push(Figure {
+                text: m.as_str().to_string(),
+                kind: "date",
+                value: None,
+                codes: Vec::new(),
+                dates,
+                span: (st, en),
+                unit: "",
+            });
+        }
+    }
+}
+
+fn glued_cur_prefix(s: &str, start: usize) -> bool {
+    const UPPER_CODES: &[&str] = &[
+        "USD", "EUR", "GBP", "INR", "JPY", "CNY", "AUD", "CAD", "SGD", "HKD", "NZD", "CHF", "AED",
+        "SAR", "MYR", "PKR", "BDT", "LKR", "NPR",
+    ];
+    let raw = s[..start].trim_end_matches('.');
+    for code in UPPER_CODES {
+        if raw.ends_with(code) {
+            let pfx_start = raw.len() - code.len();
+            if raw[..pfx_start].chars().next_back().map_or(true, |c| !c.is_alphabetic()) {
+                return true;
+            }
+        }
+    }
+    let rb = raw.as_bytes();
+    if rb.len() >= 2 && rb[rb.len() - 2..].eq_ignore_ascii_case(b"rs") {
+        let pfx_start = rb.len() - 2;
+        if raw[..pfx_start].chars().next_back().map_or(true, |c| !c.is_alphabetic()) {
+            return true;
+        }
+    }
+    false
 }
 
 fn parse_numeric_tokens(s: &str, spans: &mut Vec<(usize, usize)>, out: &mut Vec<Figure>) {
@@ -604,8 +734,9 @@ fn parse_numeric_tokens(s: &str, spans: &mut Vec<(usize, usize)>, out: &mut Vec<
             i += 1;
             continue;
         }
-        // Reject when immediately attached to a letter/word char before (e.g. "v2" handled elsewhere? Keep digits after v if needed).
-        if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+        // Reject when immediately attached to a letter/word char before (e.g. "v2"),
+        // except glued currency codes like "Rs500", "USD100", "GBP50".
+        if i > 0 && bytes[i - 1].is_ascii_alphanumeric() && !glued_cur_prefix(s, i) {
             i += 1;
             continue;
         }
@@ -901,4 +1032,30 @@ pub fn nearest<'a>(fig: &Figure, src_figs: &'a [Figure]) -> Option<&'a Figure> {
 
 pub fn unit_word_set() -> HashSet<&'static str> {
     UNIT_WORDS.iter().copied().collect()
+}
+
+#[cfg(test)]
+mod honesty_tests {
+    use super::*;
+
+    #[test]
+    fn parses_yearless_dates_glued_currencies_and_sterling() {
+        let d_claim = figures("on 03/03");
+        let d_src = figures("on 3 March");
+        assert!(!d_claim.is_empty() && missing(&d_claim, &d_src).is_empty());
+        assert!(figures("1/2 cup of sugar").iter().all(|f| f.kind != "date"));
+        assert!(figures("open 24/7").iter().all(|f| f.kind != "date"));
+        assert!(figures("rated 9/10").iter().all(|f| f.kind != "date"));
+
+        let g1 = figures("Rs500");
+        let g2 = figures("500Rs");
+        let g3 = figures("Rs 500");
+        assert_eq!(g1.len(), 1);
+        assert_eq!(g1[0].kind, "cur");
+        assert!(missing(&g1, &g3).is_empty());
+        assert!(missing(&g2, &g3).is_empty());
+        assert!(missing(&figures("USD100"), &figures("$100")).is_empty());
+        assert!(figures("mp3").is_empty());
+        assert!(figures("50 pounds sterling")[0].text.to_ascii_lowercase().contains("sterling"));
+    }
 }

@@ -2512,7 +2512,8 @@ impl ShellTool {
             .task_id
             .map(|id| format!("task:{id}"))
             .unwrap_or_else(|| "front".to_string());
-        let out = run_shell_raw(
+        let commit_state = crate::commitguard::before(cmd, &ctx.work_dir);
+        let mut out = run_shell_raw(
             cmd,
             &ctx.work_dir,
             &ctx.data_dir,
@@ -2522,6 +2523,11 @@ impl ShellTool {
             timeout_s,
         )
         .await;
+        let leak_note = crate::commitguard::after(&commit_state);
+        if !leak_note.is_empty() {
+            out.text.push('\n');
+            out.text.push_str(&leak_note);
+        }
         let outcome = if out.ok { "ran" } else { "failed" };
         record_command(self.store.as_ref(), ctx, cmd, outcome, "");
         Ok(out)
@@ -3092,6 +3098,8 @@ impl Tool for RequestSecretTool {
 pub struct GeneratePasswordTool {
     channel: Arc<dyn Channel>,
     public_base_url: String,
+    nonces: crate::tools_approval::ApprovalNonces,
+    broker: Option<Arc<dyn ApprovalBroker>>,
 }
 
 impl GeneratePasswordTool {
@@ -3099,7 +3107,14 @@ impl GeneratePasswordTool {
         Self {
             channel,
             public_base_url,
+            nonces: crate::tools_approval::ApprovalNonces::new(),
+            broker: None,
         }
+    }
+
+    pub(crate) fn with_approval(mut self, broker: Arc<dyn ApprovalBroker>) -> Self {
+        self.broker = Some(broker);
+        self
     }
 }
 
@@ -3126,8 +3141,10 @@ impl Tool for GeneratePasswordTool {
     }
 
     async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
-        let hosts: Vec<String> = args
+        let approved = self.nonces.consume_if_valid("generate_password", &args);
+        let (_, clean_args) = crate::tools_approval::ApprovalNonces::strip_nonce(&args);
+        let name = clean_args.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let hosts: Vec<String> = clean_args
             .get("hosts")
             .and_then(Value::as_array)
             .map(|a| {
@@ -3137,13 +3154,40 @@ impl Tool for GeneratePasswordTool {
                     .collect()
             })
             .unwrap_or_default();
-        let length = args.get("length").and_then(Value::as_u64).unwrap_or(24) as usize;
+        let length = clean_args.get("length").and_then(Value::as_u64).unwrap_or(24) as usize;
         let data_dir_s = ctx.data_dir.to_string_lossy().into_owned();
         secrets::configure(&data_dir_s).map_err(|e| ToolError::Failed(e.0))?;
+        let base = self.public_base_url.trim();
+        // Replacing a saved password destroys the old value, so ask first (#65).
+        if approved.is_none() && !base.is_empty() && secrets::names().iter().any(|n| n == name) {
+            let where_s = if !hosts.is_empty() {
+                hosts.join(", ")
+            } else {
+                let saved = secrets::origins_of(name);
+                if saved.is_empty() {
+                    "its sites".to_string()
+                } else {
+                    saved.join(", ")
+                }
+            };
+            let summary = format!(
+                "Replace the password saved as {name} ({where_s}) with a new one. The old value will be gone from the store; the new one arrives as a one-time link. The site itself is not changed by this."
+            );
+            return self
+                .nonces
+                .ask_card(
+                    self.broker.as_deref(),
+                    ctx,
+                    "generate_password",
+                    clean_args,
+                    summary,
+                    String::new(),
+                )
+                .await;
+        }
         let meta = secrets::generate(name, Some(&hosts), None, length)
             .map_err(|e| ToolError::Failed(e.0))?;
         let rev = meta.get("rev").and_then(Value::as_i64).unwrap_or(1);
-        let base = self.public_base_url.trim();
         let mut link_sent = false;
         if !base.is_empty() {
             consent::configure(&data_dir_s, base, consent::DEFAULT_TTL);

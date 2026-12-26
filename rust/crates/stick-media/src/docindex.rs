@@ -141,6 +141,97 @@ pub fn cite(chunk: &DocumentChunk) -> String {
     format!("[{} page {}]", chunk.document, chunk.page.max(1))
 }
 
+pub fn cite_with_other(chunk: &DocumentChunk, other_file: bool) -> String {
+    if other_file {
+        format!("[{} page {}] [another file]", chunk.document, chunk.page.max(1))
+    } else {
+        cite(chunk)
+    }
+}
+
+/// Indexed documents named in `question`, in the order they appear.
+pub fn named_documents(store: &dyn Store, question: &str) -> Vec<String> {
+    let q = question
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let Ok(rows) = store.document_all_names() else {
+        return Vec::new();
+    };
+    let mut found: Vec<(usize, String)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (name, _, _) in rows {
+        if name.is_empty() || !seen.insert(name.clone()) {
+            continue;
+        }
+        let low = name.to_ascii_lowercase();
+        let stem = low.rsplit_once('.').map(|(s, _)| s).unwrap_or(&low);
+        if let Some(pos) = q.find(&low) {
+            found.push((pos, name));
+        } else if stem.len() >= 4 {
+            if let Some(pos) = q.find(stem) {
+                found.push((pos, name));
+            }
+        }
+    }
+    found.sort_by_key(|(pos, _)| *pos);
+    found.into_iter().map(|(_, n)| n).collect()
+}
+
+/// Read passages directly from `names` so a named file is never called silent
+/// just because global FTS ranked it outside the top results.
+pub fn passages_in<F>(
+    store: &dyn Store,
+    names: &[String],
+    want_empty: bool,
+    limit: usize,
+    score: F,
+) -> Vec<DocumentChunk>
+where
+    F: Fn(&str) -> usize,
+{
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut scored = Vec::new();
+    for name in names {
+        for chunk in store.recent_document_chunks(name, 200).unwrap_or_default() {
+            let sc = if want_empty { 0 } else { score(&chunk.text) };
+            scored.push((sc, chunk));
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.idx.cmp(&b.1.idx)));
+    scored.into_iter().take(limit).map(|(_, c)| c).collect()
+}
+
+/// Move passages from files named in `question` to the front, keeping others
+/// as fallback. Returns `(reordered, named_docs)`.
+pub fn prefer_named(
+    store: &dyn Store,
+    question: &str,
+    rows: Vec<DocumentChunk>,
+) -> (Vec<DocumentChunk>, Vec<String>) {
+    let named = named_documents(store, question);
+    if named.is_empty() || rows.is_empty() {
+        return (rows, named);
+    }
+    let mut first = Vec::new();
+    let mut rest = Vec::new();
+    for r in rows {
+        if named.iter().any(|n| n == &r.document) {
+            first.push(r);
+        } else {
+            rest.push(r);
+        }
+    }
+    first.extend(rest);
+    (first, named)
+}
+
 /// Index a document file into `document_chunks` + `document_fts`, replacing
 /// any earlier chunks with the same logical `document` name.
 pub fn index_document(store: &dyn Store, document: &str, path: &Path, now: f64) -> Result<usize, String> {

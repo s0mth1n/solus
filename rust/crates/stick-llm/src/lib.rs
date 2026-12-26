@@ -339,10 +339,11 @@ impl ProviderChain {
     fn record_failure(&self, p: &ProviderConfig, kind: &str, server_wait: f64, daily: bool) -> f64 {
         let now = self.clock.now_unix();
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let down_kind = if kind == "429" || kind == "billing" {
-            "quota"
-        } else {
-            "fault"
+        let down_kind = match kind {
+            "429" => "quota",
+            "auth" => "key",
+            "billing" => "credit",
+            _ => "fault",
         };
         st.down_kind.insert(p.name.clone(), down_kind.to_string());
 
@@ -353,7 +354,7 @@ impl ProviderChain {
         n += 1;
         st.fails.insert(p.name.clone(), (n, now));
 
-        let wait = if kind == "billing" {
+        let wait = if kind == "billing" || kind == "auth" {
             BILLING_COOLDOWN_SECS
         } else if server_wait > 0.0 && server_wait.is_finite() {
             server_wait
@@ -367,9 +368,11 @@ impl ProviderChain {
             base.max(rung)
         };
 
-        if kind == "billing" || (n >= 4 && !daily) {
-            let why = if kind == "billing" {
-                "bad API key / quota".to_string()
+        if kind == "billing" || kind == "auth" || (n >= 4 && !daily) {
+            let why = if kind == "auth" {
+                "bad API key".to_string()
+            } else if kind == "billing" {
+                "out of credit".to_string()
             } else {
                 format!("{kind} {n} times in a row")
             };
@@ -589,6 +592,57 @@ impl ProviderChain {
         parse_openai_completion(p, &data)
     }
 
+    fn stuck_for_good_locked(&self, st: &PoolState) -> Option<(&'static str, String)> {
+        let mut has_key = false;
+        let mut has_credit = false;
+        let mut names = Vec::new();
+        for p in &self.providers {
+            if !p.enabled || !p.has_usable_credential(&self.env_overrides, self.env.as_ref()) {
+                continue;
+            }
+            if !st.fails.contains_key(&p.name) && !st.parked.contains_key(&p.name) {
+                return None;
+            }
+            let said = st
+                .down_reason
+                .get(&p.name)
+                .or_else(|| st.parked.get(&p.name))
+                .map(String::as_str)
+                .unwrap_or("");
+            let low = said
+                .strip_prefix("parked: ")
+                .unwrap_or(said)
+                .to_ascii_lowercase();
+            if low.starts_with("bad api key") {
+                has_key = true;
+            } else if low.starts_with("quota/billing") || low.starts_with("out of credit") {
+                has_credit = true;
+            } else {
+                return None;
+            }
+            names.push(p.name.clone());
+        }
+        if names.is_empty() {
+            return None;
+        }
+        let kind = if has_key {
+            "key"
+        } else if has_credit {
+            "credit"
+        } else {
+            return None;
+        };
+        let shown: Vec<String> = names.into_iter().take(3).collect();
+        Some((kind, shown.join(", ")))
+    }
+
+    /// Return `("key" | "credit", provider names)` when waiting cannot bring
+    /// any usable model back on its own.
+    pub fn stuck_for_good(&self) -> Option<(&'static str, String)> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.stuck_for_good_locked(&st)
+    }
+
     fn all_down_error(&self, last_err: Option<&ProviderError>) -> ProviderError {
         let now = self.clock.now_unix();
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -606,6 +660,25 @@ impl ProviderChain {
                     wait = *lw;
                 }
             }
+        }
+        if let Some((sk, who)) = self.stuck_for_good_locked(&st) {
+            let reason = if sk == "key" {
+                format!(
+                    "{who} rejected the API key it is set up with, so nothing here can answer until that key is replaced. This does not clear on its own."
+                )
+            } else {
+                format!(
+                    "{who} is out of credit on its account, so nothing here can answer until it is topped up. This does not clear on its own."
+                )
+            };
+            return ProviderError::AllDown {
+                retry_after_secs: 0.0,
+                provider: soonest.map(|p| p.name.clone()).unwrap_or_default(),
+                model: soonest.map(|p| p.model.clone()).unwrap_or_default(),
+                reason,
+                permanent: true,
+                kind: sk.to_string(),
+            };
         }
         let (permanent, kind, reason) = match last_err {
             Some(ProviderError::Request { body, .. }) => (true, "rejected", body.clone()),
@@ -809,8 +882,14 @@ impl Provider for ProviderChain {
                     Err(e @ ProviderError::Billing { .. })
                     | Err(e @ ProviderError::Auth { .. }) => {
                         if !req.background {
-                            let _ = self.record_failure(p, "billing", 0.0, false);
-                            let msg = if matches!(e, ProviderError::Auth { .. }) {
+                            let is_auth = matches!(e, ProviderError::Auth { .. });
+                            let _ = self.record_failure(
+                                p,
+                                if is_auth { "auth" } else { "billing" },
+                                0.0,
+                                false,
+                            );
+                            let msg = if is_auth {
                                 "bad API key, disabled"
                             } else {
                                 "quota/billing, disabled 4h"
@@ -893,6 +972,14 @@ impl Provider for ProviderChain {
                     Err(e @ ProviderError::Server { .. })
                     | Err(e @ ProviderError::Transport { .. })
                     | Err(e @ ProviderError::BadResponse { .. }) => {
+                        // A malformed <|tool_call|> envelope is the model's formatting
+                        // glitch, not a transport/5xx outage; return it cleanly without
+                        // benching the provider so the caller can retry with tools.
+                        if let ProviderError::BadResponse { ref message, .. } = e {
+                            if message.starts_with("tool_token_leak:") {
+                                return Err(e);
+                            }
+                        }
                         if req.background {
                             last_err = Some(e);
                             break;
@@ -949,6 +1036,7 @@ fn parse_openai_completion(p: &ProviderConfig, data: &Value) -> Result<ChatRespo
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let (content, tok_names) = stick_safety::tooltokens::strip(&content);
     let tool_calls = msg
         .get("tool_calls")
         .and_then(Value::as_array)
@@ -958,6 +1046,12 @@ fn parse_openai_completion(p: &ProviderConfig, data: &Value) -> Result<ChatRespo
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    if !tok_names.is_empty() && tool_calls.is_empty() {
+        return Err(ProviderError::BadResponse {
+            provider: p.name.clone(),
+            message: format!("tool_token_leak: {}", tok_names.join(",")),
+        });
+    }
     let reasoning = msg
         .get("reasoning_content")
         .or_else(|| msg.get("reasoning"))
@@ -1054,7 +1148,14 @@ fn parse_sse_completion(p: &ProviderConfig, text: &str) -> Result<ChatResponse, 
         }
     }
     let content = parts.concat();
+    let (content, tok_names) = stick_safety::tooltokens::strip(&content);
     let tool_calls: Vec<ToolCall> = calls.into_values().collect();
+    if !tok_names.is_empty() && tool_calls.is_empty() {
+        return Err(ProviderError::BadResponse {
+            provider: p.name.clone(),
+            message: format!("tool_token_leak: {}", tok_names.join(",")),
+        });
+    }
     let reasoning = (!thoughts.is_empty()).then(|| thoughts.concat());
     if content.trim().is_empty() && tool_calls.is_empty() {
         return Err(ProviderError::Empty {
@@ -1732,6 +1833,49 @@ mod tests {
         let out = chain.chat(&req).await.unwrap();
         assert_eq!(out.content, "free");
         assert_eq!(out.provider, "free");
+    }
+
+    #[tokio::test]
+    async fn bad_key_and_billing_report_stuck_for_good_and_tool_tokens_do_not_bench() {
+        let (u_auth, _ha) = spawn_fake_openai(vec![(
+            401,
+            vec![],
+            r#"{"error":{"message":"invalid api key"}}"#.to_string(),
+        )])
+        .await;
+        let (u_bill, _hb) = spawn_fake_openai(vec![(
+            402,
+            vec![],
+            r#"{"error":{"message":"insufficient credits"}}"#.to_string(),
+        )])
+        .await;
+        let (u_tok, _ht) = spawn_fake_openai(vec![(
+            200,
+            vec![],
+            r#"{"choices":[{"message":{"content":"<|tool_call|>calendar_list<|tool_call_arg|>day<|tool_call_arg|>today<|tool_call_close|>"}}]}"#.to_string(),
+        )])
+        .await;
+        let env = Arc::new(MapEnv::from_pairs([("K1", "secret-key-one-1234")]));
+        let clock = Arc::new(FakeClock::new(1_766_620_800.0));
+        let req = ChatRequest {
+            messages: vec![Message::user("hi")],
+            ..Default::default()
+        };
+
+        let c_auth = ProviderChain::new(vec![mk_provider("a", &u_auth, "K1", "m")], BTreeMap::new(), env.clone(), clock.clone(), None).unwrap();
+        let e_auth = c_auth.chat(&req).await.unwrap_err();
+        assert_eq!(c_auth.stuck_for_good().map(|(k, _)| k), Some("key"));
+        assert!(matches!(e_auth, ProviderError::AllDown { permanent: true, ref kind, .. } if kind == "key"));
+
+        let c_bill = ProviderChain::new(vec![mk_provider("b", &u_bill, "K1", "m")], BTreeMap::new(), env.clone(), clock.clone(), None).unwrap();
+        let e_bill = c_bill.chat(&req).await.unwrap_err();
+        assert_eq!(c_bill.stuck_for_good().map(|(k, _)| k), Some("credit"));
+        assert!(matches!(e_bill, ProviderError::AllDown { permanent: true, ref kind, .. } if kind == "credit"));
+
+        let c_tok = ProviderChain::new(vec![mk_provider("t", &u_tok, "K1", "m")], BTreeMap::new(), env, clock, None).unwrap();
+        let e_tok = c_tok.chat(&req).await.unwrap_err();
+        assert!(e_tok.to_string().contains("tool_token_leak:"), "{e_tok}");
+        assert_eq!(c_tok.available_names(false), vec!["t".to_string()]);
     }
 }
 

@@ -513,6 +513,10 @@ pub trait Store: Send + Sync {
     fn held_clear(&self) -> Result<usize, StoreError> {
         Ok(0)
     }
+    fn held_drop(&self, ids: &[i64]) -> Result<usize, StoreError> {
+        let _ = ids;
+        Ok(0)
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn usage_record(

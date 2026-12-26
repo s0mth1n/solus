@@ -555,6 +555,21 @@ impl SqliteStore {
         })
     }
 
+    pub(crate) fn held_drop_impl(&self, ids: &[i64]) -> Result<usize, StoreError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.with_conn(|c| {
+            let mut total = 0usize;
+            for id in ids {
+                total += c
+                    .execute("DELETE FROM held_messages WHERE id=?", [id])
+                    .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+            }
+            Ok(total)
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn usage_record_impl(
         &self,

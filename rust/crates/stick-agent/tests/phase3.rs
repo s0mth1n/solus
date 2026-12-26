@@ -399,6 +399,7 @@ fn test_v39_v40_chain_order_missing_guard_and_no_withdrawal() {
         "reminder_claim",
         "flight_origin",
         "running_names",
+        "unchecked_absence",
         "verify_line",
         "unread_pages",
         "unheld_sources",

@@ -26,6 +26,7 @@ pub mod checkpoints;
 pub mod clockskew;
 pub mod codeexec;
 pub mod codepatch;
+pub mod commitguard;
 pub mod compact;
 pub mod confinement;
 pub mod cron;
@@ -137,6 +138,10 @@ const WHAT_CAN_YOU_DO_REPLY: &str = "I am Stick, your personal assistant. Just a
 
 const STEER_JUDGE_PROMPT: &str = "You are deciding how a new message relates to a currently running background task.\nIs he AMENDING that task, asking a separate side QUESTION, or starting NEW work?\nReply with exactly one word: AMEND, QUESTION, or NEW.";
 
+const TOKEN_RETRY_NOTE: &str = "Your last reply came back as tool syntax in the message text instead of a tool call, so it was discarded and nothing ran. Make the call through the function-call interface now, or answer without saying anything was looked up.";
+
+const TOKEN_LEAK_LINE: &str = "I couldn't check that: my model answered with tool syntax instead of making the call, so nothing was looked up - not an empty result, just nothing checked. Ask me again and I'll run it.";
+
 struct WorkerHandle {
     title: String,
     interrupt: InterruptSignal,
@@ -149,6 +154,8 @@ struct PendingOwnerApproval {
     task_id: Option<i64>,
     chat_id: i64,
     thread_id: Option<i64>,
+    card_mid: Option<i64>,
+    to_target: String,
     tool_name: String,
     args: Value,
     summary: String,
@@ -2156,12 +2163,13 @@ impl Agent {
             return Some(ev);
         };
         let reply = out.content.trim();
-        // A live figure from a lane with no tools cannot be honest.
+        // A live figure or reserved tool-call token from a lane with no tools cannot be honest.
         if reply.is_empty()
             || !out.tool_calls.is_empty()
             || reply.to_ascii_uppercase().starts_with("DEFER")
             || reply.chars().count() > quicklane::MAX_REPLY
             || lookup::states_live_value(reply)
+            || stick_safety::tooltokens::structured(reply)
         {
             return Some(ev);
         }
@@ -2196,6 +2204,7 @@ impl Agent {
             .collect();
         let owner = shared.channel.owner_id().unwrap_or(0);
         let mut lost: Vec<String> = Vec::new();
+        let mut lost_ids: Vec<i64> = Vec::new();
         for task in cut {
             let flag = format!("restart_resumed:{}", task.id);
             let tried = shared.store.kv_get(&flag).ok().flatten().is_some();
@@ -2233,10 +2242,14 @@ impl Agent {
             let now = shared.clock.now_unix();
             let _ = shared.store.task_finish(task.id, "failed", &format!("Interrupted by a restart: {why}."), "[]", "result", now);
             let _ = shared.store.task_mark_delivered(task.id);
+            lost_ids.push(task.id);
             lost.push(format!("{}: {why}", task.title));
         }
         if !lost.is_empty() {
             let line = format!("I restarted, and this did not finish. {}. Say retry and I will run it again.", lost.join(". "));
+            for tid in lost_ids {
+                offer_again(shared.store.as_ref(), tid, &line);
+            }
             let _ = autonomous_say_inner(shared, &line, "job", None, None).await;
         }
     }
@@ -2469,7 +2482,9 @@ impl Agent {
         }
 
         // 1. Deterministic stop/pause interception BEFORE any model call.
-        if let Some(intent) = match_stop_intent(raw_text, ev.is_forwarded()) {
+        if let Some(intent) = match_stop_intent(raw_text, ev.is_forwarded())
+            .filter(|_| !is_calendar_cancel(self.shared.store.as_ref(), raw_text))
+        {
             self.shared.stop_gen.fetch_add(1, Ordering::SeqCst);
             self.shared.interrupt.fire();
             let jobs = bgjob::stop_all(self.shared.store.data_dir());
@@ -2522,7 +2537,10 @@ impl Agent {
         // 1b. Deterministic targeted stop/pause ("stop the goa task", "pause desk").
         if let Some((intent, target)) = match_targeted_stop(raw_text, ev.is_forwarded()) {
             let active = active_tasks(self.shared.store.as_ref());
-            if !active.is_empty() {
+            if !active.is_empty()
+                && !names_a_goal(self.shared.store.as_ref(), &target)
+                && !is_calendar_cancel(self.shared.store.as_ref(), raw_text)
+            {
                 if matches!(target.as_str(), "one" | "a" | "one of them" | "which one")
                     && active.len() > 1
                 {
@@ -2921,6 +2939,13 @@ impl Agent {
             }
         }
 
+        // 8b-2. Typed yes/no answer to a pending destructive delete confirmation.
+        if !ev.is_forwarded()
+            && handle_pending_destructive_reply(&self.shared, plain_text, ev, now).await
+        {
+            return;
+        }
+
         // 8c. Likeliest reading for vague orders (VISION V48).
         let mut reading_prefix: Option<String> = None;
         let mut reading_hint: Option<String> = None;
@@ -2937,6 +2962,10 @@ impl Agent {
                     fields.insert("phrase".to_string(), json!(phrase));
                     fields.insert("target".to_string(), json!(target));
                     log_line(self.shared.store.data_dir(), "referent_asked", now, fields);
+                    let _ = self.shared.store.kv_set(
+                        "pending_destructive",
+                        &json!({ "text": plain_text, "ts": now }).to_string(),
+                    );
                     let _ = self.shared.store.add_message(
                         CHAT_SESSION,
                         "user",
@@ -2944,12 +2973,24 @@ impl Agent {
                         ev.message_id,
                         now,
                     );
-                    send_and_record(
+                    let tok = delete_token(now);
+                    let btns = vec![
+                        Button {
+                            label: "Delete".to_string(),
+                            callback_data: format!("dz:{tok}:y"),
+                        },
+                        Button {
+                            label: "Keep".to_string(),
+                            callback_data: format!("dz:{tok}:n"),
+                        },
+                    ];
+                    send_and_record_buttons(
                         &self.shared,
                         ev.chat_id,
                         ev.message_id,
                         ev.thread_id,
                         &prompt,
+                        btns,
                         true,
                     )
                     .await;
@@ -3015,6 +3056,11 @@ impl Agent {
         if !ev.is_forwarded() && (ev.reply_to_mid.is_none() || ev.reply_to_bot) && why::asks_why(plain_text) {
             let line = why::answer(&self.shared, ev.reply_to_mid);
             send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &line, true).await;
+            return;
+        }
+
+        // 8d. Reply to an offer to retry an interrupted/failed job (#476).
+        if !ev.is_forwarded() && maybe_run_offered_again(&self.shared, plain_text, ev, now).await {
             return;
         }
 
@@ -3719,31 +3765,55 @@ async fn run_front_loop(
     }
 
     let mut shrunk = false;
+    let mut retried_queue_echo = false;
     for step in 0..shared.front_max_steps {
         maybe_compact_messages(shared, &mut messages, true).await;
-        let req = ChatRequest {
-            messages: messages.clone(),
-            tools: front_specs.clone(),
-            ..Default::default()
-        };
-        let resp_res = if let Some(ref sink) = shared.app_sink {
-            // VISION V67: stream deltas ONLY to the phone app, never to Telegram.
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-            let sink_c = Arc::clone(sink);
-            let fwd = tokio::spawn(async move {
-                while let Some(chunk) = rx.recv().await {
-                    if !chunk.is_empty() {
-                        sink_c.emit_event("delta", json!({ "text": chunk }));
+        let mut resp_opt = None;
+        for tok_attempt in 0..2 {
+            let req = ChatRequest {
+                messages: messages.clone(),
+                tools: front_specs.clone(),
+                ..Default::default()
+            };
+            let resp_res = if let Some(ref sink) = shared.app_sink {
+                // VISION V67: stream deltas ONLY to the phone app, never to Telegram.
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                let sink_c = Arc::clone(sink);
+                let fwd = tokio::spawn(async move {
+                    while let Some(chunk) = rx.recv().await {
+                        if !chunk.is_empty() {
+                            sink_c.emit_event("delta", json!({ "text": chunk }));
+                        }
                     }
+                });
+                let r = shared.provider.chat_stream(&req, Some(tx)).await;
+                let _ = fwd.await;
+                r
+            } else {
+                shared.provider.chat(&req).await
+            };
+            match resp_res {
+                Ok(r) if r.tool_calls.is_empty() && stick_safety::tooltokens::structured(&r.content) => {
+                    if tok_attempt == 0 {
+                        messages.push(Message::user(TOKEN_RETRY_NOTE));
+                        continue;
+                    }
+                    return (TOKEN_LEAK_LINE.to_string(), "answered");
                 }
-            });
-            let r = shared.provider.chat_stream(&req, Some(tx)).await;
-            let _ = fwd.await;
-            r
-        } else {
-            shared.provider.chat(&req).await
-        };
-        let resp = match resp_res {
+                Err(ProviderError::BadResponse { ref message, .. }) if message.starts_with("tool_token_leak:") => {
+                    if tok_attempt == 0 {
+                        messages.push(Message::user(TOKEN_RETRY_NOTE));
+                        continue;
+                    }
+                    return (TOKEN_LEAK_LINE.to_string(), "answered");
+                }
+                other => {
+                    resp_opt = Some(other);
+                    break;
+                }
+            }
+        }
+        let resp = match resp_opt.unwrap() {
             Ok(r) => r,
             Err(ProviderError::ContextTooLong { .. }) if !shrunk => {
                 // Too long for that model: fold the history once and ask again.
@@ -3753,7 +3823,10 @@ async fn run_front_loop(
             }
             Err(err) => {
                 if step == 0 {
-                    if let ProviderError::AllDown { .. } = err {
+                    if let ProviderError::AllDown { ref kind, .. } = err {
+                        if matches!(kind.as_str(), "key" | "credit") {
+                            return (user_facing_error(&err), "interrupted");
+                        }
                         let pending = shared
                             .pending_approvals
                             .lock()
@@ -3791,6 +3864,17 @@ async fn run_front_loop(
         };
 
         if resp.tool_calls.is_empty() {
+            if !retried_queue_echo
+                && step + 1 < shared.front_max_steps
+                && guard::echoes_queue_notice(&resp.content, plain_text)
+            {
+                retried_queue_echo = true;
+                messages.push(Message::assistant(resp.content));
+                messages.push(Message::user(
+                    "[system note: nothing is queued; this message is yours to handle now. Answer it or start it with delegate_task. Do not reply with a Queued line.]",
+                ));
+                continue;
+            }
             final_reply = Some(resp.content);
             break;
         }
@@ -3828,7 +3912,29 @@ async fn run_front_loop(
             }
             let mut parsed_args = parse_tool_args(raw_args);
             if name == "remember" {
+                if memorize::forget_withdraws(plain_text) {
+                    let out_text = "refused: he withdrew that in the same message - do not save it, and say you have not kept it".to_string();
+                    audit_call(&shared, "front", name, raw_args, false);
+                    turn_ev.observe(name, &parsed_args, false, &out_text);
+                    error_streak += 1;
+                    last_tool_outcome = Some((name.to_string(), first_clause(&out_text)));
+                    messages.push(Message::tool(call.id.clone(), out_text));
+                    continue;
+                }
                 tools::owner_words_decide_trust(&mut parsed_args, plain_text, false);
+            }
+            if name == "set_reminder" {
+                if let Some(why) = guard::reminder_time_refusal(plain_text) {
+                    let out_text = format!(
+                        "error: {why} Do not set anything, and ask him what he meant in one short line."
+                    );
+                    audit_call(&shared, "front", name, raw_args, false);
+                    turn_ev.observe(name, &parsed_args, false, &out_text);
+                    error_streak += 1;
+                    last_tool_outcome = Some((name.to_string(), first_clause(&out_text)));
+                    messages.push(Message::tool(call.id.clone(), out_text));
+                    continue;
+                }
             }
             let (tool, deny_pat, deny_cfg) = {
                 let reg = shared
@@ -3864,9 +3970,10 @@ async fn run_front_loop(
                 Ok(out) => (out.text, out.ok),
                 Err(e) => (format!("error: {e}"), false),
             };
+            let audit_ok = ok && !out_text.trim().to_ascii_lowercase().starts_with("not saved");
             // The action log holds what a chat turn changed, as it does for jobs.
             if std::mem::take(&mut wrote) {
-                audit_call(&shared, "front", name, raw_args, ok);
+                audit_call(&shared, "front", name, raw_args, audit_ok);
             }
             turn_ev.observe(name, &parsed_args, ok, &out_text);
             repeat.record_outcome(name, raw_args, ok);
@@ -3968,6 +4075,14 @@ async fn run_front_loop(
         return (reply, "answered");
     }
 
+    if guard::echoes_queue_notice(&reply, plain_text) {
+        return (
+            "I haven't started that: nothing is queued or running for it. Send it once more and I'll do it."
+                .to_string(),
+            "answered",
+        );
+    }
+
     turn_ev.running_titles = active_tasks(shared.store.as_ref())
         .into_iter()
         .map(|t| t.title)
@@ -4036,6 +4151,7 @@ async fn run_front_loop(
     }
 
     let checked = evidence::run_evidence_chain(&reply, &turn_ev, evidence::EvidenceWhere::Front);
+    let checked = evidence::verify_file_and_channel_claims(&checked, &turn_ev);
     (checked, "answered")
 }
 
@@ -4158,7 +4274,12 @@ async fn run_worker(
     let skill_ctx =
         stick_knowledge::curator::context_for(shared.store.as_ref(), &brief, 3);
     let guides = tools_skills::guides_for(shared.store.data_dir(), &format!("{title} {brief}"));
-    let context = format!("{WORKER_TOOL_HINTS}\n\n{guides}\n\n{skill_ctx}");
+    let his = recollect::rules_and_pinned(shared.store.as_ref());
+    let context = if his.is_empty() {
+        format!("{WORKER_TOOL_HINTS}\n\n{guides}\n\n{skill_ctx}")
+    } else {
+        format!("{WORKER_TOOL_HINTS}\n\n{his}\n\n{guides}\n\n{skill_ctx}")
+    };
     let worker_sys = stick_knowledge::prompts::worker_system(&brief, context.trim_end());
     let mut messages = vec![
         Message::system(worker_sys),
@@ -4210,20 +4331,50 @@ async fn run_worker(
         }
 
         maybe_compact_messages(&shared, &mut messages, false).await;
-        let req = ChatRequest {
-            messages: messages.clone(),
-            tools: worker_specs.clone(),
-            background: true,
-            ..Default::default()
-        };
-        let resp = tokio::select! {
-            _ = worker_interrupt.notified() => {
-                remove_worker_handle(&shared, task_id);
-                return;
+        let mut w_resp_opt = None;
+        for tok_attempt in 0..2 {
+            let req = ChatRequest {
+                messages: messages.clone(),
+                tools: worker_specs.clone(),
+                background: true,
+                ..Default::default()
+            };
+            let resp_res = tokio::select! {
+                _ = worker_interrupt.notified() => {
+                    remove_worker_handle(&shared, task_id);
+                    return;
+                }
+                res = shared.provider.chat(&req) => res,
+            };
+            match resp_res {
+                Ok(r) if r.tool_calls.is_empty() && stick_safety::tooltokens::structured(&r.content) => {
+                    if tok_attempt == 0 {
+                        messages.push(Message::user(TOKEN_RETRY_NOTE));
+                        continue;
+                    }
+                    last_tool_outcome = Some(("model".to_string(), TOKEN_LEAK_LINE.to_string()));
+                    model_failed = true;
+                    break;
+                }
+                Err(ProviderError::BadResponse { ref message, .. }) if message.starts_with("tool_token_leak:") => {
+                    if tok_attempt == 0 {
+                        messages.push(Message::user(TOKEN_RETRY_NOTE));
+                        continue;
+                    }
+                    last_tool_outcome = Some(("model".to_string(), TOKEN_LEAK_LINE.to_string()));
+                    model_failed = true;
+                    break;
+                }
+                other => {
+                    w_resp_opt = Some(other);
+                    break;
+                }
             }
-            res = shared.provider.chat(&req) => res,
+        }
+        let Some(resp_res) = w_resp_opt else {
+            break;
         };
-        let resp = match resp {
+        let resp = match resp_res {
             Ok(r) => r,
             Err(ProviderError::ContextTooLong { .. }) if !shrunk => {
                 shrunk = true;
@@ -4439,8 +4590,9 @@ async fn run_worker(
                 Ok(out) => (out.text, out.ok),
                 Err(e) => (format!("error: {e}"), false),
             };
+            let audit_ok = ok && !out_text.trim().to_ascii_lowercase().starts_with("not saved");
             // The action log: what this job did, one row per call.
-            audit_call(&shared, &format!("worker#{task_id}"), name, raw_args, ok);
+            audit_call(&shared, &format!("worker#{task_id}"), name, raw_args, audit_ok);
             job_steps.push((name.to_string(), ok));
             shared
                 .task_evidence
@@ -4736,6 +4888,14 @@ async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> R
         callback_data: format!("deny:{ap_id}"),
     });
     card.buttons = buttons;
+    let to_target = req
+        .args
+        .get("to")
+        .or_else(|| req.args.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     shared
         .pending_approvals
         .lock()
@@ -4747,6 +4907,8 @@ async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> R
                 task_id: req.task_id,
                 chat_id: req.chat_id,
                 thread_id: req.thread_id,
+                card_mid: None,
+                to_target,
                 tool_name: req.tool_name,
                 args: req.args,
                 summary: req.summary,
@@ -4772,11 +4934,21 @@ async fn ask_approval_inner(shared: Arc<AgentShared>, req: ApprovalRequest) -> R
             }),
         );
     }
-    shared
+    let receipt = shared
         .channel
         .send(&card)
         .await
         .map_err(|e| format!("could not send approval card: {e}"))?;
+    if let Some(mid) = receipt.message_id {
+        if let Some(entry) = shared
+            .pending_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&ap_id)
+        {
+            entry.card_mid = Some(mid);
+        }
+    }
     if req.needs_factor {
         Ok("Waiting on out-of-band approval with your authenticator code.".to_string())
     } else {
@@ -4832,6 +5004,8 @@ async fn run_handbacks(
                         task_id: Some(task_id),
                         chat_id,
                         thread_id,
+                        card_mid: None,
+                        to_target: String::new(),
                         tool_name: hb.tool_name.clone(),
                         args: hb.args.clone(),
                         summary: hb.reason.clone(),
@@ -5052,7 +5226,384 @@ fn pause_words(text: &str) -> Option<bool> {
     }
 }
 
-async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &str, data: &str) {
+fn delete_token(asked_at: f64) -> String {
+    ((asked_at * 1000.0) as i64).to_string()
+}
+
+fn is_calendar_cancel(store: &dyn Store, text: &str) -> bool {
+    guard::is_cancel_dated(text)
+        && (!store.reminders_upcoming(1).unwrap_or_default().is_empty()
+            || !store.schedules_active().unwrap_or_default().is_empty())
+}
+
+fn names_a_goal(store: &dyn Store, target: &str) -> bool {
+    let live: Vec<_> = store
+        .goals_list(50)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|g| g.status == "active")
+        .collect();
+    if live.is_empty() {
+        return false;
+    }
+    let low = target.to_ascii_lowercase();
+    let subj: HashSet<&str> = low
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .collect();
+    if subj.contains("goal") || subj.contains("goals") {
+        return true;
+    }
+    live.iter().any(|g| {
+        let gl = g.text.to_ascii_lowercase();
+        subj.iter().any(|w| gl.contains(w))
+    })
+}
+
+fn offer_again(store: &dyn Store, task_id: i64, line: &str) {
+    let cur: Value = store
+        .kv_get("again_offer")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    let mut ids: Vec<i64> = cur
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).filter(|&i| i != task_id).collect())
+        .unwrap_or_default();
+    ids.push(task_id);
+    if ids.len() > 5 {
+        ids.drain(0..ids.len() - 5);
+    }
+    let mut lines: Vec<String> = cur
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(ToString::to_string).collect())
+        .unwrap_or_default();
+    lines.push(line.to_string());
+    if lines.len() > 5 {
+        lines.drain(0..lines.len() - 5);
+    }
+    let _ = store.kv_set("again_offer", &json!({ "ids": ids, "lines": lines }).to_string());
+}
+
+fn is_rerun_words(text: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)^\s*(?:(?:yes|yeah|ok(?:ay)?|sure|please)[,. ]+)?(?:please\s+)?(?:retry(?: (?:it|that|them))?|try (?:it |that |them )?again|(?:run|do) (?:it|that|them) again|(?:re-?run|redo) (?:it|that|them))(?: please)?[?.! ]*$",
+        )
+        .unwrap()
+    });
+    re.is_match(text)
+}
+
+async fn maybe_run_offered_again(
+    shared: &Arc<AgentShared>,
+    text: &str,
+    ev: &InboundEvent,
+    now: f64,
+) -> bool {
+    if !is_rerun_words(text) {
+        return false;
+    }
+    let Ok(Some(raw)) = shared.store.kv_get("again_offer") else {
+        return false;
+    };
+    let Ok(offer) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let ids: Vec<i64> = offer
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let lines: Vec<String> = offer
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect())
+        .unwrap_or_default();
+    let last_asst = shared
+        .store
+        .history(CHAT_SESSION, 6)
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+        .find(|r| r.role == "assistant")
+        .map(|r| r.content.trim().to_string())
+        .unwrap_or_default();
+    if ids.is_empty() || !lines.iter().any(|l| l == &last_asst) {
+        return false;
+    }
+    let _ = shared.store.kv_set("again_offer", "{}");
+    let _ = shared
+        .store
+        .add_message(CHAT_SESSION, "user", text, ev.message_id, now);
+    let mut running = Vec::new();
+    for tid in ids {
+        let Some(row) = shared.store.task_get(tid).ok().flatten() else {
+            continue;
+        };
+        if row.status == "done"
+            && row.result.as_deref().unwrap_or("").split_whitespace().count() >= 3
+        {
+            continue;
+        }
+        if delegate_inner(
+            Arc::clone(shared),
+            &row.title,
+            &row.brief,
+            row.origin_msg.or(ev.message_id),
+            ev.chat_id,
+            ev.thread_id,
+            false,
+            None,
+        )
+        .is_ok()
+        {
+            running.push(format!("\"{}\"", row.title.chars().take(50).collect::<String>()));
+        }
+    }
+    let reply = if running.is_empty() {
+        "That one has finished since, so nothing was run again.".to_string()
+    } else {
+        format!("Running it again: {}.", running.join(", "))
+    };
+    send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, true).await;
+    true
+}
+
+fn is_plain_yes(text: &str) -> bool {
+    matches!(
+        text.trim().trim_end_matches(['.', '!', '?']).to_ascii_lowercase().as_str(),
+        "yes" | "yeah" | "yep" | "yup" | "go ahead" | "do it" | "delete it"
+    )
+}
+
+fn is_plain_no(text: &str) -> bool {
+    matches!(
+        text.trim().trim_end_matches(['.', '!', '?']).to_ascii_lowercase().as_str(),
+        "no" | "nope" | "nah" | "keep" | "keep it" | "leave it" | "cancel"
+    )
+}
+
+async fn handle_destructive_answer(
+    shared: &Arc<AgentShared>,
+    pd_text: &str,
+    yes: bool,
+    user_words: &str,
+    chat_id: i64,
+    reply_to: Option<i64>,
+    thread_id: Option<i64>,
+    now: f64,
+) {
+    let _ = shared.store.kv_set("pending_destructive", "");
+    let _ = shared
+        .store
+        .add_message(CHAT_SESSION, "user", user_words, reply_to, now);
+    if !yes {
+        send_and_record(
+            shared,
+            chat_id,
+            reply_to,
+            thread_id,
+            "Okay - I've left everything as it is.",
+            true,
+        )
+        .await;
+        return;
+    }
+    send_and_record(
+        shared,
+        chat_id,
+        reply_to,
+        thread_id,
+        "Okay - starting. I'll tell you what it removed.",
+        true,
+    )
+    .await;
+    let title = derive_title(pd_text);
+    let brief = format!(
+        "He has just confirmed this destructive request in so many words: {pd_text}\n\nOnly touch paths inside this job's own folder or the specific folder he named; never anything outside it. If the target is outside, say so in one plain sentence and stop."
+    );
+    let _ = delegate_inner(
+        Arc::clone(shared),
+        &title,
+        &brief,
+        reply_to,
+        chat_id,
+        thread_id,
+        false,
+        None,
+    );
+}
+
+async fn handle_pending_destructive_reply(
+    shared: &Arc<AgentShared>,
+    text: &str,
+    ev: &InboundEvent,
+    now: f64,
+) -> bool {
+    let Ok(Some(raw)) = shared.store.kv_get("pending_destructive") else {
+        return false;
+    };
+    if raw.trim().is_empty() {
+        return false;
+    }
+    let Ok(pd) = serde_json::from_str::<Value>(&raw) else {
+        let _ = shared.store.kv_set("pending_destructive", "");
+        return false;
+    };
+    let ts = pd.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+    let fresh = now - ts < 600.0;
+    let yes = is_plain_yes(text);
+    let no = is_plain_no(text);
+    if fresh && (yes || no) {
+        let pd_text = pd.get("text").and_then(Value::as_str).unwrap_or("");
+        handle_destructive_answer(
+            shared,
+            pd_text,
+            yes,
+            text,
+            ev.chat_id,
+            ev.message_id,
+            ev.thread_id,
+            now,
+        )
+        .await;
+        return true;
+    }
+    let _ = shared.store.kv_set("pending_destructive", "");
+    false
+}
+
+fn card_thing(item: &PendingOwnerApproval) -> String {
+    let to = item.to_target.trim();
+    match item.tool_name.as_str() {
+        "calendar_manage" => "the calendar change".to_string(),
+        "generate_password" => "the password change".to_string(),
+        "send_person" => {
+            if to.is_empty() {
+                "the message".to_string()
+            } else {
+                format!("the message to {to}")
+            }
+        }
+        "mail_send" | "mailbox_send" => {
+            if to.is_empty() {
+                "the email".to_string()
+            } else {
+                format!("the email to {to}")
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn card_outcome(item: &PendingOwnerApproval, granted: bool) -> String {
+    let thing = card_thing(item);
+    match thing.as_str() {
+        "the calendar change" => {
+            if granted {
+                "Making the calendar change.".to_string()
+            } else {
+                "The calendar stays as it is.".to_string()
+            }
+        }
+        "the password change" => {
+            if granted {
+                "Changing it now.".to_string()
+            } else {
+                "The saved password stays as it is.".to_string()
+            }
+        }
+        "" => {
+            if granted {
+                format!("Running {}.", item.tool_name)
+            } else {
+                format!("Okay, I skipped {}.", item.tool_name)
+            }
+        }
+        _ => {
+            if granted {
+                format!("Sending {thing}.")
+            } else {
+                let mut chars = thing.chars();
+                let cap = match chars.next() {
+                    Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+                    None => thing,
+                };
+                format!("{cap} will not be sent.")
+            }
+        }
+    }
+}
+
+async fn handle_callback(shared: &Arc<AgentShared>, ev: &InboundEvent, callback_id: &str, data: &str) {
+    if let Some(rest) = data.strip_prefix("dz:") {
+        let mut parts = rest.split(':');
+        let (Some(tok), Some(choice), None) = (parts.next(), parts.next(), parts.next()) else {
+            let _ = shared.channel.answer_callback(callback_id, "Ignored.").await;
+            return;
+        };
+        let yes = choice == "y";
+        if choice != "y" && choice != "n" {
+            let _ = shared.channel.answer_callback(callback_id, "Ignored.").await;
+            return;
+        }
+        let now = shared.clock.now_unix();
+        let pd_opt = shared
+            .store
+            .kv_get("pending_destructive")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        if let Some(pd) = pd_opt {
+            let asked_at = pd.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+            if delete_token(asked_at) == tok && now - asked_at <= 600.0 {
+                let _ = shared
+                    .channel
+                    .answer_callback(callback_id, if yes { "Deleting" } else { "Kept" })
+                    .await;
+                if let Some(mid) = ev.message_id {
+                    let _ = shared
+                        .channel
+                        .edit_message(
+                            ev.chat_id,
+                            mid,
+                            if yes { "You tapped Delete." } else { "You tapped Keep." },
+                            true,
+                        )
+                        .await;
+                }
+                let pd_text = pd.get("text").and_then(Value::as_str).unwrap_or("");
+                handle_destructive_answer(
+                    shared,
+                    pd_text,
+                    yes,
+                    if yes { "yes" } else { "no" },
+                    ev.chat_id,
+                    None,
+                    ev.thread_id,
+                    now,
+                )
+                .await;
+                return;
+            }
+        }
+        let _ = shared
+            .channel
+            .answer_callback(callback_id, "Not waiting")
+            .await;
+        if let Some(mid) = ev.message_id {
+            let _ = shared
+                .channel
+                .edit_message(ev.chat_id, mid, "No longer waiting for an answer.", true)
+                .await;
+        }
+        return;
+    }
     let Some((approved, ap_id, want_always)) = parse_callback_data(data) else {
         let mut fields = Map::new();
         fields.insert("data".to_string(), json!(data));
@@ -5132,12 +5683,29 @@ async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &
                     .task_set_status(tid, "done", Some("owner skipped handoff step"));
             }
         }
+        let outcome = card_outcome(&item, false);
+        if let Some(mid) = item.card_mid {
+            let lead = if callback_id.starts_with("app-") {
+                "Denied in the app."
+            } else {
+                "Denied."
+            };
+            let _ = shared
+                .channel
+                .edit_message(item.chat_id, mid, &format!("{lead} {outcome}"), true)
+                .await;
+        }
+        let deny_line = if card_thing(&item).is_empty() {
+            format!("Okay, I skipped {}.", item.tool_name)
+        } else {
+            outcome
+        };
         send_and_record(
             shared,
             item.chat_id,
             None,
             item.thread_id,
-            &format!("Okay, I skipped {}.", item.tool_name),
+            &deny_line,
             true,
         )
         .await;
@@ -5174,6 +5742,22 @@ async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &
         .channel
         .answer_callback(callback_id, "Approved.")
         .await;
+    if let Some(mid) = item.card_mid {
+        let lead = if callback_id.starts_with("app-") {
+            "Approved in the app."
+        } else {
+            "Approved."
+        };
+        let _ = shared
+            .channel
+            .edit_message(
+                item.chat_id,
+                mid,
+                &format!("{lead} {}", card_outcome(&item, true)),
+                true,
+            )
+            .await;
+    }
 
     let msg = if item.tool_name == "shell" && !item.is_handback {
         let cmd = item
@@ -5358,8 +5942,10 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
             .into_iter()
             .map(|t| t.title)
             .collect();
-        // VISION V39, V45: run the exact same 17-guard chain on delegated answers.
-        evidence::run_evidence_chain(&cleaned, &del_ev, evidence::EvidenceWhere::Delegated)
+        // VISION V39, V45: run the exact same evidence chain on delegated answers.
+        let checked = evidence::run_evidence_chain(&cleaned, &del_ev, evidence::EvidenceWhere::Delegated);
+        let checked = evidence::verify_file_and_channel_claims(&checked, &del_ev);
+        apply_verify_record(&checked, shared.store.as_ref(), task_id)
     };
 
     if !body.is_empty() && chat_id != 0 {
@@ -5673,9 +6259,22 @@ async fn send_and_record(
     text: &str,
     record_assistant: bool,
 ) -> bool {
+    send_and_record_buttons(shared, chat_id, reply_to, thread_id, text, Vec::new(), record_assistant).await
+}
+
+async fn send_and_record_buttons(
+    shared: &AgentShared,
+    chat_id: i64,
+    reply_to: Option<i64>,
+    thread_id: Option<i64>,
+    text: &str,
+    buttons: Vec<Button>,
+    record_assistant: bool,
+) -> bool {
     let safe_text = safe_redact::redact(text);
     let mut out = OutboundMessage::plain(chat_id, &safe_text, reply_to);
     out.thread_id = thread_id;
+    out.buttons = buttons;
     let sent_mid = shared.channel.send(&out).await.ok().and_then(|receipt| receipt.message_id);
     let sent_ok = sent_mid.is_some();
     if let Some(mid) = sent_mid {
@@ -5767,8 +6366,8 @@ fn auto_remember_apply_inner(
     extractor_output: &str,
 ) -> Vec<(i64, String)> {
     let mut stored = Vec::new();
-    // VISION V36: questions (including tag questions with or without '?') NEVER write.
-    if evidence::is_question_or_tag(owner_text) {
+    // VISION V36 & #85: questions and withdrawn statements NEVER write.
+    if evidence::is_question_or_tag(owner_text) || memorize::forget_withdraws(owner_text) {
         return stored;
     }
     let now = shared.clock.now_unix();
@@ -5828,6 +6427,9 @@ fn auto_remember_apply_inner(
 
 fn user_facing_error(err: &ProviderError) -> String {
     match err {
+        ProviderError::AllDown { kind, reason, .. } if matches!(kind.as_str(), "key" | "credit") => {
+            reason.clone()
+        }
         ProviderError::AllDown {
             permanent: true,
             reason,
@@ -5899,16 +6501,16 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     front.register(Arc::new(ShellTool::new(
         sh_cfg,
         Arc::clone(&shared.store),
-        Some(broker),
+        Some(Arc::clone(&broker)),
     )));
     front.register(Arc::new(RequestSecretTool::new(
         Arc::clone(&shared.channel),
         shared.public_base_url.clone(),
     )));
-    front.register(Arc::new(GeneratePasswordTool::new(
-        Arc::clone(&shared.channel),
-        shared.public_base_url.clone(),
-    )));
+    front.register(Arc::new(
+        GeneratePasswordTool::new(Arc::clone(&shared.channel), shared.public_base_url.clone())
+            .with_approval(broker),
+    ));
     front.register(Arc::new(DelegateTaskTool::new(Arc::clone(&ops))));
     front.register(Arc::new(StopTaskTool::new(
         Arc::clone(&ops),
@@ -5965,6 +6567,35 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     tools_extra::register(shared);
 }
 
+fn unprompted_cap(store: &dyn Store) -> usize {
+    store
+        .kv_get("unprompted_per_day")
+        .ok()
+        .flatten()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
+fn unprompted_today(store: &dyn Store, tz_name: &str, now: f64) -> usize {
+    let day = stick_core::tz::day_in(tz_name, now).unwrap_or_default();
+    let Ok(Some(raw)) = store.kv_get("unprompted_day") else {
+        return 0;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return 0;
+    };
+    if val.get("date").and_then(Value::as_str) != Some(day.as_str()) {
+        return 0;
+    }
+    val.get("n").and_then(Value::as_u64).unwrap_or(0) as usize
+}
+
+fn count_unprompted(store: &dyn Store, tz_name: &str, now: f64) {
+    let day = stick_core::tz::day_in(tz_name, now).unwrap_or_default();
+    let next = unprompted_today(store, tz_name, now) + 1;
+    let _ = store.kv_set("unprompted_day", &json!({ "date": day, "n": next }).to_string());
+}
+
 async fn autonomous_say_inner(
     shared: &AgentShared,
     text: &str,
@@ -5988,6 +6619,15 @@ async fn autonomous_say_inner(
             false
         }
         quiet::HoldDecision::Send => {
+            let cap = unprompted_cap(shared.store.as_ref());
+            if quiet::over_cap(unprompted_today(shared.store.as_ref(), &shared.timezone, now), cap, trimmed, kind) {
+                let _ = shared.store.held_add(trimmed, reply_to, "capped", now);
+                let mut fields = Map::new();
+                fields.insert("kind".to_string(), json!(kind));
+                fields.insert("cap".to_string(), json!(cap));
+                log_line(shared.store.data_dir(), "cap_held", now, fields);
+                return false;
+            }
             let final_text = if quiet::in_window(hour, win)
                 && !quiet::NEVER_HELD.contains(&kind.to_ascii_lowercase().as_str())
                 && quiet::is_urgent(trimmed, kind)
@@ -6000,7 +6640,11 @@ async fn autonomous_say_inner(
             if chat_id == 0 {
                 return false;
             }
-            send_and_record(shared, chat_id, reply_to, thread_id, &final_text, true).await
+            let sent = send_and_record(shared, chat_id, reply_to, thread_id, &final_text, true).await;
+            if sent && !quiet::NEVER_HELD.contains(&kind.to_ascii_lowercase().as_str()) {
+                count_unprompted(shared.store.as_ref(), &shared.timezone, now);
+            }
+            sent
         }
     }
 }
@@ -6012,7 +6656,24 @@ async fn flush_held_inner(shared: &AgentShared) -> bool {
     if quiet::in_window(hour, win) {
         return false;
     }
-    let held = shared.store.held_all().unwrap_or_default();
+    let today = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
+    let no_brief = !brief::is_enabled(shared.store.as_ref(), shared.brief_enabled);
+    let held: Vec<_> = shared
+        .store
+        .held_all()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| {
+            if h.kind != "capped" {
+                return true;
+            }
+            if !no_brief {
+                return false;
+            }
+            let h_day = stick_core::tz::day_in(&shared.timezone, h.ts).unwrap_or_default();
+            h_day < today
+        })
+        .collect();
     if held.is_empty() {
         return false;
     }
@@ -6023,8 +6684,8 @@ async fn flush_held_inner(shared: &AgentShared) -> bool {
     }
     let sent = send_and_record(shared, chat_id, held[0].reply_to, None, &body, true).await;
     if sent {
-        let _ = shared.store.held_clear();
-        let today = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
+        let ids: Vec<i64> = held.iter().map(|h| h.id).collect();
+        let _ = shared.store.held_drop(&ids);
         let at = stick_core::tz::fmt_in(&shared.timezone, now, "%H:%M").unwrap_or_default();
         let _ = shared.store.kv_set(
             "quiet_flush",
@@ -6254,11 +6915,15 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
             let _ = shared.store.schedule_advance(s.id, nxt, now, "running", true);
         }
 
+        let mut sched_sys = "You are Stick running a scheduled check for your owner. Answer concisely with the concrete result only.".to_string();
+        let his = recollect::rules_and_pinned(shared.store.as_ref());
+        if !his.is_empty() {
+            sched_sys.push_str("\n\n");
+            sched_sys.push_str(&his);
+        }
         let req = ChatRequest {
             messages: vec![
-                Message::system(
-                    "You are Stick running a scheduled check for your owner. Answer concisely with the concrete result only.",
-                ),
+                Message::system(sched_sys),
                 Message::user(s.text.as_str()),
             ],
             light: !s.full_tools,
@@ -6330,13 +6995,28 @@ async fn tick_brief_inner(shared: &AgentShared) -> bool {
         .iter()
         .map(|(id, p)| (id.clone(), format!("approval for {}", p.tool_name)))
         .collect();
+    let capped_ids: Vec<i64> = shared
+        .store
+        .held_all()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| h.kind == "capped")
+        .map(|h| h.id)
+        .collect();
     let text = brief::build(shared.store.as_ref(), &shared.timezone, &approvals, now);
     let today = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
-    let _ = shared.store.kv_set("brief_last", &today);
     if text.is_empty() {
+        let _ = shared.store.kv_set("brief_last", &today);
         return false;
     }
-    autonomous_say_inner(shared, &text, "brief", None, None).await
+    let sent = autonomous_say_inner(shared, &text, "brief", None, None).await;
+    if sent {
+        let _ = shared.store.kv_set("brief_last", &today);
+        if !capped_ids.is_empty() {
+            let _ = shared.store.held_drop(&capped_ids);
+        }
+    }
+    sent
 }
 
 async fn say_key_out_inner(shared: &AgentShared, events: Vec<stick_core::KeyOutEvent>) -> usize {
@@ -6384,6 +7064,36 @@ async fn say_key_out_inner(shared: &AgentShared, events: Vec<stick_core::KeyOutE
     sent_count
 }
 
+fn apply_verify_record(body: &str, store: &dyn Store, task_id: i64) -> String {
+    static WRITTEN_CHECK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = WRITTEN_CHECK.get_or_init(|| {
+        regex::Regex::new(r"(?im)^[ \t]*checked:[ \t]*`[^`\n]*`[ \t]*(?:passed|failed)\.?[ \t]*$\n?")
+            .unwrap()
+    });
+    let newest_verify = store
+        .task_events(task_id)
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "verify");
+    if let Some(ev) = newest_verify {
+        let verdict = if ev.ok { "passed" } else { "failed" };
+        let line = format!("Checked: `{}` {verdict}.", ev.name);
+        if re.is_match(body) {
+            re.replace_all(body, "").trim().to_string() + "\n" + &line
+        } else if body.trim().is_empty() {
+            line
+        } else {
+            format!("{}\n{line}", body.trim_end())
+        }
+    } else if re.is_match(body) {
+        // That line is the record's, not the model's (#457).
+        re.replace_all(body, "").trim().to_string()
+    } else {
+        body.to_string()
+    }
+}
+
 #[cfg(test)]
 mod upkeep_clock_tests {
     use super::upkeep_last_run;
@@ -6395,6 +7105,316 @@ mod upkeep_clock_tests {
         let store = stick_store::SqliteStore::open(&dir).unwrap();
         assert_eq!(upkeep_last_run(&store, 1000.0), 1000.0);
         assert_eq!(upkeep_last_run(&store, 90_000.0), 1000.0, "six hours later it is due");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod honesty_trust_tests {
+    use super::*;
+
+    #[test]
+    fn offer_again_goal_names_verify_record_and_unprompted_counter() {
+        let dir = std::env::temp_dir().join(format!("stick-ht-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = stick_store::SqliteStore::open(&dir).unwrap();
+
+        assert!(is_rerun_words("retry"));
+        assert!(is_rerun_words("ok please run it again!"));
+        assert!(!is_rerun_words("retry the server tomorrow"));
+        offer_again(&store, 7, "Failed. Say retry and I will run it again.");
+        assert!(store.kv_get("again_offer").unwrap().unwrap().contains('7'));
+
+        let _ = store.goal_add("research solar quotes", 10, 600.0, false, 1.0);
+        assert!(names_a_goal(&store, "solar"));
+        assert!(names_a_goal(&store, "the goal"));
+        assert!(!names_a_goal(&store, "dentist"));
+
+        let tid = store.task_create("t", "b", None, 0, None, 1.0).unwrap();
+        assert_eq!(
+            apply_verify_record("Done.\nChecked: `cargo test` passed.", &store, tid),
+            "Done."
+        );
+        let _ = store.task_event_add(tid, "verify", "pytest", false, None, 2.0);
+        let _ = store.task_event_add(tid, "verify", "pytest", true, None, 3.0);
+        assert_eq!(
+            apply_verify_record("Fixed.", &store, tid),
+            "Fixed.\nChecked: `pytest` passed."
+        );
+
+        count_unprompted(&store, "UTC", 1_766_000_000.0);
+        assert_eq!(unprompted_today(&store, "UTC", 1_766_000_100.0), 1);
+        assert_eq!(unprompted_today(&store, "UTC", 1_766_200_000.0), 0);
+
+        let send_card = PendingOwnerApproval {
+            asked_at: 0.0,
+            task_id: None,
+            chat_id: 1,
+            thread_id: None,
+            card_mid: None,
+            to_target: "Ravi".to_string(),
+            tool_name: "send_person".to_string(),
+            args: json!({}),
+            summary: "I'll be 10 minutes late".to_string(),
+            command: String::new(),
+            action_key: String::new(),
+            risk_tier: "consent".to_string(),
+            needs_factor: false,
+            gate_id: None,
+            is_handback: false,
+        };
+        assert_eq!(card_thing(&send_card), "the message to Ravi");
+        assert_eq!(card_outcome(&send_card, false), "The message to Ravi will not be sent.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod jobs_memory_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use stick_core::types::{SendReceipt, ToolCall, ToolCallFunction};
+    use stick_core::{FakeClock, MemoryWriteRequest};
+
+    struct SeqProvider {
+        replies: Mutex<VecDeque<stick_core::ChatResponse>>,
+        seen: Mutex<Vec<ChatRequest>>,
+    }
+
+    impl SeqProvider {
+        fn new(replies: Vec<stick_core::ChatResponse>) -> Self {
+            Self {
+                replies: Mutex::new(VecDeque::from(replies)),
+                seen: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Provider for SeqProvider {
+        fn name(&self) -> &str {
+            "fake"
+        }
+        fn model(&self) -> &str {
+            "fake-m"
+        }
+        async fn chat(&self, req: &ChatRequest) -> Result<stick_core::ChatResponse, ProviderError> {
+            self.seen.lock().unwrap().push(req.clone());
+            Ok(self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| stick_core::ChatResponse {
+                    content: "ok".to_string(),
+                    ..Default::default()
+                }))
+        }
+    }
+
+    struct CaptureChannel {
+        sent: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl Channel for CaptureChannel {
+        async fn setup(&self) -> Result<(), ChannelError> {
+            Ok(())
+        }
+        async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+            Ok(Vec::new())
+        }
+        async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
+            self.sent.lock().unwrap().push(msg.text.clone());
+            Ok(SendReceipt {
+                message_id: Some(100),
+                ambiguous: false,
+                chunks_sent: 1,
+                queued_tail: false,
+            })
+        }
+        async fn react(&self, _: i64, _: i64, _: &str) -> Result<bool, ChannelError> {
+            Ok(true)
+        }
+        async fn answer_callback(&self, _: &str, _: &str) -> Result<(), ChannelError> {
+            Ok(())
+        }
+        async fn edit_message(&self, _: i64, _: i64, _: &str, _: bool) -> Result<bool, ChannelError> {
+            Ok(true)
+        }
+        fn commit_offset(&self) {}
+        fn rollback_offset(&self) {}
+        fn allowed_users(&self) -> Vec<i64> {
+            vec![1]
+        }
+        fn owner_id(&self) -> Option<i64> {
+            Some(1)
+        }
+    }
+
+    fn resp_text(text: &str) -> stick_core::ChatResponse {
+        stick_core::ChatResponse {
+            content: text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn resp_tool(id: &str, name: &str, args: &str) -> stick_core::ChatResponse {
+        stick_core::ChatResponse {
+            tool_calls: vec![ToolCall {
+                id: id.to_string(),
+                kind: "function".to_string(),
+                function: ToolCallFunction {
+                    name: name.to_string(),
+                    arguments: args.to_string(),
+                },
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn real_paths_cover_dated_cancel_queue_echo_withdraw_reminder_and_worker_rules() {
+        let dir = std::env::temp_dir().join(format!("stick-jm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sq = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let store: Arc<dyn Store> = sq.clone();
+        let now = 1_766_664_000.0; // 2025-12-25 12:00:00 UTC
+
+        // Seed standing rule, pinned fact, reminder, and running task mentioning tonight.
+        store
+            .constraint_add("always quote prices in rupees", "owner", now)
+            .unwrap();
+        let mem = store
+            .remember(&MemoryWriteRequest::owner_fact("my home airport is PNQ", now))
+            .unwrap();
+        if let stick_core::MemoryWriteOutcome::Stored(mid) = mem {
+            store.memory_pin(mid, true).unwrap();
+        }
+        store.reminder_add(now + 3600.0, "dinner tonight", None).unwrap();
+        let tid = store
+            .task_create("Prepare tonight's notes", "notes for tonight", None, 0, None, now)
+            .unwrap();
+
+        let provider = Arc::new(SeqProvider::new(vec![
+            // 1. "cancel everything for tonight" overlaps "tonight" in the running task,
+            // so maybe_steer asks the judge first, then the front model runs (task stays alive).
+            resp_text("NEW"),
+            resp_text("Your dinner tonight reminder is still set."),
+            // 2. Model echoes "Queued: ..." twice -> retried once, then replaced honestly.
+            resp_text("Queued: find me a plumber in kothrud"),
+            resp_text("Queued: find me a plumber in kothrud"),
+            // 3. Withdrawn message: model tries remember -> refused before storing.
+            resp_tool("c1", "remember", r#"{"text":"my bike service is due on 3 Jan"}"#),
+            resp_text("I did not save that."),
+            // 4. Negative offset: model tries set_reminder with positive time -> refused.
+            resp_tool("c2", "set_reminder", r#"{"text":"stretch","when":"in 3 minutes"}"#),
+            resp_text("in -3 minutes has passed - did you mean in 3 minutes?"),
+            // 5. Worker run receives standing rules + pinned facts.
+            resp_text("Checked.\nSTATUS: DONE"),
+            // 6. Scheduled check receives standing rules + pinned facts.
+            resp_text("Rates checked in rupees."),
+        ]));
+        let channel = Arc::new(CaptureChannel {
+            sent: Mutex::new(Vec::new()),
+        });
+        let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(now));
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            provider.clone(),
+            channel.clone(),
+            clock,
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        )
+        .with_quiet_hours(23, 7);
+
+        // 1. Dated cancel leaves running task alive.
+        agent
+            .handle_app_message("cancel everything for tonight", Some(1))
+            .await;
+        assert_eq!(store.task_get(tid).unwrap().unwrap().status, "running");
+
+        // 2. Repeated "Queued:" echo is retried once and replaced.
+        agent
+            .handle_app_message("find me a plumber in kothrud", Some(2))
+            .await;
+        assert!(
+            channel
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|m| m.contains("nothing is queued or running")),
+            "{:?}",
+            channel.sent.lock().unwrap()
+        );
+
+        // 3. Withdrawal blocks both remember tool and auto_remember_apply.
+        let before_mem = store.memory_all_live(50).unwrap().len();
+        agent
+            .handle_app_message("my bike service is due on 3 Jan, forget that", Some(3))
+            .await;
+        agent.auto_remember_apply(
+            "my bike service is due on 3 Jan, forget that",
+            Some(3),
+            "fact: bike service is due on 3 Jan",
+        );
+        assert_eq!(store.memory_all_live(50).unwrap().len(), before_mem);
+
+        // 4. Negative offset blocks set_reminder even if the model stripped the minus.
+        agent
+            .handle_app_message("remind me in -3 minutes to stretch", Some(4))
+            .await;
+        assert_eq!(store.reminders_upcoming(10).unwrap().len(), 1);
+
+        // 5. Worker prompt includes standing rules and pinned facts.
+        agent
+            .delegate_task_direct("Quote check", "check laptop prices", None, 1, None, false)
+            .unwrap();
+        assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+
+        // 6. Scheduled check prompt includes standing rules and pinned facts.
+        store
+            .schedule_add(Some(3600), now - 5.0, "check rates", None, false, "owner", "owner", false)
+            .unwrap();
+        assert_eq!(agent.tick_schedules().await, 1);
+
+        let reqs = provider.seen.lock().unwrap();
+        let worker_sys = reqs
+            .iter()
+            .find(|r| r.background && r.messages[0].content.contains("check laptop prices"))
+            .expect("worker request")
+            .messages[0]
+            .content
+            .clone();
+        assert!(worker_sys.contains("always quote prices in rupees"), "{worker_sys}");
+        assert!(worker_sys.contains("my home airport is PNQ"), "{worker_sys}");
+
+        let sched_sys = reqs
+            .iter()
+            .find(|r| r.background && r.messages[0].content.contains("scheduled check"))
+            .expect("scheduled request")
+            .messages[0]
+            .content
+            .clone();
+        assert!(sched_sys.contains("always quote prices in rupees"), "{sched_sys}");
+        assert!(sched_sys.contains("my home airport is PNQ"), "{sched_sys}");
+
+        let saw_withdraw_refusal = reqs.iter().any(|r| {
+            r.messages
+                .iter()
+                .any(|m| m.role == stick_core::Role::Tool && m.content.contains("he withdrew that"))
+        });
+        assert!(saw_withdraw_refusal);
+        let saw_neg_refusal = reqs.iter().any(|r| {
+            r.messages
+                .iter()
+                .any(|m| m.role == stick_core::Role::Tool && m.content.contains("in -3 minutes has passed"))
+        });
+        assert!(saw_neg_refusal);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

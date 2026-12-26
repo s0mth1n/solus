@@ -33,6 +33,7 @@ pub mod shellmask;
 pub mod shellresolve;
 pub mod shellshape;
 pub mod shlexutil;
+pub mod tooltokens;
 pub mod untrusted;
 pub mod vaultgate;
 pub mod fernet;

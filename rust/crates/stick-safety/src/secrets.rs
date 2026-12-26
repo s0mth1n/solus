@@ -709,7 +709,7 @@ pub fn scrub(text: &str) -> String {
     vals.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()));
     for v in vals {
         if out.contains(&v) {
-            out = out.replace(&v, "[secret]");
+            out = out.replace(&v, "[redacted]");
         }
     }
     out
@@ -1116,9 +1116,9 @@ mod tests {
         save("SHOP_PW", "s3cr3t-value-123", &hosts, None).unwrap();
         assert_eq!(names(), vec!["SHOP_PW".to_string()]);
         assert_eq!(secret_literal_masked("x s3cr3t-value-123 y"), "x [redacted] y");
-        assert_eq!(scrub("x s3cr3t-value-123 y"), "x [secret] y");
+        assert_eq!(scrub("x s3cr3t-value-123 y"), "x [redacted] y");
         save("SHORT_PART", "s3cr3t-v", &hosts, None).unwrap();
-        assert_eq!(scrub("x s3cr3t-value-123 y"), "x [secret] y");
+        assert_eq!(scrub("x s3cr3t-value-123 y"), "x [redacted] y");
         assert!(delete("SHORT_PART").unwrap());
 
         let ph = "use {{secret:SHOP_PW}} now";

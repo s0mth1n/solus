@@ -152,6 +152,10 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         Arc::clone(&shared.store),
         Arc::clone(&cfg_access),
     ));
+    let goal: Arc<dyn Tool> = Arc::new(tools_everyday::GoalTool::new(
+        Arc::clone(&shared.store),
+        Arc::clone(&shared.clock),
+    ));
     let react: Arc<dyn Tool> = Arc::new(tools_everyday::ReactTool::new(Arc::clone(&shared.channel)));
 
     // Group 2: Files & Documents
@@ -248,6 +252,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         front.register(manage_schedule);
         front.register(set_setting);
         front.register(agent_settings);
+        front.register(goal);
         front.register(Arc::clone(&react));
 
         front.register(Arc::clone(&read_document));
@@ -285,9 +290,16 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
             let auth = google.auth;
             front.register(Arc::new(tools_google::MailSearchTool::new(auth.clone())));
             front.register(Arc::new(tools_google::MailReadTool::new(auth.clone())));
-            front.register(Arc::new(tools_google::MailDraftTool::new(auth.clone())));
+            front.register(Arc::new(tools_google::MailAttachmentTool::new(auth.clone())));
+            front.register(Arc::new(tools_google::MailDraftTool::new(
+                auth.clone(),
+                shared.deny_cfg.clone(),
+            )));
             front.register(Arc::new(tools_google::MailSendTool::new(
                 auth.clone(),
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
+                shared.deny_cfg.clone(),
                 Arc::clone(&nonces),
                 Some(Arc::clone(&broker)),
             )));
@@ -340,6 +352,8 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
             front.register(Arc::new(tools_google::MailboxReadTool::new(acct.clone())));
             front.register(Arc::new(tools_google::MailboxSendTool::new(
                 acct,
+                Arc::clone(&shared.store),
+                Arc::clone(&shared.clock),
                 nonces,
                 Some(broker),
             )));

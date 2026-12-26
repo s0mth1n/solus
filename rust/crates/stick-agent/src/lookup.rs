@@ -645,9 +645,23 @@ pub fn from_user(sentence: &str, user_text: &str) -> bool {
     if user_text.trim().is_empty() {
         return false;
     }
-    let mine = digits_set(sentence);
-    let his = digits_set(user_text);
-    !mine.is_empty() && mine.iter().all(|m| his.contains(m))
+    let mine = crate::figures::figures(sentence);
+    if mine.is_empty() {
+        return false;
+    }
+    let his = crate::figures::figures(user_text);
+    crate::figures::missing(&mine, &his).is_empty()
+}
+
+#[cfg(test)]
+mod from_user_tests {
+    use super::from_user;
+
+    #[test]
+    fn compares_user_figures_by_value() {
+        assert!(from_user("total is 1299", "my budget is 1,299"));
+        assert!(!from_user("budget is 15 million", "budget is 1.5 million"));
+    }
 }
 
 /// True when the ask names a subject a stored answer cannot own.

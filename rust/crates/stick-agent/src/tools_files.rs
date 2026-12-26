@@ -302,13 +302,12 @@ impl Tool for DocumentsTool {
         if q.is_empty() {
             return Err(ToolError::InvalidArgs("question is required".to_string()));
         }
-        let chunks = docanswer::passages(self.store.as_ref(), q, 8);
-        if chunks.is_empty() {
+        let Some((chunks, rendered)) = docanswer::answer_named(self.store.as_ref(), q, 8) else {
             return Ok(ToolOutput::ok(
                 "No passages in your indexed documents matched that question.",
             ));
-        }
-        let mut out = vec![docanswer::said(&chunks)];
+        };
+        let mut out = vec![rendered];
         if let Some(claims) = args.get("claims").and_then(Value::as_array) {
             let mut checks = Vec::new();
             for c_val in claims {

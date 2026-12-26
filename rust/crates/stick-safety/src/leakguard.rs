@@ -28,7 +28,11 @@ pub fn prose_tool_call(text: &str, tool_names: &HashSet<&str>) -> Option<String>
 }
 
 pub fn leaked_markup(text: &str) -> Option<&'static str> {
-    LEAKED_MARKUP.iter().copied().find(|frag| text.contains(frag))
+    LEAKED_MARKUP
+        .iter()
+        .copied()
+        .find(|frag| text.contains(frag))
+        .or_else(|| crate::tooltokens::structured(text).then_some("<|tool_call|>"))
 }
 
 pub fn looks_leaked(text: &str, tool_names: &HashSet<&str>) -> Option<String> {
@@ -39,4 +43,16 @@ pub fn correction(what: &str) -> String {
     format!(
         "[Your reply contained a tool call written as text ({what}). Do not write tool calls as text - use the tool calling mechanism you were given. Answer the question in words, or call the tool properly.]"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_structured_tool_tokens_but_not_bare_quotation() {
+        let names = HashSet::new();
+        assert!(looks_leaked("<|tool_call|>x<|tool_call_close|>", &names).is_some());
+        assert!(looks_leaked("about <|tool_call|> in docs", &names).is_none());
+    }
 }

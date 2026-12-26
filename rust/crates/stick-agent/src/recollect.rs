@@ -34,6 +34,35 @@ fn section(out: &mut String, title: &str, lines: &[String]) {
     }
 }
 
+/// Standing rules and pinned/standing facts for delegated and scheduled jobs,
+/// so rules like "always quote prices in rupees" hold outside chat too.
+pub(crate) fn rules_and_pinned(store: &dyn Store) -> String {
+    let mut text = String::new();
+    let rules: Vec<String> = store
+        .constraints_list()
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| c.active)
+        .take(RULES)
+        .map(|c| format!("- {}", c.text))
+        .collect();
+    section(
+        &mut text,
+        "Standing rules from him (always follow them):",
+        &rules,
+    );
+    let kept: Vec<String> = store
+        .memory_all_live(2000)
+        .unwrap_or_default()
+        .iter()
+        .filter(|m| m.pinned || m.standing)
+        .take(KEPT)
+        .map(line)
+        .collect();
+    section(&mut text, "Kept for good (he asked):", &kept);
+    text.trim_start().to_string()
+}
+
 pub(crate) fn recollect(store: &dyn Store, message: &str, now: f64) -> Recollection {
     let mut out = Recollection::default();
 

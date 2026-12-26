@@ -17,10 +17,58 @@ about <one or two words> | because <his reason, only if he gave one>'. Never beg
 remember, note, save or keep, and never put two separate facts in one line. If nothing is \
 durable, reply exactly NOTHING.";
 
+/// Whether he states something and takes it back in the same message (#85):
+/// `"my bike service is due on 3 Jan, forget that"`. Position is the test:
+/// `"forget it, my flight is at 6pm"` and `"don't forget that"` return `false`.
+pub(crate) fn forget_withdraws(text: &str) -> bool {
+    static DEICTIC: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static NOT_BEFORE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let deictic = DEICTIC.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:forget|drop|delete|erase|scratch)\s+(?:about\s+)?(?:that|it|this|all of (?:that|it))(?:\s+please)?\s*[.!]*\s*$",
+        )
+        .unwrap()
+    });
+    let not_before = NOT_BEFORE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:don'?t|do not|never|not|can'?t|cannot|won'?t|(?:hard|difficult|impossible|easy) to)\s+(?:ever\s+)?$",
+        )
+        .unwrap()
+    });
+    let Some(m) = deictic.find(text) else {
+        return false;
+    };
+    let before = &text[..m.start()];
+    if not_before.is_match(before) {
+        return false;
+    }
+    !before
+        .trim_matches(|c: char| matches!(c, ' ' | '\t' | ',' | '.' | ';' | ':' | '-'))
+        .is_empty()
+}
+
 /// A message that orders something done to memory or to a reminder is not a
 /// fact about him: filing "cancel the reminder to call X" as one would later
 /// read back as a live reminder, and "forget X" would write X again.
 pub(crate) fn is_operation(text: &str) -> bool {
+    if forget_withdraws(text) {
+        return true;
+    }
+    // A leading deictic topic-change ("forget it, my flight is at 6pm") keeps
+    // checking only what follows it (#85).
+    static TOPIC_CHANGE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let tc = TOPIC_CHANGE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)^\s*(?:(?:ok(?:ay)?|hey|well)[, ]+)?(?:forget|drop|erase|scratch)\s+(?:about\s+)?(?:it|that|this)\s*[,;:\u{2014}-]\s*",
+        )
+        .unwrap()
+    });
+    if let Some(m) = tc.find(text) {
+        let rest = text[m.end()..].trim();
+        if !rest.is_empty() {
+            return is_operation(rest);
+        }
+    }
     let low = text.trim().to_lowercase();
     let mut words = low
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
@@ -163,10 +211,20 @@ mod tests {
             "forget the electrician",
             "can you cancel the reminder to call X",
             "please remind me at 7",
+            "my bike service is due on 3 Jan, forget that",
+            "my bike service is due on 3 Jan, drop all of that please!",
         ] {
             assert!(is_operation(t), "{t}");
         }
-        for t in ["I moved to Pune", "my dentist is Meera", "remember my size is M"] {
+        for t in [
+            "I moved to Pune",
+            "my dentist is Meera",
+            "remember my size is M",
+            "forget it, my flight is at 6pm",
+            "scratch that, make it 7",
+            "my bike service is due on 3 Jan, don't forget that",
+            "it's hard to forget that",
+        ] {
             assert!(!is_operation(t), "{t}");
         }
     }

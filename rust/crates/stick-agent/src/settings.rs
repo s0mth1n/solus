@@ -70,6 +70,15 @@ pub const SPECS: &[SettingSpec] = &[
         bound: "on, off, or a time like 07:30",
     },
     SettingSpec {
+        key: "unprompted",
+        what: "the number of messages it starts on its own in a day",
+        kind: SettingKind::Preference,
+        home: SettingHome::Store,
+        restart: false,
+        ask: false,
+        bound: "a whole number 0 or more, 0 for no ceiling",
+    },
+    SettingSpec {
         key: "model",
         what: "the chat model",
         kind: SettingKind::Preference,
@@ -154,6 +163,16 @@ pub fn current(cfg: &Config, store: &dyn Store, key: &str) -> Value {
                 json!(at)
             }
         }
+        "unprompted" => {
+            let n = store
+                .kv_get("unprompted_per_day")
+                .ok()
+                .flatten()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .unwrap_or(0)
+                .max(0);
+            json!(n)
+        }
         "model" => {
             let m = store
                 .kv_get("chat_settings")
@@ -221,6 +240,14 @@ pub fn show(key: &str, value: &Value) -> String {
                 "no cap".to_string()
             }
         }
+        "unprompted" => {
+            let n = value.as_i64().unwrap_or(0);
+            if n > 0 {
+                format!("{n} a day")
+            } else {
+                "no ceiling".to_string()
+            }
+        }
         "allowlist" => {
             let ids: Vec<String> = value
                 .as_array()
@@ -281,6 +308,41 @@ fn parse_hours(raw: &str) -> Option<(u8, u8)> {
     None
 }
 
+pub fn count_from_words(raw: &str) -> Option<u64> {
+    let mut v = raw.trim().to_ascii_lowercase().replace("/day", " ");
+    for phrase in [
+        "a day", "per day", "daily", "messages", "message", "times", "max", "ceiling", "cap",
+    ] {
+        v = v.replace(phrase, " ");
+    }
+    let words: Vec<&str> = v
+        .split(|c: char| c.is_whitespace() || matches!(c, '.' | '!'))
+        .filter(|w| !w.is_empty() && *w != "a")
+        .collect();
+    if words.len() != 1 {
+        return None;
+    }
+    let w = words[0];
+    match w {
+        "none" | "no" | "off" | "zero" | "never" => Some(0),
+        "one" => Some(1),
+        "two" => Some(2),
+        "three" => Some(3),
+        "four" => Some(4),
+        "five" => Some(5),
+        "six" => Some(6),
+        "seven" => Some(7),
+        "eight" => Some(8),
+        "nine" => Some(9),
+        "ten" => Some(10),
+        "twelve" => Some(12),
+        "fifteen" => Some(15),
+        "twenty" => Some(20),
+        _ if w.bytes().all(|b| b.is_ascii_digit()) => w.parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
 pub fn parse(cfg: &Config, key: &str, raw: &str) -> Result<Value, String> {
     let spec = find_spec(key).ok_or_else(|| format!("unknown setting '{key}'"))?;
     match key {
@@ -330,6 +392,11 @@ pub fn parse(cfg: &Config, key: &str, raw: &str) -> Result<Value, String> {
                 return Err(format!("the cap takes {}", spec.bound));
             }
             Ok(json!(v))
+        }
+        "unprompted" => {
+            let n = count_from_words(raw)
+                .ok_or_else(|| format!("the ceiling takes {}", spec.bound))?;
+            Ok(json!(n))
         }
         "allowlist" => {
             let mut ids: Vec<i64> = Vec::new();
@@ -575,6 +642,10 @@ pub fn apply(cfg: &mut Config, store: &dyn Store, key: &str, raw_value: &str) ->
                 cur.entry("tokens".to_string()).or_insert_with(|| json!(0));
                 let _ = store.kv_set("usage_budget", &Value::Object(cur).to_string());
             }
+            "unprompted" => {
+                let n = new_val.as_u64().unwrap_or(0);
+                let _ = store.kv_set("unprompted_per_day", &n.to_string());
+            }
             _ => {}
         },
     }
@@ -643,6 +714,7 @@ pub fn undo(cfg: &mut Config, store: &dyn Store) -> Result<Value, String> {
             })
             .unwrap_or_default(),
         "cap" => old.as_f64().unwrap_or(0.0).to_string(),
+        "unprompted" => old.as_u64().unwrap_or(0).to_string(),
         "shell" | "browser" => {
             if old.as_bool().unwrap_or(false) {
                 "on".to_string()
@@ -678,5 +750,18 @@ fn cap_first(s: &str) -> String {
     match chars.next() {
         Some(c) => format!("{}{}", c.to_ascii_uppercase(), chars.as_str()),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod unprompted_tests {
+    use super::*;
+
+    #[test]
+    fn count_from_words_accepts_plain_english_and_zero() {
+        assert_eq!(count_from_words("three a day"), Some(3));
+        assert_eq!(count_from_words("none"), Some(0));
+        assert_eq!(count_from_words("5 messages per day"), Some(5));
+        assert_eq!(count_from_words("lots"), None);
     }
 }

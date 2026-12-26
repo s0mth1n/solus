@@ -1407,7 +1407,7 @@ impl Tool for SetSettingTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "set_setting".to_string(),
-            description: "Change a setting in one sentence: quiet_hours, voice, brief, model, cap, shell, browser, allowlist. undo reverts the last one. brief takes on, off, or a time like 07:30.".to_string(),
+            description: "Change a setting in one sentence: quiet_hours, voice, brief, model, cap, shell, browser, allowlist, unprompted (how many messages you may start in a day, 0 for no ceiling). undo reverts the last one. brief takes on, off, or a time like 07:30.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1668,6 +1668,154 @@ impl Tool for AgentSettingsTool {
             other => Err(ToolError::InvalidArgs(format!(
                 "action must be get or set, got '{other}'"
             ))),
+        }
+    }
+}
+
+// ---------------- goal ----------------
+
+pub struct GoalTool {
+    store: Arc<dyn Store>,
+    clock: Arc<dyn Clock>,
+}
+
+impl GoalTool {
+    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+}
+
+#[async_trait]
+impl Tool for GoalTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "goal".to_string(),
+            description: "A standing goal to keep working on by yourself between his messages. action 'add' takes it in 'text'; 'stop' takes words from it in 'query'. his_things kind 'goal' lists them.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["add", "stop"]},
+                    "text": {"type": "string"},
+                    "query": {"type": "string"}
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if is_worker_ctx(ctx) {
+            return Ok(ToolOutput::err(
+                "error: a goal is his to set or stop, from the chat. Say in your result that he may want one.",
+            ));
+        }
+        if ctx.chat_id < 0 {
+            return Ok(ToolOutput::err(
+                "refused: standing goals are private to the owner's own chat.",
+            ));
+        }
+        let action = str_arg(&args, "action").to_ascii_lowercase();
+        let now = self.clock.now_unix();
+        match action.as_str() {
+            "add" => {
+                let text = str_arg(&args, "text");
+                match crate::goals::add_goal(
+                    self.store.as_ref(),
+                    text,
+                    None,
+                    None,
+                    false,
+                    crate::goals::DEFAULT_STEPS as usize,
+                    crate::goals::DEFAULT_MINUTES as u64,
+                    true,
+                    now,
+                ) {
+                    Ok(v) => {
+                        let shown = v
+                            .get("goal")
+                            .and_then(|g| g.get("text"))
+                            .and_then(Value::as_str)
+                            .unwrap_or(text);
+                        let mut line = format!(
+                            "Goal noted: {shown}. I'll keep coming back to it until you tell me to stop."
+                        );
+                        if let Some(warn) = v
+                            .get("goal")
+                            .and_then(|g| g.get("warning"))
+                            .and_then(Value::as_str)
+                        {
+                            if !warn.is_empty() {
+                                line.push(' ');
+                                line.push_str(&cap_first(warn));
+                                line.push('.');
+                            }
+                        }
+                        Ok(ToolOutput::ok(line))
+                    }
+                    Err(e) => Ok(ToolOutput::err(format!("error: I can't set that as a goal: {e}."))),
+                }
+            }
+            "stop" => {
+                let live: Vec<_> = self
+                    .store
+                    .goals_list(50)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|g| g.status == "active")
+                    .collect();
+                if live.is_empty() {
+                    return Ok(ToolOutput::ok("You have no active goal, so there is nothing to stop."));
+                }
+                let said = {
+                    let q = str_arg(&args, "query");
+                    if !q.is_empty() { q } else { str_arg(&args, "text") }
+                };
+                let stop: &[&str] = &[
+                    "goal", "goals", "the", "my", "a", "that", "this", "one", "stop", "drop",
+                    "about", "to", "on", "of",
+                ];
+                let words: Vec<String> = said
+                    .to_ascii_lowercase()
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|w| !w.is_empty() && !stop.contains(w))
+                    .map(ToString::to_string)
+                    .collect();
+                let hits: Vec<_> = live
+                    .iter()
+                    .filter(|g| {
+                        let gl = g.text.to_ascii_lowercase();
+                        words.iter().all(|w| gl.contains(w.as_str()))
+                    })
+                    .collect();
+                if hits.len() != 1 {
+                    let names: Vec<String> = if hits.is_empty() {
+                        live.iter().take(6).map(|g| clip_str(&g.text, 60)).collect()
+                    } else {
+                        hits.iter().take(6).map(|g| clip_str(&g.text, 60)).collect()
+                    };
+                    return Ok(ToolOutput::ok(format!(
+                        "Which one do you mean? Active goals: {}. Nothing was stopped.",
+                        names.join("; ")
+                    )));
+                }
+                let target = hits[0];
+                let _ = self.store.goal_update(
+                    target.id,
+                    "stopped",
+                    target.steps_left,
+                    target.secs_left,
+                    None,
+                    None,
+                    target.note.as_deref(),
+                    now,
+                );
+                Ok(ToolOutput::ok(format!("Stopped the goal: {}.", target.text)))
+            }
+            _ => Ok(ToolOutput::err("error: goal action is add or stop")),
         }
     }
 }

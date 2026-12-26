@@ -6,7 +6,7 @@ const FRONT: &[&str] = &[
     // Python's front list
     "agent_settings", "change", "commitment", "constraint", "convert", "date_math", "day_view",
     "delegate_group", "delegate_task", "device_status", "documents", "fact_history", "forget",
-    "group_digest", "group_memory", "group_state", "his_things", "history_search", "list_schedules",
+    "goal", "group_digest", "group_memory", "group_state", "his_things", "history_search", "list_schedules",
     "list_tasks", "manage_schedule", "maps", "mark_new_topic", "memory_age", "memory_export",
     "memory_file", "memory_pin", "memory_refresh", "memory_timeline", "memory_update", "note_task",
     "people_audit", "person", "recall", "recall_why", "recipe_list", "recipe_run", "recipe_save",

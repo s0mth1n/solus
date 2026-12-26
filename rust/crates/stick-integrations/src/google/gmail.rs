@@ -10,6 +10,268 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 pub const DEFAULT_BASE_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
+pub const ATTACH_CAP: usize = 20 * 1024 * 1024;
+pub const ATTACH_TOTAL: usize = 20 * 1024 * 1024;
+pub const ATTACH_MAX: usize = 10;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentPart {
+    pub filename: String,
+    pub mime: String,
+    pub size: usize,
+    pub id: String,
+    pub data: String,
+}
+
+/// Walk nested MIME parts (including forwarded `message/rfc822`) collecting files.
+pub fn attachment_parts(payload: &Value) -> Vec<AttachmentPart> {
+    let mut out = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(payload);
+    while let Some(part) = queue.pop_front() {
+        let Some(obj) = part.as_object() else {
+            continue;
+        };
+        let filename = obj
+            .get("filename")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let body = obj.get("body").and_then(Value::as_object);
+        if !filename.is_empty() {
+            let mime = obj
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let size = body
+                .and_then(|b| b.get("size"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let id = body
+                .and_then(|b| b.get("attachmentId"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let data = body
+                .and_then(|b| b.get("data"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            out.push(AttachmentPart {
+                filename,
+                mime,
+                size,
+                id,
+                data,
+            });
+        }
+        if let Some(parts) = obj.get("parts").and_then(Value::as_array) {
+            for sub in parts {
+                queue.push_back(sub);
+            }
+        }
+    }
+    out
+}
+
+pub fn human_size(size: usize) -> String {
+    if size < 10 * 1024 {
+        format!("{size} bytes")
+    } else if size < 1024 * 1024 {
+        let kb = ((size as f64) / 1024.0).round() as usize;
+        format!("{} KB", kb.max(1))
+    } else {
+        format!("{:.1} MB", (size as f64) / (1024.0 * 1024.0))
+    }
+}
+
+/// Strip directory prefixes, control bytes, and dot-only names from a sender's filename.
+pub fn safe_filename(raw: &str) -> String {
+    let tail = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = tail
+        .chars()
+        .filter(|c| !c.is_control() && *c != '"' && *c != '\0')
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed.chars().all(|c| c == '.') {
+        "attachment".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}
+
+fn wrap_b64_76(data: &[u8]) -> String {
+    let enc = base64::encode(data);
+    let mut out = String::with_capacity(enc.len() + enc.len() / 38);
+    let bytes = enc.as_bytes();
+    for chunk in bytes.chunks(76) {
+        if let Ok(s) = std::str::from_utf8(chunk) {
+            out.push_str(s);
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
+/// Build an RFC822 message (plain text, or `multipart/mixed` when attachments are present),
+/// base64url-encoded for Gmail's send/draft endpoints.
+#[allow(clippy::too_many_arguments)]
+pub fn build_raw_multipart(
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    subject: &str,
+    body: &str,
+    in_reply_to: Option<&str>,
+    references: Option<&str>,
+    attachments: &[(String, String, Vec<u8>)],
+) -> String {
+    let clean = |s: &str| s.replace(['\r', '\n'], " ");
+    let mut headers = Vec::new();
+    if !to.trim().is_empty() {
+        headers.push(format!("To: {}", clean(to.trim())));
+    }
+    if !cc.trim().is_empty() {
+        headers.push(format!("Cc: {}", clean(cc.trim())));
+    }
+    if !bcc.trim().is_empty() {
+        headers.push(format!("Bcc: {}", clean(bcc.trim())));
+    }
+    headers.push(format!("Subject: {}", clean(subject)));
+    if let Some(irt) = in_reply_to {
+        if !irt.trim().is_empty() {
+            headers.push(format!("In-Reply-To: {}", clean(irt.trim())));
+        }
+    }
+    if let Some(rf) = references {
+        if !rf.trim().is_empty() {
+            headers.push(format!("References: {}", clean(rf.trim())));
+        }
+    }
+    headers.push("MIME-Version: 1.0".to_string());
+    let msg = if attachments.is_empty() {
+        headers.push("Content-Type: text/plain; charset=utf-8".to_string());
+        format!("{}\r\n\r\n{}", headers.join("\r\n"), body)
+    } else {
+        let boundary = format!(
+            "stick_{}",
+            stick_safety::crypto::random_hex(8).unwrap_or_else(|_| "0123456789abcdef".to_string())
+        );
+        headers.push(format!("Content-Type: multipart/mixed; boundary=\"{boundary}\""));
+        let mut buf = format!(
+            "{}\r\n\r\n--{boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n",
+            headers.join("\r\n")
+        );
+        for (name, mime, bytes) in attachments {
+            let safe = safe_filename(name);
+            let safe_mime = if mime.contains('/') && !mime.contains(['\r', '\n', '"']) {
+                mime.as_str()
+            } else {
+                "application/octet-stream"
+            };
+            buf.push_str(&format!(
+                "--{boundary}\r\nContent-Type: {safe_mime}; name=\"{safe}\"\r\nContent-Disposition: attachment; filename=\"{safe}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+                wrap_b64_76(bytes)
+            ));
+        }
+        buf.push_str(&format!("--{boundary}--\r\n"));
+        buf
+    };
+    stick_safety::crypto::base64url_encode_nopad(msg.as_bytes())
+}
+
+pub async fn fetch_attachment(
+    auth: &GoogleAuth,
+    base_url: &str,
+    msg_id: &str,
+    part: &AttachmentPart,
+) -> Result<Vec<u8>, String> {
+    if part.size > ATTACH_CAP {
+        return Err(format!(
+            "\"{}\" is {}, over the {} MB one file can be, so I did not fetch it.",
+            safe_filename(&part.filename),
+            human_size(part.size),
+            ATTACH_CAP / (1024 * 1024)
+        ));
+    }
+    let raw_b64 = if !part.data.is_empty() {
+        part.data.clone()
+    } else if !part.id.is_empty() {
+        let base = base_url.trim_end_matches('/');
+        let url = format!("{base}/messages/{}/attachments/{}", msg_id.trim(), part.id.trim());
+        let (status, body) = auth.call("GET", &url, None, Duration::from_secs(20)).await?;
+        if !(200..300).contains(&status) {
+            return Err(format!("Gmail attachment fetch failed (HTTP {status})"));
+        }
+        body.get("data")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        return Err("attachment part carries neither id nor inline data".to_string());
+    };
+    let bytes = base64::decode(&raw_b64)?;
+    if bytes.len() > ATTACH_CAP {
+        return Err(format!(
+            "\"{}\" came back at {}, over the {} MB one file can be, so it was not saved.",
+            safe_filename(&part.filename),
+            human_size(bytes.len()),
+            ATTACH_CAP / (1024 * 1024)
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Fetch a saved Gmail draft so the approval card shows what will actually go out.
+pub async fn draft_fields(
+    auth: &GoogleAuth,
+    base_url: &str,
+    draft_id: &str,
+) -> Result<(String, String, String, String, String, Vec<String>), String> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/drafts/{}?format=full", draft_id.trim());
+    let (status, got) = auth.call("GET", &url, None, Duration::from_secs(12)).await?;
+    if !(200..300).contains(&status) {
+        return Err(format!("draft {draft_id} could not be read (HTTP {status})"));
+    }
+    let Some(msg) = got.get("message") else {
+        return Err("that draft could not be read".to_string());
+    };
+    let to = header_of(msg, "To");
+    let cc = header_of(msg, "Cc");
+    let bcc = header_of(msg, "Bcc");
+    let subject = header_of(msg, "Subject");
+    let payload = msg.get("payload").unwrap_or(&Value::Null);
+    let body = part_text(payload);
+    let attach = attachment_parts(payload)
+        .into_iter()
+        .map(|a| a.filename)
+        .collect();
+    Ok((to, cc, bcc, subject, body, attach))
+}
+
+/// Fetch the recipient and reply subject that `reply_to` resolves to.
+pub async fn reply_recipient(
+    auth: &GoogleAuth,
+    base_url: &str,
+    reply_to: &str,
+) -> Result<(String, String), String> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!(
+        "{base}/messages/{}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Reply-To",
+        url::form_urlencoded::byte_serialize(reply_to.trim().as_bytes()).collect::<String>()
+    );
+    let (status, orig) = auth.call("GET", &url, None, Duration::from_secs(12)).await?;
+    if !(200..300).contains(&status) {
+        return Err(format!("could not read original message {reply_to} (HTTP {status})"));
+    }
+    let rt = header_of(&orig, "Reply-To");
+    let to = if !rt.trim().is_empty() { rt } else { header_of(&orig, "From") };
+    let subj = reply_subject(&header_of(&orig, "Subject"));
+    Ok((to, subj))
+}
 
 pub fn reply_subject(subject: &str) -> String {
     let t = subject.trim();
@@ -213,11 +475,23 @@ pub async fn mail_read(auth: &GoogleAuth, base_url: &str, msg_id: &str) -> Resul
     let to = header_of(&body, "To");
     let subj = header_of(&body, "Subject");
     let date = header_of(&body, "Date");
-    let text = body
-        .get("payload")
-        .map(part_text)
-        .unwrap_or_default();
-    let out = format!("From: {from}\nTo: {to}\nDate: {date}\nSubject: {subj}\n\n{text}");
+    let payload = body.get("payload").unwrap_or(&Value::Null);
+    let atts = attachment_parts(payload);
+    let text = part_text(payload);
+    let mut head = format!("From: {from}\nTo: {to}\nDate: {date}\nSubject: {subj}");
+    if !atts.is_empty() {
+        let shown: Vec<String> = atts
+            .iter()
+            .take(ATTACH_MAX)
+            .enumerate()
+            .map(|(i, a)| format!("{}. {} ({})", i + 1, a.filename, human_size(a.size)))
+            .collect();
+        head.push_str(&format!("\nAttachments: {}", shown.join("; ")));
+        if atts.len() > ATTACH_MAX {
+            head.push_str(&format!("\n({} more files not listed)", atts.len() - ATTACH_MAX));
+        }
+    }
+    let out = format!("{head}\n\n{text}");
     Ok(wrap_untrusted_mail(&out))
 }
 

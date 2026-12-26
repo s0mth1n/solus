@@ -225,6 +225,9 @@ pub trait ImapTransport: Send + Sync {
 #[async_trait]
 pub trait SmtpTransport: Send + Sync {
     async fn send_mail(&mut self, from: &str, to: &str, raw_msg: &str) -> Result<(), String>;
+    fn last_noop_code(&self) -> u16 {
+        0
+    }
 }
 
 /// Plain TCP IMAP transport intended for loopback proxies and tests.
@@ -298,6 +301,7 @@ impl ImapTransport for PlainImapTransport {
 pub struct PlainSmtpTransport {
     reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
     writer: tokio::net::tcp::OwnedWriteHalf,
+    last_noop: u16,
 }
 
 impl PlainSmtpTransport {
@@ -314,7 +318,11 @@ impl PlainSmtpTransport {
         let mut reader = BufReader::new(r);
         let mut greeting = String::new();
         let _ = reader.read_line(&mut greeting).await;
-        Ok(Self { reader, writer: w })
+        Ok(Self {
+            reader,
+            writer: w,
+            last_noop: 0,
+        })
     }
 
     async fn cmd(&mut self, line: &str) -> Result<String, String> {
@@ -361,8 +369,18 @@ impl SmtpTransport for PlainSmtpTransport {
         if !done.starts_with('2') {
             return Err(format!("smtp body rejected: {done}"));
         }
+        if let Ok(noop) = self.cmd("NOOP").await {
+            self.last_noop = noop
+                .get(..3)
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(0);
+        }
         let _ = self.cmd("QUIT").await;
         Ok(())
+    }
+
+    fn last_noop_code(&self) -> u16 {
+        self.last_noop
     }
 }
 
@@ -411,15 +429,16 @@ pub async fn imap_fetch_recent(
     Ok(emails)
 }
 
-/// Approval-gated send helper: `approved` MUST return `true` before anything touches SMTP.
-pub async fn send_gated<F>(
+/// Approval-gated send helper returning `(summary, smtp_noop_code)`: `approved`
+/// MUST return `true` before anything touches SMTP.
+pub async fn send_gated_code<F>(
     transport: &mut dyn SmtpTransport,
     from: &str,
     to: &str,
     subject: &str,
     body: &str,
     approved: F,
-) -> Result<String, String>
+) -> Result<(String, u16), String>
 where
     F: FnOnce() -> bool,
 {
@@ -434,5 +453,25 @@ where
         body
     );
     transport.send_mail(from, to, &raw).await?;
-    Ok(format!("Email sent from {from} to {to} — \"{subject}\"."))
+    Ok((
+        format!("Email sent from {from} to {to} — \"{subject}\"."),
+        transport.last_noop_code(),
+    ))
+}
+
+/// Approval-gated send helper: `approved` MUST return `true` before anything touches SMTP.
+pub async fn send_gated<F>(
+    transport: &mut dyn SmtpTransport,
+    from: &str,
+    to: &str,
+    subject: &str,
+    body: &str,
+    approved: F,
+) -> Result<String, String>
+where
+    F: FnOnce() -> bool,
+{
+    send_gated_code(transport, from, to, subject, body, approved)
+        .await
+        .map(|(msg, _)| msg)
 }

@@ -127,8 +127,15 @@ pub fn collect_sections(
         }
     }
     for h in store.held_all().unwrap_or_default() {
-        let short: String = h.text.chars().take(70).collect();
-        out.held.push(format!("Held: {short}"));
+        let capped = h.kind == "capped";
+        let limit = if capped { 300 } else { 70 };
+        let short: String = h.text.chars().take(limit).collect();
+        let prefix = if capped {
+            "Held back (over your daily limit): "
+        } else {
+            "Held: "
+        };
+        out.held.push(format!("{prefix}{short}"));
     }
 
     for d in stick_knowledge::people::due(store, now + 86_400.0).iter().take(4) {

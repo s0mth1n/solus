@@ -440,17 +440,15 @@ pub fn turn(data_dir: &Path, cfg_path: Option<&Path>, text: &str) -> (String, bo
                     st.insert("name".to_string(), json!(short));
                 }
                 "timezone" => {
-                    let chosen = if matches!(low.as_str(), "ok" | "keep" | "default" | "") {
+                    let cand = if matches!(low.as_str(), "ok" | "keep" | "default" | "") {
                         host_timezone()
-                    } else if tz::is_valid_zone(t) {
-                        t.to_string()
                     } else {
-                        return (
-                            "I could not read that as a timezone. Try an IANA name like Asia/Calcutta.".to_string(),
-                            false,
-                        );
+                        t.to_string()
                     };
-                    st.insert("timezone".to_string(), json!(chosen));
+                    if !tz::is_valid_zone(&cand) {
+                        return (tz_refusal(), false);
+                    }
+                    st.insert("timezone".to_string(), json!(cand));
                 }
                 "quiet" => {
                     let got = if matches!(low.as_str(), "ok" | "keep" | "default") {
@@ -492,6 +490,19 @@ pub fn turn(data_dir: &Path, cfg_path: Option<&Path>, text: &str) -> (String, bo
     )
 }
 
+fn zones_readable() -> bool {
+    // Check a real zoneinfo file rather than Etc/UTC (which tz.rs hardcodes).
+    tz::is_valid_zone("Asia/Calcutta") || tz::is_valid_zone("America/New_York")
+}
+
+fn tz_refusal() -> String {
+    if !zones_readable() {
+        "This box has no time zone database, so I cannot check any zone name yet. Install the tzdata package, then tell me your timezone again.".to_string()
+    } else {
+        "I could not read that as a timezone. Try an IANA name like Asia/Calcutta.".to_string()
+    }
+}
+
 fn repair_turn(
     data_dir: &Path,
     target_cfg: &Path,
@@ -528,10 +539,7 @@ fn repair_turn(
             }
             "timezone" => {
                 if !tz::is_valid_zone(t) {
-                    return (
-                        "I could not read that as a timezone. Try an IANA name like Asia/Calcutta.".to_string(),
-                        false,
-                    );
+                    return (tz_refusal(), false);
                 }
                 st.insert("timezone".to_string(), json!(t));
             }

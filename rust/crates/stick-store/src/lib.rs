@@ -1327,6 +1327,10 @@ impl Store for SqliteStore {
         self.held_clear_impl()
     }
 
+    fn held_drop(&self, ids: &[i64]) -> Result<usize, StoreError> {
+        self.held_drop_impl(ids)
+    }
+
     fn usage_record(
         &self,
         day: &str,

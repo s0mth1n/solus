@@ -98,6 +98,19 @@ pub fn hold(text: &str, kind: &str, hour: u8, win: Option<(u8, u8)>) -> HoldDeci
     HoldDecision::Hold
 }
 
+/// True when today's unprompted messages have reached the owner's ceiling.
+/// Cap 0 means no ceiling; replies/reminders and urgent messages bypass it.
+pub fn over_cap(n: usize, cap: usize, text: &str, kind: &str) -> bool {
+    if cap == 0 {
+        return false;
+    }
+    let k = kind.trim().to_ascii_lowercase();
+    if NEVER_HELD.contains(&k.as_str()) {
+        return false;
+    }
+    !is_urgent(text, kind) && n >= cap
+}
+
 pub fn why_now(text: &str, kind: &str) -> String {
     let k = kind.trim().to_ascii_lowercase();
     let what = match k.as_str() {
@@ -112,10 +125,15 @@ pub fn why_now(text: &str, kind: &str) -> String {
 
 pub fn morning_line(held: &[HeldMessageRow]) -> String {
     let n = held.len();
-    let head = if n > 1 {
-        format!("Held while you were asleep ({n}):")
+    let why = if held.iter().any(|item| item.kind == "capped") {
+        "Held back earlier"
     } else {
-        "Held while you were asleep:".to_string()
+        "Held while you were asleep"
+    };
+    let head = if n > 1 {
+        format!("{why} ({n}):")
+    } else {
+        format!("{why}:")
     };
     let mut lines = vec![head];
     for (i, item) in held.iter().enumerate() {
@@ -134,4 +152,26 @@ pub fn morning_line(held: &[HeldMessageRow]) -> String {
 pub fn local_hour(tz_name: &str, now_unix: Option<f64>) -> Result<u8, TzError> {
     let ts = now_unix.ok_or_else(|| TzError::InvalidName("missing explicit clock".to_string()))?;
     tz::hour_in(tz_name, ts)
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+
+    #[test]
+    fn over_cap_respects_exemptions_and_morning_heading() {
+        assert!(!over_cap(5, 0, "hello", "task"));
+        assert!(over_cap(3, 3, "weekly summary", "task"));
+        assert!(!over_cap(3, 3, "payment failed", "task"));
+        assert!(!over_cap(3, 3, "call dentist", "reminder"));
+        assert!(!over_cap(3, 3, "reply", "answer"));
+        let rows = vec![HeldMessageRow {
+            id: 1,
+            ts: 0.0,
+            text: "digest".to_string(),
+            reply_to: None,
+            kind: "capped".to_string(),
+        }];
+        assert!(morning_line(&rows).starts_with("Held back earlier:"));
+    }
 }

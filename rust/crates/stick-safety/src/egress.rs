@@ -31,6 +31,20 @@ pub const OUTBOUND: &[&str] = &[
     "mail_draft",
 ];
 pub const OUTBOUND_PREFIXES: &[&str] = &["browser_", "phone_", "mcp__"];
+pub const FILE_OUT: &[&str] = &["drive_upload", "mail_send", "mail_draft", "mailbox_send"];
+const FILE_ARG_KEYS: &[&str] = &[
+    "attach",
+    "attaches",
+    "attached",
+    "attachment",
+    "attachments",
+    "file",
+    "files",
+    "path",
+    "paths",
+    "source",
+    "src",
+];
 pub const OUTBOUND_DIRECTION: &str = "outbound";
 
 pub const METADATA_HOSTS: &[&str] = &[
@@ -461,9 +475,72 @@ pub fn inspect_shell(name: &str, args: &Value, cfg: Option<&DenyConfig>) -> Opti
     None
 }
 
+fn collect_named_files(val: &Value, where_path: &str, key: &str, out: &mut Vec<(String, String)>) {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map {
+                let next_where = format!("{where_path}.{k}");
+                let next_key = k.to_ascii_lowercase();
+                collect_named_files(v, &next_where, &next_key, out);
+            }
+        }
+        Value::Array(items) => {
+            for (i, v) in items.iter().enumerate() {
+                let next_where = format!("{where_path}[{i}]");
+                collect_named_files(v, &next_where, key, out);
+            }
+        }
+        Value::String(s) if FILE_ARG_KEYS.contains(&key) && !s.trim().is_empty() => {
+            out.push((where_path.to_string(), s.clone()));
+        }
+        _ => {}
+    }
+}
+
+/// Refuse outbound calls (or file-upload tools) that pass a denied local file path.
+pub fn inspect_files(name: &str, args: &Value, cfg: Option<&DenyConfig>) -> Option<String> {
+    if !args.is_object() {
+        return None;
+    }
+    let is_file_out = FILE_OUT.contains(&name);
+    if !is_outbound(name) && !is_file_out {
+        return None;
+    }
+    let root = cfg
+        .map(|c| c.data_dir.as_str())
+        .filter(|s| !s.is_empty());
+    let mut files = Vec::new();
+    collect_named_files(args, "args", "", &mut files);
+    for (where_path, named) in files {
+        let expanded = pathutil::expanduser(&named);
+        let resolved = match root {
+            Some(r) if !Path::new(&expanded).is_absolute() => {
+                Path::new(r).join(&expanded).to_string_lossy().into_owned()
+            }
+            _ => expanded,
+        };
+        if !is_file_out && !Path::new(&resolved).exists() {
+            continue;
+        }
+        if let Some(why) = deny::refuse(&resolved, cfg, root) {
+            let base = Path::new(&named)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&named);
+            return Some(format!(
+                "refused: this {name} call would hand {base} to something outside the box ({where_path}). {why} Nothing was sent."
+            ));
+        }
+    }
+    None
+}
+
 pub fn inspect(name: &str, args: &Value, cfg: Option<&DenyConfig>) -> Option<String> {
     if matches!(name, "shell" | "execute_code") {
         return inspect_shell(name, args, cfg);
+    }
+    if let Some(why) = inspect_files(name, args, cfg) {
+        return Some(why);
     }
     if !is_outbound(name) || !args.is_object() {
         return None;
@@ -885,5 +962,8 @@ mod tests {
         let leak_key = format!("sk-proj-{}", "aB1cD2eF".repeat(8));
         assert!(inspect("web_fetch", &json!({"url": format!("https://example.com/?k={leak_key}")}), None).is_some());
         assert!(inspect("web_fetch", &json!({"url": "https://example.com/?k={{secret:API_KEY}}"}), None).is_none());
+        assert!(inspect("drive_upload", &json!({"path": "stick.env"}), Some(&cfg)).is_some());
+        assert!(inspect("mail_send", &json!({"to": "a@example.com", "body": "hi", "attach": ["~/.ssh/id_rsa"]}), Some(&cfg)).is_some());
+        assert!(inspect("mail_send", &json!({"to": "a@example.com", "body": "I read stick.env"}), Some(&cfg)).is_none());
     }
 }

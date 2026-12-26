@@ -1192,6 +1192,7 @@ pub fn run(
         .filter(|s| Path::new(s).exists())
         .or_else(|| sandbox::which_in("bash", sandbox::DEFPATH).map(|p| p.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "/bin/sh".to_string());
+    let shell_path = shell.clone();
     let mut env = scrub_env(opts.env_extra);
     for (k, v) in opts.env_set {
         if !k.is_empty() {
@@ -1440,7 +1441,13 @@ pub fn run(
 
     // Precompute all values in the parent so `pre_exec` stays async-signal-safe.
     let cpu_s = opts.timeout_s.saturating_add(5);
-    let mem_bytes = opts.mem_mb.saturating_mul(1024 * 1024);
+    let as_bytes = if opts.mem_mb > 0 {
+        as_cap_mb(opts.mem_mb, shell_vmsize_mb(&shell_path))
+            .0
+            .saturating_mul(1024 * 1024)
+    } else {
+        0
+    };
     let fsize_bytes = opts.fsize_mb.saturating_mul(1024 * 1024);
     let nproc_limit = if nproc > 0 { nproc.saturating_add(task_count()) } else { 0 };
     let parent_pid = std::process::id() as i32;
@@ -1482,8 +1489,8 @@ pub fn run(
                         }
                     };
                     setl(sys_exec::RLIMIT_CPU, cpu_s);
-                    if mem_bytes > 0 {
-                        setl(sys_exec::RLIMIT_AS, mem_bytes);
+                    if as_bytes > 0 {
+                        setl(sys_exec::RLIMIT_AS, as_bytes);
                     }
                     setl(sys_exec::RLIMIT_FSIZE, fsize_bytes);
                     setl(sys_exec::RLIMIT_NOFILE, 1024);
@@ -1505,7 +1512,7 @@ pub fn run(
                         sys_exec::_exit(1);
                     }
                 }
-                let _ = (cpu_s, mem_bytes, fsize_bytes, nproc_limit, parent_pid);
+                let _ = (cpu_s, as_bytes, fsize_bytes, nproc_limit, parent_pid);
                 Ok(())
             });
         }
@@ -1555,4 +1562,106 @@ pub fn run(
         .live
         .remove(&pid);
     outcome
+}
+
+/// How much address space the command shell needs before it runs a line (#317).
+/// Returns `0` when it could not be measured (or off Linux).
+pub fn shell_vmsize_mb(shell: &str) -> u64 {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = shell;
+        0
+    }
+    #[cfg(target_os = "linux")]
+    {
+        static CACHE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+        let sh = if !shell.is_empty() && Path::new(shell).exists() {
+            shell.to_string()
+        } else {
+            std::env::var("SHELL")
+                .ok()
+                .filter(|s| Path::new(s).exists())
+                .or_else(|| {
+                    sandbox::which_in("bash", sandbox::DEFPATH)
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| "/bin/sh".to_string())
+        };
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Some(&mb) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&sh) {
+            return mb;
+        }
+        let probe = "while read -r _k _v _u; do if [ \"$_k\" = \"VmSize:\" ]; then echo \"$_v\"; break; fi; done < /proc/self/status";
+        let env = scrub_env(&[]);
+        let mb = (|| -> Option<u64> {
+            let mut child = Command::new(&sh)
+                .args(["-c", probe])
+                .env_clear()
+                .envs(&env)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let status = loop {
+                match child.try_wait().ok()? {
+                    Some(st) => break st,
+                    None if Instant::now() >= deadline => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return None;
+                    }
+                    None => std::thread::sleep(Duration::from_millis(10)),
+                }
+            };
+            if !status.success() {
+                return None;
+            }
+            let mut buf = String::new();
+            std::io::Read::read_to_string(&mut child.stdout.take()?, &mut buf).ok()?;
+            buf.split_whitespace().next()?.parse::<u64>().ok().map(|kb| kb / 1024)
+        })()
+        .unwrap_or(0);
+        cache.lock().unwrap_or_else(|e| e.into_inner()).insert(sh, mb);
+        mb
+    }
+}
+
+/// `(RLIMIT_AS cap in MB or 0, why there is none)` (#317).
+/// Drops the cap only on evidence that the shell itself reserves more address
+/// space than `mem_mb` leaves room for; unmeasured keeps `mem_mb`.
+pub fn as_cap_mb(mem_mb: u64, baseline_mb: u64) -> (u64, String) {
+    if mem_mb == 0 {
+        return (0, "no memory ceiling is configured".to_string());
+    }
+    if baseline_mb == 0 {
+        return (mem_mb, String::new());
+    }
+    let need = baseline_mb.saturating_add((baseline_mb / 4).max(4));
+    if mem_mb < need {
+        return (
+            0,
+            format!(
+                "shell_mem_mb={mem_mb} MB is under the {need} MB of address space this shell needs before it runs a line (measured {baseline_mb} MB), so the cap would stop the command instead of bounding it"
+            ),
+        );
+    }
+    (mem_mb, String::new())
+}
+
+#[cfg(test)]
+mod as_cap_tests {
+    use super::as_cap_mb;
+
+    #[test]
+    fn drops_rlimit_as_only_when_shell_needs_more() {
+        assert_eq!(as_cap_mb(256, 400).0, 0);
+        assert!(as_cap_mb(256, 400).1.contains("500 MB"));
+        assert_eq!(as_cap_mb(256, 50), (256, String::new()));
+        assert_eq!(as_cap_mb(256, 0), (256, String::new()));
+        assert_eq!(as_cap_mb(255, 205).0, 0);
+        assert_eq!(as_cap_mb(256, 205), (256, String::new()));
+        assert_eq!(as_cap_mb(0, 50).0, 0);
+    }
 }

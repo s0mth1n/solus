@@ -929,6 +929,7 @@ fn has_fake_tool_call(text: &str) -> bool {
     if ["<tool_call", "</tool_call", "<tool_use", "<function_call", "<invoke name=", "antml:invoke"]
         .iter()
         .any(|m| text.contains(m))
+        || stick_safety::tooltokens::has_envelope(text)
     {
         return true;
     }

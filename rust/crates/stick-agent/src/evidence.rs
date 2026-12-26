@@ -9,15 +9,14 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// Pinned guard order matching `backend/tests/test_the_chain_order_is_a_rule.py`
-/// (VISION V40). Shape before content, withdrawal before annotation, specific
-/// before general, one source of truth per fact, and nothing added may be
-/// withdrawn by a check running after it.
-pub const EVIDENCE_ORDER: [&str; 17] = [
+/// plus `unchecked_absence` from `_ref/honesty` (VISION V40, #434).
+pub const EVIDENCE_ORDER: [&str; 18] = [
     "injected",
     "check_back_promise",
     "reminder_claim",
     "flight_origin",
     "running_names",
+    "unchecked_absence",
     "verify_line",
     "unread_pages",
     "unheld_sources",
@@ -58,6 +57,9 @@ pub struct TurnEvidence {
     pub reachable_confirmed: bool,
     pub checked_confirmed: bool,
     pub later_confirmed: bool,
+    pub failed_reads: Vec<(String, String)>, // (subject, reason)
+    pub sent_channels: Vec<String>,
+    pub files_written: bool,
 }
 
 impl TurnEvidence {
@@ -80,8 +82,29 @@ impl TurnEvidence {
                     self.fetched_hosts.push(host);
                 }
             } else if !self.fetched_hosts.contains(&host) {
-                let why = out.lines().next().unwrap_or("").to_string();
+                let why: String = out.lines().next().unwrap_or("").chars().take(120).collect();
                 self.unusable_pages.push((url.to_string(), why));
+            }
+        }
+        if let Some(subject) = unchecked_subject(tool) {
+            let low = out.trim().to_ascii_lowercase();
+            let refused = !ok || low.starts_with("google is not connected");
+            if refused {
+                let why = if low.starts_with("google is not connected") {
+                    "Google is not connected".to_string()
+                } else {
+                    out.split(['.', ';', ':'])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(120)
+                        .collect()
+                };
+                self.failed_reads.retain(|(s, _)| s != subject);
+                self.failed_reads.push((subject.to_string(), why));
+            } else {
+                self.failed_reads.retain(|(s, _)| s != subject);
             }
         }
         if !ok {
@@ -89,7 +112,45 @@ impl TurnEvidence {
         }
         self.counts_available += 1;
         self.checked_confirmed = true;
+        if matches!(
+            tool,
+            "write_file"
+                | "edit_file"
+                | "append_file"
+                | "apply_patch"
+                | "code_patch"
+                | "edit_set"
+                | "pdf"
+                | "spreadsheet"
+                | "slides"
+                | "edit_document"
+                | "shell"
+                | "execute_code"
+        ) {
+            self.files_written = true;
+        }
         match tool {
+            "send_person" if out.starts_with("Sent to ") => {
+                self.delivered_confirmed = true;
+                if !self.sent_channels.iter().any(|c| c == "telegram") {
+                    self.sent_channels.push("telegram".to_string());
+                }
+            }
+            "mail_send"
+                if out.starts_with("Email sent to ")
+                    || (out.starts_with("Draft ") && out.contains(" sent ")) =>
+            {
+                self.delivered_confirmed = true;
+                if !self.sent_channels.iter().any(|c| c == "gmail") {
+                    self.sent_channels.push("gmail".to_string());
+                }
+            }
+            "mailbox_send" if out.starts_with("Email sent from ") => {
+                self.delivered_confirmed = true;
+                if !self.sent_channels.iter().any(|c| c == "mailbox") {
+                    self.sent_channels.push("mailbox".to_string());
+                }
+            }
             "web_fetch" | "web_research" => {
                 self.fetched_ok = true;
                 self.searched |= tool == "web_research";
@@ -171,6 +232,7 @@ fn apply_guard(name: &str, input: &str, ev: &TurnEvidence, where_: EvidenceWhere
         "reminder_claim" => guard_reminder_claim(input, ev),
         "flight_origin" => input.to_string(),
         "running_names" => guard_running_names(input, ev),
+        "unchecked_absence" => guard_unchecked_absence(input, ev),
         "verify_line" => guard_verify_line(input, ev, where_),
         "unread_pages" => guard_unread_pages(input, ev),
         "unheld_sources" => guard_unheld_sources(input, ev),
@@ -258,6 +320,197 @@ fn guard_running_names(text: &str, ev: &TurnEvidence) -> String {
         }
     }
     text.to_string()
+}
+
+pub fn unchecked_subject(tool: &str) -> Option<&'static str> {
+    match tool {
+        "calendar_list" | "calendar_freebusy" => Some("calendar"),
+        "mail_search" | "mail_read" | "mail_list" | "mailbox_search" | "mailbox_read" => {
+            Some("mail")
+        }
+        "drive_list" | "drive_search" | "drive_read" | "docs_read" | "docs_structure"
+        | "sheet_read" => Some("drive"),
+        _ => None,
+    }
+}
+
+fn claims_empty_subject(subject: &str, sentence: &str) -> bool {
+    static CAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static MAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static DRIVE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = match subject {
+        "calendar" => CAL.get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)\b(?:no|not\s+any|zero)\s+(?:[\w'-]+\s+){0,2}(?:events?|meetings?|appointments?|entry|entries|bookings?)\b|\bnone\s+of\s+(?:the\s+|your\s+|my\s+)?(?:events?|meetings?|appointments?)\b|\b(?:don'?t|do\s+not|doesn'?t|does\s+not|didn'?t|did\s+not|couldn'?t|could\s+not|can'?t|cannot)\s+(?:currently\s+)?(?:have|find|see|show|spot)\s+any\s+(?:[\w'-]+\s+){0,2}(?:events?|meetings?|appointments?)\b|\bnothing\s+(?:[\w'-]+\s+){0,2}(?:in|on|from)\s+(?:your\s+|the\s+|my\s+)?(?:calendar|schedule|diary|agenda)\b|\b(?:calendar|schedule|diary|agenda)(?:'s|\s+is|\s+looks|\s+seems|\s+appears(?:\s+to\s+be)?)\s+(?:\w+ly\s+|all\s+|wide\s+)?(?:clear|empty|free|open|blank)\b|\bnothing\s+(?:is\s+|else\s+)?(?:scheduled|planned|booked)\b|\byou(?:'re|\s+are)\s+(?:\w+ly\s+|all\s+|wide\s+)?free\b",
+            )
+            .unwrap()
+        }),
+        "mail" => MAIL.get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)\b(?:no|not\s+any|zero)\s+(?:[\w'-]+\s+){0,2}(?:e-?mails?|mails?|messages?)\b|\b(?:don'?t|do\s+not|doesn'?t|does\s+not|didn'?t|did\s+not|couldn'?t|could\s+not|can'?t|cannot)\s+(?:currently\s+)?(?:have|find|see|show|spot)\s+any\s+(?:[\w'-]+\s+){0,2}(?:e-?mails?|mails?|messages?)\b|\bnothing\s+(?:[\w'-]+\s+){0,2}(?:in|on|from)\s+(?:your\s+|the\s+|my\s+)?(?:inbox|mail|mailbox|e-?mail)\b|\b(?:inbox|mail|mailbox|e-?mail)(?:'s|\s+is|\s+looks|\s+seems|\s+appears(?:\s+to\s+be)?)\s+(?:\w+ly\s+|all\s+|wide\s+)?(?:clear|empty|blank)\b",
+            )
+            .unwrap()
+        }),
+        "drive" => DRIVE.get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)\b(?:no|not\s+any|zero)\s+(?:[\w'-]+\s+){0,2}(?:files?|documents?|docs?|folders?|spreadsheets?|sheets?)\b|\b(?:don'?t|do\s+not|doesn'?t|does\s+not|didn'?t|did\s+not|couldn'?t|could\s+not|can'?t|cannot)\s+(?:currently\s+)?(?:have|find|see|show|spot)\s+any\s+(?:[\w'-]+\s+){0,2}(?:files?|documents?|docs?|folders?|spreadsheets?|sheets?)\b|\bnothing\s+(?:[\w'-]+\s+){0,2}(?:in|on|from)\s+(?:your\s+|the\s+|my\s+)?drive\b|\bdrive(?:'s|\s+is|\s+looks|\s+seems|\s+appears(?:\s+to\s+be)?)\s+(?:\w+ly\s+|all\s+|wide\s+)?(?:clear|empty|blank)\b",
+            )
+            .unwrap()
+        }),
+        _ => return false,
+    };
+    if !re.is_match(sentence) {
+        return false;
+    }
+    // Avoid withdrawing "you are free to ask" (not a calendar emptiness claim).
+    if subject == "calendar" {
+        let low = sentence.to_ascii_lowercase();
+        if (low.contains("you are free to ") || low.contains("you're free to "))
+            && !low.contains("calendar")
+            && !low.contains("event")
+            && !low.contains("meeting")
+            && !low.contains("scheduled")
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Withdraw sentences claiming calendar/mail/drive is empty when that subject's
+/// read failed on this turn (#434).
+fn guard_unchecked_absence(text: &str, ev: &TurnEvidence) -> String {
+    if ev.failed_reads.is_empty() {
+        return text.to_string();
+    }
+    let mut cur = text.to_string();
+    for (subject, why) in &ev.failed_reads {
+        let mut kept = Vec::new();
+        let mut dropped = false;
+        for (s, sep) in lookup::split_sentences_with_seps(&cur) {
+            if !s.trim().is_empty() && claims_empty_subject(subject, &s) {
+                dropped = true;
+            } else {
+                kept.push((s, sep));
+            }
+        }
+        if !dropped {
+            continue;
+        }
+        let what = match subject.as_str() {
+            "calendar" => "your calendar",
+            "mail" => "your mail",
+            "drive" => "your drive",
+            other => other,
+        };
+        let why_clean = why.trim().trim_end_matches(['.', ';', ':']);
+        let note = if why_clean.is_empty() {
+            format!("I couldn't check {what}.")
+        } else {
+            format!("I couldn't check {what}; {why_clean}.")
+        };
+        let mut rest = kept
+            .into_iter()
+            .map(|(s, sp)| format!("{s}{sp}"))
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if !rest.contains(&note) {
+            rest = if rest.is_empty() {
+                note
+            } else {
+                format!("{rest}\n\n{note}")
+            };
+        }
+        cur = rest;
+    }
+    cur
+}
+
+/// Channels named via verb (`emailed`, `texted`) or preposition (`on WhatsApp`, `by email`).
+/// Bare nouns like `"sent Ana the text"` return empty.
+pub fn channels_named(sentence: &str) -> Vec<&'static str> {
+    static AFTER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static VERB: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let after_re = AFTER.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(?:on|by|via|through)\s+(?:the\s+)?(whatsapp|telegram|gmail|e-?mail|mail|sms|texts?)\b").unwrap()
+    });
+    let verb_re = VERB.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(e-?mailed|mailed|texted)\b").unwrap()
+    });
+    let mut out = Vec::new();
+    let mut push_fam = |raw: &str| {
+        let low = raw.to_ascii_lowercase().replace('-', "");
+        let fam: &[&'static str] = match low.as_str() {
+            "whatsapp" => &["whatsapp"],
+            "telegram" => &["telegram"],
+            "gmail" => &["gmail"],
+            "email" | "emailed" | "emails" | "mail" | "mailed" | "mails" => &["gmail", "mailbox"],
+            "sms" | "text" | "texts" | "texted" => &["sms"],
+            _ => &[],
+        };
+        for &c in fam {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    };
+    for cap in verb_re.captures_iter(sentence) {
+        push_fam(&cap[1]);
+    }
+    for cap in after_re.captures_iter(sentence) {
+        push_fam(&cap[1]);
+    }
+    out
+}
+
+pub fn channel_backs(sentence: &str, channels: &[String]) -> bool {
+    let named = channels_named(sentence);
+    if named.is_empty() {
+        return true;
+    }
+    named.iter().any(|n| channels.iter().any(|c| c == n))
+}
+
+/// Withdraw unbacked "I put it in foo.pdf" claims (#62) and wrong-channel send claims (#301).
+pub fn verify_file_and_channel_claims(text: &str, ev: &TurnEvidence) -> String {
+    static FILE_PUT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static MSG_CLAIM: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let file_put_re = FILE_PUT.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?i)\b(?:i(?:'ve| have)\s+(?:just\s+|now\s+|also\s+)?(?:put|saved|written|compiled|exported|packaged|gathered|collected)|i\s+(?:just\s+|also\s+)?(?:saved|wrote|compiled|exported|packaged))\b[^.!?]{0,60}\b(?:in|into|to|as)\s+(?:a\s+file\s+(?:called|named)\s+)?[`"']?[\w./-]*[\w-]\.(?:pdf|docx?|xlsx?|pptx?|csv|zip|txt|md|png|jpe?g|html|json)\b"#,
+        )
+        .unwrap()
+    });
+    let msg_claim_re = MSG_CLAIM.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(?:i(?:'ve| have)\s+(?:just\s+|already\s+)?(?:sent|e-?mailed|mailed|texted|messaged)|(?:sent|e-?mailed|mailed|texted|messaged)\s+(?:it|that|them|him|her|a\s+message))\b").unwrap()
+    });
+    let mut out = Vec::new();
+    for (s, sep) in lookup::split_sentences_with_seps(text) {
+        if !ev.files_written && file_put_re.is_match(&s) {
+            out.push((
+                "No file was written: nothing in this run saved one. Say the word and I will build it.".to_string(),
+                sep,
+            ));
+            continue;
+        }
+        if msg_claim_re.is_match(&s) {
+            let named = channels_named(&s);
+            if !named.is_empty() && !channel_backs(&s, &ev.sent_channels) {
+                out.push((
+                    "Nothing was sent on that channel - the send did not go through.".to_string(),
+                    sep,
+                ));
+                continue;
+            }
+        }
+        out.push((s, sep));
+    }
+    out.into_iter()
+        .map(|(s, sp)| format!("{s}{sp}"))
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn guard_verify_line(text: &str, ev: &TurnEvidence, where_: EvidenceWhere) -> String {
@@ -487,7 +740,7 @@ fn guard_figure_correction(text: &str, ev: &TurnEvidence) -> String {
         }
         let mine: Vec<figures::Figure> = figures::figures(&s)
             .into_iter()
-            .filter(|f| f.kind == "cur" || f.kind == "pct")
+            .filter(|f| f.kind == "cur" || f.kind == "pct" || !f.unit.is_empty())
             .collect();
         let bad: Vec<&figures::Figure> = figures::missing(&mine, &src_figs);
         if let Some(b) = bad.first() {
@@ -813,19 +1066,7 @@ pub fn is_question_or_tag(text: &str) -> bool {
         return false;
     }
     let low = trimmed.to_ascii_lowercase();
-    if [
-        "can you remember",
-        "could you remember",
-        "would you remember",
-        "will you remember",
-        "please remember",
-        "remember that",
-        "remember:",
-        "remember ",
-    ]
-    .iter()
-    .any(|p| low.starts_with(p))
-    {
+    if stick_store::memory_rules::is_remember_request(trimmed) {
         return false;
     }
     if trimmed.ends_with('?') {
@@ -958,4 +1199,28 @@ pub fn parse_decision_query(text: &str) -> Option<Option<String>> {
         }
     }
     Some(None)
+}
+
+#[cfg(test)]
+mod honesty_tests {
+    use super::*;
+
+    #[test]
+    fn unchecked_absence_channel_backs_and_file_put_claim() {
+        let mut ev = TurnEvidence::default();
+        ev.observe("calendar_list", &serde_json::json!({}), false, "Google is not connected. Connect first.");
+        let out = run_evidence_chain("You have no events tomorrow. Your reminder is fine.", &ev, EvidenceWhere::Front);
+        assert!(!out.contains("no events"), "{out}");
+        assert!(out.contains("I couldn't check your calendar; Google is not connected."), "{out}");
+        assert!(out.contains("reminder is fine"), "{out}");
+
+        let mut ev2 = TurnEvidence::default();
+        ev2.observe("mail_send", &serde_json::json!({}), true, "Email sent to a@b.com — \"Hi\" (id: 1).");
+        assert!(channel_backs("I emailed Ana.", &ev2.sent_channels));
+        assert!(!channel_backs("I sent it on WhatsApp.", &ev2.sent_channels));
+        assert!(channel_backs("I sent Ana the text.", &ev2.sent_channels));
+        let fixed = verify_file_and_channel_claims("I've put it in shortlist.pdf. I sent it on WhatsApp.", &ev2);
+        assert!(fixed.contains("No file was written"), "{fixed}");
+        assert!(fixed.contains("Nothing was sent on that channel"), "{fixed}");
+    }
 }
