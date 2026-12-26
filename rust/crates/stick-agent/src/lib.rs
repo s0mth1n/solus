@@ -4497,10 +4497,15 @@ async fn run_front_loop(
                 tools::owner_words_decide_trust(&mut parsed_args, plain_text, false);
             }
             if name == "set_reminder" {
-                if let Some(why) = guard::reminder_time_refusal(plain_text) {
-                    let out_text = format!(
-                        "error: {why} Do not set anything, and ask him what he meant in one short line."
-                    );
+                let i_last_said = messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == stick_core::types::Role::Assistant && !m.content.is_empty())
+                    .map_or("", |m| m.content.as_str());
+                let unasked = (!guard::reminder_asked(plain_text, i_last_said))
+                    .then(|| "his message asks for no reminder, so set none and do not mention one; if it seems useful, offer it in a few words.".to_string());
+                if let Some(why) = unasked.or_else(|| guard::reminder_time_refusal(plain_text).map(|w| format!("{w} Do not set anything, and ask him what he meant in one short line."))) {
+                    let out_text = format!("error: {why}");
                     audit_call(&shared, "front", name, raw_args, false);
                     turn_ev.observe(name, &parsed_args, false, &out_text);
                     error_streak += 1;

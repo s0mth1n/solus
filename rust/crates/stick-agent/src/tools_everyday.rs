@@ -980,7 +980,7 @@ fn named_clock(word: &str) -> Option<(u32, u32)> {
 }
 
 /// Whether the words name a time of day, not only a day.
-fn says_a_time(when: &str) -> bool {
+pub(crate) fn says_a_time(when: &str) -> bool {
     let low = when.to_lowercase();
     low.starts_with("in ")
         || low.split_whitespace().any(|w| {
@@ -2174,6 +2174,16 @@ mod tests {
         let friday_7pm = days_from_civil(2027, 1, 1) as f64 * 86_400.0 + 19.0 * 3600.0;
         assert_eq!(rows.iter().find(|r| r.text == "call mom").unwrap().due, friday_7pm);
         store.reminder_move(rows.iter().find(|r| r.text == "call mom").unwrap().id, tomorrow_6pm + 3600.0).unwrap();
+
+        // A date with no hour is set for that morning, not refused.
+        let morning = crate::tools::SetReminderTool::new(Arc::clone(&store), Arc::new(FakeClock::new(now)), "UTC".to_string());
+        for when in ["15 January 2027", "2027-01-15"] {
+            let out = morning.call(json!({"text": format!("service {when}"), "when": when}), &ctx).await.unwrap();
+            assert!(out.text.contains("2027-01-15 09:00"), "{}", out.text);
+        }
+        for r in store.reminders_upcoming(10).unwrap().iter().filter(|r| r.text.starts_with("service")) {
+            store.reminder_delete(r.id).unwrap();
+        }
 
         // set_reminder sets and nothing else: no copy from a cancel or a repeat.
         let setter = crate::tools::SetReminderTool::new(Arc::clone(&store), Arc::new(FakeClock::new(now)), "UTC".to_string());

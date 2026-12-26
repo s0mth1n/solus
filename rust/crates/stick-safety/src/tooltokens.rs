@@ -39,6 +39,19 @@ fn envelope_re() -> &'static Regex {
     })
 }
 
+/// The other spelling in the wild: `<|tool_call>name: ...<tool_call|>`. A name
+/// and an opening bracket or colon must follow, so prose that only quotes the
+/// token is left alone.
+fn piped_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(
+            r"(?i)<\|tool_call>\s*(?:call:\s*)?([A-Za-z_][\w.-]{0,63})\s*[:{(][\s\S]{0,4000}?(?:<tool_call\|>|$)",
+        )
+        .unwrap()
+    })
+}
+
 fn name_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"^[A-Za-z_][\w.:-]{0,63}$").unwrap())
@@ -46,7 +59,7 @@ fn name_re() -> &'static Regex {
 
 /// True when `text` contains any token from the `<|tool_call|>` family.
 pub fn has(text: &str) -> bool {
-    !text.is_empty() && mark_re().is_match(text)
+    !text.is_empty() && (mark_re().is_match(text) || piped_re().is_match(text))
 }
 
 /// True when `text` contains a structured call envelope (a token followed within
@@ -103,7 +116,7 @@ fn envelopes(text: &str) -> Vec<(usize, usize, String, bool)> {
 /// True when `text` contains a call-shaped envelope (carries an arg or close
 /// token). A bare `<|tool_call|>` quoted in prose returns `false`.
 pub fn structured(text: &str) -> bool {
-    envelopes(text).iter().any(|(_, _, _, is_call)| *is_call)
+    envelopes(text).iter().any(|(_, _, _, is_call)| *is_call) || piped_re().is_match(text)
 }
 
 /// Names carried by structured envelopes in `text`.
@@ -125,8 +138,11 @@ pub fn strip(text: &str) -> (String, Vec<String>) {
     if !has(text) {
         return (text.to_string(), Vec::new());
     }
+    let mut found_names: Vec<String> = piped_re().captures_iter(text).map(|c| c[1].to_string()).collect();
+    let cut = piped_re().replace_all(text, "");
+    let was_piped = !found_names.is_empty();
+    let text = cut.as_ref();
     let mut out = String::with_capacity(text.len());
-    let mut found_names = Vec::new();
     let mut i = 0usize;
     for (start, end, body, is_call) in envelopes(text) {
         if !is_call {
@@ -139,7 +155,7 @@ pub fn strip(text: &str) -> (String, Vec<String>) {
         }
     }
     out.push_str(&text[i..]);
-    if out == text {
+    if out == text && !was_piped {
         return (text.to_string(), Vec::new());
     }
     (out.trim().to_string(), found_names)
@@ -202,6 +218,11 @@ mod tests {
         let (qclean, qnames) = strip(quote);
         assert_eq!(qclean, quote);
         assert!(qnames.is_empty());
+
+        let other = "<|tool_call>remember: she moved to Mumbai<tool_call|>\n\nDone.";
+        assert_eq!(strip(other), ("Done.".to_string(), vec!["remember".to_string()]));
+        assert_eq!(strip("<|tool_call>call:recall{q:1}").1, vec!["recall".to_string()]);
+        assert!(!has("The model prints <|tool_call> before a call."));
 
         let (emit, kept, seen) = hold("hello <|tool_ca");
         assert_eq!(emit, "hello ");

@@ -192,6 +192,13 @@ fn parse_when_words(low: &str, now: f64, zone: &tz::Zone) -> Option<ParsedWhen> 
             .and_then(|n| n.parse::<u32>().ok())
         {
             mday = Some(d);
+        } else if let Some(y) = w
+            .parse::<i64>()
+            .ok()
+            .filter(|y| w.len() == 4 && (2000..=2100).contains(y) && !at && (month.is_some() || mday.is_some()))
+        {
+            // "15 January 2027": a year, not twenty past eight
+            year = Some(y);
         } else if let Some(d) = w.parse::<u32>().ok().filter(|d| (24..=31).contains(d)) {
             mday = Some(d);
         } else if w == "noon" || w == "midday" || w == "midnight" {
@@ -485,6 +492,21 @@ mod tests {
         }
         for words in ["7", "at 7", "tomorrow", "sometime next week", "every 9am", "lunch at 1pm with Ravi"] {
             assert_eq!(parse_when_simple(words, now, "UTC"), None, "{words}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod year_tests {
+    use super::*;
+
+    #[test]
+    fn a_year_beside_a_date_is_a_year() {
+        let now = 1_798_268_000.0;
+        let want = parse_when_simple("2027-01-15 at 9am", now, "UTC");
+        assert!(matches!(want, Some(ParsedWhen::Once(_))));
+        for said in ["15 January 2027 at 9am", "january 15, 2027 at 9am", "15 jan at 9am"] {
+            assert_eq!(parse_when_simple(said, now, "UTC"), want, "{said}");
         }
     }
 }

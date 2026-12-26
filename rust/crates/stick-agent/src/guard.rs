@@ -316,6 +316,27 @@ pub fn is_cancel_dated(text: &str) -> bool {
     dated_re.is_match(text)
 }
 
+/// Did he ask to be reminded? A cue word, or a time together with something
+/// to do ("6pm call mom"), or a short answer to my own question about one. A
+/// thing merely happening on a date is a fact, not a request.
+pub fn reminder_asked(text: &str, i_last_said: &str) -> bool {
+    static CUE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static WHEN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static DO: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let cue = CUE.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(?:remind(?:er|ers)?|nudge|alarm|alert me|ping me|wake me|check back|check in with me|follow up with me|don'?t let me forget|do not let me forget|make sure i|yaad\s+(?:dil|kar)\w*)\b|याद")
+            .expect("fixed pattern")
+    });
+    let when = WHEN.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(?:at\s+\d{1,2}(?::\d{2})?|\d{1,2}(?::\d{2})?\s*(?:am|pm)|in\s+\d+\s*(?:min|minute|hour|hr|day|week)s?|tomorrow|tonight|this evening|this morning|next week)\b")
+            .expect("fixed pattern")
+    });
+    let action = DO.get_or_init(|| regex::Regex::new(r"(?i)\b(?:call|tell me|ping|text me|message me)\b").expect("fixed pattern"));
+    cue.is_match(text)
+        || (!text.contains('?') && when.is_match(text) && action.is_match(text))
+        || (text.split_whitespace().count() <= 12 && cue.is_match(i_last_said))
+}
+
 /// True when the model echoed a `"Queued: <his words>"` or `"Queued: ... Running:"`
 /// notice instead of handling the live turn (#557).
 pub fn echoes_queue_notice(reply: &str, asked: &str) -> bool {
@@ -1811,5 +1832,21 @@ mod tests {
         assert_eq!(reminder_time_refusal("remind me tomorrow at 9am to call Sam"), None);
         assert_eq!(reminder_time_refusal("at 5pm, remind me to call Sam"), None);
         assert_eq!(reminder_time_refusal("remind me in 5 minutes to call Sam"), None);
+    }
+}
+
+#[cfg(test)]
+mod reminder_asked_tests {
+    use super::reminder_asked;
+
+    #[test]
+    fn a_date_in_a_statement_is_not_a_request() {
+        for asked in ["remind me to stretch in an hour", "6pm call mom", "wake me at 6", "kal subah 7 baje yaad dilana"] {
+            assert!(reminder_asked(asked, ""), "{asked}");
+        }
+        assert!(reminder_asked("yes please, 9am", "Want me to set a reminder for it?"));
+        for said in ["my car service is due on 15 January", "the flight is tomorrow", "what is at 5pm?"] {
+            assert!(!reminder_asked(said, "Got it."), "{said}");
+        }
     }
 }

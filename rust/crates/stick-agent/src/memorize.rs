@@ -12,7 +12,9 @@ const EXTRACT: &str = "From this one message, extract durable facts or preferenc
 speaker worth remembering long term (where they live, what they use, what they like or dislike, \
 projects, people), and any dated plan or deadline with its time, date and codes kept verbatim (a \
 flight, an expiry, an appointment). Reply with up to 3 lines, each 'kind: fact' where kind is \
-fact, preference or project. A choice he has made is one line 'decision: <what he decided> | \
+fact, preference or project. Write each so it still means the same read \
+alone months later: use the person's name, never he, she, they or a role like 'my manager' when the \
+message names them ('Devika hates calls before 11am', not 'manager hates calls before 11am'). A choice he has made is one line 'decision: <what he decided> | \
 about <one or two words> | because <his reason, only if he gave one>'. Never begin a fact with \
 remember, note, save or keep, and never put two separate facts in one line. If nothing is \
 durable, reply exactly NOTHING.";
@@ -135,8 +137,17 @@ pub(crate) async fn memorize(shared: &AgentShared, owner_text: &str, msg_id: Opt
 /// False when no model answered, so the message is worth another try.
 async fn extract(shared: &AgentShared, text: &str, msg_id: Option<i64>) -> bool {
     let said: String = text.chars().take(1500).collect();
+    let mut ask = EXTRACT.to_string();
+    let saved: Vec<String> = msg_id
+        .and_then(|id| Some((id, shared.store.memory_all_raw(40).ok()?)))
+        .map(|(id, rows)| rows.into_iter().filter(|r| r.source_message_id == Some(id)).map(|r| format!("- {}", r.text)).collect())
+        .unwrap_or_default();
+    if !saved.is_empty() {
+        ask.push_str("\nAlready saved from this message; add nothing these already say:\n");
+        ask.push_str(&saved.join("\n"));
+    }
     let req = ChatRequest {
-        messages: vec![Message::system(EXTRACT), Message::user(said)],
+        messages: vec![Message::system(ask), Message::user(said)],
         light: true,
         ..Default::default()
     };

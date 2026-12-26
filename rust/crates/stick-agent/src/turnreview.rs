@@ -22,7 +22,7 @@ Reply with exactly NOTHING when the exchange taught nothing (small talk, a quest
 Otherwise reply with two lines and nothing else:\n\
 preference: <one short line, third person, what he wants>\n\
 quote: <the words from HIS message the proposal rests on>\n\
-or 'fact:' or 'lesson:' instead of 'preference:'. The quote must be copied from his message, not \
+or 'lesson:' instead of 'preference:'. Facts about him or others are saved elsewhere: never restate one. The quote must be copied from his message, not \
 paraphrased. Never propose a password, key, address or anything secret-shaped.";
 
 /// `(kind, text)` when the model's two lines name a proposal he really said.
@@ -36,7 +36,7 @@ fn grounded(out: &str, said: &str) -> Option<(&'static str, String)> {
         match label.trim().to_ascii_lowercase().as_str() {
             "quote" if quote.is_empty() => quote = rest.trim_matches('"').to_string(),
             label if found.is_none() && !rest.is_empty() => {
-                found = ["preference", "fact", "lesson"].into_iter().find(|k| *k == label).map(|k| (k, rest.to_string()));
+                found = ["preference", "lesson"].into_iter().find(|k| *k == label).map(|k| (k, rest.to_string()));
             }
             _ => {}
         }
