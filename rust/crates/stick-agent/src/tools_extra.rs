@@ -239,6 +239,11 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         Arc::clone(&shared.clock),
     ));
     shared.front_tools.lock().unwrap_or_else(|e| e.into_inner()).register(todo);
+    let update: Arc<dyn Tool> = Arc::new(crate::tools_update::UpdateTool::new(
+        crate::tools_update::settings_dir(),
+        Some(Arc::clone(&broker)),
+    ));
+    shared.front_tools.lock().unwrap_or_else(|e| e.into_inner()).register(update);
 
     // Register on front_tools.
     {

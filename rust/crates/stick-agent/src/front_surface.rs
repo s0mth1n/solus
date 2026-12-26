@@ -11,7 +11,7 @@ const FRONT: &[&str] = &[
     "memory_file", "memory_pin", "memory_refresh", "memory_timeline", "memory_update", "note_task",
     "people_audit", "person", "recall", "recall_why", "recipe_list", "recipe_run", "recipe_save",
     "remember", "schedule_task", "send_person", "service_set", "set_reminder", "skills_admin",
-    "speak", "stop_task", "task_status", "todo", "watch", "watch_stop", "weather", "web_search",
+    "speak", "stop_task", "task_status", "todo", "update_self", "watch", "watch_stop", "weather", "web_search",
     "work_state",
     // only here: no other route to these
     "decisions", "generate_password", "incident_ack", "list_reminders", "record_decision",

@@ -77,6 +77,7 @@ mod tools_mcp;
 mod tools_money;
 mod tools_skills;
 mod tools_todo;
+mod tools_update;
 pub mod turnlog;
 pub mod unconfined;
 pub mod watches;
@@ -2013,6 +2014,7 @@ impl Agent {
     pub async fn run_until(&self, shutdown: InterruptSignal) -> Result<(), ChannelError> {
         type Running<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
         self.report_lost_jobs().await;
+        self.report_update().await;
         self.recover_interrupted_tasks().await;
         self.deliver_pending_results().await;
         let mut backoff_secs = 2u64;
@@ -2068,6 +2070,7 @@ impl Agent {
                             backoff_secs = 2;
                             let now = self.shared.clock.now_unix();
                             let _ = self.shared.store.kv_set("tg_last_poll", &now.to_string());
+                            self.report_update().await;
                             for ev in events {
                                 if !self.is_allowed_sender(&ev) {
                                     continue;
@@ -2251,6 +2254,14 @@ impl Agent {
                 offer_again(shared.store.as_ref(), tid, &line);
             }
             let _ = autonomous_say_inner(shared, &line, "job", None, None).await;
+        }
+    }
+
+    /// An update he asked for has finished, or nothing took it up.
+    async fn report_update(&self) {
+        let now = self.shared.clock.now_unix();
+        if let Some(line) = tools_update::outcome(self.shared.store.data_dir(), now) {
+            let _ = autonomous_say_inner(&self.shared, &line, "job", None, None).await;
         }
     }
 

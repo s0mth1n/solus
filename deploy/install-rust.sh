@@ -92,7 +92,11 @@ if [ "$MODE" = "uninstall" ]; then
     systemctl stop stick 2>/dev/null || true
     systemctl disable stick 2>/dev/null || true
   fi
+  if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
+    systemctl disable --now stick-update.path 2>/dev/null || true
+  fi
   run rm -f "$UNIT_DIR/stick.service" "$CTL_DIR/stick-ctl" "$BIN_HOME/stick" "$BIN_HOME/stick.prev" "$UNIT_DIR/stick.service.d/browser.conf"
+  run rm -f "$UNIT_DIR/stick-update.service" "$UNIT_DIR/stick-update.path" "$BIN_HOME/stick-update" "$ETC/update.conf"
   if [ "$PURGE" = "1" ]; then
     run rm -rf "$DATA" "$ETC" "$PREFIX"
     printf 'uninstalled and purged %s, %s, %s\n' "$DATA" "$ETC" "$PREFIX"
@@ -298,6 +302,58 @@ esac
 CTL
   chmod 0755 "$CTL_DIR/stick-ctl"
   record "$CTL_DIR/stick-ctl"
+fi
+
+# Updating from the chat. The service that does it runs as root, so it is set up
+# only when the source folder belongs to root alone and can be built here.
+only_ours() {
+  [ "$(stat -c %u "$1" 2>/dev/null)" = "$(id -u)" ] && [ -z "$(find "$1" -maxdepth 0 -perm /022)" ]
+}
+CAN_UPDATE=1
+for p in "$REPO_ROOT" "$REPO_ROOT/.git" "$REPO_ROOT/deploy" "$REPO_ROOT/deploy/install-rust.sh"; do
+  only_ours "$p" || CAN_UPDATE=0
+done
+command -v cargo >/dev/null 2>&1 || [ -x /root/.cargo/bin/cargo ] || CAN_UPDATE=0
+if [ "$DRY" = "1" ]; then
+  printf '  would set up stick-update if %s is a root-owned checkout and cargo is here\n' "$REPO_ROOT"
+elif [ "$CAN_UPDATE" = "1" ]; then
+  install -m 0755 "$REPO_ROOT/deploy/stick-update.sh" "$BIN_HOME/stick-update"
+  printf 'SOURCE=%s\nDATADIR=%s\nUSER=%s\n' "$REPO_ROOT" "$DATADIR" "$USER_NAME" > "$ETC/update.conf"
+  chmod 0644 "$ETC/update.conf"
+  cat > "$UNIT_DIR/stick-update.service" <<UNIT
+[Unit]
+Description=Update Stick from its source
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+Environment=PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=$BIN_HOME/stick-update
+TimeoutStartSec=5400
+UNIT
+  cat > "$UNIT_DIR/stick-update.path" <<UNIT
+[Unit]
+Description=Watch for Stick asking to be updated
+
+[Path]
+PathExists=$DATADIR/update.request
+Unit=stick-update.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  for made in "$BIN_HOME/stick-update" "$ETC/update.conf" "$UNIT_DIR/stick-update.service" "$UNIT_DIR/stick-update.path"; do
+    record "$made"
+  done
+  if [ -z "$ROOT" ]; then
+    systemctl daemon-reload
+    systemctl enable --now stick-update.path \
+      || echo "the update watcher did not start: updating from the chat will not work" >&2
+  fi
+else
+  rm -f "$ETC/update.conf"
+  printf 'updating from the chat is off: it needs %s to be a git checkout owned by root, and cargo on this machine\n' "$REPO_ROOT"
 fi
 
 # Preflight before restarting so a broken config never replaces a live daemon.

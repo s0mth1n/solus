@@ -18,6 +18,19 @@ secrets file there, and install:
 Logs: `stick-ctl logs`. Health: `stick-ctl health`. Undo the last upgrade:
 `sudo bash deploy/install-rust.sh --rollback`.
 
+## Updating from the chat
+
+Ask Stick to update itself. It shows a card with the exact commands, and after
+your yes a small root service (`stick-update`) pulls the source and runs the
+installer, then Stick tells you which version it is on. Stick itself cannot
+write its own program.
+
+This is set up only when the folder you install from is a git checkout owned by
+root that nobody else can write to, and `cargo` is on the server (the update
+builds there). Otherwise update by hand: `git pull`, then
+`sudo bash deploy/install-rust.sh --upgrade`. A private repository also needs
+git credentials for root.
+
 Replacing an older Python install keeps `/etc/stick` and `/var/lib/stick`, and copies
 the database to `data/backups/before-rust-*` first. To go back, run the
 installer from the `python-final` branch.
