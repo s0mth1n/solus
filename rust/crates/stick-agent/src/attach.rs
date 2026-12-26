@@ -205,7 +205,7 @@ pub(crate) async fn prepare(shared: &AgentShared, ev: &InboundEvent) -> Option<I
     let mut note = note;
     let low = name.to_ascii_lowercase();
     if low.contains("whatsapp") && (low.ends_with(".zip") || low.ends_with(".txt")) {
-        note.push_str("\nThis looks like a WhatsApp chat export: if he wants you to learn from it, use chat_import (preview) with that path.");
+        note.push_str("\nThis looks like a WhatsApp chat export: if he wants you to learn from it, use chat_import (preview) with that path, and remember nothing from it yourself: the import does that after his card.");
     }
     out.text = match (caption.is_empty(), att.kind) {
         (false, _) => caption,

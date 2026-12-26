@@ -2317,8 +2317,9 @@ impl Agent {
                                     ev
                                 };
                                 match &ev.kind {
+                                    // a "stop" said in a group is said to the group
                                     InboundKind::Message
-                                        if match_stop_intent(ev.text.trim(), ev.is_forwarded()).is_some() =>
+                                        if ev.chat_id > 0 && match_stop_intent(ev.text.trim(), ev.is_forwarded()).is_some() =>
                                     {
                                         // The turn being worked on is one of the things he is stopping.
                                         let cut = turn.take().is_some();
@@ -2329,7 +2330,7 @@ impl Agent {
                                         urgent.push_back(ev);
                                     }
                                     InboundKind::Message
-                                        if match_targeted_stop(ev.text.trim(), ev.is_forwarded()).is_some() =>
+                                        if ev.chat_id > 0 && match_targeted_stop(ev.text.trim(), ev.is_forwarded()).is_some() =>
                                     {
                                         urgent.push_back(ev)
                                     }

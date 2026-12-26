@@ -82,13 +82,12 @@ impl Tool for GroupChatsTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "group_chats".to_string(),
-            description: "Group chats I am in. list; enable (name: the group's title) to answer there when addressed, after a card; disable to go quiet there. words: extra words that count as addressing me.".to_string(),
+            description: "Group chats I am in. list; enable (name: the group's title) to answer there when someone @mentions me or replies to me, after a card; disable to go quiet there.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["list", "enable", "disable"]},
-                    "name": {"type": "string"},
-                    "words": {"type": "string"}
+                    "name": {"type": "string"}
                 },
                 "required": ["action"]
             }),
@@ -138,7 +137,7 @@ impl Tool for GroupChatsTool {
                 }
                 if approved.is_none() {
                     let summary = format!(
-                        "answer in the group \"{}\" when addressed",
+                        "answer in the group \"{}\" when someone mentions or replies to me",
                         carddisplay::sanitize_command_for_display(&title_of(group), false)
                     );
                     let detail = "There I see only that group's own messages: none of your memory, files or tools.".to_string();
@@ -147,8 +146,8 @@ impl Tool for GroupChatsTool {
                         .ask_card(self.broker.as_deref(), ctx, "group_chats", clean.clone(), summary, detail)
                         .await;
                 }
-                groups::enable(store, group.chat_id, str_arg(&clean, "words"), now).map_err(ToolError::Failed)?;
-                Ok(ToolOutput::ok(format!("On. I answer in {} when someone addresses me.", title_of(group))))
+                groups::enable(store, group.chat_id, "", now).map_err(ToolError::Failed)?;
+                Ok(ToolOutput::ok(format!("On. I answer in {} when someone mentions me there or replies to me.", title_of(group))))
             }
             _ => Err(ToolError::InvalidArgs("action is list, enable or disable".to_string())),
         }
