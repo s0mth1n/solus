@@ -384,6 +384,23 @@ pub fn resolve_zone(name: &str) -> Result<Zone, TzError> {
     }
 }
 
+/// Why the configured zone cannot be used, in the owner's words. Everything
+/// falls back to UTC then, which puts every time he says hours off.
+pub fn problem(name: &str) -> Option<String> {
+    if name.trim().is_empty() || is_valid_zone(name) {
+        return None;
+    }
+    let dir = std::env::var("STICK_TZDIR").unwrap_or_else(|_| "/usr/share/zoneinfo".into());
+    let why = if Path::new(&dir).join("Europe").is_dir() {
+        "that is not a zone name I know".to_string()
+    } else {
+        format!("this server has no time zone database in {dir}; install tzdata")
+    };
+    Some(format!(
+        "I cannot use your time zone {name:?}: {why}. Until that is fixed I work in UTC, so times may be hours off."
+    ))
+}
+
 pub fn is_valid_zone(name: &str) -> bool {
     Zone::load(name).is_ok()
 }
@@ -715,6 +732,14 @@ fn take_uint(s: &str) -> Option<(u32, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zone_that_cannot_be_used_is_named_to_him() {
+        assert_eq!(problem("UTC"), None);
+        assert_eq!(problem(""), None);
+        let line = problem("Asia/Atlantis").expect("unknown zone");
+        assert!(line.contains("Asia/Atlantis") && line.contains("UTC"), "{line}");
+    }
 
     #[test]
     fn posix_rule_inverts_sign_and_handles_dst() {

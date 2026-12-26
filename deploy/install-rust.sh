@@ -120,11 +120,11 @@ if [ -z "$ROOT" ]; then
   if command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     run apt-get update -qq
-    run apt-get install -y -qq git bubblewrap util-linux ca-certificates ffmpeg apparmor sudo
+    run apt-get install -y -qq git bubblewrap util-linux ca-certificates ffmpeg tzdata apparmor sudo
   elif command -v dnf >/dev/null 2>&1; then
-    run dnf install -y -q git bubblewrap util-linux ca-certificates ffmpeg sudo
+    run dnf install -y -q git bubblewrap util-linux ca-certificates ffmpeg tzdata sudo
   elif command -v apk >/dev/null 2>&1; then
-    run apk add --no-cache git bubblewrap util-linux ca-certificates ffmpeg sudo
+    run apk add --no-cache git bubblewrap util-linux ca-certificates ffmpeg tzdata sudo
   else
     echo "no apt-get, dnf or apk: install git and bubblewrap, then re-run" >&2; exit 1
   fi

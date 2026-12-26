@@ -858,6 +858,9 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                     if let Some(msg) = restart_msg {
                         let _ = agent.autonomous_say(&msg, "safety", None, None).await;
                     }
+                    if let Some(line) = stick_core::tz::problem(&tz_name) {
+                        let _ = agent.autonomous_say(&line, "safety", None, None).await;
+                    }
                     let disk_boot =
                         diskguard::boot_line(sqlite.as_ref(), &data_dir, disk_warn_percent);
                     if !disk_boot.is_empty() {

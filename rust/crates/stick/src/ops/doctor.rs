@@ -394,7 +394,7 @@ pub fn check(cfg: &Config, cfg_path: Option<&Path>, env: &dyn EnvSource, now: f6
         add(
             "config:timezone",
             "warn",
-            format!("timezone {:?} is not a recognized IANA zone.", cfg.timezone),
+            tz::problem(&cfg.timezone).unwrap_or_default(),
             "Set timezone to a valid IANA name such as Asia/Kolkata.",
         );
     } else {

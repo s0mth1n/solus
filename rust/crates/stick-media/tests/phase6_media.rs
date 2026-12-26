@@ -239,6 +239,7 @@ impl AsrTransport for FakeAsr {
         _audio: Vec<u8>,
         _language: &str,
         _prompt: &str,
+        _verbose: bool,
     ) -> Result<AsrHttpResponse, String> {
         let i = self.calls.fetch_add(1, Ordering::SeqCst);
         let (st, body) = self.statuses.get(i).copied().unwrap_or((500, "err"));
@@ -347,4 +348,28 @@ async fn a_long_voice_note_is_heard_in_pieces() {
     assert!(calls.load(Ordering::SeqCst) >= 3);
     assert!(heard.contains("the first part ends here") && heard.contains("and the last part"), "{heard}");
     assert!(heard.contains("could be heard"), "{heard}");
+}
+
+#[tokio::test]
+async fn silence_the_model_disowns_is_not_transcribed_as_his_words() {
+    let mut cfg = AsrConfig::default();
+    cfg.env.insert("GROQ_API_KEY".into(), "test-key".into());
+    let body = r#"{"text":"call Sam at five thank you for watching",
+        "segments":[
+          {"text":" call Sam","no_speech_prob":0.1,"avg_logprob":-0.3},
+          {"text":" at five","no_speech_prob":0.9,"avg_logprob":-0.4},
+          {"text":" thank you for watching","no_speech_prob":0.8,"avg_logprob":-1.4}]}"#;
+    // The first answer refuses the detailed format; the plain retry works.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let t = FakeAsr {
+        calls: Arc::clone(&calls),
+        statuses: vec![(400, "unknown response_format"), (200, body)],
+    };
+    let text = stick_media::asr::transcribe_bytes(
+        &cfg, &t, "n.ogg", "audio/ogg", vec![1, 2, 3], None, &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "call Sam at five");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }

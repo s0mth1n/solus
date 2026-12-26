@@ -76,6 +76,7 @@ pub trait AsrTransport: Send + Sync {
         audio: Vec<u8>,
         language: &str,
         prompt: &str,
+        verbose: bool,
     ) -> Result<AsrHttpResponse, String>;
 }
 
@@ -122,6 +123,7 @@ impl AsrTransport for ReqwestAsrTransport {
         audio: Vec<u8>,
         language: &str,
         prompt: &str,
+        verbose: bool,
     ) -> Result<AsrHttpResponse, String> {
         let boundary = "----StickAsrBoundary7MA4YWxkTrZu0gW";
         let mut body = Vec::with_capacity(audio.len() + 1024);
@@ -131,6 +133,9 @@ impl AsrTransport for ReqwestAsrTransport {
         }
         if !prompt.is_empty() {
             push_field(&mut body, boundary, "prompt", prompt);
+        }
+        if verbose {
+            push_field(&mut body, boundary, "response_format", "verbose_json");
         }
         let safe_name = filename.replace(['"', '\r', '\n'], "_");
         body.extend_from_slice(
@@ -370,6 +375,37 @@ pub async fn transcribe_note(
     }
 }
 
+/// The words of an answer, without the segments the model itself disowns:
+/// both "probably no speech" and "not confident", which is Whisper's own rule.
+/// Dropping on one alone would lose words he said.
+fn heard_in(body: &str) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return body.trim().to_string();
+    };
+    let whole = value.get("text").and_then(Value::as_str);
+    let mut kept = Vec::new();
+    let mut seen = false;
+    for seg in value.get("segments").and_then(Value::as_array).into_iter().flatten() {
+        let said = seg.get("text").and_then(Value::as_str).unwrap_or("");
+        let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        if said.is_empty() {
+            continue;
+        }
+        seen = true;
+        let number = |key: &str| seg.get(key).and_then(Value::as_f64);
+        let disowned = number("no_speech_prob").is_some_and(|p| p > 0.6)
+            && number("avg_logprob").is_some_and(|p| p < -1.0);
+        if !disowned {
+            kept.push(said);
+        }
+    }
+    if seen {
+        kept.join(" ")
+    } else {
+        whole.unwrap_or(body).trim().to_string()
+    }
+}
+
 pub async fn transcribe_bytes(
     cfg: &AsrConfig,
     transport: &dyn AsrTransport,
@@ -394,7 +430,11 @@ pub async fn transcribe_bytes(
     let (provider, key) =
         resolve_provider(cfg).ok_or_else(|| "no speech-to-text API key configured".to_string())?;
     let mut last_err = String::new();
-    for attempt in 0..=retry_delays.len() {
+    // Whisper says how sure it was of each part; ask where that is offered.
+    let mut verbose =
+        matches!(provider.name, "groq" | "openai") && provider.model.contains("whisper");
+    let mut attempt = 0;
+    while attempt <= retry_delays.len() {
         let res = transport
             .post_audio(
                 provider.url,
@@ -405,20 +445,28 @@ pub async fn transcribe_bytes(
                 audio.clone(),
                 &cfg.language,
                 &cfg.prompt,
+                verbose,
             )
             .await;
         match res {
             Ok(resp) if (200..300).contains(&resp.status) => {
-                let text = serde_json::from_str::<Value>(&resp.body)
-                    .ok()
-                    .and_then(|v| v.get("text").and_then(Value::as_str).map(ToString::to_string))
-                    .unwrap_or(resp.body);
-                let trimmed = text.trim().to_string();
-                return Ok(if looks_like_noise(&trimmed) {
+                let text = heard_in(&resp.body);
+                return Ok(if looks_like_noise(&text) {
                     String::new()
                 } else {
-                    trimmed
+                    text
                 });
+            }
+            // An endpoint that does not know the format refuses it; ask plainly
+            // rather than lose the note.
+            Ok(resp)
+                if resp.status == 400
+                    && verbose
+                    && (resp.body.contains("response_format")
+                        || resp.body.contains("verbose_json")) =>
+            {
+                verbose = false;
+                continue;
             }
             Ok(resp) if !is_transient_status(resp.status) => {
                 return Err(format!(
@@ -438,6 +486,7 @@ pub async fn transcribe_bytes(
         if attempt < retry_delays.len() {
             tokio::time::sleep(Duration::from_secs(retry_delays[attempt])).await;
         }
+        attempt += 1;
     }
     Err(last_err)
 }
