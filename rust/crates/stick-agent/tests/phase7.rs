@@ -2267,3 +2267,70 @@ async fn a_file_link_serves_one_file_until_it_expires() {
     api.stop();
     handle.abort();
 }
+
+/// What a chat turn changed is in the action log, so "why" can name it.
+#[tokio::test]
+async fn a_chat_change_is_logged_and_named_when_he_asks_why() {
+    struct Remind(AtomicUsize);
+    #[async_trait]
+    impl Provider for Remind {
+        fn name(&self) -> &str {
+            "remind"
+        }
+        fn model(&self) -> &str {
+            "remind-1"
+        }
+        async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Ok(ChatResponse {
+                    tool_calls: vec![stick_core::types::ToolCall {
+                        id: "r1".to_string(),
+                        kind: "function".to_string(),
+                        function: stick_core::types::ToolCallFunction {
+                            name: "set_reminder".to_string(),
+                            arguments: json!({"text": "drink water", "in_minutes": 30}).to_string(),
+                        },
+                    }],
+                    ..ChatResponse::default()
+                });
+            }
+            Ok(ChatResponse { content: "Reminder set.".to_string(), ..ChatResponse::default() })
+        }
+    }
+    let dir = TempDir::new("whychange");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(Remind(AtomicUsize::new(0))) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let ask = |mid: i64, text: &str| InboundEvent {
+        update_id: mid,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![ask(1, "remind me in half an hour to drink water")]).await;
+    agent.process_batch(vec![ask(2, "why did you do that?")]).await;
+    let said = channel.sent_texts().last().cloned().unwrap();
+    assert!(said.contains("set_reminder (front)") && said.contains("drink water"), "{said}");
+}

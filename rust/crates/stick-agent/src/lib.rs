@@ -3703,6 +3703,7 @@ async fn run_front_loop(
         for (idx, call) in resp.tool_calls.iter().enumerate() {
             let name = call.function.name.as_str();
             let raw_args = call.function.arguments.as_str();
+            let mut wrote = false;
             match repeat.check_before_call(name, raw_args) {
                 RepeatVerdict::AlreadyRan(msg) => {
                     messages.push(Message::tool(call.id.clone(), msg));
@@ -3749,6 +3750,9 @@ async fn run_front_loop(
             } else if let Some(why) = egress::inspect(name, &parsed_args, deny_cfg.as_ref()) {
                 Err(stick_core::ToolError::Denied(why))
             } else if let Some(t) = tool {
+                if t.access_mode() == stick_core::AccessMode::Write {
+                    wrote = true;
+                }
                 checkpoints::call_tracked(t.as_ref(), parsed_args.clone(), &ctx).await
             } else {
                 Err(stick_core::ToolError::Failed(format!("unknown tool '{name}'")))
@@ -3757,6 +3761,10 @@ async fn run_front_loop(
                 Ok(out) => (out.text, out.ok),
                 Err(e) => (format!("error: {e}"), false),
             };
+            // The action log holds what a chat turn changed, as it does for jobs.
+            if std::mem::take(&mut wrote) {
+                audit_call(&shared, "front", name, raw_args, ok);
+            }
             turn_ev.observe(name, &parsed_args, ok, &out_text);
             repeat.record_outcome(name, raw_args, ok);
             if ok {
@@ -4287,18 +4295,7 @@ async fn run_worker(
                 Err(e) => (format!("error: {e}"), false),
             };
             // The action log: what this job did, one row per call.
-            let shown: String = if name.starts_with("mcp__") {
-                "(mcp args hidden)".to_string()
-            } else {
-                safe_redact::redact(raw_args).chars().take(120).collect()
-            };
-            let _ = shared.store.audit_add(
-                &format!("worker#{task_id}"),
-                name,
-                Some(&shown),
-                ok,
-                shared.clock.now_unix(),
-            );
+            audit_call(&shared, &format!("worker#{task_id}"), name, raw_args, ok);
             job_steps.push((name.to_string(), ok));
             shared
                 .task_evidence
@@ -5511,6 +5508,16 @@ async fn send_produced(
             send_and_record(shared, chat_id, reply_to, thread_id, &format!("{line}."), true).await;
         }
     }
+}
+
+/// One row of the action log; an outside server's arguments are not kept.
+fn audit_call(shared: &AgentShared, actor: &str, name: &str, raw_args: &str, ok: bool) {
+    let shown: String = if name.starts_with("mcp__") {
+        "(mcp args hidden)".to_string()
+    } else {
+        safe_redact::redact(raw_args).chars().take(120).collect()
+    };
+    let _ = shared.store.audit_add(actor, name, Some(&shown), ok, shared.clock.now_unix());
 }
 
 async fn send_and_record(
