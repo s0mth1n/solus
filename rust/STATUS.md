@@ -30,6 +30,9 @@ correctly. Nothing is called perfect.
 | 🟠 | A second request that needs a tool still waits its turn |
 | 🟡 | "Pause everything" stops schedules, watches and check-ins until you say resume, restarts included |
 | 🟡 | WhatsApp as a second door, off unless you switch it on (checked against a fake Meta only) |
+| 🟡 | "Why did you say that?" is answered from the record, without asking a model |
+| 🟡 | A file over Telegram's 50 MB gets an hour-long link, if the app is served on a public address |
+| 🟡 | Signed incoming webhooks start a job (`STICK_HOOK_SECRET`; off without it) |
 
 ## Files, pictures, voice
 
@@ -76,6 +79,7 @@ correctly. Nothing is called perfect.
 | 🟡 | A key pasted into the chat is redacted before it is stored |
 | 🟡 | An approval card expires after 30 minutes and then runs nothing |
 | 🟡 | A background job gets no card for a command reaching outside what you asked |
+| 🟡 | Home devices through Home Assistant: every change waits for your tap (never tried on a real hub) |
 
 ## Memory
 
@@ -93,6 +97,9 @@ correctly. Nothing is called perfect.
 | ✅ | 20 sample corrections come out the same as in Python |
 | ✅ | You can edit your profile notes by chat (`memory_file`) |
 | 🟡 | Vault, people, groups, timeline, memory files: merged (ported by `freebuff`) |
+| 🟡 | After a turn it looks back for a preference you showed, keeping it as tentative and only with your own words as proof |
+| 🟡 | A stale fact (a price, a schedule) is offered for updating once, then not for 90 days |
+| 🟡 | On Sundays it names promises of yours open for over a week |
 
 How well facts are picked out of a message depends on the model, and no real
 model has been tried. The recall test is small (21 questions, invented).
@@ -171,11 +178,15 @@ phone control. See `PORT.md`.
 
 ## Not done yet
 
-- Pairing for unknown senders (approved from the phone app, which is left out),
-  incoming webhooks, short-lived file links.
-- "Why did you say that?" answered from the record (`Python` does; `Rust` leaves
-  it to the model and the action log).
+- Pairing for unknown senders (approved from the phone app, which is left out).
 - Flight and price tables read cell by cell from a page.
+- Some of `Python`'s coding helpers: review findings and fixing them in a batch,
+  project map and score, pre-push review, code hygiene sweep, git worktrees,
+  the wasm tool.
+- Updating itself from chat, and the one-screen health report (`stick-ctl report`).
+- Speaking as your own Telegram account (userbot), lending tools to other agent
+  programs (MCP server, agent-to-agent), the shared key gateway for several
+  installs, and on-device search by meaning. All are off by default in `Python`.
 - The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
   V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
   working habits; V42, V46 and V49 name checks `Python` does not call either.
@@ -185,8 +196,8 @@ phone control. See `PORT.md`.
 
 ## Numbers
 
-- Tests: 478 passing, 0 failing.
-- Code: about 123,000 lines of Rust; the Python it replaces is about 186,000.
+- Tests: 489 passing, 0 failing.
+- Code: about 138,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
 
