@@ -178,12 +178,18 @@ pub fn plan(path: &Path, old: &str, new: &str) -> Result<EditPlan, String> {
 
 pub fn syntax_error(path: &Path) -> String {
     let (exe, args): (&str, Vec<&str>) = match language_of(path) {
-        "python" => ("python3", vec!["-m", "py_compile"]),
+        // -I: nothing from the current folder or the environment is imported.
+        "python" => ("python3", vec!["-I", "-m", "py_compile"]),
         "node" => ("node", vec!["--check"]),
         "bash" => ("bash", vec!["-n"]),
         _ => return String::new(),
     };
     let mut cmd = Command::new(exe);
+    // Outside the command sandbox, so without the agent's keys.
+    cmd.env_clear();
+    if let Some(search) = std::env::var_os("PATH") {
+        cmd.env("PATH", search);
+    }
     cmd.args(args).arg(path);
     match cmd.output() {
         Ok(o) if o.status.success() => String::new(),
