@@ -39,3 +39,9 @@ use one.
   endpoint needs it, `voice.tts_model`.
 
 Files you send (up to 20 MB) are kept in `data/inbox/`.
+
+## Optional: clicking through web pages
+
+Install Chromium on the server before (or re-run the installer after). With at
+least 2 GB of RAM the installer raises the service's memory cap to 1.2 GB for
+it. Without Chromium, pages can still be read.
