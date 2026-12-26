@@ -2959,7 +2959,7 @@ impl Agent {
         if let Some(target) = watches::match_stop_watch(raw_text, ev.is_forwarded()) {
             let stopped = watches::stop_matching_watches(self.shared.store.as_ref(), &target);
             let reply = if stopped.is_empty() {
-                format!("No active watch matched '{target}'.")
+                watches::nothing_matched(self.shared.store.as_ref(), &target)
             } else {
                 let names: Vec<String> = stopped
                     .iter()
@@ -5568,8 +5568,8 @@ async fn run_handbacks(
             let mut card = OutboundMessage::plain(
                 chat_id,
                 format!(
-                    "{task_title} needs {} for one step ({}). Approve?",
-                    hb.tool_name, hb.reason
+                    "{task_title} needs your yes for {} ({}). Approve?",
+                    tool_in_words(&hb.tool_name), hb.reason
                 ),
                 None,
             );
@@ -5585,7 +5585,13 @@ async fn run_handbacks(
                 },
             ];
             let _ = shared.channel.send(&card).await;
-            sentences.push(format!("{} is waiting on your tap.", hb.tool_name));
+            let what = tool_in_words(&hb.tool_name);
+            let mut what = what.chars();
+            let first = what.next().map(|c| c.to_ascii_uppercase()).into_iter();
+            sentences.push(format!(
+                "{} is waiting on your tap.",
+                first.chain(what).collect::<String>()
+            ));
             continue;
         }
 
@@ -6049,6 +6055,19 @@ async fn handle_pending_destructive_reply(
     }
     let _ = shared.store.kv_set("pending_destructive", "");
     false
+}
+
+/// What a tool does, said the way he would say it.
+fn tool_in_words(name: &str) -> &'static str {
+    match name {
+        "shell" | "run_code" | "code_exec" => "a command to run",
+        "send_person" => "a message to send",
+        "mail_send" | "mailbox_send" => "an email to send",
+        "calendar_manage" => "a calendar change",
+        "drive_upload" => "a file to upload",
+        n if n.starts_with("browser") => "a step in the browser",
+        _ => "one more step",
+    }
 }
 
 fn card_thing(item: &PendingOwnerApproval) -> String {

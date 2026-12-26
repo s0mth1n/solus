@@ -40,6 +40,23 @@ pub fn match_stop_watch(text: &str, is_forwarded: bool) -> Option<String> {
     None
 }
 
+/// What to say when nothing matched what he asked to stop watching.
+pub fn nothing_matched(store: &dyn Store, target: &str) -> String {
+    let names: Vec<String> = store
+        .watches_active()
+        .unwrap_or_default()
+        .iter()
+        .map(|w| w.topic.clone().unwrap_or_else(|| w.url.clone()))
+        .collect();
+    if names.is_empty() {
+        return "I am not watching anything.".to_string();
+    }
+    format!(
+        "Nothing I am watching matches '{target}'. I am watching: {}.",
+        names.join(", ")
+    )
+}
+
 /// Stop matching active watches by numeric ID, URL substring, or topic overlap.
 pub fn stop_matching_watches(store: &dyn Store, target: &str) -> Vec<WatchRow> {
     let active = store.watches_active().unwrap_or_default();
@@ -49,9 +66,13 @@ pub fn stop_matching_watches(store: &dyn Store, target: &str) -> Vec<WatchRow> {
         .unwrap_or(&low)
         .parse::<i64>()
         .ok();
+    // "Stop watching that" is clear when there is only one thing.
+    let only_one = active.len() == 1 && matches!(low.as_str(), "that" | "it" | "this");
     let mut stopped = Vec::new();
     for w in active {
-        let hit = if let Some(tid) = id_target {
+        let hit = if only_one {
+            true
+        } else if let Some(tid) = id_target {
             w.id == tid
         } else if low == "all" || low == "everything" {
             true
@@ -361,7 +382,7 @@ impl Tool for WatchStopTool {
             .ok_or_else(|| ToolError::InvalidArgs("missing target".to_string()))?;
         let stopped = stop_matching_watches(self.store.as_ref(), target);
         if stopped.is_empty() {
-            Ok(ToolOutput::ok(format!("No active watch matched '{target}'.")))
+            Ok(ToolOutput::ok(nothing_matched(self.store.as_ref(), target)))
         } else {
             let names: Vec<String> = stopped
                 .iter()
@@ -369,5 +390,25 @@ impl Tool for WatchStopTool {
                 .collect();
             Ok(ToolOutput::ok(format!("Stopped watching: {}.", names.join(", "))))
         }
+    }
+}
+
+#[cfg(test)]
+mod wording_tests {
+    use super::*;
+
+    #[test]
+    fn stopping_a_watch_is_answered_in_plain_words() {
+        let dir = std::env::temp_dir().join(format!("stick-watchwords-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = stick_store::SqliteStore::open(&dir).unwrap();
+        assert!(stop_matching_watches(&store, "that").is_empty());
+        assert_eq!(nothing_matched(&store, "that"), "I am not watching anything.");
+        store
+            .watch_add("https://example.com/a", "change", None, 600, 1.0, None, 0, false, "page", Some("rail fares"), None, None, 1.0)
+            .unwrap();
+        assert!(nothing_matched(&store, "buses").contains("I am watching: "));
+        assert_eq!(stop_matching_watches(&store, "it").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
