@@ -149,6 +149,14 @@ pub fn cite_with_other(chunk: &DocumentChunk, other_file: bool) -> String {
     }
 }
 
+/// Where `word` stands as its own word: "rent.pdf" is not named by "current".
+fn find_word(text: &str, word: &str) -> Option<usize> {
+    text.match_indices(word).map(|(i, _)| i).find(|&i| {
+        !text[..i].chars().next_back().is_some_and(char::is_alphanumeric)
+            && !text[i + word.len()..].chars().next().is_some_and(char::is_alphanumeric)
+    })
+}
+
 /// Indexed documents named in `question`, in the order they appear.
 pub fn named_documents(store: &dyn Store, question: &str) -> Vec<String> {
     let q = question
@@ -173,7 +181,7 @@ pub fn named_documents(store: &dyn Store, question: &str) -> Vec<String> {
         if let Some(pos) = q.find(&low) {
             found.push((pos, name));
         } else if stem.len() >= 4 {
-            if let Some(pos) = q.find(stem) {
+            if let Some(pos) = find_word(&q, stem) {
                 found.push((pos, name));
             }
         }

@@ -321,6 +321,11 @@ mod named_tests {
         let (_, text) = answer_named(&store, "in kitchen.md when does the engineer arrive", 5).unwrap();
         assert!(text.contains("kitchen.md says nothing about that"), "{text}");
         assert!(text.contains("[boiler.md page 1] [another file]"), "{text}");
+        store
+            .add_document_chunk("rent.md", "rent.md", 1, 0, "Due on the first.", 1.0)
+            .unwrap();
+        assert!(docindex::named_documents(&store, "what is the current engineer date").is_empty());
+        assert_eq!(docindex::named_documents(&store, "what does the rent say"), vec!["rent.md"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
