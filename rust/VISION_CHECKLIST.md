@@ -134,14 +134,14 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
       code: stick-agent/src/tools.rs::ToolRegistry  test: stick-agent/tests/phase2.rs::test_v56_v57_tool_deny_glob_names_pattern
 - [x] V58 **Each job writes in its own folder,** so two jobs running at once cannot see each other's files.  
       code: stick-agent/src/lib.rs::delegate_inner; stick-agent/src/tools.rs::confine_to_work_dir  test: stick-agent/tests/phase2.rs::test_v58_each_job_writes_in_its_own_folder_isolated
-- [ ] V59 **A file keeps the name it has on disk.** Only a junk scratch name takes the job's title.  
-      code: stick-agent/src/delivery.rs::is_scratch_name; stick-agent/src/delivery.rs::display_filename  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
-- [ ] V60 **A file message always carries its own text,** documents go one per message, photos as one album, and a zip only when he asked for one.  
-      code: stick-agent/src/delivery.rs::plan_file_delivery  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
-- [ ] V61 **Nothing outside the working folder is sent,** and no path reaches a spoken line.  
-      code: stick-agent/src/tools.rs::confine_to_work_dir; stick-agent/src/delivery.rs::ensure_inside_workdir; stick-agent/src/delivery.rs::spoken_safe  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
-- [ ] V62 **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.  
-      code: stick-agent/src/delivery.rs::finalize_file_delivery  test: stick-agent/tests/phase6.rs::delivery_rules_v59_v60_v61_v62 (pending cargo test run)
+- [x] V59 **A file keeps the name it has on disk.** Only a junk scratch name takes the job's title.  
+      code: stick-agent/src/delivery.rs::is_scratch_name; stick-agent/src/delivery.rs::display_filename  test: stick-agent/tests/phase7.rs::job_files_arrive_named_and_a_failed_one_is_said_v59_v60_v61_v62
+- [x] V60 **A file message always carries its own text,** documents go one per message, photos as one album, and a zip only when he asked for one.  
+      code: stick-agent/src/lib.rs::send_produced  test: stick-agent/tests/phase7.rs::job_files_arrive_named_and_a_failed_one_is_said_v59_v60_v61_v62
+- [x] V61 **Nothing outside the working folder is sent,** and no path reaches a spoken line.  
+      code: stick-agent/src/tools.rs::confine_to_work_dir; stick-agent/src/delivery.rs::ensure_inside_workdir; stick-agent/src/delivery.rs::spoken_safe  test: stick-agent/tests/phase7.rs::job_files_arrive_named_and_a_failed_one_is_said_v59_v60_v61_v62
+- [x] V62 **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.  
+      code: stick-agent/src/delivery.rs::finalize_file_delivery  test: stick-agent/tests/phase7.rs::job_files_arrive_named_and_a_failed_one_is_said_v59_v60_v61_v62
 - [ ] V63 **A keep-going loop runs until it is told to stop,** and leaves a checkpoint behind so a restart does not lose the thread.  
       code: stick-agent/src/goals.rs::add_goal; stick-agent/src/goals.rs::settle_finished_pass; stick-agent/src/lib.rs::Agent::tick_goals; stick-agent/src/checkpoint.rs::build; stick-agent/src/checkpoint.rs::check_str; stick-store/src/appstore.rs::goal_add_impl  test: stick-agent/tests/phase7.rs::goals_and_checkpoint_v63 (pending cargo test run)
 - [ ] V64 **A standing rule is stated once when it is made,** then applied without asking again.  

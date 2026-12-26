@@ -216,6 +216,17 @@ pub fn spoken_safe(text: &str) -> String {
         .join(" ")
 }
 
+/// A job's own folder is never read out to him: the file keeps its name and
+/// loses the path. Links are left alone (VISION V61).
+pub fn hide_job_folders(text: &str) -> String {
+    static FOLDER: OnceLock<Regex> = OnceLock::new();
+    let re = FOLDER.get_or_init(|| {
+        Regex::new(r#"(^|[\s"'`(\[])(?:(?:/[^\s"'`()]*?/)|(?:\./))?out/w\d+/"#)
+            .expect("fixed pattern")
+    });
+    re.replace_all(text, "$1").into_owned()
+}
+
 /// VISION V62: record `sent_files` ONLY when the transport confirmed delivery;
 /// on failure return a plain-word explanation and write nothing to `sent_files`.
 pub fn finalize_file_delivery(
@@ -248,6 +259,16 @@ pub fn finalize_file_delivery(
 #[cfg(test)]
 mod rename_tests {
     use super::*;
+
+    #[test]
+    fn job_folders_go_and_links_stay() {
+        assert_eq!(hide_job_folders("Saved at out/w3/a.md."), "Saved at a.md.");
+        assert_eq!(hide_job_folders("See /srv/x/out/w12/r.pdf\nnow"), "See r.pdf\nnow");
+        assert_eq!(
+            hide_job_folders("https://example.com/out/w3/a.md"),
+            "https://example.com/out/w3/a.md"
+        );
+    }
 
     #[test]
     fn a_throwaway_name_takes_the_job_title_and_a_real_one_stays() {

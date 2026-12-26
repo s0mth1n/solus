@@ -2855,6 +2855,7 @@ impl Agent {
         let reply = clean_visible(&combined, self.shared.store.data_dir(), &|n| {
             store_ref.task_get(n).ok().flatten().is_some()
         });
+        let reply = delivery::hide_job_folders(&reply);
 
         drop(typing);
         let sent_ok =
@@ -4988,6 +4989,7 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
         let cleaned = clean_visible(raw_text, shared.store.data_dir(), &|n| {
             store_ref.task_get(n).ok().flatten().is_some()
         });
+        let cleaned = delivery::hide_job_folders(&cleaned);
         let seen = shared
             .task_evidence
             .lock()

@@ -1502,3 +1502,169 @@ async fn a_hung_model_call_does_not_hold_the_chat_for_ever() {
     let said = channel.sent_texts();
     assert!(said.iter().any(|t| t.contains("without finishing")), "{said:?}");
 }
+
+/// Records files; refuses any whose name starts with "locked".
+struct FileChannel {
+    inner: FakeChannel,
+    files: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Channel for FileChannel {
+    async fn setup(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+        self.inner.poll().await
+    }
+    async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
+        self.inner.send(msg).await
+    }
+    async fn react(&self, c: i64, m: i64, e: &str) -> Result<bool, ChannelError> {
+        self.inner.react(c, m, e).await
+    }
+    async fn answer_callback(&self, id: &str, text: &str) -> Result<(), ChannelError> {
+        self.inner.answer_callback(id, text).await
+    }
+    async fn edit_message(&self, c: i64, m: i64, t: &str, v: bool) -> Result<bool, ChannelError> {
+        self.inner.edit_message(c, m, t, v).await
+    }
+    async fn send_album(
+        &self,
+        _chat_id: i64,
+        paths: &[PathBuf],
+        _reply_to: Option<i64>,
+        _thread_id: Option<i64>,
+    ) -> Result<SendReceipt, ChannelError> {
+        let names: Vec<String> = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        self.files.lock().unwrap().push(format!("album:{}", names.join("+")));
+        self.inner
+            .send(&OutboundMessage::plain(42, "[album]", None))
+            .await
+    }
+    async fn send_file(
+        &self,
+        _chat_id: i64,
+        path: &Path,
+        _reply_to: Option<i64>,
+        _thread_id: Option<i64>,
+    ) -> Result<SendReceipt, ChannelError> {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("locked") {
+            return Err(ChannelError::Other("network timed out".to_string()));
+        }
+        self.files.lock().unwrap().push(name);
+        self.inner
+            .send(&OutboundMessage::plain(42, "[file]", None))
+            .await
+    }
+    fn commit_offset(&self) {}
+    fn rollback_offset(&self) {}
+    fn allowed_users(&self) -> Vec<i64> {
+        vec![42]
+    }
+    fn owner_id(&self) -> Option<i64> {
+        Some(42)
+    }
+}
+
+struct MakesFiles(AtomicUsize);
+
+#[async_trait]
+impl Provider for MakesFiles {
+    fn name(&self) -> &str {
+        "files"
+    }
+    fn model(&self) -> &str {
+        "files-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let call = |name: &str, args: Value| ChatResponse {
+            tool_calls: vec![stick_core::types::ToolCall {
+                id: format!("c{}", self.0.fetch_add(1, Ordering::SeqCst)),
+                kind: "function".to_string(),
+                function: stick_core::types::ToolCallFunction {
+                    name: name.to_string(),
+                    arguments: args.to_string(),
+                },
+            }],
+            ..ChatResponse::default()
+        };
+        let say = |text: &str| ChatResponse {
+            content: text.to_string(),
+            ..ChatResponse::default()
+        };
+        let done = req.messages.iter().filter(|m| m.role == stick_core::Role::Tool).count();
+        if req.background {
+            return Ok(match done {
+                0 => call("write_file", json!({"path": "budget.md", "content": "rent 100"})),
+                1 => call("write_file", json!({"path": "tmp_1234.txt", "content": "scratch"})),
+                2 => call("write_file", json!({"path": "locked.md", "content": "later"})),
+                3 => call("write_file", json!({"path": "hall.jpg", "content": "one"})),
+                4 => call("write_file", json!({"path": "roof.png", "content": "two"})),
+                _ => say("I saved it at out/w1/budget.md for you.\nSTATUS: DONE"),
+            });
+        }
+        Ok(match done {
+            0 => call("delegate_task", json!({"title": "Q4 plan", "brief": "write the budget files"})),
+            _ => say("Working on it."),
+        })
+    }
+}
+
+#[tokio::test]
+async fn job_files_arrive_named_and_a_failed_one_is_said_v59_v60_v61_v62() {
+    let dir = TempDir::new("jobfiles");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FileChannel {
+        inner: FakeChannel::new(42),
+        files: Mutex::default(),
+    });
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(MakesFiles(AtomicUsize::new(0))) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent
+        .process_batch(vec![InboundEvent {
+            update_id: 1,
+            kind: stick_core::InboundKind::Message,
+            message_id: Some(1),
+            chat_id: 42,
+            chat_type: "private".to_string(),
+            chat_title: String::new(),
+            from_id: 42,
+            from_name: "owner".to_string(),
+            text: "make me the q4 budget files".to_string(),
+            edited: false,
+            thread_id: None,
+            reply_to_mid: None,
+            reply_to_bot: false,
+            forwarded_from: None,
+            forwarded_kind: None,
+            mentioned: false,
+            ts: None,
+            attachment: None,
+        }])
+        .await;
+    assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+
+    // V59: the real name stays; a scratch name takes the job's title.
+    let files = channel.files.lock().unwrap().clone();
+    // V60: pictures are one album, documents go one per message, nothing is zipped.
+    assert_eq!(files, vec!["album:hall.jpg+roof.png", "budget.md", "q4-plan.txt"]);
+    let said = channel.inner.sent_texts();
+    // V61: no path is spoken.
+    assert!(said.iter().all(|t| !t.contains("out/w1/")), "{said:?}");
+    // V62: the failure is said, and it is not recorded as delivered.
+    assert!(said.iter().any(|t| t.contains("locked.md")), "{said:?}");
+    let recorded = store.recent_sent_files(10).unwrap();
+    assert!(recorded.iter().all(|f| f.name != "locked.md"), "{recorded:?}");
+}
