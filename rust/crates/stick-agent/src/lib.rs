@@ -69,6 +69,7 @@ mod tools_code;
 mod cmdrecord;
 mod workstate;
 mod front_surface;
+mod beside;
 mod tools_send;
 mod tools_files;
 mod tools_google;
@@ -234,6 +235,8 @@ struct AgentShared {
     front_cancelled: AtomicBool,
     /// Messages being handled by this process, as (chat, message).
     live_messages: Mutex<HashSet<(i64, i64)>>,
+    /// The requests being worked on by a turn right now, in his words.
+    in_hand: Mutex<Vec<String>>,
 }
 
 impl AgentShared {
@@ -494,6 +497,7 @@ impl Agent {
             cfg_snapshot: Mutex::new(None),
             front_cancelled: AtomicBool::new(false),
             live_messages: Mutex::new(HashSet::new()),
+            in_hand: Mutex::new(Vec::new()),
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -2018,14 +2022,15 @@ impl Agent {
         self.recover_interrupted_tasks().await;
         self.deliver_pending_results().await;
         let mut backoff_secs = 2u64;
-        let mut waiting: VecDeque<InboundEvent> = VecDeque::new();
+        let mut waiting: VecDeque<Waiting> = VecDeque::new();
         let mut urgent: VecDeque<InboundEvent> = VecDeque::new();
-        let mut turn: Option<Running<'_>> = None;
+        let mut turn: Option<Turn<'_>> = None;
         let mut aside: Option<Running<'_>> = None;
-        // Questions answered beside a long turn; one that cannot be comes back.
-        type Quick<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Option<InboundEvent>> + Send + 'a>>;
-        let mut quick: Option<Quick<'_>> = None;
+        // One more beside a long turn: a short question, or a request that
+        // stands on its own.
+        let mut side: Option<Turn<'_>> = None;
         let mut turn_started = 0.0f64;
+        let mut side_started = 0.0f64;
         let mut unconfirmed = false;
         // What health and the watcher read to tell a deaf bot from a quiet one.
         // A new run starts with no round trip of its own.
@@ -2041,29 +2046,70 @@ impl Agent {
                 }
             }
             if turn.is_none() {
-                if let Some(ev) = waiting.pop_front() {
+                // What runs beside is now the turn itself.
+                if let Some(running) = side.take() {
+                    turn_started = side_started;
+                    turn = Some(running);
+                } else if let Some(next) = waiting.pop_front() {
                     turn_started = self.shared.clock.now_unix();
-                    turn = Some(Box::pin(async move { self.handle_event(&ev).await }));
+                    let ev = next.ev;
+                    turn = Some(Turn {
+                        text: ev.text.clone(),
+                        work: true,
+                        run: Box::pin(async move {
+                            self.handle_event(&ev).await;
+                            None
+                        }),
+                    });
+                }
+            }
+            // A turn younger than this may still finish on its own.
+            let age = self.shared.clock.now_unix() - turn_started;
+            if let Some(main) = turn.as_ref().filter(|_| age >= quicklane::AFTER_S) {
+                if side.is_none() {
+                    let pick = waiting.iter().enumerate().find_map(|(i, w)| {
+                        if w.tried {
+                            return None;
+                        }
+                        // Only the next in line may take a turn of its own.
+                        let alone = i == 0 && self.may_go_beside(&w.ev, &main.text);
+                        (alone || self.quick_candidate(&w.ev)).then_some((i, alone))
+                    });
+                    if let Some((ev, alone)) = pick.and_then(|(i, alone)| Some((waiting.remove(i)?.ev, alone))) {
+                        side_started = self.shared.clock.now_unix();
+                        side = Some(Turn {
+                            text: ev.text.clone(),
+                            work: alone,
+                            run: Box::pin(self.run_beside(ev, alone)),
+                        });
+                    }
+                }
+                // Whatever has to wait is at least seen to have landed.
+                for w in waiting.iter_mut().filter(|w| !w.seen) {
+                    w.seen = true;
+                    if let Some(mid) = w.ev.message_id {
+                        let _ = self.shared.channel.react(w.ev.chat_id, mid, reacts::SEEN).await;
+                    }
                 }
             }
             // The offset is stored once nothing read is still waiting.
-            if unconfirmed && turn.is_none() && aside.is_none() && quick.is_none() {
+            if unconfirmed && turn.is_none() && aside.is_none() && side.is_none() {
                 self.shared.channel.commit_offset();
                 unconfirmed = false;
             }
             tokio::select! {
                 _ = shutdown.notified() => break,
-                _ = async { if let Some(t) = turn.as_mut() { t.await } }, if turn.is_some() => turn = None,
-                _ = async { if let Some(a) = aside.as_mut() { a.await } }, if aside.is_some() => aside = None,
-                back = async {
-                    match quick.as_mut() {
-                        Some(q) => q.await,
-                        None => None,
-                    }
-                }, if quick.is_some() => {
-                    quick = None;
-                    waiting.extend(back);
+                back = run_turn(&mut turn), if turn.is_some() => {
+                    turn = None;
+                    put_back(&mut waiting, back);
                 }
+                _ = async { if let Some(a) = aside.as_mut() { a.await } }, if aside.is_some() => aside = None,
+                back = run_turn(&mut side), if side.is_some() => {
+                    side = None;
+                    put_back(&mut waiting, back);
+                }
+                _ = self.shared.clock.sleep(Duration::from_secs_f64((quicklane::AFTER_S - age).max(0.0))),
+                    if turn.is_some() && !waiting.is_empty() && age < quicklane::AFTER_S => {}
                 res = &mut poll => {
                     match res {
                         Ok(events) => {
@@ -2081,7 +2127,9 @@ impl Agent {
                                         if match_stop_intent(ev.text.trim(), ev.is_forwarded()).is_some() =>
                                     {
                                         // The turn being worked on is one of the things he is stopping.
-                                        if turn.take().is_some() {
+                                        let cut = turn.take().is_some();
+                                        let cut_side = side.take_if(|s| s.work).is_some();
+                                        if cut || cut_side {
                                             self.shared.front_cancelled.store(true, Ordering::SeqCst);
                                         }
                                         urgent.push_back(ev);
@@ -2092,15 +2140,7 @@ impl Agent {
                                         urgent.push_back(ev)
                                     }
                                     InboundKind::Callback { .. } => urgent.push_back(ev),
-                                    InboundKind::Message
-                                        if quick.is_none()
-                                            && turn.is_some()
-                                            && self.shared.clock.now_unix() - turn_started >= quicklane::AFTER_S
-                                            && self.quick_candidate(&ev) =>
-                                    {
-                                        quick = Some(Box::pin(self.quick_lane(ev)));
-                                    }
-                                    _ => waiting.push_back(ev),
+                                    _ => waiting.push_back(Waiting { ev, tried: false, seen: false }),
                                 }
                             }
                             self.deliver_pending_results().await;
@@ -2119,10 +2159,35 @@ impl Agent {
             }
         }
         // A reply already on its way is allowed to finish.
-        if let Some(t) = turn.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(8), t).await;
-        }
+        let last = async {
+            tokio::join!(run_turn(&mut turn), run_turn(&mut side));
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(8), last).await;
         Ok(())
+    }
+
+    fn may_go_beside(&self, ev: &InboundEvent, running: &str) -> bool {
+        ev.kind == InboundKind::Message
+            && ev.chat_id > 0
+            && ev.attachment.is_none()
+            && !ev.is_forwarded()
+            && !ev.edited
+            && ev.reply_to_mid.is_none()
+            && !self.shared.setup_mode.load(Ordering::SeqCst)
+            // An answer he owes comes first.
+            && self.shared.pending_approvals.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+            && beside::independent(&ev.text, running)
+    }
+
+    /// A short question is tried without tools first. What needs a turn of
+    /// its own gets one when it stands alone, and waits otherwise.
+    async fn run_beside(&self, ev: InboundEvent, alone: bool) -> Option<InboundEvent> {
+        let ev = if self.quick_candidate(&ev) { self.quick_lane(ev).await? } else { ev };
+        if !alone {
+            return Some(ev);
+        }
+        self.handle_event(&ev).await;
+        None
     }
 
     fn quick_candidate(&self, ev: &InboundEvent) -> bool {
@@ -3095,6 +3160,7 @@ impl Agent {
             );
         }
 
+        let _in_hand = InHand::new(&self.shared, plain_text);
         let typing = Typing::start(Arc::clone(&self.shared.channel), ev.chat_id, ev.thread_id);
         let made: Arc<Mutex<Vec<String>>> = Arc::default();
         let cap = self.shared.front_timeout_s;
@@ -3163,6 +3229,60 @@ impl Agent {
             turnreview::spawn(&self.shared, plain_text, &reply, ev.message_id);
         }
         rollsum::roll(&self.shared).await;
+    }
+}
+
+/// A message not yet handled.
+struct Waiting {
+    ev: InboundEvent,
+    /// Offered to the quick lane already, which handed it back.
+    tried: bool,
+    /// Marked as landed.
+    seen: bool,
+}
+
+/// A message being handled: what he said, and the work on it.
+struct Turn<'a> {
+    text: String,
+    /// It can act, so a stop cuts it.
+    work: bool,
+    run: std::pin::Pin<Box<dyn std::future::Future<Output = Option<InboundEvent>> + Send + 'a>>,
+}
+
+/// The message comes back when nothing could be done with it yet.
+async fn run_turn(slot: &mut Option<Turn<'_>>) -> Option<InboundEvent> {
+    match slot.as_mut() {
+        Some(t) => (&mut t.run).await,
+        None => None,
+    }
+}
+
+/// Back into its own place in line.
+fn put_back(waiting: &mut VecDeque<Waiting>, back: Option<InboundEvent>) {
+    let Some(ev) = back else { return };
+    let at = waiting
+        .iter()
+        .position(|w| w.ev.update_id > ev.update_id)
+        .unwrap_or(waiting.len());
+    waiting.insert(at, Waiting { ev, tried: true, seen: false });
+}
+
+/// Keeps a request listed as in hand for as long as its turn lives.
+struct InHand<'a>(&'a AgentShared, String);
+
+impl<'a> InHand<'a> {
+    fn new(shared: &'a AgentShared, text: &str) -> Self {
+        shared.in_hand.lock().unwrap_or_else(|e| e.into_inner()).push(text.to_string());
+        InHand(shared, text.to_string())
+    }
+}
+
+impl Drop for InHand<'_> {
+    fn drop(&mut self) {
+        let mut list = self.0.in_hand.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = list.iter().position(|t| *t == self.1) {
+            list.remove(at);
+        }
     }
 }
 
@@ -3681,10 +3801,22 @@ async fn run_front_loop(
         }
     }
 
+    // What another turn is working on is left out, so it is not done twice.
+    let mut others = shared.in_hand.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(mine) = others.iter().rposition(|t| t == plain_text) {
+        others.remove(mine);
+    }
+    if !others.is_empty() {
+        sys.push_str(&beside::note(&others));
+    }
+
     let mut messages = vec![Message::system(sys)];
 
     if let Ok(hist) = shared.store.history(CHAT_SESSION, shared.history_limit) {
         for row in hist {
+            if row.role != "assistant" && others.contains(&row.content) {
+                continue;
+            }
             match row.role.as_str() {
                 "assistant" => messages.push(Message::assistant(row.content)),
                 _ => messages.push(Message::user(row.content)),

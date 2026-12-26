@@ -2511,3 +2511,164 @@ fn owner_says(mid: i64, text: &str) -> InboundEvent {
         attachment: None,
     }
 }
+
+/// A channel that hands over a long request, then another while the first is
+/// still being worked on.
+struct Second {
+    polls: AtomicUsize,
+    text: &'static str,
+    inner: FakeChannel,
+}
+
+#[async_trait]
+impl Channel for Second {
+    async fn setup(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+        let say = |mid: i64, text: &str| InboundEvent {
+            update_id: mid,
+            kind: stick_core::InboundKind::Message,
+            message_id: Some(mid),
+            chat_id: 42,
+            chat_type: "private".to_string(),
+            chat_title: String::new(),
+            from_id: 42,
+            from_name: "owner".to_string(),
+            text: text.to_string(),
+            edited: false,
+            thread_id: None,
+            reply_to_mid: None,
+            reply_to_bot: false,
+            forwarded_from: None,
+            forwarded_kind: None,
+            mentioned: false,
+            ts: None,
+            attachment: None,
+        };
+        match self.polls.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(vec![say(1, "read through all of my notes and sum them up")]),
+            1 => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Ok(vec![say(2, self.text)])
+            }
+            _ => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok(Vec::new())
+            }
+        }
+    }
+    async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
+        self.inner.send(msg).await
+    }
+    async fn react(&self, chat_id: i64, message_id: i64, emoji: &str) -> Result<bool, ChannelError> {
+        self.inner.react(chat_id, message_id, emoji).await
+    }
+    async fn answer_callback(&self, id: &str, text: &str) -> Result<(), ChannelError> {
+        self.inner.answer_callback(id, text).await
+    }
+    async fn edit_message(&self, c: i64, m: i64, t: &str, v: bool) -> Result<bool, ChannelError> {
+        self.inner.edit_message(c, m, t, v).await
+    }
+    fn commit_offset(&self) {}
+    fn rollback_offset(&self) {}
+    fn allowed_users(&self) -> Vec<i64> {
+        vec![42]
+    }
+    fn owner_id(&self) -> Option<i64> {
+        Some(42)
+    }
+}
+
+/// Slow on the long request; anything else is asked of the to-do tool first.
+struct SlowNotes(Mutex<Vec<ChatRequest>>);
+
+#[async_trait]
+impl Provider for SlowNotes {
+    fn name(&self) -> &str {
+        "slow"
+    }
+    fn model(&self) -> &str {
+        "slow-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        self.0.lock().unwrap().push(req.clone());
+        let asked = req
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == stick_core::types::Role::User)
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        let mut out = ChatResponse::default();
+        if asked.contains("notes") {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+            out.content = "Your notes, summed up.".to_string();
+        } else if req.messages.last().is_some_and(|m| m.role == stick_core::types::Role::Tool) {
+            out.content = "Added buy milk to your to-dos.".to_string();
+        } else {
+            out.tool_calls = vec![stick_core::types::ToolCall {
+                id: "c1".to_string(),
+                kind: "function".to_string(),
+                function: stick_core::types::ToolCallFunction {
+                    name: "todo".to_string(),
+                    arguments: json!({"action": "add", "title": "buy milk"}).to_string(),
+                },
+            }];
+        }
+        Ok(out)
+    }
+}
+
+async fn run_second(tag: &str, text: &'static str) -> (Vec<String>, Vec<ChatRequest>) {
+    let dir = TempDir::new(tag);
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(Second {
+        polls: AtomicUsize::new(0),
+        text,
+        inner: FakeChannel::new(42),
+    });
+    let model = Arc::new(SlowNotes(Mutex::new(Vec::new())));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::clone(&model) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let _ = tokio::time::timeout(Duration::from_millis(5500), agent.run_until(InterruptSignal::new())).await;
+    let asked = model.0.lock().unwrap().clone();
+    (channel.inner.sent_texts(), asked)
+}
+
+#[tokio::test]
+async fn a_second_request_that_needs_a_tool_does_not_wait_for_the_long_one() {
+    let (said, asked) = run_second("beside", "put buy milk on my todo list").await;
+    let second = said.iter().position(|t| t.contains("milk"));
+    let long = said.iter().position(|t| t.contains("summed up"));
+    assert!(second.is_some() && long.is_some() && second < long, "{said:?}");
+    // Its turn is not handed the request still being worked on, to do again.
+    let beside: Vec<_> = asked
+        .iter()
+        .filter(|r| r.messages.iter().any(|m| m.role == stick_core::types::Role::User && m.content.contains("milk")))
+        .collect();
+    assert!(!beside.is_empty());
+    for req in beside {
+        assert!(
+            !req.messages
+                .iter()
+                .any(|m| m.role == stick_core::types::Role::User && m.content.contains("notes")),
+            "{:?}",
+            req.messages
+        );
+        assert!(req.messages[0].content.contains("being worked on separately"));
+    }
+}
+
+#[tokio::test]
+async fn a_correction_to_the_long_request_waits_for_it() {
+    let (said, _) = run_second("corrects", "actually make it a short one").await;
+    assert!(said.first().is_some_and(|t| t.contains("summed up")), "{said:?}");
+}
