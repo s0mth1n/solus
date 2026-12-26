@@ -878,3 +878,50 @@ async fn a_tool_he_denied_is_not_offered() {
     let names: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
     assert!(!names.is_empty() && names.iter().all(|n| !n.starts_with("web_")), "{names:?}");
 }
+
+/// After a restart a half-done job carries on; one caught mid-send is not redone.
+#[tokio::test]
+async fn jobs_cut_off_by_a_restart_are_resumed_or_said_v63() {
+    use stick_agent::checkpoint;
+    use stick_core::Message;
+    let tmp = TempDir::new("restart");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let call = |id: &str, name: &str| {
+        Message::assistant_with_tools(
+            "",
+            vec![ToolCall {
+                id: id.to_string(),
+                kind: "function".to_string(),
+                function: ToolCallFunction {
+                    name: name.to_string(),
+                    arguments: "{\"path\":\"vendors.md\"}".to_string(),
+                },
+            }],
+        )
+    };
+    let half = store.task_create("Compare vendors", "compare the vendors", None, 0, None, 1.0).unwrap();
+    let steps = vec![call("a", "read_file"), Message::tool("a", "two of five checked")];
+    checkpoint::save(store.as_ref(), &checkpoint::build(half, &steps, 1, 2.0)).unwrap();
+    let mid = store.task_create("Mail the invoice", "mail it", None, 0, None, 1.0).unwrap();
+    checkpoint::save(store.as_ref(), &checkpoint::build(mid, &[call("b", "mail_send")], 1, 2.0)).unwrap();
+
+    let chan = Arc::new(MockChannel::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![text_resp("All five compared.\nSTATUS: DONE")]));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store),
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&chan) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_700_000_000.0)),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.recover_interrupted_tasks().await;
+    assert!(agent.wait_for_workers(std::time::Duration::from_secs(5)).await);
+
+    let asked = format!("{:?}", provider.requests.lock().unwrap());
+    assert!(asked.contains("restarted part-way") && asked.contains("two of five checked"), "{asked}");
+    assert_eq!(store.task_get(half).unwrap().unwrap().status, "done");
+    assert_eq!(store.task_get(mid).unwrap().unwrap().status, "failed");
+    assert!(chan.texts().iter().any(|t| t.contains("Mail the invoice") && t.contains("mail_send")), "{:?}", chan.texts());
+}

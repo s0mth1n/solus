@@ -1966,6 +1966,7 @@ impl Agent {
     pub async fn run_until(&self, shutdown: InterruptSignal) -> Result<(), ChannelError> {
         type Running<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
         self.report_lost_jobs().await;
+        self.recover_interrupted_tasks().await;
         self.deliver_pending_results().await;
         let mut backoff_secs = 2u64;
         let mut waiting: VecDeque<InboundEvent> = VecDeque::new();
@@ -2123,6 +2124,60 @@ impl Agent {
         let _ = shared.store.add_message(CHAT_SESSION, "user", &text, ev.message_id, now);
         send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, reply, true).await;
         None
+    }
+
+    /// A job cut off by a restart is picked up once from its checkpoint, or
+    /// closed and said: it is never left looking busy.
+    pub async fn recover_interrupted_tasks(&self) {
+        let shared = &self.shared;
+        let cut: Vec<_> = shared
+            .store
+            .recent_tasks(50)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| matches!(t.status.as_str(), "running" | "waiting"))
+            .filter(|t| {
+                !shared
+                    .workers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains_key(&t.id)
+            })
+            .collect();
+        let owner = shared.channel.owner_id().unwrap_or(0);
+        let mut lost: Vec<String> = Vec::new();
+        for task in cut {
+            let flag = format!("restart_resumed:{}", task.id);
+            let tried = shared.store.kv_get(&flag).ok().flatten().is_some();
+            let why = match checkpoint::load_checked(shared.store.as_ref(), task.id) {
+                Ok(c) if !c.inflight.is_empty() => format!(
+                    "it was in the middle of sending something ({}), so I did not redo it; check whether it went",
+                    c.inflight.join(", ")
+                ),
+                Ok(c) if !tried => {
+                    let _ = shared.store.kv_set(&flag, "1");
+                    let _ = shared.store.task_set_status(task.id, "parked", Some("restart"));
+                    let note = format!(
+                        "\n\nThe box restarted part-way through this job. What was already done:\n{}\nCarry on from there. Do not repeat anything that already sent or changed something.",
+                        checkpoint::done_so_far(&c)
+                    );
+                    if resume_with(Arc::clone(shared), task.id, owner, None, &note).is_ok() {
+                        continue;
+                    }
+                    "it could not be started again".to_string()
+                }
+                Ok(_) => "it was cut off twice".to_string(),
+                Err(_) => "there was nothing saved to carry on from".to_string(),
+            };
+            let now = shared.clock.now_unix();
+            let _ = shared.store.task_finish(task.id, "failed", &format!("Interrupted by a restart: {why}."), "[]", "result", now);
+            let _ = shared.store.task_mark_delivered(task.id);
+            lost.push(format!("{}: {why}", task.title));
+        }
+        if !lost.is_empty() {
+            let line = format!("I restarted, and this did not finish. {}. Say retry and I will run it again.", lost.join(". "));
+            let _ = autonomous_say_inner(shared, &line, "job", None, None).await;
+        }
     }
 
     /// Background commands do not survive a restart, and he is told which.

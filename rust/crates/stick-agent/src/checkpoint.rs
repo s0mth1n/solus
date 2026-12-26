@@ -119,6 +119,32 @@ pub fn build(task_id: i64, msgs: &[Message], step: usize, written_at: f64) -> Ch
     }
 }
 
+/// What the job had already done, short enough to hand back to it.
+pub fn done_so_far(ckpt: &Checkpoint) -> String {
+    let clip = |text: &str, n: usize| text.chars().take(n).collect::<String>();
+    let mut lines = Vec::new();
+    for m in &ckpt.messages {
+        match m.get("role").and_then(Value::as_str) {
+            Some("assistant") => {
+                for call in m.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
+                    let f = &call["function"];
+                    lines.push(format!(
+                        "- {} {}",
+                        f["name"].as_str().unwrap_or(""),
+                        clip(f["arguments"].as_str().unwrap_or(""), 160)
+                    ));
+                }
+            }
+            Some("tool") => {
+                lines.push(format!("  gave: {}", clip(m["content"].as_str().unwrap_or(""), 240)));
+            }
+            _ => {}
+        }
+    }
+    let from = lines.len().saturating_sub(30);
+    lines[from..].join("\n")
+}
+
 pub fn save(store: &dyn stick_core::Store, ckpt: &Checkpoint) -> Result<(), String> {
     let raw = serde_json::to_string(ckpt).map_err(|e| e.to_string())?;
     store

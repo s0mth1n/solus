@@ -13,6 +13,7 @@ V07 and V31 are prose judgement rules and have no unit test.
 | V06 | Ticked with bounded config/unit test; full VPS RSS soak at the 1-core/2-GB target is still not run. |
 | V07 | Judgement rule with no measurable behavior to test in code; needs owner review, not a unit test. |
 | V31 | Behavioral comparison corpus with the reference assistant; only unit/integration tests exist. |
+| V63 | Checkpoints and restart recovery are done. A keep-going goal can still only be started from the app; in chat, schedules and watches are the repeating jobs. |
 | V39 | Integration test that the same evidence chain runs on front and delegated answers. |
 | V40 | Test for the fixed check order (shape, withdrawal, specific, one source, no re-withdrawal). |
 | V41 | Test that a sentence crediting an unusable fetch is removed and the address named. |
