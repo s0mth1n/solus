@@ -55,6 +55,12 @@ correctly. Nothing is called perfect.
 | 🟡 | The restart message no longer claims an exit status it has no record of |
 | 🟡 | A job cut off by a restart carries on from where it was, or is reported; one caught mid-send is not redone |
 | 🟡 | "Keep at this until I say stop" works from chat |
+| 🟡 | Voice notes over two minutes are heard a minute at a time |
+| 🟡 | Notes about a person or project come in when your message mentions them |
+| 🟡 | Jobs keep copies before writing, so "undo what that job changed" works |
+| 🟡 | Multi-step jobs leave a draft how-to you can approve with a card |
+| 🟡 | Every tool call a job makes is in the action log |
+| 🟡 | A quiet chat is summarised just before the provider's prompt cache expires |
 | 🟡 | A chat turn stops after 4 minutes and a job after 30, so a hung call cannot block you |
 
 ## Safety
@@ -166,20 +172,20 @@ phone control. See `PORT.md`.
 ## Not done yet
 
 - Pairing for unknown senders (approved from the phone app, which is left out),
-  incoming webhooks, skill drafting after a job, short-lived file links.
+  incoming webhooks, short-lived file links.
+- "Why did you say that?" answered from the record (`Python` does; `Rust` leaves
+  it to the model and the action log).
+- Flight and price tables read cell by cell from a page.
 - The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
   V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
-  working habits; V42 and V46 name checks `Python` does not call either; V49 is
-  being connected now.
-- More functions that were ported but never called: `freebuff` is connecting
-  them (`WIRING.md`).
+  working habits; V42, V46 and V49 name checks `Python` does not call either.
 - The Python backend is still in the repository. It goes once the port is
   complete.
 - Old branches: not yet sorted into keep or delete.
 
 ## Numbers
 
-- Tests: 471 passing, 0 failing.
+- Tests: 478 passing, 0 failing.
 - Code: about 123,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
