@@ -5626,16 +5626,22 @@ fn names_a_goal(store: &dyn Store, target: &str) -> bool {
         return false;
     }
     let low = target.to_ascii_lowercase();
+    // "the", "search" and the like are in half of all goals and name none.
+    const PLAIN: &[&str] = &[
+        "the", "and", "for", "one", "all", "that", "this", "with", "from", "about", "you", "your",
+        "task", "job", "run", "work", "search", "research", "check", "doing", "thing", "now",
+    ];
     let subj: HashSet<&str> = low
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| w.len() >= 3)
+        .filter(|w| w.len() >= 3 && !PLAIN.contains(w))
         .collect();
     if subj.contains("goal") || subj.contains("goals") {
         return true;
     }
     live.iter().any(|g| {
         let gl = g.text.to_ascii_lowercase();
-        subj.iter().any(|w| gl.contains(w))
+        gl.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| subj.contains(w))
     })
 }
 
@@ -7560,6 +7566,9 @@ mod honesty_trust_tests {
         assert!(names_a_goal(&store, "solar"));
         assert!(names_a_goal(&store, "the goal"));
         assert!(!names_a_goal(&store, "dentist"));
+        let _ = store.goal_add("find the cheapest art supplies for the club", 10, 600.0, false, 2.0);
+        assert!(!names_a_goal(&store, "the flight search"));
+        assert!(!names_a_goal(&store, "heap dump"));
 
         let tid = store.task_create("t", "b", None, 0, None, 1.0).unwrap();
         assert_eq!(
