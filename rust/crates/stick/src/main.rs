@@ -885,6 +885,34 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
 
     let mut loop_handles = agent.start_background_loops(shutdown.clone());
 
+    // Tools lent to another agent program, only where he set a token and named them.
+    if let Some(token) = std::env::var("STICK_MCP_TOKEN").ok().filter(|t| !t.trim().is_empty()) {
+        if !cfg.mcp_server_tools.is_empty() {
+            let lent = Arc::clone(&agent) as Arc<dyn stick_integrations::mcpserve::LendTools>;
+            match stick_integrations::mcpserve::McpServe::new(&token, lent) {
+                Ok(server) => match server.serve(cfg.mcp_server_port).await {
+                    Ok((addr, _)) => eprintln!("[stick] lending tools on {addr}"),
+                    Err(e) => eprintln!("[stick] {e}"),
+                },
+                Err(e) => eprintln!("[stick] {e}"),
+            }
+        }
+    }
+    // Traces to his collector, when he has named one.
+    if !cfg.otlp_endpoint.is_empty() {
+        stick_core::log::collect_spans();
+        let endpoint = cfg.otlp_endpoint.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                let spans = stick_core::log::take_spans();
+                if !spans.is_empty() && !stick_integrations::otlp::send(&endpoint, &spans).await {
+                    stick_core::log::put_back_spans(spans);
+                }
+            }
+        });
+    }
+
     // Inbound hooks, only where a secret is set.
     if let Some(owner) = owner_chat {
         let jobs = Arc::clone(&agent);

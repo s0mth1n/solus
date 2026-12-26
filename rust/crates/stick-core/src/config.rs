@@ -139,6 +139,10 @@ pub struct Config {
     /// Where inbound hooks listen (only with `STICK_HOOK_SECRET` set).
     pub hook_host: String,
     pub hook_port: u16,
+    /// Read-only tools lent to another agent program, and where.
+    pub mcp_server_tools: Vec<String>,
+    pub mcp_server_port: u16,
+    pub otlp_endpoint: String,
     pub home_base_url: String,
     pub home_token_env: String,
     pub home_entities: Vec<(String, String)>,
@@ -532,6 +536,25 @@ impl Config {
                 .and_then(Value::as_u64)
                 .and_then(|p| u16::try_from(p).ok())
                 .unwrap_or(8791),
+            mcp_server_tools: obj
+                .get("mcp_server")
+                .and_then(|m| m.get("tools"))
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
+            mcp_server_port: obj
+                .get("mcp_server")
+                .and_then(|m| m.get("port"))
+                .and_then(Value::as_u64)
+                .and_then(|p| u16::try_from(p).ok())
+                .unwrap_or(8792),
+            otlp_endpoint: obj
+                .get("telemetry")
+                .and_then(|m| m.get("otlp_endpoint"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string(),
             home_base_url: obj
                 .get("home")
                 .and_then(|h| h.get("base_url"))

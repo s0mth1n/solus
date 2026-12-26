@@ -386,3 +386,15 @@ research:
   timeout_s: 20.0         # per page, whole call
 
 jobs_poll_s: 60
+
+# TRACES (off unless set): the events in log.jsonl, redacted the same way, sent
+# as OTLP/HTTP JSON spans to <endpoint>/v1/traces.
+# telemetry:
+#   otlp_endpoint: http://127.0.0.1:4318
+
+# LENDING TOOLS to another agent program on this machine, over MCP at
+# http://127.0.0.1:<port>/mcp. Off unless STICK_MCP_TOKEN (16+ characters) is
+# set on the server AND tools are named here. Only tools that read are lent.
+# mcp_server:
+#   port: 8792
+#   tools: [recall, history_search]

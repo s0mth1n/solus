@@ -143,6 +143,8 @@ passwords, a long chat); "what did I ask first?" was still answered wrongly.
 | ⬜ | Trial run on your server with your bot |
 | 🟡 | Ask it to update itself: a card, then a root service pulls a root-owned checkout and rebuilds (run by hand in a container; the systemd trigger has never fired on a real server) |
 | 🟡 | With no owner set at install, it answers nobody until sent a one-time code from the server, then asks its setup questions in the chat |
+| 🟡 | Traces to an OTLP collector (`telemetry.otlp_endpoint`); off by default, code tests only |
+| 🟡 | Named read-only tools lent to another agent program over MCP, loopback and token only (`STICK_MCP_TOKEN`); off by default, code tests only |
 
 ## Ported but never switched on (found 26 Dec, night)
 

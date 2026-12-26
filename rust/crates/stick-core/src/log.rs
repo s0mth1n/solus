@@ -5,6 +5,7 @@ use serde_json::{json, Map, Value};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::Mutex;
 
 const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LINE_CHARS: usize = 1400;
@@ -30,9 +31,72 @@ pub fn log_line(data_dir: &Path, event: &str, ts: f64, fields: Map<String, Value
     let (obj, _) = stick_safety::redact::scrub_log_obj(&Value::Object(obj));
     let scrubbed = redact_literals(&obj.to_string());
     let capped = fit(scrubbed);
+    note_span(event, ts, &capped);
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{capped}");
     }
+}
+
+/// Spans waiting to be exported; `None` while no collector is configured.
+static SPANS: Mutex<Option<Vec<Value>>> = Mutex::new(None);
+const SPAN_CAP: usize = 512;
+
+/// Start keeping a span for every line logged from now on.
+pub fn collect_spans() {
+    SPANS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Vec::new);
+}
+
+pub fn take_spans() -> Vec<Value> {
+    SPANS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(std::mem::take).unwrap_or_default()
+}
+
+/// Put back what a collector did not accept, oldest dropped past the cap.
+pub fn put_back_spans(mut spans: Vec<Value>) {
+    if let Some(held) = SPANS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        spans.append(held);
+        let extra = spans.len().saturating_sub(SPAN_CAP);
+        spans.drain(..extra);
+        *held = spans;
+    }
+}
+
+/// One log line as a span without width: the redacted fields are its
+/// attributes, and the lines about one message share a trace.
+fn note_span(event: &str, ts: f64, line: &str) {
+    let mut held = SPANS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(spans) = held.as_mut() else { return };
+    let fields = serde_json::from_str::<Value>(line).unwrap_or(Value::Null);
+    let nanos = ((ts * 1e9) as u64).to_string();
+    let trace = fields.get("msg").and_then(Value::as_i64).map_or_else(|| (ts as u64).wrapping_mul(1000), |m| m as u64);
+    let attributes: Vec<Value> = fields
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| !matches!(k.as_str(), "ts" | "event" | "thread" | "pid"))
+        .take(24)
+        .map(|(k, v)| {
+            let value = match v {
+                Value::Bool(b) => json!({"boolValue": b}),
+                Value::Number(n) => json!({"doubleValue": n.as_f64()}),
+                Value::String(s) => json!({"stringValue": s.chars().take(200).collect::<String>()}),
+                other => json!({"stringValue": other.to_string().chars().take(200).collect::<String>()}),
+            };
+            json!({"key": k, "value": value})
+        })
+        .collect();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    spans.push(json!({
+        "traceId": format!("{:016x}{trace:016x}", std::process::id()),
+        "spanId": format!("{id:016x}"),
+        "name": event,
+        "kind": 1,
+        "startTimeUnixNano": nanos,
+        "endTimeUnixNano": nanos,
+        "attributes": attributes,
+    }));
+    let extra = spans.len().saturating_sub(SPAN_CAP);
+    spans.drain(..extra);
 }
 
 /// Shorten a long line field by field, so that it still parses: cutting the

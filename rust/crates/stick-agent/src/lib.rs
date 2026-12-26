@@ -199,6 +199,9 @@ struct AgentShared {
     stop_gen: Arc<AtomicU64>,
     soft_queue: SoftInterruptQueue,
     front_tools: Mutex<ToolRegistry>,
+    /// Tool names lent to another agent program, and whose chat they act for.
+    lend: Vec<String>,
+    lend_chat: i64,
     worker_tools: Mutex<ToolRegistry>,
     handbacks: HandbackMap,
     pending_approvals: Mutex<HashMap<String, PendingOwnerApproval>>,
@@ -465,6 +468,8 @@ impl Agent {
             stop_gen: Arc::new(AtomicU64::new(0)),
             soft_queue,
             front_tools: Mutex::new(ToolRegistry::new()),
+            lend: Vec::new(),
+            lend_chat: 0,
             worker_tools: Mutex::new(worker_reg),
             handbacks,
             pending_approvals: Mutex::new(HashMap::new()),
@@ -907,6 +912,8 @@ impl Agent {
             Arc::clone(&inner.clock),
             &cfg,
         ));
+        inner.lend = cfg.mcp_server_tools.clone();
+        inner.lend_chat = cfg.allowed_users.first().copied().unwrap_or(0);
         // What he closed off, and the config that says so (VISION V93).
         if let Some(deny_cfg) = inner.deny_cfg.as_mut() {
             deny_cfg.deny_paths = cfg.deny_paths.clone();
@@ -2764,6 +2771,7 @@ impl Agent {
     }
 
     async fn handle_message(&self, ev: &InboundEvent) {
+        let turn_started_at = self.shared.clock.now_unix();
         // A group is apart from everything below: none of it is theirs to see.
         if ev.chat_id < 0 {
             return groupchat::turn(&self.shared, ev).await;
@@ -3550,6 +3558,15 @@ impl Agent {
                 .shared
                 .store
                 .turn_finish(tid, if sent_ok { stage } else { "interrupted" });
+        }
+        {
+            let now = self.shared.clock.now_unix();
+            let mut fields = serde_json::Map::new();
+            fields.insert("msg".into(), json!(ev.message_id));
+            fields.insert("stage".into(), json!(stage));
+            fields.insert("sent".into(), json!(sent_ok));
+            fields.insert("secs".into(), json!(((now - turn_started_at) * 10.0).round() / 10.0));
+            log_line(self.shared.store.data_dir(), "turn_end", now, fields);
         }
         // A forward is someone else's words, never a fact about him.
         if self.shared.auto_remember_enabled && !ev.is_forwarded() {
@@ -6961,6 +6978,53 @@ fn recall_sends(shared: &AgentShared, ev: &mut evidence::TurnEvidence) {
             }
         }
     }
+}
+
+/// The tools another agent program may borrow: the ones he named that only read.
+#[async_trait::async_trait]
+impl stick_integrations::mcpserve::LendTools for Agent {
+    fn lent(&self) -> Vec<(String, String, Value)> {
+        self.shared
+            .lend
+            .iter()
+            .filter_map(|name| lendable(&self.shared, name))
+            .map(|t| {
+                let spec = t.spec();
+                (spec.name, spec.description, spec.parameters)
+            })
+            .collect()
+    }
+
+    async fn run(&self, name: &str, args: Value) -> (String, bool) {
+        let shared = &self.shared;
+        let Some(tool) = lendable(shared, name).filter(|_| shared.lend.iter().any(|n| n == name)) else {
+            return (format!("'{name}' is not one of the tools lent out"), true);
+        };
+        let deny_cfg = {
+            let reg = shared.front_tools.lock().unwrap_or_else(|e| e.into_inner());
+            reg.deny_config().cloned()
+        };
+        if let Some(why) = deny::check_call(name, &args, deny_cfg.as_ref()).or_else(|| egress::inspect(name, &args, deny_cfg.as_ref())) {
+            return (why, true);
+        }
+        let shown = args.to_string();
+        let mut ctx = ToolContext::front(shared.store.data_dir().to_path_buf(), shared.lend_chat, None, None);
+        ctx.read_only_task = true;
+        let (text, is_error) = match tool.call(args, &ctx).await {
+            Ok(out) => (out.text, !out.ok),
+            Err(e) => (e.to_string(), true),
+        };
+        audit_call(shared, "mcp", name, &shown, !is_error);
+        (safe_redact::redact(&text), is_error)
+    }
+}
+
+fn lendable(shared: &AgentShared, name: &str) -> Option<Arc<dyn stick_core::Tool>> {
+    [&shared.front_tools, &shared.worker_tools].into_iter().find_map(|registry| {
+        let reg = registry.lock().unwrap_or_else(|e| e.into_inner());
+        reg.get(name)
+            .filter(|t| t.access_mode() == stick_core::AccessMode::ReadOnly && reg.deny_match(name).is_none())
+    })
 }
 
 fn audit_call(shared: &AgentShared, actor: &str, name: &str, raw_args: &str, ok: bool) {

@@ -3648,3 +3648,42 @@ async fn a_group_turn_has_no_tools_and_nothing_private() {
     let all: String = seen[0].messages.iter().map(|m| m.content.as_str()).collect();
     assert!(seen[0].tools.is_empty() && !all.contains("BLUEHERON") && all.contains("dinner at seven"), "{all}");
 }
+
+#[tokio::test]
+async fn only_named_read_only_tools_are_lent_and_lines_become_spans() {
+    use stick_integrations::mcpserve::LendTools;
+    let dir = TempDir::new("lent");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    store
+        .remember(&stick_core::MemoryWriteRequest::owner_fact("The spare key is with Meera", 1_766_664_000.0))
+        .unwrap();
+    let mut cfg = minimal_config(&dir.path().to_path_buf());
+    cfg.mcp_server_tools = vec!["recall".to_string(), "remember".to_string(), "nothing".to_string()];
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(Gossip(Mutex::new(Vec::new()))) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_config(cfg);
+    let names: Vec<String> = agent.lent().into_iter().map(|t| t.0).collect();
+    assert_eq!(names, vec!["recall".to_string()], "a tool that writes is never lent");
+    let (text, failed) = agent.run("recall", json!({"query": "spare key"})).await;
+    assert!(!failed && text.contains("Meera"), "{text}");
+    let (text, failed) = agent.run("remember", json!({"text": "x"})).await;
+    assert!(failed, "{text}");
+
+    stick_core::log::collect_spans();
+    let mut fields = serde_json::Map::new();
+    fields.insert("msg".into(), json!(7));
+    stick_core::log::log_line(dir.path(), "turn_end", 1_766_664_000.0, fields);
+    let spans = stick_core::log::take_spans();
+    let span = spans.iter().find(|s| s["name"] == "turn_end").expect("a span");
+    assert_eq!(span["startTimeUnixNano"], "1766664000000000000");
+    assert_eq!(span["traceId"].as_str().unwrap().len(), 32);
+    stick_core::log::put_back_spans(spans);
+    assert!(!stick_core::log::take_spans().is_empty());
+}
