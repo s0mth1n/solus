@@ -83,6 +83,15 @@ services:
 # One-time links the owner can open on his phone (approval + secret entry).
 # Empty means in-chat answers only. Set it to the https origin that reaches
 # this box (a reverse proxy in front of app_port).
+# Home devices through Home Assistant. Off unless all three are set; only the
+# devices listed here can be reached, and every change asks him first.
+# home:
+#   base_url: http://192.168.1.10:8123
+#   token_env: HOME_ASSISTANT_TOKEN
+#   entities:
+#     - id: light.hall
+#       name: Hall light
+
 public_base_url: ""
 consent_ttl_minutes: 15         # how long an unanswered link stays open
 
