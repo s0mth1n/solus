@@ -39,7 +39,15 @@ pub(crate) fn forget_withdraws(text: &str) -> bool {
         return false;
     };
     let before = &text[..m.start()];
-    if not_before.is_match(before) {
+    // "I always forget it" says why he wants it kept; it takes nothing back.
+    static HIS_OWN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let his_own = HIS_OWN.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:i|we)(?:'ll|'d|'m)?\s+(?:(?:always|usually|often|sometimes|will|might|may|would|could|can|tend to|keep|just|totally|completely|did)\s+){0,2}$",
+        )
+        .unwrap()
+    });
+    if not_before.is_match(before) || his_own.is_match(before) {
         return false;
     }
     !before
@@ -224,6 +232,9 @@ mod tests {
             "scratch that, make it 7",
             "my bike service is due on 3 Jan, don't forget that",
             "it's hard to forget that",
+            "my blood group is O+, I always forget it",
+            "the locker code is 4411, before I forget it",
+            "my size is M in case I forget that",
         ] {
             assert!(!is_operation(t), "{t}");
         }
