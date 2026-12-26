@@ -215,7 +215,7 @@ async fn spawn_fake_model(
 
 #[test]
 fn loads_repo_config_example_yaml() {
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../backend/config.example.yaml");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config.example.yaml");
     let env = MapEnv::default();
     let cfg = Config::load_with_env(&example, &env).expect("config.example.yaml must parse and validate");
     assert!(!cfg.providers.is_empty());

@@ -6,7 +6,7 @@
 #   sudo bash deploy/install-rust.sh --rollback
 #   sudo bash deploy/install-rust.sh --uninstall [--purge]
 #
-# Python's deploy/install.sh and deploy/stick.service remain untouched as reference.
+# The Python installer is on the python-final branch.
 # Supports STICK_DRY_RUN=1 and STICK_ROOT=/tmp/test-root for offline checks.
 set -euo pipefail
 
@@ -114,7 +114,7 @@ if [ "$MODE" = "rollback" ]; then
   exit 0
 fi
 
-# Host packages the agent needs at run time (the same set Python's install.sh
+# Host packages the agent needs at run time (the same set the Python installer used
 # adds, minus Python itself). Without bubblewrap no shell command is confined.
 if [ -z "$ROOT" ]; then
   if command -v apt-get >/dev/null 2>&1; then

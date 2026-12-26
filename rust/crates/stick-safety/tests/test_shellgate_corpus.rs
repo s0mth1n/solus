@@ -11,7 +11,7 @@ use stick_safety::{risk, shellgate};
 
 fn corpus() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../backend/stick/shellgate/corpus.json"
+        "data/shellgate_corpus.json"
     ))
     .expect("valid corpus.json")
 }
