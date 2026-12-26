@@ -248,6 +248,11 @@ impl Config {
         let abs_path = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let mut cfg = Self::parse_str(&text, is_json, env)?;
         cfg.loaded_from = Some(abs_path);
+        // With no id in the config or the environment, the owner is whoever
+        // paired with the code from this server.
+        if cfg.allowed_users.is_empty() {
+            cfg.allowed_users.extend(load_owner(&cfg.data_dir));
+        }
         Ok(cfg)
     }
 
@@ -757,6 +762,12 @@ impl Config {
         String::new()
     }
 
+    /// A Telegram bot with a token and nobody to answer: it pairs an owner
+    /// before anything else runs.
+    pub fn needs_pairing(&self, env: &dyn EnvSource) -> bool {
+        self.telegram_enabled(env) && self.allowed_users.is_empty() && !self.whatsapp_on
+    }
+
     pub fn telegram_enabled(&self, env: &dyn EnvSource) -> bool {
         self.telegram_on && !self.telegram_token(env).is_empty()
     }
@@ -766,6 +777,21 @@ impl Config {
             .iter()
             .any(|p| p.enabled && p.has_usable_credential(&self.env_overrides, env))
     }
+}
+
+/// The owner who paired from chat, kept in the data folder (the service cannot
+/// write its config).
+pub const OWNER_FILE: &str = "owner.json";
+
+pub fn load_owner(data_dir: &Path) -> Option<i64> {
+    let text = fs::read_to_string(data_dir.join(OWNER_FILE)).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    v.get("telegram_id").and_then(Value::as_i64).filter(|id| *id > 0)
+}
+
+pub fn save_owner(data_dir: &Path, telegram_id: i64) -> std::io::Result<()> {
+    let body = serde_json::json!({ "telegram_id": telegram_id }).to_string();
+    crate::atomicwrite::atomic_write_bytes_mode(&data_dir.join(OWNER_FILE), body.as_bytes(), Some(0o600))
 }
 
 /// Coerce YAML/JSON bool-like scalars identically to `stick.config._flag`.

@@ -9,7 +9,8 @@ use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use stick_core::atomicwrite::{atomic_write_bytes_mode, atomic_write_text};
-use stick_core::tz;
+use stick_core::env::MapEnv;
+use stick_core::{tz, Config};
 use stick_safety::redact;
 
 pub const STATE_FILE: &str = "setup.json";
@@ -111,7 +112,81 @@ fn config_path(data_dir: &Path, cfg_path: Option<&Path>) -> PathBuf {
     }
 }
 
+fn keeps_config(st: &Map<String, Value>) -> bool {
+    st.get("keep_config").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Setup state for an owner who has just paired: who he is, the channel and
+/// its token are known, and so is the model when one is usable. The installed
+/// config stays as it is; the answers are laid over it at every start.
+pub fn seed_paired(data_dir: &Path, owner: i64, provider_ready: bool) -> std::io::Result<()> {
+    let mut st = load(data_dir);
+    st.insert("keep_config".to_string(), json!(true));
+    st.remove("greeted");
+    st.insert("allowed_users".to_string(), json!([owner]));
+    st.insert("channel".to_string(), json!("telegram"));
+    st.insert("tg_token_saved".to_string(), json!(true));
+    if provider_ready {
+        st.entry("provider").or_insert(json!("configured"));
+        st.insert("key_saved".to_string(), json!(true));
+    }
+    save(data_dir, &st)
+}
+
+/// The first questions of a paired owner are still being asked.
+pub fn pending_after_pairing(data_dir: &Path) -> bool {
+    keeps_config(&load(data_dir)) && is_active(data_dir)
+}
+
+/// Lay the paired owner's answers over the config. A line the config states
+/// itself wins.
+pub fn apply_answers(data_dir: &Path, cfg: &mut Config) {
+    let st = load(data_dir);
+    if !keeps_config(&st) {
+        return;
+    }
+    let written = cfg
+        .loaded_from
+        .as_ref()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let stated = |key: &str| {
+        written.lines().any(|l| l.starts_with(&format!("{key}:"))) || written.contains(&format!("\"{key}\""))
+    };
+    if let Some(z) = st.get("timezone").and_then(Value::as_str) {
+        if !stated("timezone") {
+            cfg.timezone = z.to_string();
+        }
+    }
+    let hour = |key: &str| st.get(key).and_then(Value::as_u64).filter(|h| *h <= 23);
+    if let (Some(a), Some(b)) = (hour("quiet_start"), hour("quiet_end")) {
+        if !stated("quiet_start") && !stated("quiet_end") {
+            cfg.quiet_start = a as u8;
+            cfg.quiet_end = b as u8;
+        }
+    }
+    if let Some(mode) = st.get("approval_mode").and_then(Value::as_str) {
+        if !stated("approval_mode") {
+            cfg.approval_mode = mode.to_string();
+        }
+    }
+    let chosen = st.get("provider").and_then(Value::as_str).unwrap_or("");
+    if let Some((base, model, env)) = provider_preset(chosen) {
+        if !cfg.providers.iter().any(|p| p.api_key_env == env) {
+            let entry = format!(
+                "services:\n  app_api: true\nproviders:\n  - name: {chosen}\n    base_url: {base}\n    api_key_env: {env}\n    model: {model}\n"
+            );
+            if let Ok(parsed) = Config::parse_str(&entry, false, &MapEnv::default()) {
+                cfg.providers.extend(parsed.providers);
+            }
+        }
+    }
+}
+
 fn write_config(path: &Path, st: &Map<String, Value>, data_dir: &Path) -> std::io::Result<()> {
+    if keeps_config(st) {
+        return Ok(());
+    }
     let channel = st.get("channel").and_then(Value::as_str).unwrap_or("app");
     let tz_val = st
         .get("timezone")
@@ -258,7 +333,7 @@ pub fn opening(data_dir: &Path) -> String {
     st.insert("greeted".to_string(), json!(true));
     let _ = save(data_dir, &st);
     format!(
-        "I am not set up yet, so let us do that now - four short questions.\n{}",
+        "I am not set up yet, so let us do that now - a few short questions.\n{}",
         question(&st)
     )
 }

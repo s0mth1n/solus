@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use stick_agent::{loops, mempressure, Agent};
+use stick_agent::{firstrun, loops, mempressure, Agent};
 use stick_core::buildinfo;
 use stick_core::clock::{Clock, SystemClock};
 use stick_core::env::OsEnv;
@@ -26,7 +26,7 @@ use stick_integrations::appapi::{AppApi, AppApiConfig, AppHooks};
 use stick_llm::ProviderChain;
 use stick_safety::{consent, secondfactor, secrets};
 use stick_store::{backup, budget, rollup, usage, SqliteStore};
-use stick_telegram::TelegramClient;
+use stick_telegram::{pairing, TelegramClient};
 use stick_upkeep::{
     configguard, crashnote, dirlock, diskfull, diskguard, modes, pricing, providerenv, unitrecord,
 };
@@ -129,18 +129,22 @@ fn run_check(cfg_path: &str, env: &OsEnv) -> i32 {
             return 1;
         }
     };
+    let mut cfg = cfg;
+    load_saved(&mut cfg);
     let mut problems = Vec::new();
     let tg_on = cfg.telegram_enabled(env);
+    // With nobody configured the service starts and waits to be paired.
+    let setting_up = cfg.needs_pairing(env) || firstrun::pending_after_pairing(&cfg.data_dir);
     if !tg_on && !cfg.app_api && !cfg.whatsapp_on {
         problems.push(format!(
             "no front door enabled: enable telegram (with env {}) or services.app_api",
             cfg.telegram_token_env
         ));
     }
-    if tg_on && cfg.allowed_users.is_empty() && cfg.telegram_unknown_senders == "silent" {
+    if tg_on && !setting_up && cfg.allowed_users.is_empty() && cfg.telegram_unknown_senders == "silent" {
         problems.push("telegram allowlist is empty and unknown_senders is silent".to_string());
     }
-    if !cfg.any_usable(env) {
+    if !setting_up && !cfg.any_usable(env) {
         problems.push("no provider is usable: set an API key env or enable a keyless provider".to_string());
     }
     if let Err(e) = std::fs::create_dir_all(&cfg.data_dir) {
@@ -235,6 +239,9 @@ fn run_health(cfg_path: &str, as_json: bool, env: &OsEnv, now: f64) -> i32 {
         println!("{}", serde_json::to_string_pretty(&h).unwrap_or_default());
     } else {
         println!("{}", ops::health::render(&h));
+        if let Some(code) = pairing::pending_code(&cfg.data_dir, now).filter(|_| cfg.allowed_users.is_empty()) {
+            println!("Not paired yet. Send this code to your bot in a private Telegram chat: {code}");
+        }
     }
     if h["ok"].as_bool().unwrap_or(false) { 0 } else { 1 }
 }
@@ -525,6 +532,79 @@ impl AppHooks for DaemonAppHooks {
     }
 }
 
+/// Provider keys saved in the data folder, then what a paired owner answered.
+fn load_saved(cfg: &mut Config) {
+    let extra: Vec<String> = cfg
+        .providers
+        .iter()
+        .map(|p| p.api_key_env.clone())
+        .filter(|s| !s.is_empty())
+        .collect();
+    providerenv::ProviderEnv::new(&cfg.data_dir, extra).load_into_env();
+    let data_dir = cfg.data_dir.clone();
+    firstrun::apply_answers(&data_dir, cfg);
+}
+
+/// A bot with no owner pairs one, then asks its first questions. Nothing else
+/// is started meanwhile: no app API, hooks, schedules or model turns.
+async fn onboard(
+    cfg: &mut Config,
+    store: &Arc<dyn Store>,
+    clock: &Arc<SystemClock>,
+    shutdown: &InterruptSignal,
+) -> Result<(), String> {
+    let env = OsEnv;
+    let telegram = |cfg: &Config| {
+        TelegramClient::from_config(cfg, Arc::clone(store), clock.clone(), &env).map_err(|e| e.to_string())
+    };
+    if cfg.needs_pairing(&env) {
+        let tg = telegram(cfg)?;
+        if let Err(err) = tg.setup().await {
+            eprintln!("[stick] telegram setup warning: {err}");
+        }
+        let paired = pairing::wait_for_owner(&tg, &cfg.data_dir, clock.as_ref(), shutdown)
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(owner) = paired else { return Ok(()) };
+        cfg.allowed_users = vec![owner];
+        firstrun::seed_paired(&cfg.data_dir, owner, cfg.any_usable(&env)).map_err(|e| e.to_string())?;
+        // Paired again after an earlier setup: nothing to ask, but say so.
+        if !firstrun::pending_after_pairing(&cfg.data_dir) {
+            let _ = tg.send(&OutboundMessage::plain(owner, "Paired: you are my owner now.", None)).await;
+        }
+    }
+    if !firstrun::pending_after_pairing(&cfg.data_dir) {
+        return Ok(());
+    }
+    let provider = ProviderChain::from_config(cfg, Some(Arc::clone(store))).map_err(|e| e.to_string())?;
+    let agent = Agent::new(
+        cfg.history_messages,
+        Arc::clone(store),
+        Arc::new(provider) as Arc<dyn Provider>,
+        Arc::new(telegram(cfg)?) as Arc<dyn Channel>,
+        Arc::clone(clock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_config(cfg.clone())
+    .with_setup_mode(true);
+    agent.run_first_setup(shutdown.clone()).await.map_err(|e| e.to_string())?;
+    if shutdown.is_set() {
+        return Ok(());
+    }
+    load_saved(cfg);
+    let name = firstrun::load(&cfg.data_dir)
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(name) = name {
+        stick_knowledge::memfiles::seed(&cfg.data_dir);
+        let line = format!("Call the owner {name}.");
+        let _ = stick_knowledge::memfiles::agent_edit(&cfg.data_dir, store.as_ref(), "user", "add", &line, "");
+    }
+    Ok(())
+}
+
 async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     let env = OsEnv;
     let cfg_p = Path::new(cfg_path);
@@ -547,16 +627,8 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
 
     // Load rotated provider keys and register every visible key for redaction
     // before checking usability or building providers/channels.
-    let extra_env_names: Vec<String> = cfg
-        .providers
-        .iter()
-        .map(|p| p.api_key_env.clone())
-        .filter(|s| !s.is_empty())
-        .collect();
-    let provider_env = providerenv::ProviderEnv::new(&cfg.data_dir, extra_env_names);
-    provider_env.load_into_env();
-
     let mut cfg = cfg;
+    load_saved(&mut cfg);
     if cfg.drop_unserved_links() {
         eprintln!("[stick] public_base_url is ignored: it needs services.app_api: true to serve the links");
     }
@@ -568,7 +640,8 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
             cfg.telegram_token_env
         ));
     }
-    if !cfg.any_usable(&env) {
+    let setting_up = cfg.needs_pairing(&env) || firstrun::pending_after_pairing(&cfg.data_dir);
+    if !setting_up && !cfg.any_usable(&env) {
         return Err("no provider is usable: set an API key env or enable a keyless provider".to_string());
     }
 
@@ -604,10 +677,24 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     }
 
     let store: Arc<dyn Store> = Arc::clone(&sqlite) as Arc<dyn Store>;
+    let clock = Arc::new(SystemClock);
+    let shutdown = InterruptSignal::new();
+    let shutdown_sig = shutdown.clone();
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        shutdown_sig.fire();
+    });
+    if setting_up {
+        onboard(&mut cfg, &store, &clock, &shutdown).await?;
+        if shutdown.is_set() {
+            return Ok(());
+        }
+        sqlite.set_timezone(&cfg.timezone);
+    }
+
     let provider = Arc::new(
         ProviderChain::from_config(&cfg, Some(Arc::clone(&store))).map_err(|e| e.to_string())?,
     );
-    let clock = Arc::new(SystemClock);
     let channel: Arc<dyn Channel> = if tg_on {
         let tg = Arc::new(
             TelegramClient::from_config(&cfg, Arc::clone(&store), clock.clone(), &env)
@@ -664,13 +751,6 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
 
     let _ = std::fs::write(cfg.data_dir.join("stick.pid"), format!("{}\n", std::process::id()));
     let _ = buildinfo::write_running_build(&cfg.data_dir, None);
-
-    let shutdown = InterruptSignal::new();
-    let shutdown_sig = shutdown.clone();
-    tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
-        shutdown_sig.fire();
-    });
 
     let now = clock.now_unix();
     let _ = pricing::load(&cfg.data_dir, now);

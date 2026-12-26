@@ -15,6 +15,12 @@ secrets file there, and install:
     chmod 600 /root/stick-secrets
     sudo bash deploy/install-rust.sh --binary stick-linux --secrets /root/stick-secrets
 
+`STICK_TG_USER_ID` may be left out. The bot then answers nobody: it waits for a
+one-time code, which `sudo stick-ctl health` and `sudo stick-ctl logs` show.
+Send it to your bot in a private chat and you are its owner; it then asks a few
+questions. A code lasts an hour and is replaced after that. To pair again,
+delete `/var/lib/stick/data/owner.json` and restart.
+
 Logs: `stick-ctl logs`. Health: `stick-ctl health`. Undo the last upgrade:
 `sudo bash deploy/install-rust.sh --rollback`.
 

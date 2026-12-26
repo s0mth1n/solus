@@ -5,6 +5,7 @@
 #![deny(unsafe_code)]
 
 pub mod msgshape;
+pub mod pairing;
 
 use async_trait::async_trait;
 use msgshape::{escape_html, outgoing_text, split_utf16, TG_SAFE_CHUNK_UTF16};
@@ -230,6 +231,44 @@ impl TelegramClient {
         Ok(data.get("result").cloned().unwrap_or(Value::Null))
     }
 
+    async fn get_updates(&self, allowed_updates: Value) -> Result<Value, ChannelError> {
+        let payload = json!({
+            "offset": self.current_offset(),
+            "timeout": self.poll_timeout_s,
+            "allowed_updates": allowed_updates
+        });
+        match self.post("getUpdates", &payload).await {
+            Ok(v) => {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.fails = 0;
+                st.conflicts = 0;
+                Ok(v)
+            }
+            Err(err) => {
+                let code = match &err {
+                    ChannelError::Api { code, .. } => *code,
+                    _ => None,
+                };
+                if matches!(code, Some(401) | Some(404)) {
+                    return Err(ChannelError::Unauthorized {
+                        status: code.unwrap_or(401),
+                    });
+                }
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.fails += 1;
+                if code == Some(409) {
+                    st.conflicts += 1;
+                    if st.conflicts > POLL_CONFLICT_GRACE {
+                        return Err(ChannelError::Conflict);
+                    }
+                } else {
+                    st.conflicts = 0;
+                }
+                Err(err)
+            }
+        }
+    }
+
     fn remember_chat(&self, user_id: i64, chat_id: i64, is_owner: bool) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.chats.insert(user_id, chat_id);
@@ -296,48 +335,15 @@ impl Channel for TelegramClient {
 
     async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
         let offset = self.current_offset();
-        let payload = json!({
-            "offset": offset,
-            "timeout": self.poll_timeout_s,
-            "allowed_updates": [
+        let result = self
+            .get_updates(json!([
                 "message",
                 "edited_message",
                 "callback_query",
                 "inline_query",
                 "my_chat_member"
-            ]
-        });
-
-        let result = match self.post("getUpdates", &payload).await {
-            Ok(v) => {
-                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.fails = 0;
-                st.conflicts = 0;
-                v
-            }
-            Err(err) => {
-                let code = match &err {
-                    ChannelError::Api { code, .. } => *code,
-                    _ => None,
-                };
-                if matches!(code, Some(401) | Some(404)) {
-                    return Err(ChannelError::Unauthorized {
-                        status: code.unwrap_or(401),
-                    });
-                }
-                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.fails += 1;
-                if code == Some(409) {
-                    st.conflicts += 1;
-                    if st.conflicts > POLL_CONFLICT_GRACE {
-                        return Err(ChannelError::Conflict);
-                    }
-                } else {
-                    st.conflicts = 0;
-                }
-                return Err(err);
-            }
-        };
+            ]))
+            .await?;
 
         let Some(updates) = result.as_array() else {
             return Ok(Vec::new());

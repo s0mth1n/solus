@@ -114,6 +114,7 @@ use stick_core::signals::{
     SoftInterruptSource,
 };
 use stick_core::stop::{match_stop_intent, match_targeted_stop, plain_from_slash, StopIntent};
+use stick_core::types::AttachmentKind;
 use stick_core::{
     AppEventSink, Button, Channel, ChannelError, ChatRequest, InboundEvent, InboundKind, Message,
     OutboundMessage, Provider, ProviderError, Store, TaskRow, Tool, ToolContext, ToolSpec,
@@ -2030,6 +2031,54 @@ impl Agent {
             }
         }
         self.shared.channel.commit_offset();
+    }
+
+    /// The first-run conversation with a freshly paired owner. Only his own
+    /// private messages are read, and no background work runs, until it ends.
+    pub async fn run_first_setup(&self, shutdown: InterruptSignal) -> Result<(), ChannelError> {
+        let data_dir = self.shared.store.data_dir().to_path_buf();
+        let Some(owner) = self.shared.channel.owner_id() else {
+            return Ok(());
+        };
+        let greeted = firstrun::load(&data_dir).contains_key("greeted");
+        if !greeted && firstrun::pending_after_pairing(&data_dir) {
+            let hello = format!("Paired: you are my owner now.\n{}", firstrun::opening(&data_dir));
+            send_and_record(&self.shared, owner, None, None, &hello, false).await;
+        }
+        while !shutdown.is_set() && firstrun::pending_after_pairing(&data_dir) {
+            let polled = tokio::select! {
+                _ = shutdown.notified() => break,
+                r = self.shared.channel.poll() => r,
+            };
+            let events = match polled {
+                Ok(events) => events,
+                Err(e @ ChannelError::Unauthorized { .. }) | Err(e @ ChannelError::Conflict) => return Err(e),
+                Err(_) => {
+                    self.shared.clock.sleep(Duration::from_secs(5)).await;
+                    continue;
+                }
+            };
+            for ev in events {
+                if ev.from_id != owner || ev.chat_id != owner || ev.kind != InboundKind::Message || ev.edited {
+                    continue;
+                }
+                // `/start` and `/help` are never taken as an answer, and only
+                // typed words or a voice note can be one.
+                let first = ev.text.split_whitespace().next().unwrap_or("");
+                let voice = ev.attachment.as_ref().is_some_and(|a| a.kind == AttachmentKind::Voice);
+                let answer = !ev.is_forwarded()
+                    && !matches!(first, "/start" | "/help")
+                    && (voice || (ev.attachment.is_none() && !first.is_empty()));
+                if answer || !firstrun::pending_after_pairing(&data_dir) {
+                    self.handle_event(&ev).await;
+                } else {
+                    let again = firstrun::question(&firstrun::load(&data_dir));
+                    send_and_record(&self.shared, owner, ev.message_id, ev.thread_id, &again, false).await;
+                }
+            }
+            self.shared.channel.commit_offset();
+        }
+        Ok(())
     }
 
     /// Run long-poll loop until `shutdown` fires or the channel hits a fatal

@@ -371,3 +371,7 @@ if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
 fi
 
 printf 'installed stick binary to %s/stick\n' "$BIN_HOME"
+if [ -f "$ETC/config.yaml" ] && grep -q '^  allowed_users: \[\]' "$ETC/config.yaml" \
+   && ! grep -q '^STICK_TG_ALLOWED_USERS=.' "$ETC/stick.env" 2>/dev/null && [ ! -f "$DATADIR/owner.json" ]; then
+  printf 'No owner yet. Run "sudo stick-ctl health" for the pairing code and send it to your bot.\n'
+fi
