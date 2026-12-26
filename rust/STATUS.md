@@ -28,6 +28,8 @@ correctly. Nothing is called perfect.
 | ✅ | You hear something when the model is down, and get told when it is back |
 | 🟡 | A short question is answered while a long reply is still being written |
 | 🟠 | A second request that needs a tool still waits its turn |
+| 🟡 | "Pause everything" stops schedules, watches and check-ins until you say resume, restarts included |
+| 🟡 | WhatsApp as a second door, off unless you switch it on (checked against a fake Meta only) |
 
 ## Files, pictures, voice
 
@@ -51,6 +53,9 @@ correctly. Nothing is called perfect.
 | ✅ | A hard kill recovers; a second copy refuses to start |
 | ✅ | After a restart you are told which background commands were lost |
 | 🟡 | The restart message no longer claims an exit status it has no record of |
+| 🟡 | A job cut off by a restart carries on from where it was, or is reported; one caught mid-send is not redone |
+| 🟡 | "Keep at this until I say stop" works from chat |
+| 🟡 | A chat turn stops after 4 minutes and a job after 30, so a hung call cannot block you |
 
 ## Safety
 
@@ -127,6 +132,9 @@ About 250 functions were ported and nothing called them. The serious ones:
 | ✅ | A request the model called too long failed instead of being shortened | Fixed |
 | ✅ | After a crash it did not say how long it had been down | Fixed |
 | ✅ | With no model that can see pictures, sending one broke the turn | Fixed |
+| 🟡 | Your settings for switched-off tools, the shell, web search, network rules and speech were ignored | Applied |
+| 🟡 | A job's answer could read out its folder path | Removed; the file name stays |
+| 🟡 | The memory guard watched the whole server's RAM, not the service's own cap (`Python` too) | Fixed in `Rust` |
 | 🟠 | The rest of the list | Being worked through |
 
 ## Found with a real model and fixed
@@ -157,10 +165,12 @@ phone control. See `PORT.md`.
 
 ## Not done yet
 
-- WhatsApp, pairing for unknown senders, incoming webhooks, skill drafting and
-  short-lived file links: `agy` is writing them now.
-- The 95 rules in `docs/VISION.md`: 63 are ticked with a test. The other 32
-  may work but have no proof yet; see `VISION_GAPS.md`.
+- Pairing for unknown senders (approved from the phone app, which is left out),
+  incoming webhooks, skill drafting after a job, short-lived file links.
+- The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
+  V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
+  working habits; V42 and V46 name checks `Python` does not call either; V49 is
+  being connected now.
 - More functions that were ported but never called: `freebuff` is connecting
   them (`WIRING.md`).
 - The Python backend is still in the repository. It goes once the port is
@@ -169,7 +179,7 @@ phone control. See `PORT.md`.
 
 ## Numbers
 
-- Tests: 461 passing, 0 failing.
+- Tests: 471 passing, 0 failing.
 - Code: about 123,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
