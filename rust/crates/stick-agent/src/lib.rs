@@ -4549,7 +4549,7 @@ async fn run_front_loop(
         messages.push(Message::assistant(reply));
         messages.push(Message::user(reason.bounce_prompt()));
         let bounce_req = ChatRequest {
-            messages,
+            messages: messages.clone(),
             tools: Vec::new(),
             ..Default::default()
         };
@@ -4563,13 +4563,12 @@ async fn run_front_loop(
         if tools_called.is_empty() && unbacked_claim(&second, plain_text, ev) {
             return (NOTHING_CHANGED.to_string(), "answered");
         }
-        if needs_bounce(&second).is_none() {
-            let checked =
-                evidence::run_evidence_chain(&second, &turn_ev, evidence::EvidenceWhere::Front);
-            return (checked, "answered");
+        if needs_bounce(&second).is_some() {
+            let fallback = compose_stopped_line(Some(reason), last_tool_outcome.as_ref(), None);
+            return (fallback, "answered");
         }
-        let fallback = compose_stopped_line(Some(reason), last_tool_outcome.as_ref(), None);
-        return (fallback, "answered");
+        // The second answer goes through every check the first would have.
+        reply = second;
     }
 
     let leaked = {

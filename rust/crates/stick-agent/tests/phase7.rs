@@ -3042,3 +3042,28 @@ async fn a_scheduled_check_uses_its_tools_before_it_answers() {
     let said = channel.sent_texts();
     assert!(said.iter().any(|t| t.contains("3120 rupees")), "{said:?}");
 }
+
+/// VISION V39: the answer got by bouncing an empty one is checked like any
+/// other; it cannot claim a send that never happened.
+#[tokio::test]
+async fn a_bounced_answer_goes_through_the_same_checks() {
+    let tmp = TempDir::new("bouncechecks");
+    let store = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let say = |t: &str| ChatResponse { content: t.to_string(), ..ChatResponse::default() };
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(Scripted(std::sync::Mutex::new(
+            [say("on it"), say("I've emailed it to Ravi.")].into_iter().collect(),
+        ))) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_auto_remember(false);
+    agent.process_batch(vec![owner_says(1, "did the report reach Ravi by email?")]).await;
+    let said = channel.sent_texts();
+    assert!(said.iter().any(|t| t.contains("Nothing was sent")), "{said:?}");
+}
