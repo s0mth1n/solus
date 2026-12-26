@@ -1752,3 +1752,79 @@ async fn one_chain_checks_the_chat_reply_and_the_job_answer_v39() {
     assert!(said.iter().filter(|t| t.contains("I have not checked")).count() >= 2, "{said:?}");
     assert!(said.iter().all(|t| !t.contains("I checked the fare")), "{said:?}");
 }
+
+/// Asked in chat to keep at something, it comes back to it until told to stop.
+#[tokio::test]
+async fn keep_at_it_is_started_and_stopped_in_chat_v63() {
+    struct Asks(AtomicUsize);
+    #[async_trait]
+    impl Provider for Asks {
+        fn name(&self) -> &str {
+            "asks"
+        }
+        fn model(&self) -> &str {
+            "asks-1"
+        }
+        async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst);
+            let done = req.messages.iter().any(|m| m.role == stick_core::Role::Tool);
+            let args = match n {
+                0 => json!({"action": "keep_going", "query": "track the solar bids"}),
+                _ => json!({"action": "stop_goal", "query": "solar bids"}),
+            };
+            if !done {
+                return Ok(ChatResponse {
+                    tool_calls: vec![stick_core::types::ToolCall {
+                        id: format!("g{n}"),
+                        kind: "function".to_string(),
+                        function: stick_core::types::ToolCallFunction {
+                            name: "manage_schedule".to_string(),
+                            arguments: args.to_string(),
+                        },
+                    }],
+                    ..ChatResponse::default()
+                });
+            }
+            Ok(ChatResponse {
+                content: "Right.".to_string(),
+                ..ChatResponse::default()
+            })
+        }
+    }
+    let dir = TempDir::new("keepat");
+    let sqlite = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let agent = Agent::new(
+        10,
+        Arc::clone(&sqlite) as Arc<dyn Store>,
+        Arc::new(Asks(AtomicUsize::new(0))) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(12.0 * 3600.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let ask = |mid: i64, text: &str| InboundEvent {
+        update_id: mid,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![ask(1, "keep at tracking the solar bids")]).await;
+    let goals = sqlite.goals_list(10).unwrap();
+    assert_eq!((goals.len(), goals[0].status.as_str()), (1, "active"), "{goals:?}");
+    agent.process_batch(vec![ask(2, "you can drop the solar bids now")]).await;
+    assert_eq!(sqlite.goals_list(10).unwrap()[0].status, "stopped");
+}

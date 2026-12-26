@@ -1025,18 +1025,76 @@ impl ManageScheduleTool {
     }
 }
 
+/// Work he wants come back to until he says stop (VISION V63).
+fn keep_going(store: &dyn Store, action: &str, query: &str, now: f64) -> ToolOutput {
+    let active: Vec<_> = store
+        .goals_list(50)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|g| g.status == "active")
+        .collect();
+    if action == "goals" {
+        if active.is_empty() {
+            return ToolOutput::ok("Nothing is being kept at.");
+        }
+        let lines: Vec<String> = active.iter().map(|g| format!("- {}", g.text)).collect();
+        return ToolOutput::ok(lines.join("\n"));
+    }
+    if action == "keep_going" {
+        let added = crate::goals::add_goal(
+            store,
+            query,
+            None,
+            None,
+            false,
+            crate::goals::DEFAULT_STEPS as usize,
+            crate::goals::DEFAULT_MINUTES as u64,
+            true,
+            now,
+        );
+        return match added {
+            Ok(_) => ToolOutput::ok(format!(
+                "Noted. I will keep coming back to this until it is done or he says to stop: {query}"
+            )),
+            Err(e) => ToolOutput::err(format!("error: {e}")),
+        };
+    }
+    let wanted = query.to_lowercase();
+    let hits: Vec<_> = active
+        .iter()
+        .filter(|g| {
+            wanted
+                .split_whitespace()
+                .filter(|w| w.len() > 3)
+                .any(|w| g.text.to_lowercase().contains(w))
+                || active.len() == 1
+        })
+        .collect();
+    match hits.as_slice() {
+        [g] => {
+            let _ = store.goal_update(g.id, "stopped", g.steps_left, g.secs_left, None, None, g.note.as_deref(), now);
+            ToolOutput::ok(format!("Stopped keeping at: {}", g.text))
+        }
+        [] => ToolOutput::err("error: nothing like that is being kept at"),
+        many => ToolOutput::ok(format!(
+            "Ask him which one: {}",
+            many.iter().map(|g| g.text.as_str()).collect::<Vec<_>>().join("; ")
+        )),
+    }
+}
+
 #[async_trait]
 impl Tool for ManageScheduleTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "manage_schedule".to_string(),
-            description: "A scheduled job: move it to a new time, or change how often it repeats. Name it in his words in 'query', never an id; give the new time in 'when' for move ('7am', 'tomorrow 9am') and the new repeat in 'when' for change ('every 3 hours', 'every day at 8am'). Changing the repeat keeps the job, its history and its paused state - it is not a second schedule_task and not a resume. An ambiguous name comes back to ask about; nothing changes then.".to_string(),
+            description: "A scheduled job: move it to a new time, or change how often it repeats. Name it in his words in 'query', never an id; give the new time in 'when' for move ('7am', 'tomorrow 9am') and the new repeat in 'when' for change ('every 3 hours', 'every day at 8am'). Changing the repeat keeps the job, its history and its paused state - it is not a second schedule_task and not a resume. An ambiguous name comes back to ask about; nothing changes then. When he asks you to keep working at something until he says stop: action keep_going with the work in query; goals lists those, stop_goal ends one.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "pause", "resume", "delete", "done", "move", "change"]
+                        "enum": ["list", "pause", "resume", "delete", "done", "move", "change", "keep_going", "goals", "stop_goal"]
                     },
                     "query": {"type": "string"},
                     "when": {"type": "string"}
@@ -1062,6 +1120,10 @@ impl Tool for ManageScheduleTool {
         let query = str_arg(&clean_args, "query");
         let when = str_arg(&clean_args, "when");
         let now = self.clock.now_unix();
+
+        if matches!(action.as_str(), "keep_going" | "goals" | "stop_goal") {
+            return Ok(keep_going(self.store.as_ref(), &action, query, now));
+        }
 
         if action == "list" {
             let active = self.store.schedules_active().map_err(|e| ToolError::Failed(e.to_string()))?;
