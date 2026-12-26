@@ -146,7 +146,18 @@ pub fn after(state: &[(PathBuf, String)]) -> String {
         if found.is_empty() {
             continue;
         }
-        let (reset_ok, _) = if !was.is_empty() {
+        // Only back to where this commit grew from (or what it amended): after
+        // a checkout, the old HEAD belongs to another branch.
+        let grew = was.is_empty()
+            || git_cmd(repo, &["merge-base", "--is-ancestor", was.as_str(), now.as_str()]).0
+            || {
+                let parent = |rev: &str| git_cmd(repo, &["rev-parse", "-q", "--verify", &format!("{rev}^")]);
+                let (old, new) = (parent(was), parent(&now));
+                old.0 && old == new
+            };
+        let (reset_ok, _) = if !grew {
+            (false, String::new())
+        } else if !was.is_empty() {
             git_cmd(repo, &["reset", "--soft", was.as_str()])
         } else {
             git_cmd(repo, &["update-ref", "-d", "HEAD"])
@@ -202,6 +213,40 @@ mod tests {
         assert!(!said.contains(&fake_key), "{said}");
         assert_eq!(git(&["rev-parse", "HEAD"]), first);
         assert!(git(&["diff", "--cached", "--name-only"]).contains("a.txt"));
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn a_checkout_before_the_commit_never_moves_that_branch_elsewhere() {
+        let repo = std::env::temp_dir().join(format!("stick-commitco-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let (ok, out) = super::git_cmd(&repo, args);
+            assert!(ok, "{args:?}");
+            out
+        };
+        let commit = |file: &str, text: &str| {
+            std::fs::write(repo.join(file), text).unwrap();
+            git(&["add", file]);
+            git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", file]);
+        };
+        git(&["init", "-q"]);
+        commit("a.txt", "one\n");
+        git(&["branch", "other"]);
+        commit("b.txt", "two\n");
+        git(&["checkout", "-q", "other"]);
+        commit("c.txt", "three\n");
+        git(&["checkout", "-q", "-"]);
+
+        let state = super::before("git checkout other && git commit -qm x", &repo);
+        git(&["checkout", "-q", "other"]);
+        let fake_key = format!("sk-proj-{}", "aB1cD2eF".repeat(6));
+        commit("d.txt", &format!("KEY={fake_key}\n"));
+        let made = git(&["rev-parse", "HEAD"]);
+        let said = super::after(&state);
+        assert!(said.contains("could not take it back"), "{said}");
+        assert_eq!(git(&["rev-parse", "HEAD"]), made);
         let _ = std::fs::remove_dir_all(&repo);
     }
 
