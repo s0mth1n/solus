@@ -43,12 +43,16 @@ pub fn signals(s: &Settings, store: &dyn Store, router: &ProviderChain, now: f64
 
     if s.telegram {
         let stopped = store.kv_get("poll_stopped").ok().flatten().unwrap_or_default();
-        let age = store
-            .kv_get("tg_last_poll")
-            .ok()
-            .flatten()
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .map(|t| now - t);
+        let since = |key: &str| {
+            store
+                .kv_get(key)
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .map(|t| now - t)
+        };
+        // Before the first round trip the wait is counted from the start.
+        let age = since("tg_last_poll").or_else(|| since("poll_started"));
         let bad = if !stopped.is_empty() {
             format!("the Telegram poller gave up ({stopped}) - check the bot token, then `stick-ctl restart`")
         } else {

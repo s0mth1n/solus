@@ -2334,3 +2334,23 @@ async fn a_chat_change_is_logged_and_named_when_he_asks_why() {
     let said = channel.sent_texts().last().cloned().unwrap();
     assert!(said.contains("set_reminder (front)") && said.contains("drink water"), "{said}");
 }
+
+#[tokio::test]
+async fn each_poll_round_trip_is_recorded_for_health_and_the_watcher() {
+    let dir = TempDir::new("pollbeat");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(StreamProvider::new(vec!["ok"])) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let _ = tokio::time::timeout(Duration::from_millis(300), agent.run_until(InterruptSignal::new())).await;
+    for key in ["poll_started", "tg_last_poll"] {
+        let stamp = store.kv_get(key).unwrap().unwrap_or_default();
+        assert_eq!(stamp.parse::<f64>().ok(), Some(1_766_664_000.0), "{key}: {stamp:?}");
+    }
+}

@@ -2013,6 +2013,12 @@ impl Agent {
         let mut quick: Option<Quick<'_>> = None;
         let mut turn_started = 0.0f64;
         let mut unconfirmed = false;
+        // What health and the watcher read to tell a deaf bot from a quiet one.
+        // A new run starts with no round trip of its own.
+        let started = self.shared.clock.now_unix();
+        let _ = self.shared.store.kv_set("poll_started", &started.to_string());
+        let _ = self.shared.store.kv_set("tg_last_poll", "");
+        let _ = self.shared.store.kv_set("poll_stopped", "");
         let mut poll = Box::pin(self.next_batch(0));
         while !shutdown.is_set() {
             if aside.is_none() {
@@ -2048,6 +2054,8 @@ impl Agent {
                     match res {
                         Ok(events) => {
                             backoff_secs = 2;
+                            let now = self.shared.clock.now_unix();
+                            let _ = self.shared.store.kv_set("tg_last_poll", &now.to_string());
                             for ev in events {
                                 if !self.is_allowed_sender(&ev) {
                                     continue;
@@ -2084,6 +2092,7 @@ impl Agent {
                             poll = Box::pin(self.next_batch(0));
                         }
                         Err(e @ ChannelError::Unauthorized { .. }) | Err(e @ ChannelError::Conflict) => {
+                            let _ = self.shared.store.kv_set("poll_stopped", &e.to_string());
                             return Err(e);
                         }
                         Err(_) => {

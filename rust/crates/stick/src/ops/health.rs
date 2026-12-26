@@ -141,6 +141,15 @@ pub fn check(cfg: &Config, env: &dyn EnvSource, now: f64) -> Value {
                     age as i64
                 ));
             }
+        } else if let Some(age) = ops::ro_kv_get(data_dir, "poll_started")
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map(|t| now - t)
+            .filter(|age| *age > POLL_DEAF_S)
+        {
+            problems.push(format!(
+                "the telegram poller has not completed a single round trip since it started {}s ago",
+                age as i64
+            ));
         }
         if cfg.allowed_users.is_empty() && cfg.telegram_unknown_senders == "silent" {
             problems.push(
