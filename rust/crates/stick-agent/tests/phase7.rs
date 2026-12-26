@@ -2842,3 +2842,51 @@ fn a_secure_link_is_offered_only_where_its_page_is_served_v81() {
     assert!(!on.drop_unserved_links());
     assert_eq!(on.public_base_url, "https://stick.example");
 }
+
+/// Slow on the long request; the short question gets an answer that claims a
+/// check it could not have made.
+struct BoastfulQuick;
+
+#[async_trait]
+impl Provider for BoastfulQuick {
+    fn name(&self) -> &str {
+        "boast"
+    }
+    fn model(&self) -> &str {
+        "boast-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let quick = req.light && req.tools.is_empty();
+        if !quick {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+        }
+        Ok(ChatResponse {
+            content: if quick { "Paris. I checked the web just now." } else { "Your notes, summed up." }.to_string(),
+            ..ChatResponse::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_answer_given_beside_a_long_turn_is_checked_like_any_other_v39() {
+    let dir = TempDir::new("quickchecked");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(Second {
+        polls: AtomicUsize::new(0),
+        text: "what is the capital of France?",
+        inner: FakeChannel::new(42),
+    });
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(BoastfulQuick) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let _ = tokio::time::timeout(Duration::from_millis(4500), agent.run_until(InterruptSignal::new())).await;
+    let said = channel.inner.sent_texts();
+    let quick = said.iter().find(|t| t.contains("Paris")).expect("quick answer");
+    assert!(!quick.contains("I checked the web just now"), "{said:?}");
+}

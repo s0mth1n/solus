@@ -2227,12 +2227,11 @@ impl Agent {
         let ev = held_event(&ask);
         let made: Arc<Mutex<Vec<String>>> = Arc::default();
         let _in_hand = InHand::new(shared, &ask.text);
-        let typing = Typing::start(Arc::clone(&shared.channel), ask.chat, ask.thread);
+        // No "typing" here: while models are down this is only a silent look.
         let turn = run_front_loop(shared, &ev, &ask.text, None, &made, Some(ask.at));
         let (raw, stage) = tokio::time::timeout(Duration::from_secs(shared.front_timeout_s), turn)
             .await
             .unwrap_or_else(|_| (String::new(), "error"));
-        drop(typing);
         let acted = offline::held(store)
             .iter()
             .any(|h| h.msg == ask.msg && h.chat == ask.chat && h.state == HeldState::Acted);
@@ -2347,7 +2346,17 @@ impl Agent {
             turnlog::done(shared.store.as_ref(), ev.chat_id, mid);
         }
         let _ = shared.store.add_message(CHAT_SESSION, "user", &text, ev.message_id, now);
-        send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, reply, true).await;
+        // The same checks as any other reply (VISION V39, V61). Nothing ran.
+        let mut seen = evidence::TurnEvidence {
+            user_text: text.clone(),
+            ..Default::default()
+        };
+        for m in &req.messages {
+            seen.saw(&m.content);
+        }
+        let checked = evidence::run_evidence_chain(reply, &seen, evidence::EvidenceWhere::Front);
+        let reply = presentable(shared, &checked, &text);
+        send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, &reply, true).await;
         None
     }
 
