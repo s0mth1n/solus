@@ -313,3 +313,38 @@ async fn asr_retries_caps_seams_and_tts_policy() {
     let audio = tts::synthesize(&tcfg, &FakeTts, "hello there", "alloy").await.unwrap();
     assert_eq!(audio, b"hello there");
 }
+
+/// A three-minute note goes up in three pieces and comes back as one.
+#[tokio::test]
+async fn a_long_voice_note_is_heard_in_pieces() {
+    fn page(body: &[u8]) -> Vec<u8> {
+        let mut p = b"OggS".to_vec();
+        p.extend_from_slice(&[0u8; 22]);
+        p.push(1);
+        p.push(body.len() as u8);
+        p.extend_from_slice(body);
+        p
+    }
+    let mut audio = [page(b"OpusHead"), page(b"OpusTags")].concat();
+    for _ in 0..30 {
+        audio.extend(page(&[7u8; 200]));
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let fake = FakeAsr {
+        calls: Arc::clone(&calls),
+        statuses: vec![
+            (200, r#"{"text":"the first part ends here"}"#),
+            (400, "bad piece"),
+            (200, r#"{"text":"and the last part"}"#),
+            (200, r#"{"text":"and the last part"}"#),
+        ],
+    };
+    let mut cfg = AsrConfig::default();
+    cfg.env.insert("GROQ_API_KEY".to_string(), "test-key".to_string());
+    let heard = stick_media::asr::transcribe_note(&cfg, &fake, "note.ogg", "audio/ogg", audio, Some(180.0), &[])
+        .await
+        .unwrap();
+    assert!(calls.load(Ordering::SeqCst) >= 3);
+    assert!(heard.contains("the first part ends here") && heard.contains("and the last part"), "{heard}");
+    assert!(heard.contains("could be heard"), "{heard}");
+}

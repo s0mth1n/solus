@@ -110,7 +110,7 @@ pub(crate) async fn prepare(shared: &AgentShared, ev: &InboundEvent) -> Option<I
     if att.kind == AttachmentKind::Voice {
         let duration = (att.duration_s > 0).then_some(att.duration_s as f64);
         let mime = if att.mime.is_empty() { "audio/ogg" } else { att.mime.as_str() };
-        let heard = asr::transcribe_bytes(
+        let heard = asr::transcribe_note(
             &asr_cfg,
             &ReqwestAsrTransport::new(),
             &safe_name(&att.name),

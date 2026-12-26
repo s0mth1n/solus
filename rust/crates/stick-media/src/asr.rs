@@ -322,6 +322,54 @@ pub fn resolve_provider(cfg: &AsrConfig) -> Option<(&'static AsrProvider, String
 
 /// Transcribe raw audio bytes with size cap and retry policy (3 retries, 1/2/4s
 /// backoff on 408/429/5xx/transport ONLY; never retries other 4xx errors).
+/// Above this one upload loses words; cut into pieces of this length.
+pub const SPLIT_AFTER_S: f64 = 120.0;
+pub const SPLIT_PIECE_S: f64 = 60.0;
+
+/// A long note is heard a piece at a time, so it comes through whole. A piece
+/// that fails does not lose the others, and the gap is said.
+pub async fn transcribe_note(
+    cfg: &AsrConfig,
+    transport: &dyn AsrTransport,
+    filename: &str,
+    mime: &str,
+    audio: Vec<u8>,
+    duration_s: Option<f64>,
+    retry_delays: &[u64],
+) -> Result<String, String> {
+    let Some(seconds) = duration_s.filter(|d| *d > SPLIT_AFTER_S && *d <= cfg.max_seconds as f64) else {
+        return transcribe_bytes(cfg, transport, filename, mime, audio, duration_s, retry_delays).await;
+    };
+    let wanted = (seconds / SPLIT_PIECE_S).ceil().max(2.0) as usize;
+    let parts = split_ogg(&audio, audio.len().div_ceil(wanted));
+    if parts.len() < 2 {
+        return transcribe_bytes(cfg, transport, filename, mime, audio, duration_s, retry_delays).await;
+    }
+    let each = seconds / parts.len() as f64;
+    let mut texts = Vec::new();
+    let mut failed = None;
+    let total = parts.len();
+    for part in parts {
+        match transcribe_bytes(cfg, transport, filename, mime, part, Some(each), retry_delays).await {
+            Ok(text) if !text.is_empty() => texts.push(text),
+            Ok(_) => {}
+            Err(e) => failed = Some(e),
+        }
+    }
+    let mut joined = join_seams(&texts);
+    match failed {
+        Some(e) if joined.is_empty() => Err(e),
+        Some(_) => {
+            joined.push_str(&format!(
+                "\n[Only {} of {total} parts of this voice note could be heard. Say that part is missing.]",
+                texts.len()
+            ));
+            Ok(joined)
+        }
+        None => Ok(joined),
+    }
+}
+
 pub async fn transcribe_bytes(
     cfg: &AsrConfig,
     transport: &dyn AsrTransport,
