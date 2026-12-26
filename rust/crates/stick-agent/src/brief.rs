@@ -19,6 +19,7 @@ pub struct BriefSections {
     pub held: Vec<String>,
     pub waiting: Vec<String>,
     pub failed: Vec<String>,
+    pub due: Vec<String>,
 }
 
 /// Configured `(hour, minute)` accounting for owner kv override `brief_at`.
@@ -130,6 +131,13 @@ pub fn collect_sections(
         out.held.push(format!("Held: {short}"));
     }
 
+    for d in stick_knowledge::people::due(store, now + 86_400.0).iter().take(4) {
+        let who = d.get("name").or_else(|| d.get("person")).and_then(Value::as_str).unwrap_or("someone");
+        let what = d.get("text").and_then(Value::as_str).unwrap_or("");
+        let what: String = what.chars().take(70).collect();
+        out.due.push(format!("{who}: {what}"));
+    }
+
     for (aid, summary) in open_approvals {
         let key = format!("approval_mentioned:{aid}");
         if store.kv_get(&key).ok().flatten().is_some() {
@@ -150,9 +158,10 @@ pub fn collect_sections(
 }
 
 pub fn render(sec: &BriefSections, cap: usize) -> String {
-    let groups: [(&str, &[String]); 5] = [
+    let groups: [(&str, &[String]); 6] = [
         ("Carrying", &sec.carrying),
         ("Today", &sec.today),
+        ("Come back to", &sec.due),
         ("Held overnight", &sec.held),
         ("Waiting on you", &sec.waiting),
         ("Needs a decision", &sec.failed),

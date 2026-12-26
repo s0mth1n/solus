@@ -1828,3 +1828,45 @@ async fn keep_at_it_is_started_and_stopped_in_chat_v63() {
     agent.process_batch(vec![ask(2, "you can drop the solar bids now")]).await;
     assert_eq!(sqlite.goals_list(10).unwrap()[0].status, "stopped");
 }
+
+/// Added to a group by somebody else: silent there, and he is told once.
+#[tokio::test]
+async fn an_uninvited_group_is_told_to_him_once() {
+    let dir = TempDir::new("uninvited");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(ClaimsAFare(AtomicUsize::new(0))) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let joined = |update_id: i64| InboundEvent {
+        update_id,
+        kind: stick_core::InboundKind::ChatMemberEvent { event: "joined_group".to_string() },
+        message_id: None,
+        chat_id: -500,
+        chat_type: "group".to_string(),
+        chat_title: "Flat 4B".to_string(),
+        from_id: 7,
+        from_name: "Ravi".to_string(),
+        text: String::new(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![joined(1)]).await;
+    agent.process_batch(vec![joined(2)]).await;
+    let said = channel.sent_texts();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("Flat 4B") && said[0].contains("by Ravi"), "{said:?}");
+}

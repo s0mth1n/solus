@@ -124,6 +124,21 @@ pub fn note_invite(
     Ok(())
 }
 
+/// True the first time he is to be told he was not there when the bot was
+/// added; never again for that group.
+pub fn tell_once(store: &dyn Store, chat_id: i64, now: f64) -> bool {
+    open_db(store)
+        .ok()
+        .and_then(|conn| {
+            conn.execute(
+                "UPDATE groups SET told_at=? WHERE chat_id=? AND told_at IS NULL",
+                rusqlite::params![now, chat_id],
+            )
+            .ok()
+        })
+        .is_some_and(|n| n > 0)
+}
+
 pub fn enable(store: &dyn Store, chat_id: i64, triggers: &str, now: f64) -> Result<(), String> {
     let conn = open_db(store)?;
     conn.execute(

@@ -2203,6 +2203,10 @@ impl Agent {
     }
 
     fn is_allowed_sender(&self, ev: &InboundEvent) -> bool {
+        // Being added somewhere is done by whoever did it.
+        if matches!(ev.kind, InboundKind::ChatMemberEvent { .. }) {
+            return true;
+        }
         let allowed = self.shared.channel.allowed_users();
         allowed.is_empty() || allowed.contains(&ev.from_id)
     }
@@ -2213,8 +2217,34 @@ impl Agent {
             InboundKind::Callback { callback_id, data } => {
                 handle_callback(&self.shared, ev, callback_id, data).await;
             }
-            InboundKind::ChatMemberEvent { .. } => {}
+            InboundKind::ChatMemberEvent { event } => self.handle_membership(ev, event).await,
         }
+    }
+
+    /// Added to or taken out of a group. Uninvited, it stays silent there
+    /// and tells him once.
+    async fn handle_membership(&self, ev: &InboundEvent, event: &str) {
+        let now = self.shared.clock.now_unix();
+        let store = self.shared.store.as_ref();
+        if event == "left_group" {
+            let _ = stick_knowledge::groups::mark_left(store, ev.chat_id, now);
+            return;
+        }
+        let owner = self.shared.channel.owner_id();
+        let his = owner == Some(ev.from_id);
+        let _ = stick_knowledge::groups::note_invite(
+            store, ev.chat_id, &ev.chat_title, Some(ev.from_id), &ev.from_name, his, now,
+        );
+        let Some(owner) = owner else { return };
+        if his || !stick_knowledge::groups::tell_once(store, ev.chat_id, now) {
+            return;
+        }
+        let who = if ev.from_name.is_empty() { "someone" } else { &ev.from_name };
+        let title = if ev.chat_title.is_empty() { "a group" } else { &ev.chat_title };
+        let told = format!(
+            "I was added to \"{title}\" by {who}, and you are not in it. I am staying silent there and will not keep anything from it. Say \"leave {title}\" if you want me out."
+        );
+        send_and_record(&self.shared, owner, None, None, &told, true).await;
     }
 
     async fn handle_message(&self, ev: &InboundEvent) {

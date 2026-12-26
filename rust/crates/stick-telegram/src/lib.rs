@@ -407,6 +407,44 @@ impl Channel for TelegramClient {
                 continue;
             }
 
+            // Added to a group, or taken out of one. Who did it may be a
+            // stranger, so this comes before the sender check.
+            if let Some(mc) = u.get("my_chat_member") {
+                let from_id = mc.pointer("/from/id").and_then(Value::as_i64).unwrap_or(0);
+                let chat_type = mc.pointer("/chat/type").and_then(Value::as_str).unwrap_or("group");
+                let status = mc.pointer("/new_chat_member/status").and_then(Value::as_str);
+                let event = match status {
+                    Some("left" | "kicked") if owner_id == Some(from_id) => "left_group",
+                    Some("member" | "administrator")
+                        if chat_type == "group" || chat_type == "supergroup" =>
+                    {
+                        "joined_group"
+                    }
+                    _ => continue,
+                };
+                out.push(InboundEvent {
+                    update_id,
+                    kind: InboundKind::ChatMemberEvent { event: event.to_string() },
+                    message_id: None,
+                    chat_id: mc.pointer("/chat/id").and_then(Value::as_i64).unwrap_or(0),
+                    chat_type: chat_type.to_string(),
+                    chat_title: mc.pointer("/chat/title").and_then(Value::as_str).unwrap_or("").to_string(),
+                    from_id,
+                    from_name: sender_name(mc.get("from")),
+                    text: String::new(),
+                    edited: false,
+                    thread_id: None,
+                    reply_to_mid: None,
+                    reply_to_bot: false,
+                    forwarded_from: None,
+                    forwarded_kind: None,
+                    mentioned: false,
+                    ts: None,
+                    attachment: None,
+                });
+                continue;
+            }
+
             let (m, edited) = if let Some(msg) = u.get("message") {
                 (msg, false)
             } else if let Some(msg) = u.get("edited_message") {

@@ -566,6 +566,10 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     }
     let data_dir_s = cfg.data_dir.to_string_lossy().into_owned();
     let _ = secrets::configure(&data_dir_s);
+    // Refused addresses are kept past a restart, and his own folder paths are
+    // taken out of what he is sent.
+    stick_safety::egress::configure_log(&data_dir_s);
+    stick_safety::visible::set_data_dir(&data_dir_s);
     // A card or a key written to a log before it was known about stays there
     // until somebody takes it out.
     match stick_safety::redact::scrub_logs(&cfg.data_dir) {
@@ -623,6 +627,23 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         }
         None => channel,
     };
+
+    // A saved login asked for on a site it was not saved for reaches him as an
+    // approval link.
+    if let Some(owner) = channel.owner_id() {
+        let to_him = Arc::clone(&channel);
+        stick_safety::vaultgate::set_notifier(Some(Arc::new(move |text, _name, _gate| {
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                return false;
+            };
+            let to_him = Arc::clone(&to_him);
+            let message = stick_core::types::OutboundMessage::plain(owner, text, None);
+            runtime.spawn(async move {
+                let _ = to_him.send(&message).await;
+            });
+            true
+        })));
+    }
 
     let _ = std::fs::write(cfg.data_dir.join("stick.pid"), format!("{}\n", std::process::id()));
     let _ = buildinfo::write_running_build(&cfg.data_dir, None);
