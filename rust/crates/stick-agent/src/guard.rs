@@ -888,21 +888,40 @@ fn strip_paren_owned_ids(text: &str, owned_ids: &dyn Fn(i64) -> bool) -> String 
     out
 }
 
+/// Tidy the spacing of prose. Code is quoted as it is: `du -sh .` with the
+/// space taken out is a different command.
 fn collapse_spaces_per_line(text: &str) -> String {
+    let mut fenced = false;
     text.lines()
         .map(|line| {
+            let fence = line.trim_start().starts_with("```");
+            if fence || fenced {
+                fenced ^= fence;
+                return line.trim_end().to_string();
+            }
             let mut res = String::with_capacity(line.len());
             let mut prev_space = false;
-            for ch in line.chars() {
-                if ch == ' ' || ch == '\t' {
+            let mut code = false;
+            let mut chars = line.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if code {
+                    code = ch != '`';
+                    res.push(ch);
+                    prev_space = false;
+                } else if ch == ' ' || ch == '\t' {
                     if !prev_space && !res.is_empty() {
                         res.push(' ');
                         prev_space = true;
                     }
                 } else {
-                    if matches!(ch, '.' | ',' | ';' | ':' | '!' | '?') && res.ends_with(' ') {
+                    // Only a mark that ends a word: not ".env", not "cp a ./b".
+                    if matches!(ch, '.' | ',' | ';' | ':' | '!' | '?')
+                        && res.ends_with(' ')
+                        && chars.peek().is_none_or(|c| c.is_whitespace())
+                    {
                         res.pop();
                     }
+                    code = ch == '`';
                     res.push(ch);
                     prev_space = false;
                 }
@@ -1452,6 +1471,18 @@ pub fn derive_title(brief: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_and_code_keep_their_spacing() {
+        for kept in [
+            "`du -sh .` returned 4.0K",
+            "Run cp notes.txt ./old and check .env",
+            "```\n  if x :\n    cp a .\n```",
+        ] {
+            assert_eq!(collapse_spaces_per_line(kept), kept);
+        }
+        assert_eq!(collapse_spaces_per_line("Saved  it , done ."), "Saved it, done.");
+    }
 
     #[test]
     fn bounce_rules_match_vision_v12_v13_v15_v16() {
