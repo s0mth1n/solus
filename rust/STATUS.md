@@ -36,6 +36,7 @@ correctly. Nothing is called perfect.
 | 🟡 | Signed incoming webhooks start a job (`STICK_HOOK_SECRET`; off without it) |
 | 🟡 | A video, sticker, location, contact or poll it cannot read is said so, not dropped |
 | 🟡 | A secure-form link is offered only where its page is actually served |
+| 🟡 | A spoken "stop" in a short voice note acts at once |
 
 ## Files, pictures, voice
 
@@ -84,6 +85,8 @@ correctly. Nothing is called perfect.
 | 🟡 | An approval card expires after 30 minutes and then runs nothing |
 | 🟡 | A background job gets no card for a command reaching outside what you asked |
 | 🟡 | Home devices through Home Assistant: every change waits for your tap (never tried on a real hub) |
+| 🟡 | A hostile repository runs nothing through hooks, submodules, filters or fetches, and a link in it or in a job's folder carries no file tool outside |
+| 🟡 | A job's answer is redacted before it is kept or sent |
 
 ## Memory
 
@@ -136,6 +139,7 @@ model has been tried. The recall test is small (21 questions, invented).
 | ⬜ | Updating itself: it tells you the command to run on the server |
 | ⬜ | Trial run on your server with your bot |
 | 🟡 | Ask it to update itself: a card, then a root service pulls a root-owned checkout and rebuilds (run by hand in a container; the systemd trigger has never fired on a real server) |
+| 🟡 | With no owner set at install, it answers nobody until sent a one-time code from the server, then asks its setup questions in the chat |
 
 ## Ported but never switched on (found 26 Dec, night)
 
@@ -182,14 +186,12 @@ About 250 functions were ported and nothing called them. The serious ones:
 | ✅ | A reminder for "in 2 hours" could fire immediately |
 | ✅ | "I'll tell you when it ends" after starting a command was sent back as an empty promise |
 
-## Seen with the real model and still wrong
+## Fixed after the last real-model run, not yet re-run with it
 
-- A job asked to wait on a slow command can give up and report it unfinished.
-- "Why did you say that" still shows tool names and raw values.
-- "Saved" or "Done" said with no tool run is not caught (added, cancelled,
-  moved and marked are).
-- On a new install the disk and backup notices arrive before the first answer,
-  and the disk line's "cannot: the database" is unclear.
+- A job waiting on a slow command is no longer stopped for asking again.
+- "Why did you say that" is answered in plain English.
+- "Saved" or "Done" with nothing run is not passed on as true.
+- Disk and backup notices wait for his first answer.
 
 ## Memory use (measured 26 Dec, this laptop)
 
@@ -212,15 +214,11 @@ phone control. See `PORT.md`.
 ## Not done yet
 
 - Pairing for unknown senders (approved from the phone app, which is left out).
-- The first-run setup conversation: the code exists but nothing switches it on
-  (the installer sets the box up instead).
-- A spoken "stop" in a voice note waits for the running turn (typed stop is
-  instant).
 - `Python`'s project score, and page watching's extras.
 - Speaking as your own Telegram account (userbot), lending tools to other agent
   programs (MCP server, agent-to-agent), the shared key gateway for several
   installs, and on-device search by meaning. All are off by default in `Python`.
-- The 95 rules in `docs/VISION.md`: 84 are ticked with a test. Of the other 11, V76 is the setup conversation above;
+- The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
   V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
   working habits; V42, V46 and V49 name checks `Python` does not call either.
 - Old branches from the `Python` days: their fixes are carried over, one by one
@@ -234,7 +232,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 602 passing, 0 failing.
+- Tests: 634 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
