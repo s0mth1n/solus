@@ -9,6 +9,7 @@ use crate::tools_approval::ApprovalNonces;
 use crate::tools_everyday::{self, ConfigAccess};
 use crate::tools_files;
 use crate::tools_google;
+use crate::tools_home;
 use crate::tools_memory;
 use crate::tools_money::{self, ToolRunner};
 use crate::tools_skills;
@@ -88,6 +89,22 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
 
     let google = tools_google::detect_google(&data_dir, cfg_opt.as_ref());
     let mailbox = tools_google::detect_mailbox(&data_dir, cfg_opt.as_ref());
+
+    // His home devices, only when a hub is configured.
+    let home = cfg_opt.as_ref().and_then(|cfg| {
+        let token = std::env::var(&cfg.home_token_env).unwrap_or_default();
+        let policy = stick_web::netpolicy::Policy::new(cfg.net_allow.iter(), cfg.net_deny.iter()).with_env();
+        stick_integrations::home::Hub::new(&cfg.home_base_url, &token, cfg.home_entities.clone(), policy)
+    });
+    if let Some(hub) = home {
+        let tools = tools_home::all(Arc::new(hub), &nonces, &broker);
+        for registry in [&shared.front_tools, &shared.worker_tools] {
+            let mut registry = registry.lock().unwrap_or_else(|e| e.into_inner());
+            for tool in &tools {
+                registry.register(Arc::clone(tool));
+            }
+        }
+    }
 
     // Group 1: Everyday
     let date_math: Arc<dyn Tool> = Arc::new(tools_everyday::DateMathTool::new(

@@ -8,6 +8,7 @@ pub mod appapi;
 pub mod base64;
 pub mod browser;
 pub mod google;
+pub mod home;
 pub mod imap;
 pub mod mcp;
 pub mod mcp_auth;

@@ -101,6 +101,25 @@ impl ProviderConfig {
     }
 }
 
+/// One configured home device as (id, the name he gave it). A malformed entry
+/// is skipped rather than guessed at.
+fn home_entity(item: &Value) -> Option<(String, String)> {
+    let id = match item {
+        Value::String(id) => id.as_str(),
+        _ => item.get("id").or_else(|| item.get("entity_id")).and_then(Value::as_str)?,
+    }
+    .trim()
+    .to_ascii_lowercase();
+    let (domain, object) = id.split_once('.')?;
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if !plain(domain) || !plain(object) {
+        return None;
+    }
+    let name = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let name = if name.is_empty() { object.replace('_', " ") } else { name.to_string() };
+    Some((id.clone(), name))
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub deployment: String,
@@ -115,6 +134,11 @@ pub struct Config {
     pub whatsapp_host: String,
     pub whatsapp_port: u16,
     pub whatsapp_path: String,
+    /// His home hub (Home Assistant's REST API). Off unless all three are set;
+    /// the entity list is the whole of what can be reached.
+    pub home_base_url: String,
+    pub home_token_env: String,
+    pub home_entities: Vec<(String, String)>,
     pub app_api: bool,
     pub app_port: u16,
     pub app_dashboard: bool,
@@ -476,6 +500,27 @@ impl Config {
                         .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
                         .collect()
                 })
+                .unwrap_or_default(),
+            home_base_url: obj
+                .get("home")
+                .and_then(|h| h.get("base_url"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches('/')
+                .to_string(),
+            home_token_env: obj
+                .get("home")
+                .and_then(|h| h.get("token_env"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            home_entities: obj
+                .get("home")
+                .and_then(|h| h.get("entities"))
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(home_entity).collect())
                 .unwrap_or_default(),
             whatsapp_host: wa
                 .and_then(|m| m.get("host"))

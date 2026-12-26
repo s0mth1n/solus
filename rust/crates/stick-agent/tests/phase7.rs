@@ -2062,3 +2062,123 @@ async fn what_a_job_changed_can_be_undone() {
     assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "old words");
 }
+
+struct SwitchesOff(AtomicUsize);
+
+#[async_trait]
+impl Provider for SwitchesOff {
+    fn name(&self) -> &str {
+        "switch"
+    }
+    fn model(&self) -> &str {
+        "switch-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+            assert!(req.tools.iter().any(|t| t.name == "home_turn_off"), "offered once configured");
+            return Ok(ChatResponse {
+                tool_calls: vec![stick_core::types::ToolCall {
+                    id: "h1".to_string(),
+                    kind: "function".to_string(),
+                    function: stick_core::types::ToolCallFunction {
+                        name: "home_turn_off".to_string(),
+                        arguments: json!({"device": "hall light"}).to_string(),
+                    },
+                }],
+                ..ChatResponse::default()
+            });
+        }
+        Ok(ChatResponse { content: "Asked.".to_string(), ..ChatResponse::default() })
+    }
+}
+
+/// A home device changes only after his tap on a card that names it.
+#[tokio::test]
+async fn a_home_device_changes_only_after_his_tap() {
+    let hub = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", hub.local_addr().unwrap());
+    let posted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&posted);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = hub.accept().await else { return };
+            let mut buf = vec![0u8; 4096];
+            let n = tokio::io::AsyncReadExt::read(&mut socket, &mut buf).await.unwrap_or(0);
+            log.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n[]";
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut socket, reply.as_bytes()).await;
+        }
+    });
+
+    let dir = TempDir::new("home");
+    let path = dir.path().join("config.yaml");
+    fs::write(
+        &path,
+        format!(
+            "paths:\n  data: {}\ntelegram:\n  allowed_users: [42]\n\
+             home:\n  base_url: {base}\n  token_env: PATH\n  entities:\n    - id: light.hall\n      name: Hall light\n\
+             providers:\n  - name: local\n    base_url: http://127.0.0.1:9/v1\n    api_key_env: \"\"\n    model: local\n    keyless: true\n",
+            dir.path().display()
+        ),
+    )
+    .unwrap();
+    let cfg = Config::load_with_env(&path, &MapEnv::default()).unwrap();
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(SwitchesOff(AtomicUsize::new(0))) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_config(cfg);
+    let event = |kind, text: &str| InboundEvent {
+        update_id: 1,
+        kind,
+        message_id: Some(1),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![event(stick_core::InboundKind::Message, "switch off the hall light")]).await;
+    assert!(posted.lock().unwrap().is_empty(), "nothing sent before the tap");
+    let card = channel
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|m| !m.buttons.is_empty())
+        .cloned()
+        .expect("an approval card");
+    assert!(card.text.contains("Hall light"), "{}", card.text);
+
+    let tap = stick_core::InboundKind::Callback {
+        callback_id: "c1".to_string(),
+        data: card.buttons[0].callback_data.clone(),
+    };
+    agent.process_batch(vec![event(tap, "")]).await;
+    for _ in 0..100 {
+        if !posted.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let posted = posted.lock().unwrap().clone();
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    assert!(posted[0].starts_with("POST /api/services/light/turn_off "), "{posted:?}");
+}
