@@ -81,6 +81,10 @@ fn create(repo: &Path, lane: &str) -> Option<Value> {
     }
     fs::create_dir_all(&folder).ok()?;
     exclude(&root);
+    // git would check out into an empty folder a link leads to
+    if fs::symlink_metadata(folder.join(lane)).is_ok_and(|m| m.file_type().is_symlink()) {
+        return None;
+    }
     let path = folder.join(lane).to_string_lossy().into_owned();
     let branch = format!("stick-worker/{lane}");
     git(&root, &["worktree", "add", &path, "-b", &branch, "HEAD"]).ok()?;
@@ -277,6 +281,18 @@ mod tests {
         commit(&tree);
         let (said, done) = finish(&info);
         assert!(!done && said.contains("1 commit"), "{said}");
+    }
+
+    #[test]
+    fn a_link_where_the_tree_goes_is_not_checked_out_into() {
+        let d = repo("lane-link");
+        let elsewhere = d.with_extension("elsewhere");
+        let _ = fs::remove_dir_all(&elsewhere);
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(d.join(".worktrees")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, d.join(".worktrees/row4")).unwrap();
+        assert!(create(&d, "row4").is_none());
+        assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
     }
 
     #[test]

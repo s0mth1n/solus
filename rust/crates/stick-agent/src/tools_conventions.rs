@@ -144,7 +144,12 @@ fn check(root: &Path) -> String {
     let mut checks = Vec::new();
     let mut skipped = Vec::new();
     for name in RULE_FILES {
-        let Some(text) = read(&root.join(name)) else {
+        // `docs/` may itself be a link out of the repo
+        let file = root.join(name);
+        let inside = file.parent().and_then(|p| fs::canonicalize(p).ok()).is_some_and(|p| {
+            fs::canonicalize(root).is_ok_and(|root| p.starts_with(root))
+        });
+        let Some(text) = inside.then(|| read(&file)).flatten() else {
             continue;
         };
         docs.push(*name);
@@ -489,6 +494,14 @@ mod tests {
         assert!(got.contains("1 place breaks 1"), "{got}");
         assert!(got.contains("(AGENTS.md:1)") && got.contains("a.py:2"), "{got}");
         assert!(got.contains("be kind (AGENTS.md:2)"), "{got}");
+    }
+
+    #[test]
+    fn rules_are_not_read_through_a_linked_folder() {
+        let out = folder("outside", &[("CONVENTIONS.md", "- Never `secret_token`\n")]);
+        let d = folder("linked", &[("a.py", "secret_token = 1\n")]);
+        std::os::unix::fs::symlink(&out, d.join("docs")).unwrap();
+        assert!(check(&d).contains("does not write its rules down"), "{}", check(&d));
     }
 
     #[test]

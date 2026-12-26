@@ -277,6 +277,9 @@ fn hooks_dir(root: &Path) -> Result<PathBuf, String> {
 pub fn hook_main(root: &Path, refs: &str, bypass: bool) -> (i32, String) {
     if bypass {
         let logged = hooks_dir(root).ok().and_then(|d| {
+            if fs::symlink_metadata(d.join(LOG)).is_ok_and(|m| !m.is_file()) {
+                return None;
+            }
             let mut f = fs::OpenOptions::new().create(true).append(true).open(d.join(LOG)).ok()?;
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -494,6 +497,17 @@ mod tests {
         let (code, said) = verdict(&d, &row(&"0".repeat(40), &"1".repeat(40)));
         assert_eq!(code, 1);
         assert!(said.contains("NOT RUN"), "{said}");
+    }
+
+    #[test]
+    fn a_bypass_is_not_logged_through_a_link() {
+        let d = repo("log-link");
+        let kept = d.join("kept");
+        fs::write(&kept, "mine\n").unwrap();
+        std::os::unix::fs::symlink(&kept, d.join(".git/hooks").join(LOG)).unwrap();
+        let (code, said) = hook_main(&d, "", true);
+        assert!(code == 0 && said.contains("could not record"), "{said}");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "mine\n");
     }
 
     #[test]

@@ -211,7 +211,10 @@ pub(crate) fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> 
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".stick-edit");
     let tmp = std::path::PathBuf::from(tmp_os);
-    fs::write(&tmp, text.as_bytes())?;
+    // A repository can leave a link under this name: never write through it.
+    let _ = fs::remove_file(&tmp);
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
     fs::rename(&tmp, path)
 }
 
@@ -342,4 +345,24 @@ pub fn render(res: &ApplyResult, tests: Option<&TestResult>, conv: Option<&repo:
         }
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_does_not_write_through_a_link_left_beside_the_file() {
+        let d = std::env::temp_dir().join(format!("stick-edit-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("kept"), "mine").unwrap();
+        fs::write(d.join("a.txt"), "one").unwrap();
+        std::os::unix::fs::symlink(d.join("kept"), d.join("a.txt.stick-edit")).unwrap();
+        atomic_write_text(&d.join("a.txt"), "two").unwrap();
+        assert_eq!(fs::read_to_string(d.join("kept")).unwrap(), "mine");
+        assert!(fs::symlink_metadata(d.join("a.txt")).unwrap().is_file());
+        assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "two");
+        let _ = fs::remove_dir_all(&d);
+    }
 }
