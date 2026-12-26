@@ -9,7 +9,7 @@ const PENDING: &str = "auto_remember_pending";
 const PENDING_MAX: usize = 20;
 
 const EXTRACT: &str = "From this one message, extract durable facts or preferences about the \
-speaker worth remembering long term (where they live, what they use, what they like or dislike, \
+speaker (call them 'the owner') worth remembering long term (where they live, what they use, what they like or dislike, \
 projects, people), and any dated plan or deadline with its time, date and codes kept verbatim (a \
 flight, an expiry, an appointment). Reply with up to 3 lines, each 'kind: fact' where kind is \
 fact, preference or project. Write each so it still means the same read \
@@ -140,7 +140,14 @@ async fn extract(shared: &AgentShared, text: &str, msg_id: Option<i64>) -> bool 
     let mut ask = EXTRACT.to_string();
     let saved: Vec<String> = msg_id
         .and_then(|id| Some((id, shared.store.memory_all_raw(40).ok()?)))
-        .map(|(id, rows)| rows.into_iter().filter(|r| r.source_message_id == Some(id)).map(|r| format!("- {}", r.text)).collect())
+        // only what is already confirmed: a tentative note must not stop his
+        // own words being kept, and retiring what they replace
+        .map(|(id, rows)| {
+            rows.into_iter()
+                .filter(|r| r.source_message_id == Some(id) && r.status == "confirmed")
+                .map(|r| format!("- {}", r.text))
+                .collect()
+        })
         .unwrap_or_default();
     if !saved.is_empty() {
         ask.push_str("\nAlready saved from this message; add nothing these already say:\n");
