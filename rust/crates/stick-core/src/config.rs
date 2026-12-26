@@ -110,6 +110,11 @@ pub struct Config {
     pub telegram_unknown_senders: String,
     pub allowed_users: Vec<i64>,
     pub whatsapp_on: bool,
+    pub whatsapp_allowed: Vec<String>,
+    /// Loopback only: a TLS proxy stands in front.
+    pub whatsapp_host: String,
+    pub whatsapp_port: u16,
+    pub whatsapp_path: String,
     pub app_api: bool,
     pub app_port: u16,
     pub app_dashboard: bool,
@@ -463,6 +468,32 @@ impl Config {
             telegram_unknown_senders,
             allowed_users,
             whatsapp_on,
+            whatsapp_allowed: wa
+                .and_then(|m| m.get("allowed_numbers"))
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            whatsapp_host: wa
+                .and_then(|m| m.get("host"))
+                .and_then(Value::as_str)
+                .unwrap_or("127.0.0.1")
+                .to_string(),
+            whatsapp_port: wa
+                .and_then(|m| m.get("port"))
+                .and_then(Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(8790),
+            whatsapp_path: wa
+                .and_then(|m| m.get("path"))
+                .and_then(Value::as_str)
+                .filter(|p| p.starts_with('/'))
+                .unwrap_or("/webhook")
+                .to_string(),
             app_api,
             app_port,
             app_dashboard,

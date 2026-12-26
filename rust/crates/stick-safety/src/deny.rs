@@ -70,6 +70,9 @@ fn private_file_reason(name: &str) -> Option<&'static str> {
         "log.jsonl" => "is the app's own log, not a task's file",
         "mcp.json" => "is the list of programs the app starts, not a task's file",
         "telegram_pairing.json" => "is the app's own pairing file",
+        "telegram_token" => "is the bot's Telegram token",
+        "messaging.json" => "holds the WhatsApp keys",
+        "provider_env.json" => "holds the model provider keys",
         "estop" => "is the app's stop flag",
         _ => return None,
     })

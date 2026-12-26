@@ -12,6 +12,7 @@ members = [
     "crates/stick-agent",
     "crates/stick-upkeep",
     "crates/stick-knowledge",
+    "crates/stick-whatsapp",
     "crates/stick",
 ]
 
@@ -38,6 +39,7 @@ stick-safety = { path = "crates/stick-safety" }
 stick-store = { path = "crates/stick-store" }
 stick-llm = { path = "crates/stick-llm" }
 stick-telegram = { path = "crates/stick-telegram" }
+stick-whatsapp = { path = "crates/stick-whatsapp" }
 stick-media = { path = "crates/stick-media" }
 stick-integrations = { path = "crates/stick-integrations" }
 stick-agent = { path = "crates/stick-agent" }

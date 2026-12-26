@@ -1155,6 +1155,7 @@ dependencies = [
  "stick-telegram",
  "stick-upkeep",
  "stick-web",
+ "stick-whatsapp",
  "tokio",
 ]
 
@@ -1318,6 +1319,23 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "stick-whatsapp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hmac",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "stick-core",
+ "stick-safety",
+ "stick-store",
+ "stick-telegram",
+ "tokio",
 ]
 
 [[package]]

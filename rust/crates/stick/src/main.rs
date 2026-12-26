@@ -121,7 +121,7 @@ fn run_check(cfg_path: &str, env: &OsEnv) -> i32 {
     };
     let mut problems = Vec::new();
     let tg_on = cfg.telegram_enabled(env);
-    if !tg_on && !cfg.app_api {
+    if !tg_on && !cfg.app_api && !cfg.whatsapp_on {
         problems.push(format!(
             "no front door enabled: enable telegram (with env {}) or services.app_api",
             cfg.telegram_token_env
@@ -600,6 +600,28 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         tg
     } else {
         Arc::new(NoopChannel)
+    };
+    // WhatsApp is off unless switched on; with Telegram it is one conversation
+    // with two doors.
+    let whatsapp = if cfg.whatsapp_on {
+        stick_whatsapp::register(&cfg, Arc::clone(&store), clock.clone(), &env)
+    } else {
+        None
+    };
+    let channel: Arc<dyn Channel> = match whatsapp {
+        Some(wa) if tg_on => {
+            let both = stick_whatsapp::dual::DualChannel::new(channel, wa, Arc::clone(&store));
+            if let Err(err) = both.setup().await {
+                eprintln!("[stick] whatsapp setup warning: {err}");
+            }
+            Arc::new(both)
+        }
+        Some(wa) => {
+            // Opens the webhook listener; a failure is said, not fatal.
+            let _ = wa.start_guarded().await;
+            wa
+        }
+        None => channel,
     };
 
     let _ = std::fs::write(cfg.data_dir.join("stick.pid"), format!("{}\n", std::process::id()));
