@@ -17,7 +17,7 @@ alone months later: use the person's name, never he, she, they or a role like 'm
 message names them ('Devika hates calls before 11am', not 'manager hates calls before 11am'). A choice he has made is one line 'decision: <what he decided> | \
 about <one or two words> | because <his reason, only if he gave one>'. Never begin a fact with \
 remember, note, save or keep, and never put two separate facts in one line. If nothing is \
-durable, reply exactly NOTHING.";
+durable, reply with the single word NOTHING.";
 
 /// Whether he states something and takes it back in the same message (#85):
 /// `"my bike service is due on 3 Jan, forget that"`. Position is the test:
@@ -114,7 +114,8 @@ fn set_pending(store: &dyn Store, mut queue: Vec<(String, Option<i64>)>) {
 }
 
 pub(crate) async fn memorize(shared: &AgentShared, owner_text: &str, msg_id: Option<i64>) {
-    if evidence::is_question_or_tag(owner_text) || is_operation(owner_text) {
+    // a password he mentions is never kept, queued or sent on by itself
+    if evidence::is_question_or_tag(owner_text) || is_operation(owner_text) || crate::tools_approval::looks_secret(owner_text) {
         return;
     }
     let mut queue = pending(shared.store.as_ref());
@@ -184,7 +185,9 @@ fn chosen(reply: &str, count: usize) -> Vec<usize> {
 async fn retire_replaced(shared: &AgentShared, new_id: i64, fact: &str) {
     let now = shared.clock.now_unix();
     let mut opts = RecallOptions::new(now);
-    opts.limit = 6;
+    opts.limit = 8;
+    // every near-match has to be on the list, not one line standing for several
+    opts.merge = false;
     let Ok((rows, _)) = shared.store.memory_recall_rows(fact, &opts) else {
         return;
     };
@@ -203,8 +206,10 @@ async fn retire_replaced(shared: &AgentShared, new_id: i64, fact: &str) {
         .collect();
     let req = ChatRequest {
         messages: vec![Message::user(format!(
-            "A new fact was just remembered. Does it replace any of these remembered facts - \
-             same subject, newer value? Answer with only the numbers it replaces, or NONE.\n\n\
+            "A new fact was just remembered. Which of the older facts does it make untrue - the same \
+             thing, now with a different value? A fact that is still true stays: when a role passes to \
+             someone else, the old holder of it is untrue, while their habits and likes stay true. \
+             Answer with only the numbers it makes untrue, or NONE.\n\n\
              New fact: {fact}\n\nRemembered facts:\n{}",
             listing.join("\n")
         ))],
@@ -230,6 +235,12 @@ pub(crate) fn new_row(outcome: &MemoryWriteOutcome) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_password_said_in_passing_is_never_kept() {
+        assert!(crate::tools_approval::looks_secret("my home wifi password is sunflower-42-tree"));
+        assert!(!crate::tools_approval::looks_secret("my sister Priya lives in Bengaluru"));
+    }
 
     #[test]
     fn orders_are_not_facts() {

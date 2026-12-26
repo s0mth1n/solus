@@ -13,7 +13,7 @@ const CAP: usize = 2000;
 const PROMPT: &str = "Update the running summary of a long chat between an owner and his agent. \
 Keep every name, number, date, code and ID exactly verbatim, word for word. Keep decisions, \
 preferences and what was done. Write only what actually happened in the messages. Do not add next \
-steps, to-dos, plans or pending items; do not guess. Plain text, under 250 words.";
+steps, to-dos, plans or pending items; do not guess. Plain text, short; do not count words. When it grows long, shorten the older detail first, never names, numbers or codes.";
 
 /// Numbers and codes in `said` that the summary dropped.
 fn dropped_codes(summary: &str, said: &str) -> Vec<String> {
@@ -88,7 +88,8 @@ async fn roll_impl(shared: &AgentShared, idle: bool) -> bool {
     if reply.len() < 40 {
         return false;
     }
-    let mut summary: String = reply.chars().take(CAP).collect();
+    // too long: the start and the newest end matter more than the middle
+    let mut summary = crate::compact::elide_middle(reply, CAP);
     let lost = dropped_codes(&summary, &said);
     if !lost.is_empty() {
         summary.push_str(&format!("\nAlso mentioned: {}", lost.join(", ")));

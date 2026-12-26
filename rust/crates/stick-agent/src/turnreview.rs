@@ -18,7 +18,7 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const ASK: &str = "You look at one exchange between an owner and his assistant, after the fact, \
 and decide whether it taught one thing worth keeping long term: a preference he showed, a correction \
 to how the assistant behaved, or a lesson for next time.\n\
-Reply with exactly NOTHING when the exchange taught nothing (small talk, a question answered, a task done).\n\
+Reply with the single word NOTHING when the exchange taught nothing (small talk, a question answered, a task done).\n\
 Otherwise reply with two lines and nothing else:\n\
 preference: <one short line, third person, what he wants>\n\
 quote: <the words from HIS message the proposal rests on>\n\

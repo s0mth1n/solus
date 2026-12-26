@@ -4143,7 +4143,7 @@ async fn run_front_loop(
     }
     sys.push_str(&recalled.text);
     if let Ok(Some(summary)) = shared.store.summary_get(CHAT_SESSION) {
-        sys.push_str("\n\nSummary of the conversation before the messages below:\n");
+        sys.push_str("\n\nSummary of the earlier part of this conversation, all before the messages below, oldest first:\n");
         sys.push_str(&summary);
     }
 
@@ -7111,6 +7111,7 @@ fn auto_remember_apply_inner(
                     Some("owner"),
                 );
             }
+            evidence::ExtractedItem::Fact(_, fact_text) if tools_approval::looks_secret(&fact_text) => {}
             evidence::ExtractedItem::Fact(kind, fact_text) => {
                 let req = stick_core::MemoryWriteRequest {
                     kind: kind.to_string(),

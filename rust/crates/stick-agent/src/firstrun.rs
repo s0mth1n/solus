@@ -43,6 +43,16 @@ pub fn provider_preset(name: &str) -> Option<(&'static str, &'static str, &'stat
     }
 }
 
+/// The extra provider line setup writes: NIM thinking models take "none" for
+/// the small calls, which otherwise think their whole answer away.
+fn preset_levels(name: &str) -> &'static str {
+    if name == "nvidia" {
+        "    reasoning_levels: [none, low, medium, high]\n"
+    } else {
+        ""
+    }
+}
+
 pub fn load(data_dir: &Path) -> Map<String, Value> {
     fs::read_to_string(data_dir.join(STATE_FILE))
         .ok()
@@ -174,7 +184,8 @@ pub fn apply_answers(data_dir: &Path, cfg: &mut Config) {
     if let Some((base, model, env)) = provider_preset(chosen) {
         if !cfg.providers.iter().any(|p| p.api_key_env == env) {
             let entry = format!(
-                "services:\n  app_api: true\nproviders:\n  - name: {chosen}\n    base_url: {base}\n    api_key_env: {env}\n    model: {model}\n"
+                "services:\n  app_api: true\nproviders:\n  - name: {chosen}\n    base_url: {base}\n    api_key_env: {env}\n    model: {model}\n{}",
+                preset_levels(chosen)
             );
             if let Ok(parsed) = Config::parse_str(&entry, false, &MapEnv::default()) {
                 cfg.providers.extend(parsed.providers);
@@ -231,6 +242,10 @@ fn write_config(path: &Path, st: &Map<String, Value>, data_dir: &Path) -> std::i
             lines.push(format!("    base_url: {base}"));
             lines.push(format!("    api_key_env: {env}"));
             lines.push(format!("    model: {model}"));
+            let levels = preset_levels(prov_name);
+            if !levels.is_empty() {
+                lines.push(levels.trim_end().to_string());
+            }
         }
     }
     atomic_write_bytes_mode(path, format!("{}\n", lines.join("\n")).as_bytes(), Some(0o600))
