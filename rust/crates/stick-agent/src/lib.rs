@@ -2544,9 +2544,10 @@ impl Agent {
                         let _ = shared.store.kv_set(&flag, "1");
                     }
                     let _ = shared.store.task_set_status(task.id, "parked", Some("restart"));
+                    let done = checkpoint::done_so_far(&c);
+                    let done = if done.is_empty() { "nothing was saved as finished." } else { done.as_str() };
                     let note = format!(
-                        "\n\nThe box restarted part-way through this job. What was already done:\n{}\nCarry on from there. Do not repeat anything that already sent or changed something.",
-                        checkpoint::done_so_far(&c)
+                        "\n\nThe box restarted part-way through this job. What was already done:\n{done}\nCarry on from there. Do not repeat anything that already sent or changed something."
                     );
                     if resume_with(Arc::clone(shared), task.id, owner, None, &note).is_ok() {
                         continue;
@@ -2669,6 +2670,15 @@ impl Agent {
             turnlog::Begin::Run => {
                 self.handle_message(ev).await;
                 turnlog::done(store, ev.chat_id, mid);
+                live(&|set| set.remove(&key));
+                return;
+            }
+            // The job it started speaks for itself, resumed or said lost.
+            turnlog::Begin::CutActing
+                if store
+                    .recent_tasks(50)
+                    .is_ok_and(|jobs| jobs.iter().any(|j| j.origin_msg == Some(mid))) =>
+            {
                 live(&|set| set.remove(&key));
                 return;
             }
@@ -4864,6 +4874,12 @@ async fn run_worker(
     let mut shrunk = false;
     let job_started = shared.clock.now_unix();
     let mut ran_out_of_time = false;
+    // Saved before the first step, so a restart during it runs the job again
+    // rather than writing it off. A resumed job keeps what it had saved.
+    if checkpoint::load_checked(shared.store.as_ref(), task_id).is_err() {
+        let first = checkpoint::build(task_id, &messages, 0, job_started);
+        let _ = checkpoint::save(shared.store.as_ref(), &first);
+    }
     for step in 0..shared.worker_max_steps {
         if is_stopped() {
             remove_worker_handle(&shared, task_id);

@@ -3308,3 +3308,57 @@ async fn a_spoken_stop_does_not_wait_for_the_running_turn_v52() {
     assert!(!said.iter().any(|t| t.contains("summed up")), "{said:?}");
     assert_eq!(ears.0.load(Ordering::SeqCst), 1, "heard once");
 }
+
+#[tokio::test]
+async fn a_job_cut_in_its_first_step_has_something_to_resume_from_v63() {
+    let dir = TempDir::new("firststep");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let job = store.task_create("Write about tea", "write about tea", None, 0, None, 1.0).unwrap();
+    store.task_set_status(job, "waiting", None).unwrap();
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(Hung) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.recover_interrupted_tasks().await;
+    // The model has not answered once: this is the moment a restart would hit.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let saved = checkpoint::load_checked(store.as_ref(), job).expect("nothing saved");
+    assert!(saved.inflight.is_empty());
+}
+
+#[tokio::test]
+async fn a_cut_turn_that_started_a_job_is_left_to_the_job() {
+    for has_job in [true, false] {
+        let dir = TempDir::new("cutjob");
+        let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+        stick_agent::turnlog::begin(store.as_ref(), 42, 1);
+        stick_agent::turnlog::acting(store.as_ref(), 42, 1);
+        if has_job {
+            let job = store.task_create("Sum notes", "sum them", Some(1), 0, None, 1.0).unwrap();
+            store.task_finish(job, "done", "summed", "[]", "result", 2.0).unwrap();
+            store.task_mark_delivered(job).unwrap();
+        }
+        let channel = Arc::new(Staggered {
+            polls: AtomicUsize::new(0),
+            inner: FakeChannel::new(42),
+        });
+        let agent = Agent::new(
+            10,
+            store as Arc<dyn Store>,
+            Arc::new(Hung) as Arc<dyn Provider>,
+            Arc::clone(&channel) as Arc<dyn Channel>,
+            Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        let _ = tokio::time::timeout(Duration::from_millis(700), agent.run_until(InterruptSignal::new())).await;
+        let said = channel.inner.sent_texts();
+        let warned = said.iter().any(|t| t.contains("after I had started acting"));
+        assert_eq!(warned, !has_job, "{said:?}");
+    }
+}
