@@ -720,3 +720,18 @@ fn test_v06_small_vps_one_process_capped_and_lean() {
     assert!(stick_integrations::appapi::MAX_BODY <= 20 * 1024 * 1024);
     assert!(brief::CAP <= 900);
 }
+
+#[test]
+fn the_memory_limit_is_the_services_own_v55() {
+    let dir = TempDir::new("cgroup");
+    let service = dir.path().join("system.slice/stick.service");
+    fs::create_dir_all(&service).unwrap();
+    fs::write(service.join("memory.max"), "367001600\n").unwrap();
+    fs::write(dir.path().join("system.slice/memory.max"), "max\n").unwrap();
+    let own = "0::/system.slice/stick.service\n";
+    assert_eq!(mempressure::cgroup_limit_bytes(dir.path(), own), Some(367_001_600));
+    // A tighter parent wins, and no cap anywhere is said as none.
+    fs::write(dir.path().join("system.slice/memory.max"), "104857600").unwrap();
+    assert_eq!(mempressure::cgroup_limit_bytes(dir.path(), own), Some(104_857_600));
+    assert_eq!(mempressure::cgroup_limit_bytes(&service.join("none"), "0::/"), None);
+}

@@ -93,16 +93,11 @@ pub fn real_limit_mb() -> (u64, &'static str) {
             return (bytes_to_mb(bytes), "address-space cap");
         }
     }
-    // 2. cgroup v2 memory.max.
-    if let Ok(text) = fs::read_to_string("/sys/fs/cgroup/memory.max") {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() && trimmed != "max" {
-            if let Ok(bytes) = trimmed.parse::<u64>() {
-                if bytes > 0 {
-                    return (bytes_to_mb(bytes), "cgroup memory.max");
-                }
-            }
-        }
+    // 2. cgroup v2: this process's own group (a systemd service keeps its cap
+    //    there, not at the top) and every group above it; the tightest wins.
+    let own = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    if let Some(bytes) = cgroup_limit_bytes(std::path::Path::new("/sys/fs/cgroup"), &own) {
+        return (bytes_to_mb(bytes), "cgroup memory.max");
     }
     // 3. Machine MemTotal from /proc/meminfo.
     if let Ok(text) = fs::read_to_string("/proc/meminfo") {
@@ -111,6 +106,28 @@ pub fn real_limit_mb() -> (u64, &'static str) {
         }
     }
     (0, "unknown")
+}
+
+/// The smallest `memory.max` from this process's cgroup up to the root.
+pub fn cgroup_limit_bytes(root: &std::path::Path, proc_self_cgroup: &str) -> Option<u64> {
+    let own = proc_self_cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .unwrap_or("/");
+    let mut dir = root.join(own.trim().trim_start_matches('/'));
+    let mut tightest: Option<u64> = None;
+    loop {
+        let limit = fs::read_to_string(dir.join("memory.max"))
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok())
+            .filter(|b| *b > 0);
+        if let Some(bytes) = limit {
+            tightest = Some(tightest.map_or(bytes, |t| t.min(bytes)));
+        }
+        if dir == root || !dir.pop() {
+            return tightest;
+        }
+    }
 }
 
 pub fn parse_rlimit_as_bytes(limits_text: &str) -> Option<u64> {
