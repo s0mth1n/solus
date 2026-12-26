@@ -2956,3 +2956,89 @@ async fn a_job_that_was_blocked_delivers_its_result_after_the_grant() {
     let said = channel.sent_texts();
     assert!(said.iter().any(|t| t.contains("4500 rupees")), "{said:?}");
 }
+
+struct FareLookup;
+
+#[async_trait]
+impl stick_core::Tool for FareLookup {
+    fn spec(&self) -> stick_core::types::ToolSpec {
+        stick_core::types::ToolSpec {
+            name: "fare_lookup".to_string(),
+            description: "look up a fare".to_string(),
+            parameters: serde_json::json!({"type":"object","properties":{}}),
+        }
+    }
+    fn access_mode(&self) -> stick_core::AccessMode {
+        stick_core::AccessMode::ReadOnly
+    }
+    async fn call(
+        &self,
+        _args: serde_json::Value,
+        _ctx: &stick_core::ToolContext,
+    ) -> Result<stick_core::ToolOutput, stick_core::ToolError> {
+        Ok(stick_core::ToolOutput::ok("fare today: 3120 rupees"))
+    }
+}
+
+/// Looks the fare up when it is given the tool, and can only guess without it.
+struct ChecksFare;
+
+#[async_trait]
+impl Provider for ChecksFare {
+    fn name(&self) -> &str {
+        "fare"
+    }
+    fn model(&self) -> &str {
+        "fare"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let found = req.messages.iter().find(|m| m.role == stick_core::types::Role::Tool);
+        Ok(match found {
+            Some(m) => ChatResponse {
+                content: format!("Checked the fare: {}.", m.content),
+                ..ChatResponse::default()
+            },
+            None if req.tools.iter().any(|t| t.name == "fare_lookup") => ChatResponse {
+                tool_calls: vec![stick_core::types::ToolCall {
+                    id: "f1".to_string(),
+                    kind: "function".to_string(),
+                    function: stick_core::types::ToolCallFunction {
+                        name: "fare_lookup".to_string(),
+                        arguments: "{}".to_string(),
+                    },
+                }],
+                ..ChatResponse::default()
+            },
+            None => ChatResponse {
+                content: "The fare is 999 rupees.".to_string(),
+                ..ChatResponse::default()
+            },
+        })
+    }
+}
+
+/// VISION V38, V29: a scheduled check reads the thing it reports on.
+#[tokio::test]
+async fn a_scheduled_check_uses_its_tools_before_it_answers() {
+    let tmp = TempDir::new("schedtools");
+    let store = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let now = Clock::now_unix(&stick_core::clock::SystemClock);
+    store
+        .schedule_add(Some(86400), now - 5.0, "check the Goa fare", None, false, "owner", "owner", false)
+        .unwrap();
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(ChecksFare) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_quiet_hours(0, 0)
+    .with_worker_tool(Arc::new(FareLookup));
+    assert_eq!(agent.tick_schedules().await, 1);
+    let said = channel.sent_texts();
+    assert!(said.iter().any(|t| t.contains("3120 rupees")), "{said:?}");
+}

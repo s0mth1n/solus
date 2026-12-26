@@ -7489,16 +7489,11 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
             sched_sys.push_str("\n\n");
             sched_sys.push_str(&his);
         }
-        let req = ChatRequest {
-            messages: vec![
-                Message::system(sched_sys),
-                Message::user(s.text.as_str()),
-            ],
-            light: !s.full_tools,
-            background: true,
-            ..Default::default()
-        };
-        let res = shared.provider.chat(&req).await;
+        let messages = vec![Message::system(sched_sys), Message::user(s.text.as_str())];
+        let cap = Duration::from_secs(shared.worker_timeout_s);
+        let res = tokio::time::timeout(cap, scheduled_check(shared, messages, s.full_tools, s.deliver == "silent"))
+            .await
+            .unwrap_or_else(|_| Ok("The scheduled check ran out of time before it finished.".to_string()));
         shared
             .schedule_runs
             .lock()
@@ -7508,8 +7503,7 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
         let ms = started_at.elapsed().as_millis() as i64;
         let finish_now = shared.clock.now_unix();
         match res {
-            Ok(resp) => {
-                let text = resp.content.trim().to_string();
+            Ok(text) => {
                 let is_promise = guard::needs_bounce(&text).is_some();
                 if let Some(rid) = run_id {
                     let _ = shared.store.schedule_run_finish(rid, "ok", &text, ms);
@@ -7540,6 +7534,100 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
         handled += 1;
     }
     handled
+}
+
+/// The steps one scheduled check may take.
+const SCHEDULE_MAX_STEPS: usize = 6;
+
+/// A scheduled check looks before it answers: it has the job tools (only the
+/// read-only ones unless the schedule was given them all), and its answer goes
+/// through the same checks as a job's (VISION V38, V39).
+async fn scheduled_check(
+    shared: &AgentShared,
+    mut messages: Vec<Message>,
+    full_tools: bool,
+    silent: bool,
+) -> Result<String, ProviderError> {
+    let tools: Vec<(ToolSpec, Arc<dyn Tool>)> = {
+        let reg = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
+        reg.specs(false)
+            .into_iter()
+            .filter_map(|spec| {
+                let tool = reg.get(&spec.name)?;
+                (full_tools || tool.access_mode() == stick_core::AccessMode::ReadOnly).then_some((spec, tool))
+            })
+            .collect()
+    };
+    let deny_cfg = shared
+        .worker_tools
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .deny_config()
+        .cloned();
+    let work_dir = shared.store.data_dir().join("out").join("scheduled");
+    let _ = fs::create_dir_all(&work_dir);
+    let ctx = ToolContext::worker(
+        shared.store.data_dir().to_path_buf(),
+        work_dir,
+        0,
+        None,
+        shared.channel.owner_id().unwrap_or(0),
+        None,
+        true,
+    );
+    let mut seen = evidence::TurnEvidence::default();
+    for m in &messages {
+        seen.saw(&m.content);
+    }
+    let mut bounced = false;
+    for step in 0..=SCHEDULE_MAX_STEPS {
+        let last = step == SCHEDULE_MAX_STEPS;
+        let req = ChatRequest {
+            messages: messages.clone(),
+            tools: if last { Vec::new() } else { tools.iter().map(|(s, _)| s.clone()).collect() },
+            light: !full_tools,
+            background: true,
+            ..Default::default()
+        };
+        let resp = shared.provider.chat(&req).await?;
+        if !resp.tool_calls.is_empty() && !last {
+            messages.push(Message::assistant_with_tools(resp.content, resp.tool_calls.clone()));
+            for call in &resp.tool_calls {
+                let name = call.function.name.as_str();
+                let args = parse_tool_args(&call.function.arguments);
+                let refused = deny::check_call(name, &args, deny_cfg.as_ref())
+                    .or_else(|| egress::inspect(name, &args, deny_cfg.as_ref()));
+                let tool = tools.iter().find(|(s, _)| s.name == name).map(|(_, t)| t);
+                let (out, ok) = match (refused, tool) {
+                    (Some(why), _) => (format!("error: denied: {why}"), false),
+                    (None, Some(t)) => match checkpoints::call_tracked(t.as_ref(), args.clone(), &ctx).await {
+                        Ok(o) => (o.text, o.ok),
+                        Err(e) => (format!("error: {e}"), false),
+                    },
+                    (None, None) => (format!("error: '{name}' is not available to a scheduled check"), false),
+                };
+                audit_call(shared, "schedule", name, &call.function.arguments, ok);
+                seen.observe(name, &args, ok, &out);
+                messages.push(Message::tool(call.id.clone(), out));
+            }
+            continue;
+        }
+        let text = resp.content.trim().to_string();
+        if silent || text.is_empty() {
+            return Ok(text);
+        }
+        if let Some(reason) = needs_bounce(&text) {
+            if !bounced && !last {
+                bounced = true;
+                messages.push(Message::assistant(text));
+                messages.push(Message::user(reason.bounce_prompt()));
+                continue;
+            }
+            return Ok(compose_stopped_line(Some(reason), None, None));
+        }
+        return Ok(evidence::run_evidence_chain(&text, &seen, evidence::EvidenceWhere::Delegated));
+    }
+    Ok("The scheduled check ran out of steps before it finished.".to_string())
 }
 
 async fn tick_brief_inner(shared: &AgentShared) -> bool {
