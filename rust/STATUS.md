@@ -68,6 +68,7 @@ correctly. Nothing is called perfect.
 | 🟡 | Every tool call a job makes is in the action log |
 | 🟡 | A quiet chat is summarised just before the provider's prompt cache expires |
 | 🟡 | A chat turn stops after 4 minutes and a job after 30, so a hung call cannot block you |
+| 🟡 | Reminders can be cancelled and moved, repeats changed, and everyday time phrases are read |
 
 ## Safety
 
@@ -120,6 +121,8 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟠 | Google tools have never run against a real account |
 | 🟡 | Web search and page reading: tried on the real internet on 26 Dec. DuckDuckGo and Keenable did not answer from this laptop; the fallback engines did |
 | 🟡 | Flight and price tables read cell by cell from a fetched page; the model never writes a number (tried on made-up pages, not real travel sites) |
+| 🟡 | Review findings are fixed one at a time, or as a branch of commits |
+| 🟡 | A small wasm tool that can only log, inside the shell's sandbox |
 
 ## Upkeep and deployment
 
@@ -223,7 +226,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 564 passing, 0 failing.
+- Tests: 578 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
