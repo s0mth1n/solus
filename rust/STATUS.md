@@ -100,6 +100,7 @@ correctly. Nothing is called perfect.
 | 🟡 | After a turn it looks back for a preference you showed, keeping it as tentative and only with your own words as proof |
 | 🟡 | A stale fact (a price, a schedule) is offered for updating once, then not for 90 days |
 | 🟡 | On Sundays it names promises of yours open for over a week |
+| 🟡 | The five built-in how-to guides ship inside the binary (until 26 Dec, morning, they were missing) |
 
 How well facts are picked out of a message depends on the model, and no real
 model has been tried. The recall test is small (21 questions, invented).
@@ -190,13 +191,15 @@ phone control. See `PORT.md`.
 - The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
   V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
   working habits; V42, V46 and V49 name checks `Python` does not call either.
-- The Python backend is still in the repository. It goes once the port is
-  complete.
+- The `Python` backend is still on `main`. Its removal is ready on the branch
+  `work/rust-only` (tests and server build pass there); merging it is your
+  choice, because it drops the features listed above from `main` and the old
+  phone app no longer builds. `python-final` keeps the last state with `Python`.
 - Old branches: not yet sorted into keep or delete.
 
 ## Numbers
 
-- Tests: 489 passing, 0 failing.
+- Tests: 493 passing, 0 failing, from a clean checkout.
 - Code: about 138,000 lines of Rust; the Python it replaces is about 186,000.
 
 ## How to deploy
