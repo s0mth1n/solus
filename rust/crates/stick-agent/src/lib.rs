@@ -15,6 +15,7 @@
 
 pub mod quicklane;
 pub mod access;
+mod turnreview;
 mod why;
 mod attach;
 pub mod backonline;
@@ -3025,6 +3026,7 @@ impl Agent {
         // A forward is someone else's words, never a fact about him.
         if self.shared.auto_remember_enabled && !ev.is_forwarded() {
             memorize::memorize(&self.shared, plain_text, ev.message_id).await;
+            turnreview::spawn(&self.shared, plain_text, &reply, ev.message_id);
         }
         rollsum::roll(&self.shared).await;
     }

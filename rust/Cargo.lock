@@ -1148,6 +1148,7 @@ dependencies = [
  "stick-agent",
  "stick-core",
  "stick-integrations",
+ "stick-knowledge",
  "stick-llm",
  "stick-media",
  "stick-safety",

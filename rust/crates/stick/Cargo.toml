@@ -15,6 +15,7 @@ stick-agent.workspace = true
 stick-whatsapp.workspace = true
 stick-core.workspace = true
 stick-integrations.workspace = true
+stick-knowledge.workspace = true
 stick-llm.workspace = true
 stick-safety.workspace = true
 stick-media.workspace = true

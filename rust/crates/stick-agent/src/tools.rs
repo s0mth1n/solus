@@ -1403,16 +1403,41 @@ impl Tool for RecallTool {
                 ts.observe(crate::evidence::MemoryRoute::RecallTool, &row.status);
             }
         }
-        let (lines, _) = self
+        let (mut lines, _) = self
             .store
             .memory_recall(q, &opts)
             .map_err(|e| ToolError::Failed(e.to_string()))?;
+        offer_refresh(self.store.as_ref(), &rows, &mut lines, opts.now);
         if lines.is_empty() {
             Ok(ToolOutput::ok("No matching memories."))
         } else {
             Ok(ToolOutput::ok(lines.join("\n")))
         }
     }
+}
+
+/// Ask about one stale fact at a time: once, then not again for 90 days, and
+/// never again once he has declined (`backend/stick/refresh.py`).
+fn offer_refresh(store: &dyn Store, rows: &[stick_core::MemoryRow], lines: &mut [String], now: f64) {
+    const KEY: &str = "memory_refresh_state";
+    let mut state: serde_json::Map<String, Value> =
+        store.kv_get(KEY).ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+    let may_ask = |id: i64| {
+        let entry = state.get(&id.to_string());
+        let declined = entry.and_then(|e| e.get("declined")).is_some();
+        let asked = entry.and_then(|e| e.get("asked")).and_then(Value::as_f64);
+        !declined && asked.is_none_or(|at| now - at >= 90.0 * 86400.0)
+    };
+    let pick = rows
+        .iter()
+        .filter(|r| stick_store::decay::describe(&r.text, r.ts, now, "he").stale && may_ask(r.id))
+        .min_by(|a, b| a.ts.total_cmp(&b.ts));
+    let Some(row) = pick else { return };
+    let Some(line) = lines.iter_mut().find(|l| l.contains(row.text.as_str())) else { return };
+    line.push_str(&format!(" - stale: offer once to update it (memory_refresh, fact_id {}) and take the new value if he gives one", row.id));
+    let entry = state.entry(row.id.to_string()).or_insert_with(|| json!({}));
+    entry["asked"] = json!(now);
+    let _ = store.kv_set(KEY, &Value::Object(state).to_string());
 }
 
 pub struct ForgetTool {
@@ -3266,5 +3291,35 @@ mod factor_refusal_tests {
         assert!(why.contains("No authenticator is set up yet"), "{why}");
         assert!(why.contains("nothing was deleted") || why.contains("set-up page"), "{why}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod refresh_and_owed_tests {
+    use super::*;
+    use stick_core::MemoryWriteRequest;
+    use stick_store::SqliteStore;
+
+    #[test]
+    fn a_stale_fact_is_offered_once_and_an_old_promise_is_named() {
+        let dir = std::env::temp_dir().join(format!("stick-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SqliteStore::open(&dir).unwrap();
+        let then = 1_700_000_000.0;
+        let now = then + 400.0 * 86400.0;
+        store.remember(&MemoryWriteRequest::owner_fact("The gym costs Rs 1500 per month", then)).unwrap();
+        let (rows, _) = store.memory_recall_rows("gym cost", &stick_core::RecallOptions::new(now)).unwrap();
+        let mut lines: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
+        offer_refresh(&store, &rows, &mut lines, now);
+        assert!(lines[0].contains("offer once to update it"), "{lines:?}");
+        let mut again: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
+        offer_refresh(&store, &rows, &mut again, now + 60.0);
+        assert!(!again[0].contains("offer once"), "{again:?}");
+
+        stick_knowledge::people::follow_up(&store, "Ravi", "send the invoice", None, then).unwrap();
+        assert_eq!(stick_knowledge::people::stale_owed(&store, then + 86400.0), "");
+        let line = stick_knowledge::people::stale_owed(&store, then + 10.0 * 86400.0);
+        assert!(line.contains("send the invoice") && line.contains("10 days"), "{line}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

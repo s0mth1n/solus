@@ -346,6 +346,39 @@ pub fn due(store: &dyn Store, before: f64) -> Vec<serde_json::Value> {
     .unwrap_or_default()
 }
 
+/// One line for what he promised over a week ago and has not closed, or "".
+pub fn stale_owed(store: &dyn Store, now: f64) -> String {
+    let Ok(conn) = open_db(store) else { return String::new() };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT p.name, f.text, f.ts FROM person_facts f JOIN people p ON p.id=f.person_id \
+         WHERE f.kind IN ('i_owe', 'promise') AND f.done=0 AND p.merged_into IS NULL AND f.ts<=? ORDER BY f.ts",
+    ) else {
+        return String::new();
+    };
+    let rows: Vec<(String, String, f64)> = stmt
+        .query_map(rusqlite::params![now - 7.0 * 86400.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let named: Vec<String> = rows
+        .iter()
+        .take(3)
+        .map(|(name, text, ts)| {
+            let text: String = text.trim().chars().take(80).collect();
+            format!("{name} - {text} ({} days)", ((now - ts) / 86400.0) as i64)
+        })
+        .collect();
+    let head = if rows.len() == 1 {
+        "One thing you owe someone is over a week old: ".to_string()
+    } else {
+        format!("{} things you owe people are over a week old: ", rows.len())
+    };
+    let more = if rows.len() > 3 { format!(", and {} more", rows.len() - 3) } else { String::new() };
+    format!("{head}{}{more}.", named.join("; "))
+}
+
 pub fn render_due(items: &[serde_json::Value]) -> String {
     if items.is_empty() {
         return String::new();

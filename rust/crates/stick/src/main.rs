@@ -914,6 +914,13 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                                     Err(e) => eprintln!("[stick] secret audit failed: {e}"),
                                 }
                             }
+                            if sunday && sqlite.kv_get("threads_review").ok().flatten().as_deref() != Some(day.as_str()) {
+                                let _ = sqlite.kv_set("threads_review", &day);
+                                let text = stick_knowledge::people::stale_owed(sqlite.as_ref(), ts);
+                                if !text.is_empty() {
+                                    let _ = agent.autonomous_say(&text, "brief", None, None).await;
+                                }
+                            }
                             if sunday && sqlite.kv_get("weekly_digest").ok().flatten().as_deref() != Some(day.as_str()) {
                                 let _ = sqlite.kv_set("weekly_digest", &day);
                                 let text = stick_store::usage::weekly_digest(sqlite.as_ref(), &tz_name, ts);
