@@ -5357,7 +5357,8 @@ async fn maybe_run_offered_again(
             row.origin_msg.or(ev.message_id),
             ev.chat_id,
             ev.thread_id,
-            false,
+            // Run again with no more rights than it first had.
+            task_is_restricted(shared, tid),
             None,
         )
         .is_ok()
@@ -7271,6 +7272,44 @@ mod jobs_memory_tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn a_job_run_again_keeps_the_limits_it_had() {
+        let dir = std::env::temp_dir().join(format!("stick-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let now = 1_766_664_000.0;
+        let old = store
+            .task_create("Check the webhook order", "look at it", None, 0, None, now)
+            .unwrap();
+        store.kv_set(&restricted_key(old), "1").unwrap();
+        store
+            .task_finish(old, "failed", "Interrupted by a restart.", "[]", "result", now)
+            .unwrap();
+        let line = "I restarted, and this did not finish. Say retry and I will run it again.";
+        offer_again(store.as_ref(), old, line);
+        store
+            .add_message(CHAT_SESSION, "assistant", line, None, now)
+            .unwrap();
+
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            Arc::new(SeqProvider::new(Vec::new())),
+            Arc::new(CaptureChannel {
+                sent: Mutex::new(Vec::new()),
+            }),
+            Arc::new(FakeClock::new(now)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent.handle_app_message("retry", Some(1)).await;
+
+        let new = store.recent_tasks(5).unwrap().iter().map(|t| t.id).max().unwrap();
+        assert_ne!(new, old, "the job was not run again");
+        assert!(task_is_restricted(&agent.shared, new));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

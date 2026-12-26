@@ -5,7 +5,6 @@
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 use stick_safety::{redact, secrets};
 
@@ -15,13 +14,8 @@ fn commit_re() -> &'static Regex {
 }
 
 fn git_cmd(repo: &Path, args: &[&str]) -> (bool, String) {
-    let mut cmd = Command::new("git");
-    cmd.arg("-c")
-        .arg("safe.directory=*")
-        .arg("-C")
-        .arg(repo)
-        .args(args);
-    match cmd.output() {
+    // The repository may have been written by the command just run.
+    match stick_safety::safegit::command(repo, args).output() {
         Ok(out) => (
             out.status.success(),
             String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -178,6 +172,38 @@ pub fn after(state: &[(PathBuf, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::carries_credential;
+
+    #[test]
+    fn a_commit_holding_a_key_is_taken_back_and_stays_staged() {
+        let repo = std::env::temp_dir().join(format!("stick-commitguard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let (ok, out) = super::git_cmd(&repo, args);
+            assert!(ok, "{args:?}");
+            out
+        };
+        let commit = |msg: &str| {
+            git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", msg]);
+        };
+        git(&["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "plain\n").unwrap();
+        git(&["add", "a.txt"]);
+        commit("one");
+        let first = git(&["rev-parse", "HEAD"]);
+
+        let state = super::before("git commit -qm two", &repo);
+        let fake_key = format!("sk-proj-{}", "aB1cD2eF".repeat(6));
+        std::fs::write(repo.join("a.txt"), format!("KEY={fake_key}\n")).unwrap();
+        git(&["add", "a.txt"]);
+        commit("two");
+        let said = super::after(&state);
+        assert!(said.contains("took that commit back") && said.contains("a.txt"), "{said}");
+        assert!(!said.contains(&fake_key), "{said}");
+        assert_eq!(git(&["rev-parse", "HEAD"]), first);
+        assert!(git(&["diff", "--cached", "--name-only"]).contains("a.txt"));
+        let _ = std::fs::remove_dir_all(&repo);
+    }
 
     #[test]
     fn detects_pem_and_api_key_shapes() {
