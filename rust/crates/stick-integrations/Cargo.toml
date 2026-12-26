@@ -19,3 +19,6 @@ stick-web.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process", "fs"] }
 url = "2"
+
+[dev-dependencies]
+stick-store.workspace = true

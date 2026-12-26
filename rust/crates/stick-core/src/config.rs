@@ -136,6 +136,9 @@ pub struct Config {
     pub whatsapp_path: String,
     /// His home hub (Home Assistant's REST API). Off unless all three are set;
     /// the entity list is the whole of what can be reached.
+    /// Where inbound hooks listen (only with `STICK_HOOK_SECRET` set).
+    pub hook_host: String,
+    pub hook_port: u16,
     pub home_base_url: String,
     pub home_token_env: String,
     pub home_entities: Vec<(String, String)>,
@@ -501,6 +504,18 @@ impl Config {
                         .collect()
                 })
                 .unwrap_or_default(),
+            hook_host: obj
+                .get("hook")
+                .and_then(|h| h.get("host"))
+                .and_then(Value::as_str)
+                .unwrap_or("127.0.0.1")
+                .to_string(),
+            hook_port: obj
+                .get("hook")
+                .and_then(|h| h.get("port"))
+                .and_then(Value::as_u64)
+                .and_then(|p| u16::try_from(p).ok())
+                .unwrap_or(8791),
             home_base_url: obj
                 .get("home")
                 .and_then(|h| h.get("base_url"))

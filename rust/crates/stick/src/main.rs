@@ -628,6 +628,8 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         None => channel,
     };
 
+    let owner_chat = channel.owner_id();
+
     // A saved login asked for on a site it was not saved for reaches him as an
     // approval link.
     if let Some(owner) = channel.owner_id() {
@@ -787,6 +789,32 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     }
 
     let mut loop_handles = agent.start_background_loops(shutdown.clone());
+
+    // Inbound hooks, only where a secret is set.
+    if let Some(owner) = owner_chat {
+        let jobs = Arc::clone(&agent);
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let hooks = stick_integrations::hook::Hooks::new(
+            &env("STICK_HOOK_SECRET").unwrap_or_default(),
+            &env("STICK_HOOK_NAMES").unwrap_or_default(),
+            Arc::clone(&store),
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            Arc::new(move |title, brief| {
+                // A stranger's payload: the job may not open the browser unasked.
+                if let Err(e) = jobs.delegate_task_direct(&title, &brief, None, owner, None, true) {
+                    eprintln!("[hook] could not start a job: {e}");
+                }
+            }),
+        );
+        if let Some(hooks) = hooks {
+            let host = env("STICK_HOOK_HOST").unwrap_or_else(|| cfg.hook_host.clone());
+            let port = env("STICK_HOOK_PORT").and_then(|p| p.trim().parse().ok()).unwrap_or(cfg.hook_port);
+            match hooks.serve(&host, port).await {
+                Ok((addr, _)) => eprintln!("[stick] hooks listening on {addr}"),
+                Err(e) => eprintln!("[stick] {e}"),
+            }
+        }
+    }
     {
         let agent_outer = Arc::clone(&agent);
         let sqlite_outer = Arc::clone(&sqlite);
