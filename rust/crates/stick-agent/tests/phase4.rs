@@ -635,6 +635,14 @@ async fn test_request_secret_and_generate_password_never_leak_values() {
     assert!(!gen_out.text.contains(&saved));
     assert!(!gen_out.text.contains("/r/"));
     assert!(chan.texts().iter().any(|t| t.contains("https://stick.example/r/")));
+
+    // Without a public link a saved password is still not replaced unasked.
+    let offline = GeneratePasswordTool::new(Arc::clone(&chan) as Arc<dyn Channel>, String::new());
+    let again = offline
+        .call(json!({"name": "ADMIN_PW", "hosts": ["admin.example"]}), &ctx)
+        .await;
+    assert!(again.is_err(), "replaced with nobody asked");
+    assert!(stick_safety::secrets::approved_value("ADMIN_PW").unwrap() == saved);
     stick_safety::secrets::reset();
 }
 

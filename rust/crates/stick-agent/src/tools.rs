@@ -3159,7 +3159,7 @@ impl Tool for GeneratePasswordTool {
         secrets::configure(&data_dir_s).map_err(|e| ToolError::Failed(e.0))?;
         let base = self.public_base_url.trim();
         // Replacing a saved password destroys the old value, so ask first (#65).
-        if approved.is_none() && !base.is_empty() && secrets::names().iter().any(|n| n == name) {
+        if approved.is_none() && secrets::names().iter().any(|n| n == name) {
             let where_s = if !hosts.is_empty() {
                 hosts.join(", ")
             } else {
@@ -3170,8 +3170,13 @@ impl Tool for GeneratePasswordTool {
                     saved.join(", ")
                 }
             };
+            let after = if base.is_empty() {
+                "no link to see the new one can be sent from this box"
+            } else {
+                "the new one arrives as a one-time link"
+            };
             let summary = format!(
-                "Replace the password saved as {name} ({where_s}) with a new one. The old value will be gone from the store; the new one arrives as a one-time link. The site itself is not changed by this."
+                "Replace the password saved as {name} ({where_s}) with a new one. The old value will be gone from the store; {after}. The site itself is not changed by this."
             );
             return self
                 .nonces
