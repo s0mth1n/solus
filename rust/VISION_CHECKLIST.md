@@ -14,8 +14,8 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
 ## What it is, and what it isn't
 - [x] V04 **One owner.** It is not a team product, a bot platform or a framework. Profiles, multi-user routing and plugin marketplaces are not the goal.  
       code: stick-agent/src/lib.rs::Agent::process_batch; stick-agent/src/lib.rs::Agent::is_allowed_sender; stick-telegram/src/lib.rs::TelegramClient::poll  test: stick-agent/tests/phase2.rs::test_v04_one_owner_no_team_profiles_or_plugin_marketplace
-- [ ] V05 **Telegram and the app are the front door.** WhatsApp is built and off. More channels are not the goal.  
-      code: stick-telegram/src/lib.rs::TelegramClient; stick-integrations/src/appapi.rs::AppApi; stick/src/main.rs::run_daemon  test: stick-agent/tests/e2e.rs::e2e_allowlist_stop_words_failover_cooldown_and_reply; stick-agent/tests/phase7.rs::appapi_message_probe_dedupe_sse_deltas_and_whole_telegram (pending cargo test run; WhatsApp stays deferred)
+- [x] V05 **Telegram and the app are the front door.** WhatsApp is built and off. More channels are not the goal.  
+      code: stick-telegram/src/lib.rs; stick-whatsapp/src/lib.rs; stick-whatsapp/src/dual.rs  test: stick-agent/tests/phase7.rs::test_v84_app_is_present_but_off_by_default_and_never_steals_chat; stick-whatsapp/tests/fake_meta.rs::only_signed_messages_from_his_number_get_in
 - [x] V06 **A small VPS is the home.** One process, about 1 core and 2 GB, free model tiers first. It should stay cheap to run and lean on tokens.  
       code: stick-llm/src/lib.rs::ProviderChain::available; stick-agent/src/brief.rs::build; stick-integrations/src/appapi.rs::MAX_BODY; deploy/stick-rust.service  test: stick-agent/tests/phase5.rs::test_v06_small_vps_one_process_capped_and_lean; stick-llm/src/lib.rs::tests::free_tier_providers_are_tried_before_paid (bounded unit test; full VPS RSS soak not run)
 - [ ] V07 **Depth over breadth.** A feature is worth adding when it helps the owner in a real situation, not because a competitor has it.  

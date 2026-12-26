@@ -1162,6 +1162,13 @@ fn test_v84_app_is_present_but_off_by_default_and_never_steals_chat() {
     // Default config keeps the app front door off; it is the last queue item.
     let cfg_default = Config::parse_str(&base, false, &MapEnv::default()).unwrap();
     assert!(!cfg_default.app_api, "app API must be off unless enabled");
+    // V05: WhatsApp is built, and off until switched on.
+    assert!(!cfg_default.whatsapp_on);
+    let with_wa = format!("{base}whatsapp:\n  enabled: true\n  allowed_numbers: ['919800000001']\n");
+    let cfg_wa = Config::parse_str(&with_wa, false, &MapEnv::default()).unwrap();
+    assert!(cfg_wa.whatsapp_on);
+    assert_eq!(cfg_wa.whatsapp_allowed, vec!["919800000001".to_string()]);
+    assert_eq!((cfg_wa.whatsapp_host.as_str(), cfg_wa.whatsapp_port), ("127.0.0.1", 8790));
 
     // It stays available: the same config with services.app_api turns it on.
     let with_app = format!("{base}services:\n  app_api: true\n  app_port: 8787\n");

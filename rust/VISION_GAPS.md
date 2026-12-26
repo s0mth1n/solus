@@ -9,7 +9,6 @@ V07 and V31 are prose judgement rules and have no unit test.
 
 | Rule | What it still lacks |
 | --- | --- |
-| V05 | A test that WhatsApp is present and off by default, plus a combined Telegram+app front-door test. |
 | V06 | Ticked with bounded config/unit test; full VPS RSS soak at the 1-core/2-GB target is still not run. |
 | V07 | Judgement rule with no measurable behavior to test in code; needs owner review, not a unit test. |
 | V31 | Behavioral comparison corpus with the reference assistant; only unit/integration tests exist. |
@@ -28,14 +27,7 @@ V07 and V31 are prose judgement rules and have no unit test.
 | V50 | Test that a tentative fact reaching a prompt by any route other than `recall` never sets the trust mark. |
 | V51 | Test that compaction, memory tidying, backups and health checks run unprompted (knowledge loop currently only covers dream/consolidate/day fold). |
 | V53 | Test that model choice/retry/fallback/memory saves are automatic and settings cover only safety/preferences. |
-| V54 | Test that paused new work names what is held back and resumes without restart. |
-| V55 | Test that the watched memory limit and its source are named in the line the user sees. |
-| V59 | Test that an on-disk file keeps its own name and only junk scratch names get the task title. |
-| V60 | Test that file messages carry their own text, documents go one per message, photos one album, zip only on ask. |
-| V61 | Test that nothing outside the working folder is sent and no host path appears in a spoken line. |
-| V62 | Test that an unsendable file names why in plain words and failed delivery is not recorded as delivered. |
 | V63 | Test that the keep-going loop runs until stopped and leaves a checkpoint for restart. |
-| V64 | Test that a standing rule is stated once when created and applied without asking again. |
 | V71 | Keys-vault encryption is still the 0600 plaintext fallback in `stick-safety`; no test covers encrypted vault at rest. |
 | V73 | No regression baseline command/record beyond the current workspace run. |
 | V77 | Test that missing access reports what is missing, what is done/waiting, and what unblocks it. |
@@ -46,6 +38,5 @@ V07 and V31 are prose judgement rules and have no unit test.
 | V85 | Test that a silent schedule producing a promise delivers nothing and leaves run history only. |
 | V90 | Priority ordering (app last) is prose for human review; no test should pretend to judge it. |
 | V92 | Test that intent is decided by the front model and steering judge, not bolt-on modes/toggles. |
-| V93 | Test that approval cards, outbound-message yes, kill switch, sandbox and update card all stay strict. |
 | V94 | Token/call budget measurement on a free tier; no lean-budget test. |
 | V95 | Capability claim table still needs code+test links for each remaining unticked capability. |
