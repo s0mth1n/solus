@@ -378,6 +378,25 @@ pub trait Store: Send + Sync {
         Ok(())
     }
 
+    fn reminder_delete(&self, id: i64) -> Result<bool, StoreError> {
+        let _ = id;
+        Err(StoreError::Sqlite("reminders not supported".to_string()))
+    }
+    fn reminder_move(&self, id: i64, due: f64) -> Result<bool, StoreError> {
+        let _ = (id, due);
+        Err(StoreError::Sqlite("reminders not supported".to_string()))
+    }
+    fn schedule_set_cadence(
+        &self,
+        id: i64,
+        every_seconds: Option<i64>,
+        cron: Option<&str>,
+        next_due: f64,
+    ) -> Result<bool, StoreError> {
+        let _ = (id, every_seconds, cron, next_due);
+        Err(StoreError::Sqlite("changing a repeat is not supported".to_string()))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn schedule_add(
         &self,

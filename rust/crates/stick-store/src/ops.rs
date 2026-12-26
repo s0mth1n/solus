@@ -172,6 +172,42 @@ impl SqliteStore {
         })
     }
 
+    pub(crate) fn reminder_delete_impl(&self, id: i64) -> Result<bool, StoreError> {
+        self.with_conn(|c| {
+            c.execute("DELETE FROM reminders WHERE id=? AND fired=0", [id])
+                .map(|n| n > 0)
+                .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    pub(crate) fn reminder_move_impl(&self, id: i64, due: f64) -> Result<bool, StoreError> {
+        self.with_conn(|c| {
+            c.execute(
+                "UPDATE reminders SET due=?, attempts=0, last_try=0 WHERE id=? AND fired=0",
+                params![due, id],
+            )
+            .map(|n| n > 0)
+            .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
+    pub(crate) fn schedule_set_cadence_impl(
+        &self,
+        id: i64,
+        every_seconds: Option<i64>,
+        cron: Option<&str>,
+        next_due: f64,
+    ) -> Result<bool, StoreError> {
+        self.with_conn(|c| {
+            c.execute(
+                "UPDATE schedules SET every_seconds=?, cron=?, next_due=?, delete_after_run=0 WHERE id=?",
+                params![every_seconds, cron, next_due, id],
+            )
+            .map(|n| n > 0)
+            .map_err(|e| StoreError::Sqlite(e.to_string()))
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn schedule_add_impl(
         &self,

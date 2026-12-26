@@ -971,12 +971,38 @@ impl Tool for ScheduleTaskTool {
     }
 }
 
+/// "7pm", "18:00": a time he names one by.
+fn named_clock(word: &str) -> Option<(u32, u32)> {
+    let w = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    (w.ends_with("am") || w.ends_with("pm") || w.contains(':'))
+        .then(|| stick_core::dates::parse_clock_hm(w))
+        .flatten()
+}
+
 fn sched_matches(text: &str, next_due: f64, tz_name: &str, query: &str) -> bool {
-    let q_low = query.to_ascii_lowercase();
+    let mut q_low = query.to_ascii_lowercase();
+    let mut times = Vec::new();
+    q_low = q_low
+        .split_whitespace()
+        .filter(|w| match named_clock(w) {
+            Some(hm) => {
+                times.push(hm);
+                false
+            }
+            None => true,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !times.is_empty() {
+        let at = tz::fmt_in(tz_name, next_due, "%H:%M").unwrap_or_default();
+        if !times.iter().all(|(h, m)| at == format!("{h:02}:{m:02}")) {
+            return false;
+        }
+    }
     let stop: HashSet<&str> = [
         "the", "one", "job", "schedule", "scheduled", "task", "check", "my",
         "for", "and", "pause", "stop", "resume", "delete", "remove", "cancel",
-        "move", "change", "done",
+        "move", "change", "done", "reminder", "reminders", "alarm", "nudge", "ping",
     ]
     .into_iter()
     .collect();
@@ -986,7 +1012,7 @@ fn sched_matches(text: &str, next_due: f64, tz_name: &str, query: &str) -> bool 
         .map(ToString::to_string)
         .collect();
     if words.is_empty() {
-        return false;
+        return !times.is_empty();
     }
     let hay = text.to_ascii_lowercase();
     let hour = tz::hour_in(tz_name, next_due).unwrap_or(12);
@@ -1088,7 +1114,7 @@ impl Tool for ManageScheduleTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "manage_schedule".to_string(),
-            description: "A scheduled job: move it to a new time, or change how often it repeats. Name it in his words in 'query', never an id; give the new time in 'when' for move ('7am', 'tomorrow 9am') and the new repeat in 'when' for change ('every 3 hours', 'every day at 8am'). Changing the repeat keeps the job, its history and its paused state - it is not a second schedule_task and not a resume. An ambiguous name comes back to ask about; nothing changes then. When he asks you to keep working at something until he says stop: action keep_going with the work in query; goals lists those, stop_goal ends one.".to_string(),
+            description: "A reminder or scheduled job already set: cancel it (action delete), move it to a new time, or change how often it repeats. Name it in his words in 'query', never an id; give the new time in 'when' for move ('7am', 'tomorrow 9am') and the new repeat in 'when' for change ('every 3 hours', 'every day at 8am'). Changing the repeat keeps the job, its history and its paused state - it is not a second schedule_task and not a resume. An ambiguous name comes back to ask about; nothing changes then. When he asks you to keep working at something until he says stop: action keep_going with the work in query; goals lists those, stop_goal ends one.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1128,7 +1154,8 @@ impl Tool for ManageScheduleTool {
         if action == "list" {
             let active = self.store.schedules_active().map_err(|e| ToolError::Failed(e.to_string()))?;
             let paused = load_paused(self.store.as_ref());
-            if active.is_empty() && paused.is_empty() {
+            let reminders = self.store.reminders_upcoming(20).map_err(|e| ToolError::Failed(e.to_string()))?;
+            if active.is_empty() && paused.is_empty() && reminders.is_empty() {
                 return Ok(ToolOutput::ok("No scheduled jobs."));
             }
             let mut lines = Vec::new();
@@ -1141,13 +1168,11 @@ impl Tool for ManageScheduleTool {
                 let cad = cadence_words(p.every_seconds, p.cron.as_deref());
                 lines.push(format!("- \"{}\" ({cad}) [paused]", p.text));
             }
+            for r in reminders {
+                let due_s = tz::fmt_in(&self.tz, r.due, "%a %H:%M").unwrap_or_default();
+                lines.push(format!("- \"{}\" (one reminder, {due_s})", r.text));
+            }
             return Ok(ToolOutput::ok(lines.join("\n")));
-        }
-
-        if action == "change" {
-            return Ok(ToolOutput::err(
-                "error: changing a job's repeat cadence in place is not supported by the current store interface (it lacks schedule_set_cadence). Nothing was changed and no duplicate job was created.",
-            ));
         }
 
         if query.is_empty() {
@@ -1219,6 +1244,118 @@ impl Tool for ManageScheduleTool {
             .iter()
             .filter(|s| sched_matches(&s.text, s.next_due, &self.tz, query))
             .collect();
+
+        // One-off reminders live in their own table; to him they are the same
+        // thing, so the same words reach them.
+        let reminders = self.store.reminders_upcoming(50).map_err(|e| ToolError::Failed(e.to_string()))?;
+        let rem_hits: Vec<_> = reminders
+            .iter()
+            .filter(|r| sched_matches(&r.text, r.due, &self.tz, query))
+            .collect();
+        let at = |ts: f64| tz::fmt_in(&self.tz, ts, "%a %H:%M").unwrap_or_default();
+        if action != "change" && !rem_hits.is_empty() && hits.len() + rem_hits.len() > 1 {
+            let names: Vec<String> = hits
+                .iter()
+                .map(|s| format!("\"{}\" ({})", s.text, at(s.next_due)))
+                .chain(rem_hits.iter().map(|r| format!("\"{}\" ({})", r.text, at(r.due))))
+                .collect();
+            return Ok(ToolOutput::err(format!(
+                "more than one matched '{query}': {}. Ask him which, then name it with its time in 'query'; nothing changed.",
+                names.join(", ")
+            )));
+        }
+        if let (true, [r]) = (hits.is_empty(), rem_hits.as_slice()) {
+            match action.as_str() {
+                "delete" | "done" => {
+                    if approved_clean.is_none() {
+                        let summary = format!("cancel the reminder \"{}\" ({})", clip_str(&r.text, 80), at(r.due));
+                        return self
+                            .nonces
+                            .ask_card(self.broker.as_deref(), ctx, "manage_schedule", clean_args, summary, String::new())
+                            .await;
+                    }
+                    let gone = self.store.reminder_delete(r.id).map_err(|e| ToolError::Failed(e.to_string()))?;
+                    return Ok(if gone {
+                        ToolOutput::ok(format!("Cancelled the reminder \"{}\" ({}).", r.text, at(r.due)))
+                    } else {
+                        ToolOutput::err("could not cancel that reminder.")
+                    });
+                }
+                "move" => {
+                    // A bare clock time keeps the day it was set for.
+                    let bare = when.trim().trim_start_matches("at ").trim();
+                    let new_ts = match stick_core::dates::parse_clock_hm(bare) {
+                        Some((h, m)) if named_clock(bare).is_some() || bare.ends_with('m') => {
+                            stick_core::tz::resolve_zone(&self.tz).ok().map(|z| {
+                                let d = z.local_datetime(r.due);
+                                z.to_unix(d.year, d.month, d.day, h, m, 0)
+                            })
+                        }
+                        _ => match parse_when_simple(when, now, &self.tz) {
+                            Some(ParsedWhen::Once(ts)) => Some(ts),
+                            _ => None,
+                        },
+                    };
+                    let Some(new_ts) = new_ts.filter(|ts| *ts > now) else {
+                        return Ok(ToolOutput::err(format!(
+                            "error: '{when}' is not a single time still ahead. Say it like 'tomorrow 9am' or '7pm'."
+                        )));
+                    };
+                    let moved = self.store.reminder_move(r.id, new_ts).map_err(|e| ToolError::Failed(e.to_string()))?;
+                    return Ok(if moved {
+                        ToolOutput::ok(format!("Moved the reminder \"{}\" to {}.", r.text, at(new_ts)))
+                    } else {
+                        ToolOutput::err("could not move that reminder.")
+                    });
+                }
+                _ => {
+                    return Ok(ToolOutput::err(format!(
+                        "\"{}\" is a one-off reminder: it can be moved or cancelled, not {action}d. Nothing changed.",
+                        r.text
+                    )));
+                }
+            }
+        }
+
+        if action == "change" {
+            let paused = load_paused(self.store.as_ref());
+            let mut named: Vec<(i64, String)> = hits.iter().map(|s| (s.id, s.text.clone())).collect();
+            named.extend(
+                paused
+                    .iter()
+                    .filter(|p| sched_matches(&p.text, p.next_due, &self.tz, query))
+                    .map(|p| (p.id, p.text.clone())),
+            );
+            let [(id, text)] = named.as_slice() else {
+                return Ok(ToolOutput::err(format!(
+                    "{} scheduled jobs matched '{query}'; nothing changed.",
+                    named.len()
+                )));
+            };
+            let (every, cron, next_due, once) =
+                parse_schedule_when(when, now, &self.tz).map_err(ToolError::InvalidArgs)?;
+            if once {
+                return Ok(ToolOutput::err("error: change takes a repeat like 'every day at 8am'; use move for a single time."));
+            }
+            let changed = self
+                .store
+                .schedule_set_cadence(*id, every, cron.as_deref(), next_due)
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            if !changed {
+                return Ok(ToolOutput::err("could not change that job."));
+            }
+            let mut paused = paused;
+            for p in paused.iter_mut().filter(|p| p.id == *id) {
+                (p.every_seconds, p.cron, p.next_due) = (every, cron.clone(), next_due);
+            }
+            save_paused(self.store.as_ref(), &paused);
+            return Ok(ToolOutput::ok(format!(
+                "\"{text}\" now runs {}; next {}.",
+                cadence_words(every, cron.as_deref()),
+                at(next_due)
+            )));
+        }
+
         if hits.is_empty() {
             // Allow deleting a paused job recorded in KV.
             if action == "delete" {
@@ -1983,6 +2120,46 @@ mod tests {
         let res = tool.call(json!({"action": "delete", "query": "inbox"}), &fctx).await;
         assert!(res.is_err());
         assert_eq!(store.schedules_active().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn manage_schedule_moves_and_cancels_one_off_reminders() {
+        let tmp = std::env::temp_dir().join(format!("stick-rem-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&tmp).unwrap());
+        let now = days_from_civil(2026, 12, 26) as f64 * 86_400.0 + 10.0 * 3600.0;
+        let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(now));
+        let tomorrow_6pm = now + 32.0 * 3600.0;
+        store.reminder_add(tomorrow_6pm, "call mom", None).unwrap();
+        store.reminder_add(now + 1200.0, "laundry", None).unwrap();
+        store.schedule_add(None, now + 3600.0, "stretch", Some("0 9 * * *"), false, "owner", "owner", false).unwrap();
+        let tool = ManageScheduleTool::new(Arc::clone(&store), clock, "UTC".to_string(), Arc::new(ApprovalNonces::new()), None);
+        let ctx = ToolContext::front(tmp.clone(), 1, None, None);
+
+        let out = tool.call(json!({"action": "list"}), &ctx).await.unwrap();
+        assert!(out.text.contains("call mom") && out.text.contains("laundry"), "{}", out.text);
+
+        // A bare clock time keeps the day the reminder was set for.
+        let out = tool.call(json!({"action": "move", "query": "the mom reminder", "when": "7pm"}), &ctx).await.unwrap();
+        assert!(out.ok, "{}", out.text);
+        let rows = store.reminders_upcoming(10).unwrap();
+        assert_eq!(rows.iter().find(|r| r.text == "call mom").unwrap().due, tomorrow_6pm + 3600.0);
+
+        // Cancelling asks him first; with nobody to ask, it stays.
+        let res = tool.call(json!({"action": "delete", "query": "laundry reminder"}), &ctx).await;
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(store.reminders_upcoming(10).unwrap().len(), 2);
+
+        store.reminder_add(now + 7200.0, "call mom", None).unwrap();
+        let out = tool.call(json!({"action": "move", "query": "mom", "when": "8pm"}), &ctx).await.unwrap();
+        assert!(!out.ok && out.text.contains("more than one"), "{}", out.text);
+        let out = tool.call(json!({"action": "move", "query": "12:00 mom", "when": "8pm"}), &ctx).await.unwrap();
+        assert!(out.ok, "{}", out.text);
+
+        let out = tool.call(json!({"action": "change", "query": "stretch", "when": "every weekday at 9am"}), &ctx).await.unwrap();
+        assert!(out.ok && out.text.contains("every weekday at 09:00"), "{}", out.text);
+        assert_eq!(store.schedules_active().unwrap()[0].cron.as_deref(), Some("0 9 * * 1-5"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

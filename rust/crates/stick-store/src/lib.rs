@@ -1186,6 +1186,24 @@ impl Store for SqliteStore {
         self.reminder_attempt_failed_impl(id, now)
     }
 
+    fn reminder_delete(&self, id: i64) -> Result<bool, StoreError> {
+        self.reminder_delete_impl(id)
+    }
+
+    fn reminder_move(&self, id: i64, due: f64) -> Result<bool, StoreError> {
+        self.reminder_move_impl(id, due)
+    }
+
+    fn schedule_set_cadence(
+        &self,
+        id: i64,
+        every_seconds: Option<i64>,
+        cron: Option<&str>,
+        next_due: f64,
+    ) -> Result<bool, StoreError> {
+        self.schedule_set_cadence_impl(id, every_seconds, cron, next_due)
+    }
+
     fn schedule_add(
         &self,
         every_seconds: Option<i64>,

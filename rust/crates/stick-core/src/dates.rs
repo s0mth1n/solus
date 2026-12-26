@@ -131,7 +131,183 @@ pub fn parse_when_simple(text: &str, now_unix: f64, tz_name: &str) -> Option<Par
         }
     }
 
-    None
+    if low == "in half an hour" || low == "half an hour" {
+        return Some(ParsedWhen::Once(now_unix + 1800.0));
+    }
+
+    parse_when_words(&low, now_unix, &zone)
+}
+
+const DAY_NAMES: [(&str, &str); 7] = [
+    ("sunday", "sun"), ("monday", "mon"), ("tuesday", "tue"), ("wednesday", "wed"),
+    ("thursday", "thu"), ("friday", "fri"), ("saturday", "sat"),
+];
+const MONTH_NAMES: [(&str, &str); 12] = [
+    ("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"), ("may", "may"),
+    ("june", "jun"), ("july", "jul"), ("august", "aug"), ("september", "sep"),
+    ("october", "oct"), ("november", "nov"), ("december", "dec"),
+];
+
+/// The ways people say a time, in any order: "tomorrow 9am", "7pm",
+/// "friday at 5pm", "every weekday at 9:00", "3 jan at 10am",
+/// "2027-01-03 09:00". Any word it does not know means it does not guess.
+fn parse_when_words(low: &str, now: f64, zone: &tz::Zone) -> Option<ParsedWhen> {
+    let text = low
+        .replace("a.m.", "am")
+        .replace("p.m.", "pm")
+        .replace("everyday", "every day")
+        .replace("week day", "weekday")
+        .replace("day after tomorrow", "overmorrow");
+    let mut words: Vec<String> = Vec::new();
+    for raw in text.split(|c: char| c.is_whitespace() || c == ',') {
+        let w = raw.trim_end_matches(['.', '!', '?']);
+        match (w, words.last_mut()) {
+            ("", _) => {}
+            ("am" | "pm", Some(prev)) if parse_clock_hm(prev).is_some() => prev.push_str(w),
+            _ => words.push(w.to_string()),
+        }
+    }
+
+    let (mut clock, mut marked, mut at) = (None, false, false);
+    let (mut every, mut any_day, mut next) = (false, false, false);
+    let (mut late, mut early) = (false, false);
+    let mut offset: Option<i64> = None;
+    let mut days: Vec<u32> = Vec::new();
+    let (mut month, mut mday, mut year) = (None, None, None);
+    for w in &words {
+        let w = w.as_str();
+        let single = w.strip_suffix('s').unwrap_or(w);
+        let named_day = DAY_NAMES.iter().position(|(a, b)| w == *a || w == *b || single == *a);
+        let named_month = MONTH_NAMES.iter().position(|(a, b)| w == *a || w == *b);
+        if let Some(d) = named_day {
+            days.push(d as u32);
+            every |= w.ends_with("days");
+        } else if let Some(m) = named_month {
+            month = Some(m as u32 + 1);
+        } else if let Some((y, m, d)) = parse_iso_date(w) {
+            (year, month, mday) = (Some(y), Some(m), Some(d));
+        } else if let Some(d) = ["st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|s| w.strip_suffix(s))
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            mday = Some(d);
+        } else if let Some(d) = w.parse::<u32>().ok().filter(|d| (24..=31).contains(d)) {
+            mday = Some(d);
+        } else if w == "noon" || w == "midday" || w == "midnight" {
+            clock = match clock {
+                None => Some((if w == "midnight" { 0 } else { 12 }, 0)),
+                Some(_) => return None,
+            };
+            marked = true;
+        } else if let Some(hm) = parse_clock_hm(w) {
+            let is_marked = w.ends_with("am") || w.ends_with("pm") || w.contains(':');
+            if !is_marked && !at && mday.is_none() {
+                // a bare number beside a month is the day of it
+                mday = Some(w.parse().ok()?);
+            } else if clock.is_some() {
+                return None;
+            } else {
+                clock = Some(hm);
+                marked = is_marked;
+            }
+        } else {
+            match w {
+                "at" | "on" | "of" | "the" | "and" | "this" | "coming" | "in" => {}
+                "every" | "each" => every = true,
+                "next" => next = true,
+                "day" => any_day = true,
+                "daily" => (every, any_day) = (true, true),
+                "weekday" | "weekdays" => {
+                    days.extend([1, 2, 3, 4, 5]);
+                    every = true;
+                }
+                "weekend" | "weekends" if every || w == "weekends" => {
+                    days.extend([0, 6]);
+                    every = true;
+                }
+                "today" => offset = Some(0),
+                "tonight" => (offset, late) = (Some(0), true),
+                "tomorrow" | "tmrw" => offset = Some(1),
+                "overmorrow" => offset = Some(2),
+                "morning" => early = true,
+                "afternoon" | "evening" | "night" => late = true,
+                _ => return None,
+            }
+        }
+        at = w == "at";
+    }
+
+    let (mut hh, mm) = clock?;
+    let has_ampm = words.iter().any(|w| w.ends_with("am") || w.ends_with("pm"));
+    if late && !has_ampm && hh < 12 {
+        if hh < 5 {
+            return None;
+        }
+        hh += 12;
+    }
+
+    if every {
+        if month.is_some() || mday.is_some() || offset.is_some() {
+            return None;
+        }
+        days.sort_unstable();
+        days.dedup();
+        let dow = match days.as_slice() {
+            [] if any_day || early || late => "*".to_string(),
+            [] => return None,
+            [1, 2, 3, 4, 5] => "1-5".to_string(),
+            some => some.iter().map(u32::to_string).collect::<Vec<_>>().join(","),
+        };
+        return Some(ParsedWhen::Cron(format!("{mm} {hh} * * {dow}")));
+    }
+
+    let today = zone.local_datetime(now);
+    let base = days_from_civil(today.year, today.month, today.day);
+    let at_day = |day: i64| {
+        let (y, m, d) = civil_from_days(day);
+        zone.to_unix(y, m, d, hh, mm, 0)
+    };
+    if month.is_some() || mday.is_some() {
+        let (m, d) = (month?, mday?);
+        let mut y = year.unwrap_or(today.year);
+        if year.is_none() && at_day(days_from_civil(y, m, d)) <= now {
+            y += 1;
+        }
+        if d == 0 || d > days_in_month(y, m) {
+            return None;
+        }
+        return Some(ParsedWhen::Once(at_day(days_from_civil(y, m, d))));
+    }
+    if let Some(&want) = days.first() {
+        if days.len() > 1 || offset.is_some() {
+            return None;
+        }
+        let mut ahead = i64::from((want + 7 - weekday_sun0(today.year, today.month, today.day)) % 7);
+        if ahead == 0 && (next || at_day(base) <= now) {
+            ahead = 7;
+        }
+        return Some(ParsedWhen::Once(at_day(base + ahead)));
+    }
+    if next || any_day {
+        return None;
+    }
+    match offset {
+        Some(n) => Some(ParsedWhen::Once(at_day(base + n))),
+        // A bare "7" could be either half of the day: not guessed.
+        None if !marked && !late && !early => None,
+        None => Some(ParsedWhen::Once(at_day(if at_day(base) > now { base } else { base + 1 }))),
+    }
+}
+
+fn parse_iso_date(w: &str) -> Option<(i64, u32, u32)> {
+    let mut it = w.split('-');
+    let (y, m, d) = (it.next()?, it.next()?, it.next()?);
+    if y.len() != 4 || it.next().is_some() {
+        return None;
+    }
+    let (y, m, d) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+    ((1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m)).then_some((y, m, d))
 }
 
 fn parse_interval_tokens(parts: &[&str]) -> Option<u64> {
@@ -269,5 +445,46 @@ mod tests {
             parse_when_simple("in 2 hours", 1000.0, "UTC"),
             Some(ParsedWhen::Once(8200.0))
         );
+    }
+
+    #[test]
+    fn parses_the_ways_people_say_a_time() {
+        // 2026-12-26 10:00 UTC, a Saturday.
+        let now = 1_798_279_200.0;
+        let day = |n: i64, h: u32, m: u32| {
+            Some(ParsedWhen::Once(now + (n * 86_400) as f64 + (i64::from(h * 3600 + m * 60) - 36_000) as f64))
+        };
+        for (words, want) in [
+            ("7pm", day(0, 19, 0)),
+            ("at 7 pm", day(0, 19, 0)),
+            ("9am", day(1, 9, 0)),
+            ("tomorrow 9am", day(1, 9, 0)),
+            ("9am tomorrow", day(1, 9, 0)),
+            ("tomorrow evening at 7", day(1, 19, 0)),
+            ("tonight at 9", day(0, 21, 0)),
+            ("day after tomorrow at noon", day(2, 12, 0)),
+            ("friday at 5pm", day(6, 17, 0)),
+            ("on saturday at 5pm", day(0, 17, 0)),
+            ("next saturday at 5pm", day(7, 17, 0)),
+            ("2026-12-28 18:00", day(2, 18, 0)),
+            ("28 december at 6pm", day(2, 18, 0)),
+            ("dec 28th at 6pm", day(2, 18, 0)),
+        ] {
+            assert_eq!(parse_when_simple(words, now, "UTC"), want, "{words}");
+        }
+        for (words, cron) in [
+            ("every weekday at 9am", "0 9 * * 1-5"),
+            ("weekdays at 09:00", "0 9 * * 1-5"),
+            ("every monday at 10am", "0 10 * * 1"),
+            ("every monday and thursday at 9:30am", "30 9 * * 1,4"),
+            ("every weekend at 11am", "0 11 * * 0,6"),
+            ("every night at 10", "0 22 * * *"),
+            ("everyday at 8am", "0 8 * * *"),
+        ] {
+            assert_eq!(parse_when_simple(words, now, "UTC"), Some(ParsedWhen::Cron(cron.to_string())), "{words}");
+        }
+        for words in ["7", "at 7", "tomorrow", "sometime next week", "every 9am", "lunch at 1pm with Ravi"] {
+            assert_eq!(parse_when_simple(words, now, "UTC"), None, "{words}");
+        }
     }
 }

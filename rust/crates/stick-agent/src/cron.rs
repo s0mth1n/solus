@@ -280,6 +280,25 @@ pub fn cron_next(expr: &str, after: f64, tz_name: &str) -> Result<f64, String> {
     Err("no fire time within ten years".to_string())
 }
 
+/// "every weekday at 09:00" for a weekly pattern, so he is not shown cron.
+fn weekly_words(parts: &[&str]) -> Option<String> {
+    let [mm, hh, "*", "*", dow] = parts else {
+        return None;
+    };
+    let (mm, hh) = (mm.parse::<u32>().ok()?, hh.parse::<u32>().ok()?);
+    const NAMES: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    let days = match *dow {
+        "1-5" => "weekday".to_string(),
+        "0,6" => "weekend day".to_string(),
+        list => list
+            .split(',')
+            .map(|d| d.parse::<usize>().ok().and_then(|d| NAMES.get(d % 7).copied()))
+            .collect::<Option<Vec<_>>>()?
+            .join(" and "),
+    };
+    (mm <= 59 && hh <= 23).then(|| format!("every {days} at {hh:02}:{mm:02}"))
+}
+
 pub fn cadence_words(every_seconds: Option<i64>, cron: Option<&str>) -> String {
     if let Some(expr) = cron.map(str::trim).filter(|s| !s.is_empty()) {
         if let Some((mm, hh, day)) = clamped_day(expr) {
@@ -299,6 +318,9 @@ pub fn cadence_words(every_seconds: Option<i64>, cron: Option<&str>) -> String {
                     return format!("every day at {hh:02}:{mm:02}");
                 }
             }
+        }
+        if let Some(words) = weekly_words(&parts) {
+            return words;
         }
         return format!("on the cron {expr}");
     }

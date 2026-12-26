@@ -1762,7 +1762,7 @@ impl Tool for SetReminderTool {
             (_, Some(d)) if d > now => d,
             (Some((w, _)), _) => {
                 return Err(ToolError::InvalidArgs(format!(
-                    "could not read '{w}' as a one-shot time"
+                    "could not read '{w}' as a one-shot time (a repeating one goes to schedule_task)"
                 )));
             }
             _ => {
