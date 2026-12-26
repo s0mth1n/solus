@@ -73,6 +73,9 @@ fn excerpt(full: &str) -> String {
 fn asr_config(shared: &AgentShared) -> AsrConfig {
     let mut out = AsrConfig::default();
     out.env = std::env::vars().collect();
+    if shared.ears.get().is_some() {
+        out.env.insert("GROQ_API_KEY".to_string(), "given-ears".to_string());
+    }
     let guard = shared.cfg_snapshot.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(cfg) = guard.as_ref() {
         out.engine = cfg.asr_engine.clone();
@@ -120,9 +123,14 @@ pub(crate) async fn prepare(shared: &AgentShared, ev: &InboundEvent) -> Option<I
     if att.kind == AttachmentKind::Voice {
         let duration = (att.duration_s > 0).then_some(att.duration_s as f64);
         let mime = if att.mime.is_empty() { "audio/ogg" } else { att.mime.as_str() };
+        let real = ReqwestAsrTransport::new();
+        let ears: &dyn asr::AsrTransport = match shared.ears.get() {
+            Some(given) => given.as_ref(),
+            None => &real,
+        };
         let heard = asr::transcribe_note(
             &asr_cfg,
-            &ReqwestAsrTransport::new(),
+            ears,
             &safe_name(&att.name),
             mime,
             bytes,

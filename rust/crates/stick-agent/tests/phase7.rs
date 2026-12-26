@@ -3205,3 +3205,106 @@ async fn the_paths_and_hosts_he_closed_stay_closed_to_a_job() {
     assert!(!said.contains("PLUM-TREE-PAGE"), "{said}");
     assert!(said.contains("blocked.example") && said.to_lowercase().contains("denied"), "{said}");
 }
+
+/// A long request, then a short voice note two seconds into it.
+struct Spoken {
+    inner: Staggered,
+}
+
+#[async_trait]
+impl Channel for Spoken {
+    async fn setup(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
+    async fn poll(&self) -> Result<Vec<InboundEvent>, ChannelError> {
+        let mut got = self.inner.poll().await?;
+        for ev in got.iter_mut().filter(|e| e.update_id == 2) {
+            ev.text = String::new();
+            ev.attachment = Some(stick_core::types::Attachment {
+                kind: stick_core::types::AttachmentKind::Voice,
+                file_id: "v1".to_string(),
+                name: "note.ogg".to_string(),
+                mime: "audio/ogg".to_string(),
+                size: 4,
+                duration_s: 2,
+                note: String::new(),
+                image: String::new(),
+            });
+        }
+        Ok(got)
+    }
+    async fn fetch_file(&self, _: &str, _: usize) -> Result<Vec<u8>, ChannelError> {
+        Ok(b"OggS".to_vec())
+    }
+    async fn send(&self, msg: &OutboundMessage) -> Result<SendReceipt, ChannelError> {
+        self.inner.send(msg).await
+    }
+    async fn react(&self, chat_id: i64, message_id: i64, emoji: &str) -> Result<bool, ChannelError> {
+        self.inner.react(chat_id, message_id, emoji).await
+    }
+    async fn answer_callback(&self, id: &str, text: &str) -> Result<(), ChannelError> {
+        self.inner.answer_callback(id, text).await
+    }
+    async fn edit_message(&self, c: i64, m: i64, t: &str, v: bool) -> Result<bool, ChannelError> {
+        self.inner.edit_message(c, m, t, v).await
+    }
+    fn commit_offset(&self) {}
+    fn rollback_offset(&self) {}
+    fn allowed_users(&self) -> Vec<i64> {
+        vec![42]
+    }
+    fn owner_id(&self) -> Option<i64> {
+        Some(42)
+    }
+}
+
+struct HearsStop(AtomicUsize);
+
+#[async_trait]
+impl stick_media::asr::AsrTransport for HearsStop {
+    async fn post_audio(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> Result<stick_media::asr::AsrHttpResponse, String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(stick_media::asr::AsrHttpResponse {
+            status: 200,
+            body: r#"{"text":"Stop."}"#.to_string(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_spoken_stop_does_not_wait_for_the_running_turn_v52() {
+    let dir = TempDir::new("spokenstop");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(Spoken {
+        inner: Staggered {
+            polls: AtomicUsize::new(0),
+            inner: FakeChannel::new(42),
+        },
+    });
+    let ears = Arc::new(HearsStop(AtomicUsize::new(0)));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(SlowThenQuick) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_ears(Arc::clone(&ears) as Arc<dyn stick_media::asr::AsrTransport>);
+    let _ = tokio::time::timeout(Duration::from_millis(4500), agent.run_until(InterruptSignal::new())).await;
+    let said = channel.inner.inner.sent_texts();
+    assert!(!said.iter().any(|t| t.contains("summed up")), "{said:?}");
+    assert_eq!(ears.0.load(Ordering::SeqCst), 1, "heard once");
+}

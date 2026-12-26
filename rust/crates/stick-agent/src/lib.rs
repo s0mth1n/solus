@@ -182,6 +182,8 @@ struct PendingOwnerApproval {
 static APPROVAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct AgentShared {
+    /// Speech-to-text to use instead of the real services (tests).
+    ears: std::sync::OnceLock<Arc<dyn stick_media::asr::AsrTransport>>,
     history_limit: usize,
     front_max_steps: usize,
     worker_max_steps: usize,
@@ -447,6 +449,7 @@ impl Agent {
         )));
         let was_paused = store.kv_get("auto_paused").ok().flatten().as_deref() == Some("1");
         let shared = Arc::new(AgentShared {
+            ears: std::sync::OnceLock::new(),
             history_limit: history_limit.max(1),
             front_max_steps: DEFAULT_FRONT_MAX_STEPS,
             worker_max_steps: DEFAULT_WORKER_MAX_STEPS,
@@ -876,6 +879,12 @@ impl Agent {
         let shared = Arc::new(inner);
         rebind_ops(&shared);
         Self { shared }
+    }
+
+    /// Hear voice notes through `ears` rather than a speech service.
+    pub fn with_ears(self, ears: Arc<dyn stick_media::asr::AsrTransport>) -> Self {
+        let _ = self.shared.ears.set(ears);
+        self
     }
 
     pub fn with_setup_mode(self, on: bool) -> Self {
@@ -2257,6 +2266,19 @@ impl Agent {
                                     continue;
                                 }
                                 unconfirmed = true;
+                                // A short spoken word of his while something runs may be
+                                // "stop", so it is heard now and not when its turn comes.
+                                let ev = if (turn.is_some() || side.is_some()) && self.may_be_spoken_stop(&ev) {
+                                    let hearing = attach::prepare(&self.shared, &ev);
+                                    match tokio::time::timeout(Duration::from_secs(8), hearing).await {
+                                        Ok(Some(heard)) => heard,
+                                        // He has been told why it could not be heard.
+                                        Ok(None) => continue,
+                                        Err(_) => ev,
+                                    }
+                                } else {
+                                    ev
+                                };
                                 match &ev.kind {
                                     InboundKind::Message
                                         if match_stop_intent(ev.text.trim(), ev.is_forwarded()).is_some() =>
@@ -2576,6 +2598,17 @@ impl Agent {
             self.shared.clock.sleep(Duration::from_secs(delay_secs)).await;
         }
         self.shared.channel.poll().await
+    }
+
+    /// A short voice note of the owner's own, in his own chat.
+    fn may_be_spoken_stop(&self, ev: &InboundEvent) -> bool {
+        matches!(ev.kind, InboundKind::Message)
+            && !ev.is_forwarded()
+            && ev.chat_id > 0
+            && self.shared.channel.owner_id() == Some(ev.from_id)
+            && ev.attachment.as_ref().is_some_and(|a| {
+                a.kind == stick_core::types::AttachmentKind::Voice && a.duration_s <= 10
+            })
     }
 
     fn is_allowed_sender(&self, ev: &InboundEvent) -> bool {
