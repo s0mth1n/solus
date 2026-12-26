@@ -47,6 +47,20 @@ fn grounded(out: &str, said: &str) -> Option<(&'static str, String)> {
     (real && safe && text.chars().count() <= 240).then_some((kind, text))
 }
 
+/// Do two lines share most of their words?
+fn says_the_same(a: &str, b: &str) -> bool {
+    let words = |s: &str| {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 2)
+            .map(str::to_string)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let (a, b) = (words(a), words(b));
+    let shared = a.intersection(&b).count();
+    shared * 3 >= a.len().min(b.len()) * 2 && shared >= 2
+}
+
 /// Review in the background, at most once in five minutes.
 pub(crate) fn spawn(shared: &Arc<AgentShared>, said: &str, reply: &str, msg_id: Option<i64>) {
     if said.split_whitespace().count() < 3 {
@@ -84,6 +98,10 @@ pub(crate) async fn review(shared: &AgentShared, said: &str, reply: &str, msg_id
     let Some((kind, text)) = grounded(&resp.content, said) else {
         return;
     };
+    // another wording of something already saved adds nothing
+    if shared.store.memory_all_live(200).unwrap_or_default().iter().any(|m| says_the_same(&m.text, &text)) {
+        return;
+    }
     let now = shared.clock.now_unix();
     let mut write = MemoryWriteRequest::owner_fact(stick_safety::redact::redact(&text), now);
     write.kind = kind.to_string();
@@ -95,7 +113,13 @@ pub(crate) async fn review(shared: &AgentShared, said: &str, reply: &str, msg_id
 
 #[cfg(test)]
 mod tests {
-    use super::grounded;
+    use super::{grounded, says_the_same};
+
+    #[test]
+    fn another_wording_of_a_saved_fact_is_the_same() {
+        assert!(says_the_same("He takes his coffee black with no sugar.", "He wants his coffee black with no sugar."));
+        assert!(!says_the_same("He takes his coffee black", "He wants short answers"));
+    }
 
     #[test]
     fn only_his_own_words_ground_a_proposal() {
