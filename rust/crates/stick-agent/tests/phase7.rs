@@ -2332,7 +2332,8 @@ async fn a_chat_change_is_logged_and_named_when_he_asks_why() {
     agent.process_batch(vec![ask(1, "remind me in half an hour to drink water")]).await;
     agent.process_batch(vec![ask(2, "why did you do that?")]).await;
     let said = channel.sent_texts().last().cloned().unwrap();
-    assert!(said.contains("set_reminder (front)") && said.contains("drink water"), "{said}");
+    assert!(said.contains("set a reminder: drink water"), "{said}");
+    assert!(!said.contains("set_reminder") && !said.contains('{'), "{said}");
 }
 
 #[tokio::test]

@@ -16,11 +16,11 @@ pub const CHANGE_SOURCES: &[&str] = &["audit", "rule", "memory", "task"];
 
 fn show_template(event: &str) -> Option<&'static str> {
     Some(match event {
-        "turn_path" => "took the {path} route",
-        "memory_prestep" => "ran the local memory step ({kind})",
+        "turn_path" => "chose how to handle it",
+        "memory_prestep" => "checked my memory first",
         "keep_pinned" => "pinned a fact",
         "forget_from_text" => "forgot a subject ({topic})",
-        "rule_revoked" => "revoked {n} rule(s)",
+        "rule_revoked" => "withdrew {n} rule(s)",
         "standing_rule_stored" => "stored a standing rule",
         "offline_memory_step" => "answered from the store with no model",
         "delegated" => "started a job",
@@ -54,6 +54,107 @@ fn format_event(event: &str, row: &serde_json::Map<String, Value>) -> String {
         rest = &after[end + 1..];
     }
     out.push_str(rest);
+    out
+}
+
+/// What a tool does, in his words: what was done, and what doing it is called.
+fn tool_words(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "set_reminder" => ("set a reminder", "set a reminder"),
+        "schedule_job" => ("set up a scheduled job", "set up a scheduled job"),
+        "manage_schedule" => ("changed a schedule", "change a schedule"),
+        "shell" | "repeat_command" => ("ran a command", "run a command"),
+        "execute_code" => ("ran some code", "run some code"),
+        "write_file" => ("wrote a file", "write a file"),
+        "read_file" | "read_document" => ("read a file", "read a file"),
+        "code_patch" | "edit_set" | "edit_code" | "edit_document" => ("edited a file", "edit a file"),
+        "remember" => ("saved to memory", "save to memory"),
+        "forget" => ("removed from memory", "remove something from memory"),
+        "memory_update" => ("updated a memory", "update a memory"),
+        "memory_file" => ("changed my notes about you", "change my notes"),
+        "memory_pin" => ("changed what is pinned in memory", "change what is pinned"),
+        "recall" | "history_search" => ("looked through my memory", "look through my memory"),
+        "delegate_task" | "delegate_group" => ("started a background job", "start a background job"),
+        "stop_task" => ("stopped a job", "stop a job"),
+        "note_task" | "redirect_task" => ("passed a note to a job", "pass a note to a job"),
+        "web_search" => ("searched the web", "search the web"),
+        "web_fetch" | "web_research" => ("read a web page", "read a web page"),
+        "browser_open" => ("opened a web page", "open a web page"),
+        "send_confirmed" | "send_person" => ("sent a message", "send a message"),
+        "mail_send" | "mailbox_send" => ("sent an email", "send an email"),
+        "mail_draft" => ("drafted an email", "draft an email"),
+        "watch" | "watch_add" => ("started watching", "start watching something"),
+        "watch_stop" => ("stopped watching", "stop watching something"),
+        "record_decision" => ("recorded a decision", "record a decision"),
+        "set_setting" => ("changed a setting", "change a setting"),
+        "todo" => ("changed your to-do list", "change your to-do list"),
+        "calendar_manage" => ("changed your calendar", "change your calendar"),
+        _ => return None,
+    })
+}
+
+/// "... to {this}", for a tool that is about to be named to him.
+pub fn to_do(name: &str) -> String {
+    match tool_words(name) {
+        Some((_, doing)) => doing.to_string(),
+        None if name.starts_with("mcp__") => "use a connected service".to_string(),
+        None => format!("use my {} ability", name.replace('_', " ")),
+    }
+}
+
+fn did(name: &str) -> String {
+    match tool_words(name) {
+        Some((done, _)) => done.to_string(),
+        None if name.starts_with("mcp__") => "used a connected service".to_string(),
+        None => format!("used my {} ability", name.replace('_', " ")),
+    }
+}
+
+/// The one thing in a recorded call worth saying: what it was about.
+fn subject(detail: &str) -> String {
+    const KEYS: [&str; 16] = [
+        "text", "title", "subject", "fact", "name", "path", "file", "command", "query", "url", "to",
+        "person", "topic", "target", "content", "decision",
+    ];
+    let detail = detail.trim();
+    if detail.starts_with('{') {
+        let parsed = serde_json::from_str::<Value>(detail).ok();
+        for key in KEYS {
+            let found = match &parsed {
+                Some(v) => v.get(key).and_then(Value::as_str).map(str::to_string),
+                // The record keeps only the start of a long call.
+                None => detail
+                    .split_once(&format!("\"{key}\":\""))
+                    .map(|(_, rest)| match rest.split_once('"') {
+                        Some((whole, _)) => whole.to_string(),
+                        None => format!("{rest}..."),
+                    }),
+            };
+            if let Some(found) = found.filter(|f| !f.trim().is_empty()) {
+                return clip(&found, 80);
+            }
+        }
+        return String::new();
+    }
+    // "msg=4 channel=telegram" and the like is bookkeeping.
+    if detail.starts_with(['(', '[']) || detail.split_whitespace().all(|w| w.contains('=')) {
+        return String::new();
+    }
+    clip(detail, 80)
+}
+
+fn audit_words(action: &str, actor: &str, detail: &str, ok: bool) -> String {
+    let mut out = did(action);
+    let about = subject(detail);
+    if !about.is_empty() {
+        out = format!("{out}: {about}");
+    }
+    if let Some(job) = actor.strip_prefix("worker#") {
+        out = format!("in job #{job}, {out}");
+    }
+    if !ok {
+        out.push_str(" (that did not work)");
+    }
     out
 }
 
@@ -210,7 +311,7 @@ pub fn for_message(store: &SqliteStore, log_path: &Path, msg_id: i64) -> Receipt
     let mut lines = log_lines(log_path, win.ts, win.until);
     let _ = store.with_conn(|c| {
         if let Ok(mut stmt) = c.prepare(
-            "SELECT ts, actor, action, detail FROM audit WHERE ts >= ? AND ts <= ? ORDER BY id",
+            "SELECT ts, actor, action, detail, ok FROM audit WHERE ts >= ? AND ts <= ? ORDER BY id",
         ) {
             if let Ok(rows) = stmt.query_map(params![win.ts, win.until], |r| {
                 Ok((
@@ -218,15 +319,12 @@ pub fn for_message(store: &SqliteStore, log_path: &Path, msg_id: i64) -> Receipt
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    r.get::<_, bool>(4)?,
                 ))
             }) {
                 for row in rows.flatten() {
-                    let (ts, actor, action, detail) = row;
-                    let what = if detail.is_empty() {
-                        format!("{action} ({actor})")
-                    } else {
-                        format!("{action} ({actor}): {detail}")
-                    };
+                    let (ts, actor, action, detail, ok) = row;
+                    let what = audit_words(&action, &actor, &detail, ok);
                     lines.push(ReceiptLine {
                         ts,
                         what,
@@ -310,14 +408,7 @@ pub fn say(store: &SqliteStore, log_path: &Path, msg_id: i64, tz_name: &str, now
         .lines
         .iter()
         .take(12)
-        .map(|x| {
-            format!(
-                "- {} {} (from the {} record)",
-                hhmmss(x.ts, tz_name, now),
-                x.what,
-                x.source
-            )
-        })
+        .map(|x| format!("- {} {}", hhmmss(x.ts, tz_name, now), x.what))
         .collect();
     if !has_changes {
         let head = format!(
@@ -328,13 +419,12 @@ pub fn say(store: &SqliteStore, log_path: &Path, msg_id: i64, tz_name: &str, now
         if body.is_empty() {
             return head;
         }
-        let mut out = vec![head, "What the turn did, from the log record:".to_string()];
+        let mut out = vec![head, "What happened, from my log:".to_string()];
         out.extend(body);
         return out.join("\n");
     }
     let head = format!(
-        "Why, from the records - {} of them, oldest first, for \"{}\" at {}:",
-        got.lines.len(),
+        "Here is what happened for \"{}\" at {}, oldest first:",
         clip(&got.ask, 70),
         hhmmss(got.at, tz_name, now)
     );
@@ -382,6 +472,19 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    #[test]
+    fn a_recorded_call_reads_as_a_sentence() {
+        let said = audit_words("set_reminder", "front", r#"{"in_minutes":30,"text":"drink water"}"#, true);
+        assert_eq!(said, "set a reminder: drink water");
+        let cut = audit_words("write_file", "worker#3", r#"{"path":"a.md","content":"very lo"#, true);
+        assert_eq!(cut, "in job #3, wrote a file: a.md");
+        assert_eq!(
+            audit_words("send_confirmed", "front", "msg=4 channel=telegram", false),
+            "sent a message (that did not work)"
+        );
+        assert_eq!(audit_words("some_new_tool", "front", r#"{"n":1}"#, true), "used my some new tool ability");
+    }
 
     #[test]
     fn collects_turn_log_audit_rule_memory_and_task() {
@@ -433,7 +536,8 @@ mod tests {
 
         let text = say(&st, &log_path, 42, "UTC", now);
         assert!(text.contains("asked the model (nim)"), "{text}");
-        assert!(text.contains("remember (agent): tea"), "{text}");
+        assert!(text.contains("saved to memory: tea"), "{text}");
+        assert!(!text.contains("(agent)") && !text.contains("audit"), "{text}");
         assert!(text.contains("a rule was put in force: no spam"), "{text}");
         assert!(text.contains("a fact was written: likes tea"), "{text}");
         assert!(text.contains("was started: buy tea"), "{text}");
