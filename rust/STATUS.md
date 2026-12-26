@@ -151,6 +151,19 @@ About 250 functions were ported and nothing called them. The serious ones:
 | 🟡 | The memory guard watched the whole server's RAM, not the service's own cap (`Python` too) | Fixed in `Rust` |
 | 🟠 | The rest of the list | Being worked through |
 
+## Found on 26 Dec while carrying over old fixes, and fixed
+
+| | What |
+| --- | --- |
+| ✅ | After any restart, every reminder and the upkeep were held for good: the clock check mistook the restart for a wrong clock |
+| ✅ | A message cut off by a crash was dropped without a word, and a group message could be dropped because a private one had the same number |
+| 🟡 | A job waiting for memory or a free slot was never started, or was written off at a restart |
+| 🟡 | A limited job (from a webhook) got the browser and outside tools back after a resume, retry or restart |
+| 🟡 | A dead Telegram poller was reported as healthy: the last poll time was never recorded |
+| 🟡 | A long log line was cut mid-way and could not be read |
+| 🟡 | An unknown time zone was used as UTC without telling you |
+| 🟡 | Silence in a voice note could be written down as words |
+
 ## Found with a real model and fixed
 
 | | What |
@@ -190,8 +203,9 @@ phone control. See `PORT.md`.
 - The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
   V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
   working habits; V42, V46 and V49 name checks `Python` does not call either.
-- Old branches from the `Python` days hold fixes to code that is now gone; each
-  behaviour is being checked against `Rust`.
+- Old branches from the `Python` days hold fixes to code that is now gone. The
+  finished ones (`work/runtime`) are carried over; the unfinished ones are
+  being checked.
 
 ## Python
 
@@ -201,7 +215,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 493 passing, 0 failing, from a clean checkout.
+- Tests: 502 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
