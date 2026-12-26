@@ -3203,6 +3203,8 @@ impl Agent {
                             "pending_destructive",
                             &json!({
                                 "text": format!("{plain_text}\nThe question he agreed to, word for word: {prompt}"),
+                                // Set only when it is one of the files here.
+                                "file": if out_dir.join(&target).is_file() { target.as_str() } else { "" },
                                 "ts": now,
                                 "chat": ev.chat_id,
                                 "prompt": safe_redact::redact(&prompt).trim(),
@@ -5767,6 +5769,7 @@ fn is_plain_no(text: &str) -> bool {
 async fn handle_destructive_answer(
     shared: &Arc<AgentShared>,
     pd_text: &str,
+    file: &str,
     yes: bool,
     user_words: &str,
     chat_id: i64,
@@ -5788,6 +5791,16 @@ async fn handle_destructive_answer(
             true,
         )
         .await;
+        return;
+    }
+    // One of his files: moved aside here, so it can still be brought back. A
+    // job could not do it, being kept to its own folder.
+    if !file.is_empty() {
+        let said = match set_aside(&shared.store.data_dir().join("out"), file, now) {
+            Ok(()) => format!("Deleted {file}. A copy is kept in the trash folder, in case you want it back."),
+            Err(e) => format!("I could not delete {file}: {e}. It is still there."),
+        };
+        send_and_record(shared, chat_id, reply_to, thread_id, &said, true).await;
         return;
     }
     send_and_record(
@@ -5813,6 +5826,16 @@ async fn handle_destructive_answer(
         false,
         None,
     );
+}
+
+/// Move `name`, a file in `out`, into `out/.trash`.
+fn set_aside(out: &std::path::Path, name: &str, now: f64) -> std::io::Result<()> {
+    if name.contains(['/', '\\']) || name == ".." {
+        return Err(std::io::Error::other("that is not a file name"));
+    }
+    let trash = out.join(".trash");
+    fs::create_dir_all(&trash)?;
+    fs::rename(out.join(name), trash.join(format!("{}-{name}", now as i64)))
 }
 
 async fn handle_pending_destructive_reply(
@@ -5853,6 +5876,7 @@ async fn handle_pending_destructive_reply(
         handle_destructive_answer(
             shared,
             pd_text,
+            pd.get("file").and_then(Value::as_str).unwrap_or(""),
             yes,
             text,
             ev.chat_id,
@@ -5970,6 +5994,7 @@ async fn handle_callback(shared: &Arc<AgentShared>, ev: &InboundEvent, callback_
                 handle_destructive_answer(
                     shared,
                     pd_text,
+                    pd.get("file").and_then(Value::as_str).unwrap_or(""),
                     yes,
                     if yes { "yes" } else { "no" },
                     ev.chat_id,
@@ -7861,6 +7886,35 @@ mod jobs_memory_tests {
         agent.handle_app_message("yes", Some(3)).await;
         let jobs = store.recent_tasks(5).unwrap();
         assert!(jobs.iter().any(|t| t.brief.contains("Do you want me to delete")), "{jobs:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_delete_of_a_file_removes_it_and_keeps_a_copy() {
+        let dir = std::env::temp_dir().join(format!("stick-delfile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let out = store.data_dir().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("report.md"), "q3").unwrap();
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            Arc::new(SeqProvider::new(Vec::new())),
+            Arc::new(CaptureChannel {
+                sent: Mutex::new(Vec::new()),
+            }),
+            Arc::new(FakeClock::new(1_766_664_000.0)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent.handle_app_message("delete that report", Some(1)).await;
+        assert!(out.join("report.md").exists(), "deleted before the yes");
+        agent.handle_app_message("yes", Some(2)).await;
+        assert!(!out.join("report.md").exists());
+        let kept = std::fs::read_dir(out.join(".trash")).unwrap().count();
+        assert_eq!(kept, 1);
+        assert!(store.recent_tasks(5).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
