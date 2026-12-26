@@ -403,7 +403,9 @@ impl Store for SqliteStore {
     ) -> Result<(), StoreError> {
         self.with_conn(|c| {
             c.execute(
-                "UPDATE tasks SET status=?, result=?, files=?, finished=?, result_kind=? WHERE id=?",
+                // A new result is owed to him even if an earlier report (a blocker,
+                // a wait) already went out for this job.
+                "UPDATE tasks SET status=?, result=?, files=?, finished=?, result_kind=?, delivered=0 WHERE id=?",
                 params![status, result, files_json, now, result_kind, task_id],
             )
             .map_err(|e| StoreError::Sqlite(e.to_string()))?;

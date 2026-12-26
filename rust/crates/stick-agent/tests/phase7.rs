@@ -2891,3 +2891,68 @@ async fn an_answer_given_beside_a_long_turn_is_checked_like_any_other_v39() {
     let quick = said.iter().find(|t| t.contains("Paris")).expect("quick answer");
     assert!(!quick.contains("I checked the web just now"), "{said:?}");
 }
+
+/// The job reports the login it lacks, and finishes once it is let in.
+struct LockedThenIn;
+
+#[async_trait]
+impl Provider for LockedThenIn {
+    fn name(&self) -> &str {
+        "locked"
+    }
+    fn model(&self) -> &str {
+        "locked"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let task = req.messages.iter().find(|m| m.content.starts_with("Task: "));
+        let tooled = req.messages.iter().any(|m| m.role == stick_core::types::Role::Tool);
+        let call = |name: &str, args: &str| ChatResponse {
+            tool_calls: vec![stick_core::types::ToolCall {
+                id: "c1".to_string(),
+                kind: "function".to_string(),
+                function: stick_core::types::ToolCallFunction {
+                    name: name.to_string(),
+                    arguments: args.to_string(),
+                },
+            }],
+            ..ChatResponse::default()
+        };
+        let say = |text: &str| ChatResponse { content: text.to_string(), ..ChatResponse::default() };
+        Ok(match task {
+            Some(t) if t.content.contains("access granted") => say("The March closing balance is 4500 rupees."),
+            Some(_) if !tooled => call("need_access", r#"{"kind":"login","label":"HDFC netbanking"}"#),
+            Some(_) => say("Waiting on the HDFC netbanking login."),
+            None if req.tools.iter().any(|t| t.name == "delegate_task") && !tooled => call(
+                "delegate_task",
+                r#"{"title":"Bank statement","brief":"fetch the March statement"}"#,
+            ),
+            None => say("Taking on: Bank statement."),
+        })
+    }
+}
+
+/// VISION V78, V22: the whole job's result reaches him after the grant, not
+/// only the report that it was blocked.
+#[tokio::test]
+async fn a_job_that_was_blocked_delivers_its_result_after_the_grant() {
+    let tmp = TempDir::new("grantdeliver");
+    let store = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(LockedThenIn) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.process_batch(vec![owner_says(1, "fetch my March bank statement")]).await;
+    assert!(agent.wait_for_workers(std::time::Duration::from_secs(10)).await);
+    assert!(channel.sent_texts().iter().any(|t| t.contains("Waiting on the HDFC")), "{:?}", channel.sent_texts());
+
+    agent.process_batch(vec![owner_says(2, "ok it's in place now")]).await;
+    assert!(agent.wait_for_workers(std::time::Duration::from_secs(10)).await);
+    let said = channel.sent_texts();
+    assert!(said.iter().any(|t| t.contains("4500 rupees")), "{said:?}");
+}
