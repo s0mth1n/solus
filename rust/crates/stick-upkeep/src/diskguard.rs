@@ -250,7 +250,7 @@ pub fn line(m: &DiskMeasure, warn_percent: i64) -> String {
         text.push_str(&safe.join("; "));
     }
     if !keep.is_empty() {
-        text.push_str("; cannot: ");
+        text.push_str("; I will not delete: ");
         text.push_str(&keep.join(", "));
     }
     text.push_str(&format!(". Warn threshold {warn_percent}%."));
@@ -315,7 +315,7 @@ mod tests {
         assert!(!over(&m, 95));
         let txt = line(&m, 85);
         assert!(txt.contains("90.5% used") && txt.contains("old backups (12 MB)"), "{txt}");
-        assert!(txt.contains("cannot: the database"), "{txt}");
+        assert!(txt.contains("I will not delete: the database"), "{txt}");
 
         let dir = temp_dir("real");
         let real = measure(&dir);

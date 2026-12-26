@@ -13,6 +13,8 @@ use stick_media::asr::{self, AsrConfig, ReqwestAsrTransport};
 const MAX_BYTES: usize = 20 * 1024 * 1024;
 /// How much of a document goes into the turn; the rest is indexed.
 const EXCERPT_CHARS: usize = 12_000;
+/// Of that, how much is taken from the end of a longer one.
+const TAIL_CHARS: usize = 3_000;
 
 const BARE_PHOTO_ASK: &str = "Transcribe the text in this image as it appears, then say in one line what it is. If there is no text, just say what you see.";
 
@@ -52,6 +54,20 @@ fn save(data_dir: &Path, update_id: i64, now: f64, name: &str, bytes: &[u8]) -> 
         .open(&path)?;
     f.write_all(bytes)?;
     Ok(path)
+}
+
+/// The whole of a short document; the start and the end of a long one, with the
+/// gap named so nobody takes the piece for the file.
+fn excerpt(full: &str) -> String {
+    let total = full.chars().count();
+    if total <= EXCERPT_CHARS {
+        return full.to_string();
+    }
+    let cut = |n: usize| full.char_indices().nth(n).map_or(full.len(), |(i, _)| i);
+    let head = &full[..cut(EXCERPT_CHARS - TAIL_CHARS)];
+    let tail = &full[cut(total - TAIL_CHARS)..];
+    let left = total - EXCERPT_CHARS;
+    format!("{head}\n[... {left} characters in the middle are not shown here; the documents tool searches all of it ...]\n{tail}")
 }
 
 fn asr_config(shared: &AgentShared) -> AsrConfig {
@@ -158,8 +174,8 @@ pub(crate) async fn prepare(shared: &AgentShared, ev: &InboundEvent) -> Option<I
         let read = tokio::task::spawn_blocking(move || {
             match stick_safety::untrusted::refuse_reason(&read_path) {
                 Some(why) => Err(why),
-                None => stick_media::docread::read_document(&read_path, 0, EXCERPT_CHARS)
-                    .map(|r| r.text)
+                None => stick_media::docread::read_document(&read_path, 0, usize::MAX)
+                    .map(|r| excerpt(&r.text))
                     .map_err(|e| e.to_string()),
             }
         })
@@ -192,7 +208,17 @@ pub(crate) async fn prepare(shared: &AgentShared, ev: &InboundEvent) -> Option<I
 
 #[cfg(test)]
 mod tests {
-    use super::safe_name;
+    use super::{excerpt, safe_name, EXCERPT_CHARS};
+
+    #[test]
+    fn a_long_file_shows_its_end_and_says_what_is_missing() {
+        assert_eq!(excerpt("short"), "short");
+        let full = format!("FIRST\n{}LAST", "é filler\n".repeat(20_000));
+        let shown = excerpt(&full);
+        assert!(shown.starts_with("FIRST") && shown.ends_with("LAST"), "{shown:.80}");
+        assert!(shown.contains("characters in the middle are not shown"));
+        assert!(shown.chars().count() < EXCERPT_CHARS + 200);
+    }
 
     #[test]
     fn a_file_name_cannot_leave_the_inbox() {

@@ -1487,6 +1487,48 @@ impl Agent {
         Err(format!("unknown control action: {action}"))
     }
 
+    /// Has a message of his had its answer yet? Routine upkeep notices wait
+    /// for that, so a new install does not open with talk of disks and backups.
+    pub fn has_answered_him(&self) -> bool {
+        const KEY: &str = "first_answer_sent";
+        let store = &self.shared.store;
+        if store.kv_get(KEY).ok().flatten().is_some() {
+            return true;
+        }
+        let rows = store.history(CHAT_SESSION, 200).unwrap_or_default();
+        let answered = rows
+            .iter()
+            .skip_while(|r| r.role != "user")
+            .any(|r| r.role == "assistant");
+        if answered {
+            let _ = store.kv_set(KEY, "1");
+        }
+        answered
+    }
+
+    /// The disk and backup notices due at start. `false` while they wait for
+    /// his first answer; ask again later.
+    pub async fn say_upkeep_boot(&self, disk_warn_percent: i64) -> bool {
+        if !self.has_answered_him() {
+            return false;
+        }
+        let store = self.shared.store.as_ref();
+        let data_dir = store.data_dir().to_path_buf();
+        let disk = stick_upkeep::diskguard::boot_line(store, &data_dir, disk_warn_percent);
+        let backup = stick_store::backup::boot_line(
+            store,
+            &data_dir,
+            self.shared.clock.now_unix(),
+            stick_store::backup::STALE_DAYS,
+        );
+        for line in [disk, backup] {
+            if !line.is_empty() {
+                let _ = autonomous_say_inner(&self.shared, &line, "safety", None, None).await;
+            }
+        }
+        true
+    }
+
     /// Gate and send an autonomous message through quiet hours (reminders and
     /// answers are never held; failures/money/safety explain why they broke through).
     pub async fn autonomous_say(
@@ -8172,6 +8214,35 @@ mod jobs_memory_tests {
         let new = store.recent_tasks(5).unwrap().iter().map(|t| t.id).max().unwrap();
         assert_ne!(new, old, "the job was not run again");
         assert!(task_is_restricted(&agent.shared, new));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn upkeep_notices_wait_for_his_first_answer() {
+        let dir = std::env::temp_dir().join(format!("stick-upkeepwait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let channel = Arc::new(CaptureChannel {
+            sent: Mutex::new(Vec::new()),
+        });
+        let agent = Agent::new(
+            20,
+            store,
+            Arc::new(SeqProvider::new(vec![resp_text("The shop shuts at nine tonight.")])),
+            channel.clone(),
+            Arc::new(FakeClock::new(1_766_664_000.0)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        // A full disk and no backup at all: both would be said at once.
+        assert!(!agent.say_upkeep_boot(0).await);
+        assert!(channel.sent.lock().unwrap().is_empty());
+        agent.handle_app_message("when does the shop shut?", Some(1)).await;
+        assert!(agent.say_upkeep_boot(0).await);
+        let sent = channel.sent.lock().unwrap().clone();
+        assert!(sent[0].contains("shop shuts"), "{sent:?}");
+        assert!(sent.iter().skip(1).any(|m| m.starts_with("disk: ")), "{sent:?}");
+        assert!(sent.len() >= 3, "the backup notice too: {sent:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

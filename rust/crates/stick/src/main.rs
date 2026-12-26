@@ -28,7 +28,7 @@ use stick_safety::{consent, secondfactor, secrets};
 use stick_store::{backup, budget, rollup, usage, SqliteStore};
 use stick_telegram::{pairing, TelegramClient};
 use stick_upkeep::{
-    configguard, crashnote, dirlock, diskfull, diskguard, modes, pricing, providerenv, unitrecord,
+    configguard, crashnote, dirlock, diskfull, modes, pricing, providerenv, unitrecord,
 };
 use stick_web::{Egress, Policy};
 
@@ -956,24 +956,11 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                     if let Some(line) = stick_core::tz::problem(&tz_name) {
                         let _ = agent.autonomous_say(&line, "safety", None, None).await;
                     }
-                    let disk_boot =
-                        diskguard::boot_line(sqlite.as_ref(), &data_dir, disk_warn_percent);
-                    if !disk_boot.is_empty() {
-                        let _ = agent.autonomous_say(&disk_boot, "safety", None, None).await;
-                    }
                     let full_boot = diskfull::say_once(sqlite.as_ref());
                     if !full_boot.is_empty() {
                         let _ = agent.autonomous_say(&full_boot, "safety", None, None).await;
                     }
-                    let boot = backup::boot_line(
-                        sqlite.as_ref(),
-                        &data_dir,
-                        clock.now_unix(),
-                        backup::STALE_DAYS,
-                    );
-                    if !boot.is_empty() {
-                        let _ = agent.autonomous_say(&boot, "safety", None, None).await;
-                    }
+                    let mut upkeep_said = false;
                     let mut watched_at = 0.0;
                     loop {
                         if sd.is_set() {
@@ -981,6 +968,9 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                         }
                         let ts = clock.now_unix();
                         r.beat("jobs", ts);
+                        if !upkeep_said {
+                            upkeep_said = agent.say_upkeep_boot(disk_warn_percent).await;
+                        }
                         if watch_every_s > 0.0 && ts - watched_at >= watch_every_s {
                             watched_at = ts;
                             let settings = selfwatch::Settings {
@@ -990,7 +980,9 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                                 mem_pause_percent,
                             };
                             let signals = selfwatch::signals(&settings, sqlite.as_ref(), &prov, ts);
-                            let quiet = selfwatch::quiet_now(&tz_name, quiet_start, quiet_end, ts);
+                            // What can wait for quiet hours also waits for his first answer.
+                            let quiet = selfwatch::quiet_now(&tz_name, quiet_start, quiet_end, ts)
+                                || !agent.has_answered_him();
                             for line in selfwatch::step(sqlite.as_ref(), &signals, quiet) {
                                 let _ = agent.autonomous_say(&line, "safety", None, None).await;
                             }
