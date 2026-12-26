@@ -380,23 +380,15 @@ async fn build_batch(
     let mut commits: Vec<String> = Vec::new();
     let mut left: Vec<String> = Vec::new();
     let mut made = false;
-    // Last line of each file first would keep numbers true; instead the sweep
-    // is read again after every commit, and a finding is matched by content.
-    let mut shift: std::collections::HashMap<String, Vec<usize>> = Default::default();
-    for finding in findings.iter().take(wanted) {
-        let mut f = finding.clone();
-        // A fix that added a line above moved this one down by one.
-        f.line += shift
-            .get(&f.path)
-            .map(|at| at.iter().filter(|l| **l < finding.line).count())
-            .unwrap_or(0);
+    // No mechanical fix adds or removes a line, so the sweep's numbers hold.
+    for f in findings.iter().take(wanted) {
         let mut leave = |why: &str| {
             let why: String = why.chars().take(160).collect();
             left.push(format!(
                 "  {} - {}:{} - {why}",
                 f.class,
                 basename(&f.path),
-                finding.line
+                f.line
             ));
         };
         let path = PathBuf::from(&f.path);
@@ -428,7 +420,7 @@ async fn build_batch(
             "{class}: {name}\n\nFound by the sweep at {name}:{line}.\n\nWhy it matters: {cost}\n\nThe change: {why}\n",
             class = f.class,
             name = basename(&f.path),
-            line = finding.line,
+            line = f.line,
             cost = f.cost,
             why = change.why,
         );
@@ -449,9 +441,6 @@ async fn build_batch(
             }
         };
         made = true;
-        if change.new.matches('\n').count() > change.old.matches('\n').count() {
-            shift.entry(f.path.clone()).or_default().push(finding.line);
-        }
         let tested = match &said.tests {
             Some(t) if t.ran => "tests passed at this commit",
             Some(_) => "the test command could not be run, so nothing was run at this commit",
@@ -462,7 +451,7 @@ async fn build_batch(
             head.trim(),
             f.class,
             basename(&f.path),
-            finding.line
+            f.line
         ));
     }
 
