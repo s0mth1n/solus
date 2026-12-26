@@ -1444,3 +1444,61 @@ async fn a_short_question_is_answered_while_a_long_turn_runs() {
     let long = said.iter().position(|t| t.contains("summed up"));
     assert!(quick.is_some() && long.is_some() && quick < long, "{said:?}");
 }
+
+struct Hung;
+
+#[async_trait]
+impl Provider for Hung {
+    fn name(&self) -> &str {
+        "hung"
+    }
+    fn model(&self) -> &str {
+        "hung-1"
+    }
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        Ok(ChatResponse::default())
+    }
+}
+
+#[tokio::test]
+async fn a_hung_model_call_does_not_hold_the_chat_for_ever() {
+    let dir = TempDir::new("turncap");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(Hung) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_turn_limits(1, 1);
+    let turn = agent.process_batch(vec![InboundEvent {
+        update_id: 1,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(1),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: "sum up my week".to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    }]);
+    tokio::time::timeout(Duration::from_secs(20), turn)
+        .await
+        .expect("the turn must end by itself");
+    let said = channel.sent_texts();
+    assert!(said.iter().any(|t| t.contains("without finishing")), "{said:?}");
+}

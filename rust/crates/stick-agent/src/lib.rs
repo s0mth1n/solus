@@ -189,6 +189,8 @@ struct AgentShared {
     shell_network_unsandboxed: Option<bool>,
     shell_mem_mb: u64,
     shell_timeout_s: u64,
+    front_timeout_s: u64,
+    worker_timeout_s: u64,
     unconfined_refuse: bool,
     public_base_url: String,
     // Phase 5: timezone, quiet hours, memory pressure, heartbeat, brief, schedules, loops.
@@ -434,6 +436,8 @@ impl Agent {
             shell_network_unsandboxed: None,
             shell_mem_mb: 512,
             shell_timeout_s: 120,
+            front_timeout_s: 240,
+            worker_timeout_s: 1800,
             unconfined_refuse: true,
             public_base_url: String::new(),
             timezone: "UTC".to_string(),
@@ -695,6 +699,18 @@ impl Agent {
         inner.brief_enabled = enabled;
         inner.brief_hour = hour;
         inner.brief_minute = minute;
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        Self { shared }
+    }
+
+    /// The hard caps, in seconds, on one chat turn and on one background job.
+    pub fn with_turn_limits(self, front_s: u64, worker_s: u64) -> Self {
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_turn_limits must be called before cloning or running Agent")
+        });
+        inner.front_timeout_s = front_s.max(1);
+        inner.worker_timeout_s = worker_s.max(1);
         let shared = Arc::new(inner);
         rebind_ops(&shared);
         Self { shared }
@@ -2788,8 +2804,18 @@ impl Agent {
 
         let typing = Typing::start(Arc::clone(&self.shared.channel), ev.chat_id, ev.thread_id);
         let made: Arc<Mutex<Vec<String>>> = Arc::default();
-        let (raw_reply, stage) =
-            run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref(), &made).await;
+        let cap = self.shared.front_timeout_s;
+        let turn = run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref(), &made);
+        // One hung call must not hold every later message behind it.
+        let (raw_reply, stage) = tokio::time::timeout(Duration::from_secs(cap), turn)
+            .await
+            .unwrap_or_else(|_| {
+                let line = format!(
+                    "I stopped that after {} minutes without finishing it. Ask again, or ask me to do it in the background.",
+                    (cap / 60).max(1)
+                );
+                (line, "failed")
+            });
         let combined = match reading_prefix {
             Some(pfx) => format!("{pfx}\n{raw_reply}"),
             None => raw_reply,
@@ -3835,10 +3861,16 @@ async fn run_worker(
 
     let mut model_failed = false;
     let mut shrunk = false;
+    let job_started = shared.clock.now_unix();
+    let mut ran_out_of_time = false;
     for step in 0..shared.worker_max_steps {
         if is_stopped() {
             remove_worker_handle(&shared, task_id);
             return;
+        }
+        if shared.clock.now_unix() - job_started >= shared.worker_timeout_s as f64 {
+            ran_out_of_time = true;
+            break;
         }
         // Point D: drain steering notes before the next model call.
         if drain_worker_notes(
@@ -4144,7 +4176,9 @@ async fn run_worker(
         text
     } else {
         used_closing_turn = true;
-        let prompt = if model_failed {
+        let prompt = if ran_out_of_time {
+            "No more tool calls: this job has used all the time it is allowed. Write your final report with whatever you produced so far and say what is missing."
+        } else if model_failed {
             "The last model call failed. Write your final report with whatever you produced so far, and say that the model could not be reached and what is missing."
         } else if repeat.repeat_broken {
             "No more tool calls. You kept repeating the same call. Write your final report with whatever you produced so far and state what kept repeating and what is missing."

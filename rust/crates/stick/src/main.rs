@@ -682,6 +682,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         new_soft_interrupt_queue(),
     )
     .with_limits(cfg.front_max_steps, cfg.worker_max_steps, cfg.max_workers)
+    .with_turn_limits(cfg.front_timeout, cfg.worker_timeout)
     .with_timezone(cfg.timezone.clone())
     .with_auto_remember(cfg.auto_memory)
     .with_quiet_hours(cfg.quiet_start, cfg.quiet_end)
