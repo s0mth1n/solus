@@ -182,25 +182,27 @@ phone control. See `PORT.md`.
 - Pairing for unknown senders (approved from the phone app, which is left out).
 - Flight and price tables read cell by cell from a page.
 - Some of `Python`'s coding helpers: review findings and fixing them in a batch,
-  project map and score, pre-push review, code hygiene sweep, git worktrees,
-  the wasm tool.
-- Updating itself from chat, and the one-screen health report (`stick-ctl report`).
+  project map and score, pre-push review, git worktrees, the wasm tool.
+- Updating itself from chat (`stick-ctl health` and `doctor` report its health).
 - Speaking as your own Telegram account (userbot), lending tools to other agent
   programs (MCP server, agent-to-agent), the shared key gateway for several
   installs, and on-device search by meaning. All are off by default in `Python`.
 - The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
   V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
   working habits; V42, V46 and V49 name checks `Python` does not call either.
-- The `Python` backend is still on `main`. Its removal is ready on the branch
-  `work/rust-only` (tests and server build pass there); merging it is your
-  choice, because it drops the features listed above from `main` and the old
-  phone app no longer builds. `python-final` keeps the last state with `Python`.
-- Old branches: not yet sorted into keep or delete.
+- Old branches from the `Python` days hold fixes to code that is now gone; each
+  behaviour is being checked against `Rust`.
+
+## Python
+
+Removed from `main` on 26 Dec. The branch `python-final` keeps the last state
+with it, as the reference for anything still to port. The old phone app embedded
+that code, so it builds only from there.
 
 ## Numbers
 
 - Tests: 493 passing, 0 failing, from a clean checkout.
-- Code: about 138,000 lines of Rust; the Python it replaces is about 186,000.
+- Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
 
