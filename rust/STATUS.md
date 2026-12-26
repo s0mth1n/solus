@@ -182,6 +182,15 @@ About 250 functions were ported and nothing called them. The serious ones:
 | ✅ | A reminder for "in 2 hours" could fire immediately |
 | ✅ | "I'll tell you when it ends" after starting a command was sent back as an empty promise |
 
+## Seen with the real model and still wrong
+
+- A job asked to wait on a slow command can give up and report it unfinished.
+- "Why did you say that" still shows tool names and raw values.
+- "Saved" or "Done" said with no tool run is not caught (added, cancelled,
+  moved and marked are).
+- On a new install the disk and backup notices arrive before the first answer,
+  and the disk line's "cannot: the database" is unclear.
+
 ## Memory use (measured 26 Dec, this laptop)
 
 | | Rust | Python |
@@ -225,7 +234,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 599 passing, 0 failing.
+- Tests: 602 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy

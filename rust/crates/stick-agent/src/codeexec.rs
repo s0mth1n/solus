@@ -168,8 +168,17 @@ pub fn run(
         ));
     }
     let Some(interp) = sandbox::which_in(interp_name, sandbox::DEFPATH) else {
+        let there: Vec<&str> = ["python3", "node", "bash"]
+            .into_iter()
+            .filter(|n| sandbox::which_in(n, sandbox::DEFPATH).is_some())
+            .collect();
+        let instead = if there.is_empty() {
+            "No other interpreter is there either.".to_string()
+        } else {
+            format!("What is there: {}.", there.join(", "))
+        };
         return Err(format!(
-            "{interp_name} is not installed on this box, so nothing was run. Use python, node or bash, whichever is there."
+            "{interp_name} is not installed on this box, so nothing was run. {instead}"
         ));
     };
     if !net {
