@@ -279,10 +279,17 @@ fn a_fresh_install_is_paired_and_set_up_from_the_chat() {
     // Unpaired from the server, it asks for a new code and only that.
     b.stop();
     std::fs::remove_file(b.dir.join("data/owner.json")).unwrap();
+    // Listened for from before the start: a message redelivered after the kill
+    // may be answered first, and the notice is only sent once.
+    let before = b.tg.lock().unwrap().sent.len();
     b.start();
     let again = b.code();
     assert_ne!(again, code);
-    b.ask("stop", "no owner yet");
+    b.say(OWNER, "stop");
+    b.until("no owner yet", || {
+        let t = b.tg.lock().unwrap();
+        t.sent[before..].iter().any(|(c, s)| *c == OWNER && s.contains("no owner yet")).then_some(())
+    });
     b.ask(&again, "you are my owner now");
     b.ask("stop", "Nothing is running.");
 }
