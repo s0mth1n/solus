@@ -2241,3 +2241,29 @@ async fn why_is_answered_from_the_records() {
     assert!(said.starts_with("That was: \"The shop shuts at nine.\""), "{said}");
     assert!(said.contains("when does the shop shut?"), "{said}");
 }
+
+/// A file too big to send gets a link that serves that one file, for an hour.
+#[tokio::test]
+async fn a_file_link_serves_one_file_until_it_expires() {
+    let dir = TempDir::new("links");
+    let clock = Arc::new(FakeClock::new(1_766_700_000.0));
+    let (addr, _tok, store, _channel, _agent, api, handle) =
+        start_app_stack(dir.path(), Arc::new(StreamProvider::new(vec!["ok"])), Arc::clone(&clock)).await;
+    let file = dir.path().join("big.bin");
+    fs::write(&file, b"the whole file").unwrap();
+    let url = stick_integrations::filelinks::url(store.as_ref(), "https://box.example/", &file, "big.bin", 1_766_700_000.0)
+        .unwrap();
+    let line = format!("Could not send big.bin: open it here within the hour: {url} - that link is for this file only.");
+    assert_eq!(stick_safety::redact::redact(&line), line, "the link survives redaction");
+    let path = url.strip_prefix("https://box.example").unwrap();
+
+    let (status, head, body) = http_req(addr, "GET", path, &[], "").await;
+    assert_eq!(status, 200);
+    assert_eq!(body, "the whole file");
+    assert!(format!("{head:?}").contains("big.bin"), "{head:?}");
+    assert_eq!(http_req(addr, "GET", "/d/nope", &[], "").await.0, 404);
+    assert!(stick_integrations::filelinks::resolve(store.as_ref(), path.trim_start_matches("/d/"), 1_766_703_601.0).is_none());
+
+    api.stop();
+    handle.abort();
+}

@@ -707,6 +707,10 @@ impl AppApi {
         if is_consent_path(path) {
             return self.handle_consent(sock, &method, path, &headers, &body).await;
         }
+        // The link carries its own credential: a tap from a chat cannot send a header.
+        if let Some(token) = path.strip_prefix(crate::filelinks::PREFIX) {
+            return self.handle_download(sock, &method, token.trim_end_matches('/')).await;
+        }
         if headers.contains_key("origin") {
             return Err(HttpErr::new(403, "browser origin refused"));
         }
@@ -812,6 +816,28 @@ td,th{{border:1px solid #8884;padding:.25rem .5rem;text-align:left;font-size:.9r
             "Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n",
         )
         .await;
+        Ok(())
+    }
+
+    async fn handle_download(&self, sock: &mut TcpStream, method: &str, token: &str) -> Result<(), HttpErr> {
+        if method != "GET" && method != "HEAD" {
+            return Err(HttpErr::new(405, "method not allowed"));
+        }
+        let missing = || HttpErr::new(404, "not found");
+        let (path, name) =
+            crate::filelinks::resolve(self.store.as_ref(), token, self.clock.now_unix()).ok_or_else(missing)?;
+        let mut file = tokio::fs::File::open(&path).await.map_err(|_| missing())?;
+        let size = file.metadata().await.map_err(|_| missing())?.len();
+        let name: String = name.chars().map(|c| if c.is_control() || c == '"' || c == '\\' { '_' } else { c }).collect();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\n\
+             Content-Disposition: attachment; filename=\"{name}\"\r\nReferrer-Policy: no-referrer\r\n\
+             X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        );
+        // The headers are out after this, so a broken copy just ends the connection.
+        if sock.write_all(head.as_bytes()).await.is_ok() && method == "GET" {
+            let _ = tokio::io::copy(&mut file, sock).await;
+        }
         Ok(())
     }
 

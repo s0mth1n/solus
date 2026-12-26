@@ -17,5 +17,5 @@ stick-media.workspace = true
 stick-safety.workspace = true
 stick-web.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process", "fs"] }
 url = "2"

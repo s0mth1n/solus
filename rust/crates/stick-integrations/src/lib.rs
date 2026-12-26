@@ -7,6 +7,7 @@
 pub mod appapi;
 pub mod base64;
 pub mod browser;
+pub mod filelinks;
 pub mod google;
 pub mod home;
 pub mod imap;

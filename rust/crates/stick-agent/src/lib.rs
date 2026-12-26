@@ -5421,7 +5421,19 @@ async fn send_produced(
             Ok(path) if path.starts_with(&root) => match std::fs::metadata(&path) {
                 Ok(m) if !m.is_file() => Err("it is not a file".to_string()),
                 Ok(m) if m.len() == 0 => Err("it is empty".to_string()),
-                Ok(m) if m.len() > MAX_SEND => Err("it is over Telegram's 50 MB limit".to_string()),
+                // A link where the app is served from a public address.
+                Ok(m) if m.len() > MAX_SEND => {
+                    let link = shared.app_sink.as_ref().and_then(|_| {
+                        let now = shared.clock.now_unix();
+                        stick_integrations::filelinks::url(shared.store.as_ref(), &shared.public_base_url, &path, name, now)
+                    });
+                    Err(match link {
+                        Some(link) => format!(
+                            "it is over Telegram's 50 MB limit, so open it here within the hour: {link} - that link is for this file only"
+                        ),
+                        None => "it is over Telegram's 50 MB limit".to_string(),
+                    })
+                }
                 Ok(m) => {
                     size = m.len();
                     Ok(path)
