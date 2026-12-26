@@ -100,7 +100,7 @@ correctly. Nothing is called perfect.
 | ✅ | Old Python chats, memory and reminders carry over |
 | ✅ | A WhatsApp chat export you send is learned from after a card, as unconfirmed memory (tried with a real model) |
 | ✅ | A group you switch on gets answers when you @mention or reply to the bot there, with no tools and none of your memory (tried with a real model) |
-| ⬜ | Search by meaning: a question sharing no word with the fact can still miss |
+| 🟡 | Search by meaning: every fact is read while they are few; past that a light model picks the ones that answer (tried with 308 made-up facts) |
 | 🟡 | Nightly tidy-up of memory: it could never start until 26 Dec, now fixed; code tests only |
 | ✅ | "Tomorrow" and "next Friday" are stored with the real date beside your words |
 | ✅ | 20 sample corrections come out the same as in Python |
@@ -111,8 +111,9 @@ correctly. Nothing is called perfect.
 | 🟡 | On Sundays it names promises of yours open for over a week |
 | 🟡 | The five built-in how-to guides ship inside the binary (until 26 Dec, morning, they were missing) |
 
-How well facts are picked out of a message depends on the model, and no real
-model has been tried. The recall test is small (21 questions, invented).
+How well facts are picked out of a message depends on the model. Tried with one
+real model on made-up messages (recall, corrections, forgetting, forwarded text,
+passwords, a long chat); "what did I ask first?" was still answered wrongly.
 
 ## Tools
 
@@ -139,7 +140,6 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | Install script, systemd unit, rollback, database backup before replacing Python (tried into a temporary folder, not a real server) |
 | 🟡 | Disk guards, config rollback, crash notes, key rotation, folder permissions |
 | 🟡 | Weekly database backup, nightly clean-up, weekly usage summary (none of these ran until 26 Dec) |
-| ⬜ | Updating itself: it tells you the command to run on the server |
 | ⬜ | Trial run on your server with your bot |
 | 🟡 | Ask it to update itself: a card, then a root service pulls a root-owned checkout and rebuilds (run by hand in a container; the systemd trigger has never fired on a real server) |
 | 🟡 | With no owner set at install, it answers nobody until sent a one-time code from the server, then asks its setup questions in the chat |
