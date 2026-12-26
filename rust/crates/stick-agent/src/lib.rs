@@ -5260,6 +5260,8 @@ async fn run_worker(
         final_body = compose_stopped_line(None, last_tool_outcome.as_ref(), None);
     }
 
+    // Kept and sent as it will be read: no secret in either (VISION V71, V80).
+    let final_body = safe_redact::redact(&final_body).to_string();
     let files_json = serde_json::to_string(&produced).unwrap_or_else(|_| "[]".to_string());
     let now = shared.clock.now_unix();
     let _ = shared

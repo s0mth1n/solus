@@ -3067,3 +3067,63 @@ async fn a_bounced_answer_goes_through_the_same_checks() {
     let said = channel.sent_texts();
     assert!(said.iter().any(|t| t.contains("Nothing was sent")), "{said:?}");
 }
+
+/// Starts a job whose answer repeats a key it came across.
+struct LeaksKey(String);
+
+#[async_trait]
+impl Provider for LeaksKey {
+    fn name(&self) -> &str {
+        "leaks"
+    }
+    fn model(&self) -> &str {
+        "leaks"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let say = |t: String| ChatResponse { content: t, ..ChatResponse::default() };
+        if req.messages.iter().any(|m| m.content.starts_with("Task: ")) {
+            return Ok(say(format!("The config on disk has the key {} in it.", self.0)));
+        }
+        if req.messages.iter().any(|m| m.role == stick_core::types::Role::Tool) {
+            return Ok(say("Taking on: Read config.".to_string()));
+        }
+        Ok(ChatResponse {
+            tool_calls: vec![stick_core::types::ToolCall {
+                id: "d1".to_string(),
+                kind: "function".to_string(),
+                function: stick_core::types::ToolCallFunction {
+                    name: "delegate_task".to_string(),
+                    arguments: r#"{"title":"Read config","brief":"read the config"}"#.to_string(),
+                },
+            }],
+            ..ChatResponse::default()
+        })
+    }
+}
+
+/// VISION V71, V80: a job's answer is redacted before it is kept or sent.
+#[tokio::test]
+async fn a_key_in_a_jobs_answer_is_neither_sent_nor_kept() {
+    let tmp = TempDir::new("jobkey");
+    let store = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    // Put together here so no key-shaped literal sits in the tree.
+    let key = format!("{}{}", "sk-proj-", "Ab3dEf6h".repeat(6));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(LeaksKey(key.clone())) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_auto_remember(false);
+    agent.process_batch(vec![owner_says(1, "read the config and tell me what is in it")]).await;
+    assert!(agent.wait_for_workers(std::time::Duration::from_secs(10)).await);
+    let said = channel.sent_texts();
+    assert!(said.iter().any(|t| t.contains("The config on disk")), "{said:?}");
+    assert!(!said.iter().any(|t| t.contains(&key)), "{said:?}");
+    let kept: Vec<String> = store.recent_tasks(5).unwrap().into_iter().filter_map(|t| t.result).collect();
+    assert!(!kept.iter().any(|r| r.contains(&key)), "{kept:?}");
+}
