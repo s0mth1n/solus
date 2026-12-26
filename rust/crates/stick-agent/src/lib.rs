@@ -337,6 +337,7 @@ impl AgentOps for WeakAgentOps {
             return Err("agent is shutting down".to_string());
         };
         let old_title = stop_single_task(&shared, old_task_id, "stopped by owner (redirected)", false)?;
+        let restricted = task_is_restricted(&shared, old_task_id);
         let new_id = delegate_inner(
             Arc::clone(&shared),
             new_title,
@@ -344,7 +345,7 @@ impl AgentOps for WeakAgentOps {
             origin_msg,
             chat_id,
             thread_id,
-            false,
+            restricted,
             None,
         )?;
         Ok((old_title, new_id, new_title.to_string()))
@@ -1416,7 +1417,7 @@ impl Agent {
                 t.origin_msg,
                 owner,
                 None,
-                false,
+                task_is_restricted(&self.shared, id),
                 None,
             )?;
             return Ok(json!({ "ok": true, "id": new_id }));
@@ -2183,13 +2184,24 @@ impl Agent {
         for task in cut {
             let flag = format!("restart_resumed:{}", task.id);
             let tried = shared.store.kv_get(&flag).ok().flatten().is_some();
-            let why = match checkpoint::load_checked(shared.store.as_ref(), task.id) {
+            // Still queued (no free slot, or no memory): it never ran.
+            let queued = task.status == "waiting";
+            let saved = checkpoint::load_checked(shared.store.as_ref(), task.id);
+            if queued && saved.is_err() {
+                let _ = shared.store.task_set_status(task.id, "parked", Some("restart"));
+                if resume_with(Arc::clone(shared), task.id, owner, None, "").is_ok() {
+                    continue;
+                }
+            }
+            let why = match saved {
                 Ok(c) if !c.inflight.is_empty() => format!(
                     "it was in the middle of sending something ({}), so I did not redo it; check whether it went",
                     c.inflight.join(", ")
                 ),
-                Ok(c) if !tried => {
-                    let _ = shared.store.kv_set(&flag, "1");
+                Ok(c) if queued || !tried => {
+                    if !queued {
+                        let _ = shared.store.kv_set(&flag, "1");
+                    }
                     let _ = shared.store.task_set_status(task.id, "parked", Some("restart"));
                     let note = format!(
                         "\n\nThe box restarted part-way through this job. What was already done:\n{}\nCarry on from there. Do not repeat anything that already sent or changed something.",
@@ -2781,7 +2793,7 @@ impl Agent {
                     ev.message_id,
                     ev.chat_id,
                     ev.thread_id,
-                    false,
+                    task_is_restricted(&self.shared, redir.task_id),
                     None,
                 ) {
                     Ok(id) if task_is_held(&self.shared, id) => format!(
@@ -3188,6 +3200,12 @@ fn delegate_inner(
         .task_create(title, brief, origin_msg, depth, parent_id, now)
         .map_err(|e| e.to_string())?;
     shellrun::revive_scope(&format!("task:{task_id}"));
+    // Fewer rights go with the job, and to every job it starts.
+    let role_restricted =
+        role_restricted || parent_id.is_some_and(|p| task_is_restricted(&shared, p));
+    if role_restricted {
+        let _ = shared.store.kv_set(&restricted_key(task_id), "1");
+    }
     if let Some(why) = &held {
         let _ = shared.store.task_set_status(task_id, "waiting", Some(why));
         let _ = shared.store.task_note_add(task_id, why, "wait", now);
@@ -3247,6 +3265,15 @@ fn delegate_inner(
     Ok(task_id)
 }
 
+fn restricted_key(task_id: i64) -> String {
+    format!("task_restricted:{task_id}")
+}
+
+/// Was this job started with fewer rights (a webhook, a limited goal)?
+fn task_is_restricted(shared: &AgentShared, task_id: i64) -> bool {
+    matches!(shared.store.kv_get(&restricted_key(task_id)), Ok(Some(v)) if !v.is_empty())
+}
+
 fn task_is_held(shared: &AgentShared, task_id: i64) -> bool {
     matches!(shared.store.task_get(task_id), Ok(Some(row)) if row.status == "waiting")
 }
@@ -3296,6 +3323,7 @@ fn resume_with(
     let title_owned = row.title.clone();
     let brief_owned = format!("{}{note}", row.brief);
     let origin_msg = row.origin_msg;
+    let role_restricted = task_is_restricted(&shared, task_id);
 
     let shared_c = Arc::clone(&shared);
     let wi_c = worker_interrupt.clone();
@@ -3311,7 +3339,7 @@ fn resume_with(
             origin_msg,
             chat_id,
             thread_id,
-            false,
+            role_restricted,
             start_stop_gen,
             wi_c,
             wsq_c,

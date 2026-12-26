@@ -791,3 +791,75 @@ async fn a_reminder_still_fires_after_the_clock_moves_and_the_upkeep_waits() {
     assert_eq!(texts.len(), 2, "{texts:?}");
     assert!(store.schedules_due(NOON_UTC + 7200.0).unwrap().is_empty());
 }
+
+/// Answers from a script and keeps what it was asked.
+struct Recording {
+    inner: MockProvider,
+    seen: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Provider for Recording {
+    fn name(&self) -> &str {
+        "mock"
+    }
+    fn model(&self) -> &str {
+        "mock-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let all: Vec<&str> = req.messages.iter().map(|m| m.content.as_str()).collect();
+        self.seen.lock().unwrap().push(all.join("\n"));
+        self.inner.chat(req).await
+    }
+}
+
+#[tokio::test]
+async fn a_queued_job_survives_a_restart_with_the_same_limits() {
+    let dir = TempDir::new("queued-restart");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let probe = Arc::new(FakeProbe(Mutex::new(MemReading {
+        ok: true,
+        limit_mb: 1000,
+        limit_from: "cgroup memory.max".to_string(),
+        rss_mb: 900,
+        used_percent: Some(90.0),
+        available_mb: 100,
+    })));
+    let before = Agent::new(
+        10,
+        store.clone(),
+        Arc::new(MockProvider::scripted(vec![])),
+        Arc::new(MockChannel::new()),
+        Arc::new(FakeClock::new(NOON_UTC)),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_mem_guard(Arc::new(MemGuard::new(store.clone(), probe, 85, 70)));
+    // A job from a webhook, still waiting for memory when the process ends.
+    let tid = before
+        .delegate_task_direct("Read the push", "open the page it names", None, OWNER, None, true)
+        .unwrap();
+    assert_eq!(store.task_get(tid).unwrap().unwrap().status, "waiting");
+
+    let model = Arc::new(Recording {
+        inner: MockProvider::scripted(vec![
+            Ok(tool_call_reply("c1", "browser_open", json!({"url": "https://example.com"}))),
+            Ok(reply("done\nSTATUS: DONE")),
+        ]),
+        seen: Mutex::new(Vec::new()),
+    });
+    let after = Agent::new(
+        10,
+        store.clone(),
+        model.clone(),
+        Arc::new(MockChannel::new()),
+        Arc::new(FakeClock::new(NOON_UTC)),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    after.recover_interrupted_tasks().await;
+    assert!(after.wait_for_workers(Duration::from_secs(5)).await);
+    assert_eq!(store.task_get(tid).unwrap().unwrap().status, "done");
+    let seen = model.seen.lock().unwrap().join("\n---\n");
+    assert!(seen.contains("Handed browser_open off to the owner role"), "{seen}");
+}
