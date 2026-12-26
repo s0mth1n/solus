@@ -530,4 +530,17 @@ mod tests {
         assert!(child.wait().unwrap().success());
         assert_eq!(fs::read_to_string(d.join("seen")).unwrap(), "a b c d\n");
     }
+
+    #[test]
+    fn a_git_file_pointing_elsewhere_gets_no_hook() {
+        let outside = repo("elsewhere");
+        let inside = std::env::temp_dir().join(format!("stick-pp-gitfile-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&inside);
+        fs::create_dir_all(&inside).unwrap();
+        fs::write(inside.join(".git"), format!("gitdir: {}\n", outside.join(".git").display())).unwrap();
+        let said = install(&inside, Path::new("/opt/stick/stick")).unwrap_err();
+        assert!(said.contains("leads to another repository"), "{said}");
+        assert!(!outside.join(".git/hooks/pre-push").exists());
+        let _ = fs::remove_dir_all(&inside);
+    }
 }
