@@ -1730,3 +1730,46 @@ async fn a_message_reaches_the_code_helper_tools_through_a_worker() {
     let mapped = mapped.lock().unwrap().clone();
     assert!(mapped.contains("files") || mapped.contains("empty"), "{mapped}");
 }
+
+/// A shell that only counts what it was asked to run.
+struct SlowShell(Arc<Mutex<Vec<String>>>);
+
+#[async_trait]
+impl Tool for SlowShell {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "shell".to_string(),
+            description: "Run a command.".to_string(),
+            parameters: json!({"type": "object", "properties": {"command": {"type": "string"}}}),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cmd = args["command"].as_str().unwrap_or_default().to_string();
+        self.0.lock().unwrap().push(cmd);
+        Ok(ToolOutput::ok("(no output)"))
+    }
+}
+
+#[tokio::test]
+async fn a_job_can_wait_on_a_slow_command_by_asking_again() {
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(FakeProvider::scripted(vec![
+        call_resp_action("w1", "shell", json!({"command": "sleep 30"})),
+        call_resp_action("w2", "shell", json!({"command": "sleep 30"})),
+        call_resp_action("w3", "shell", json!({"command": "sleep 30"})),
+        ScriptAction::Reply(text_resp("banana\nSTATUS: DONE")),
+    ]));
+    let (_dir, store, _tg, agent) = make_harness("slow_wait", Arc::clone(&provider)).await;
+    let agent = agent.with_worker_tool(Arc::new(SlowShell(Arc::clone(&ran))));
+    let tid = agent
+        .delegate_task_direct("Wait", "run sleep 90, then say banana", Some(1), OWNER, None, false)
+        .unwrap();
+    assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+    assert_eq!(ran.lock().unwrap().len(), 3, "every wait really ran");
+    assert_eq!(store.task_get(tid).unwrap().unwrap().status, "done");
+}

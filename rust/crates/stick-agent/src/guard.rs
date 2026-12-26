@@ -61,6 +61,8 @@ pub enum RepeatVerdict {
 pub struct RepeatGuard {
     succeeded: HashMap<String, usize>,
     page_epoch: usize,
+    /// Moves on each wait, so looking again afterwards is a new call.
+    wait_epoch: usize,
     pub repeat_broken: bool,
     pub last_repeated_tool: Option<String>,
 }
@@ -74,12 +76,19 @@ impl RepeatGuard {
         let canon = canonical_json(raw_args);
         if name.starts_with("browser_") || name.starts_with("phone_") {
             format!("{name}:{canon}@{}", self.page_epoch)
+        } else if passes_time(name, raw_args) == Some(false) {
+            format!("{name}:{canon}@w{}", self.wait_epoch)
         } else {
             format!("{name}:{canon}")
         }
     }
 
     pub fn check_before_call(&mut self, name: &str, raw_args: &str) -> RepeatVerdict {
+        // Waiting again for something slow is not being stuck; the step and
+        // time limits still end a run that only ever waits.
+        if passes_time(name, raw_args) == Some(true) {
+            return RepeatVerdict::Allow;
+        }
         let k = self.key(name, raw_args);
         match self.succeeded.get_mut(&k) {
             None => RepeatVerdict::Allow,
@@ -103,6 +112,10 @@ impl RepeatGuard {
         if !ok {
             return;
         }
+        if passes_time(name, raw_args) == Some(true) {
+            self.wait_epoch += 1;
+            return;
+        }
         let k = self.key(name, raw_args);
         self.succeeded.entry(k).or_insert(0);
         if name.starts_with("browser_") && !BROWSER_READS.contains(&name) {
@@ -111,6 +124,39 @@ impl RepeatGuard {
             self.page_epoch += 1;
         }
     }
+}
+
+/// A shell command that only waits and looks: `Some(true)` when it sleeps,
+/// `Some(false)` when it only looks, `None` for anything that does more.
+fn passes_time(name: &str, raw_args: &str) -> Option<bool> {
+    if name != "shell" {
+        return None;
+    }
+    let args: Value = serde_json::from_str(raw_args).ok()?;
+    let mut cmd = args.get("command")?.as_str()?.to_string();
+    for harmless in ["2>&1", "2>/dev/null", ">/dev/null", "&>/dev/null"] {
+        cmd = cmd.replace(harmless, " ");
+    }
+    if cmd.contains('>') || cmd.contains('`') || cmd.contains("$(") {
+        return None;
+    }
+    let mut sleeps = false;
+    let mut looks = false;
+    for part in cmd.split([';', '&', '|', '\n']) {
+        let word = part
+            .split_whitespace()
+            .find(|w| !matches!(*w, "while" | "until" | "do" | "then" | "if" | "else" | "!"));
+        match word {
+            None | Some("done" | "fi") => {}
+            Some("sleep" | "wait") => sleeps = true,
+            Some(
+                "cat" | "ls" | "ps" | "tail" | "head" | "pgrep" | "jobs" | "date" | "echo" | "printf"
+                | "grep" | "stat" | "wc" | "test" | "[" | "true" | "false" | ":" | "pwd" | "cd",
+            ) => looks = true,
+            Some(_) => return None,
+        }
+    }
+    (sleeps || looks).then_some(sleeps)
 }
 
 /// Canonicalize JSON arguments so object key order does not defeat RepeatGuard.
@@ -1549,6 +1595,28 @@ mod tests {
             "Notion vs Obsidian comparison PDF",
             "compare notion and obsidian for notes"
         ));
+    }
+
+    #[test]
+    fn waiting_and_looking_again_is_not_a_stuck_repeat() {
+        let mut g = RepeatGuard::new();
+        let nap = r#"{"command":"sleep 30"}"#;
+        let look = r#"{"command":"cat out.txt 2>/dev/null"}"#;
+        for _ in 0..4 {
+            assert_eq!(g.check_before_call("shell", nap), RepeatVerdict::Allow);
+            g.record_outcome("shell", nap, true);
+            assert_eq!(g.check_before_call("shell", look), RepeatVerdict::Allow);
+            g.record_outcome("shell", look, true);
+        }
+        // Looking twice with no wait between is still the same call.
+        assert!(matches!(g.check_before_call("shell", look), RepeatVerdict::AlreadyRan(_)));
+        // A sleep does not excuse doing something over and over.
+        let acts = r#"{"command":"sleep 1; rm scratch.txt"}"#;
+        let writes = r#"{"command":"sleep 1; echo x >> log"}"#;
+        for cmd in [acts, writes] {
+            g.record_outcome("shell", cmd, true);
+            assert!(matches!(g.check_before_call("shell", cmd), RepeatVerdict::AlreadyRan(_)), "{cmd}");
+        }
     }
 
     #[test]

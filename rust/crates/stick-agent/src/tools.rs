@@ -2358,7 +2358,10 @@ impl Tool for ShellTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "shell".to_string(),
-            description: "Run a shell command inside the sandboxed job folder.".to_string(),
+            description: format!(
+                "Run a shell command inside the sandboxed job folder. The call returns only when the command has finished, so run a slow one directly, never with & or nohup, and set timeout_s above the time it needs. The longest one call can take is {} seconds; to wait longer, sleep in several calls.",
+                self.cfg.timeout_s
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
