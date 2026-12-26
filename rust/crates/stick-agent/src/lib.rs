@@ -67,6 +67,7 @@ mod tools_people;
 mod tools_owner;
 mod tools_browser;
 mod tools_code;
+mod tools_fix;
 mod cmdrecord;
 mod workstate;
 mod front_surface;

@@ -1,14 +1,13 @@
 //! Code tools ported from `backend/stick` one at a time.
 //! `review_code`, `review_change`, `export_patch`, `verify_code`,
-//! `project_map`, `worktree`, `review_conventions`, `fix_finding`,
-//! `fix_change_finding`, `fix_batch`, `hygiene_sweep`, `hygiene_fix`,
-//! `hygiene_gate`.
+//! `project_map`, `worktree`, `review_conventions`, `hygiene_sweep`,
+//! `hygiene_gate`. The fixes are in `tools_fix`.
 
 #![deny(unsafe_code)]
 
 use crate::tools_approval::{looks_secret, str_arg};
 use crate::tools_files::resolve_tool_path;
-use crate::{codepatch, repo, AgentShared, WeakAgentOps};
+use crate::{codepatch, repo, AgentShared};
 use async_trait::async_trait;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -98,11 +97,11 @@ pub(crate) fn review_file_findings(path: &Path) -> Vec<CodeFinding> {
         .collect()
 }
 
-struct ReviewReport {
+pub(crate) struct ReviewReport {
     what: String,
     files: Vec<String>,
     skipped: Vec<String>,
-    findings: Vec<CodeFinding>,
+    pub(crate) findings: Vec<CodeFinding>,
     text: String,
 }
 
@@ -242,7 +241,7 @@ fn from_patch(text: &str, label: &str) -> Vec<(String, usize, String)> {
     out
 }
 
-fn review_target(target: Option<&Path>, diff_text: &str) -> ReviewReport {
+pub(crate) fn review_target(target: Option<&Path>, diff_text: &str) -> ReviewReport {
     if !diff_text.trim().is_empty() {
         let pieces = from_patch(diff_text, "the diff");
         let mut per_file: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
@@ -710,10 +709,10 @@ fn review_file_text(text: &str, path: &str) -> Vec<CodeFinding> {
         .collect()
 }
 
-struct ChangeReport {
+pub(crate) struct ChangeReport {
     what: String,
-    files: Vec<String>,
-    findings: Vec<CodeFinding>,
+    pub(crate) files: Vec<String>,
+    pub(crate) findings: Vec<CodeFinding>,
     text: String,
 }
 
@@ -1258,8 +1257,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         let tool: Arc<dyn Tool> = Arc::new(HygieneTool { gate, deny_cfg: shared.deny_cfg.clone() });
         shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner()).register(tool);
     }
-    let _broker: Arc<dyn crate::tools::ApprovalBroker> =
-        Arc::new(WeakAgentOps(Arc::downgrade(shared)));
+    crate::tools_fix::register(shared);
     let tool: Arc<dyn Tool> = Arc::new(ReviewCodeTool::new(shared.deny_cfg.clone()));
     shared
         .front_tools
