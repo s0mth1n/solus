@@ -31,6 +31,55 @@ fn learned_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("skills").join("learned")
 }
 
+/// The how-to guides that ship with Stick, rewritten on every start so they
+/// stay current. His own skills live in other folders.
+pub(crate) fn seed_bundled(data_dir: &Path) {
+    const BUNDLED: [(&str, &str); 5] = [
+        ("code", include_str!("../skills/code.md")),
+        ("compare", include_str!("../skills/compare.md")),
+        ("document", include_str!("../skills/document.md")),
+        ("product-prices", include_str!("../skills/product-prices.md")),
+        ("research", include_str!("../skills/research.md")),
+    ];
+    let dir = bundled_dir(data_dir);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for (name, text) in BUNDLED {
+        let path = dir.join(format!("{name}.md"));
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+}
+
+/// The shipped guides named for a job, with the price-research rules in full
+/// when the job is about a product or a price.
+pub(crate) fn guides_for(data_dir: &Path, task: &str) -> String {
+    static PRODUCT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let product = PRODUCT.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(prices?|pricing|costs?|specs?|specifications?|launch(?:ed)?|release[ds]?|compare|comparison|vs\.?|versus|review|iphone|galaxy|pixel|oneplus|phone|laptop|tv|buy)\b",
+        )
+        .expect("fixed pattern")
+    });
+    let dir = bundled_dir(data_dir);
+    let (mut names, mut prices) = (Vec::new(), String::new());
+    for name in ["code", "compare", "document", "product-prices", "research"] {
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("{name}.md"))) else { continue };
+        let about = text.lines().find_map(|l| l.strip_prefix("description:")).unwrap_or("").trim();
+        names.push(format!("- {name}: {about}"));
+        if name == "product-prices" && product.is_match(task) {
+            let body = text.splitn(3, "---").nth(2).unwrap_or("");
+            prices = format!("\n\n{}", body.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("Task guides available (load with skill_read):\n{}{prices}", names.join("\n"))
+}
+
 fn bundled_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("skills").join("bundled")
 }
@@ -970,5 +1019,20 @@ mod draft_tests {
         // Drafts are not skills until he approves them.
         assert!(!learned_dir(&dir).join("compare-solar-quotes.md").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod bundled_tests {
+    #[test]
+    fn the_shipped_guides_are_written_out_and_named_for_a_job() {
+        let dir = std::env::temp_dir().join(format!("stick-bundled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        super::seed_bundled(&dir);
+        let plain = super::guides_for(&dir, "tidy my notes");
+        assert!(plain.contains("- research: Research a question with real sources"), "{plain}");
+        assert!(!plain.contains("Your own memory of products"), "{plain}");
+        assert!(super::guides_for(&dir, "what is the iphone price").contains("Your own memory of products"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

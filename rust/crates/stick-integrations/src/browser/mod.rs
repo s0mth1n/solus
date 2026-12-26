@@ -89,28 +89,51 @@ pub fn find_chromium() -> Option<PathBuf> {
     find_chromium_in_path(&std::env::var_os("PATH").unwrap_or_default())
 }
 
-/// Derive a cookie/profile isolation key for a URL host (minus leading `www.`).
-pub fn site_key(url: &str) -> String {
-    let host = stick_web::host_of(url);
-    let trimmed = host.strip_prefix("www.").unwrap_or(&host).to_ascii_lowercase();
-    if trimmed.is_empty() {
-        return "default".to_string();
-    }
-    let parts: Vec<&str> = trimmed.split('.').collect();
-    if parts.len() >= 3 {
-        let last2 = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
-        if matches!(
-            last2.as_str(),
-            "co.uk" | "org.uk" | "ac.uk" | "co.in" | "org.in" | "com.au" | "co.jp" | "com.br"
-        ) {
-            return format!("{}.{last2}", parts[parts.len() - 3]);
+/// The public suffix list (MPL 2.0, shipped unmodified): which endings are
+/// shared by unrelated owners.
+const SUFFIX_LIST: &str = include_str!("../../data/public_suffix_list.dat");
+
+/// The length in labels of the longest public suffix of `labels`, or 0 when no
+/// rule matches. An exception rule beats every rule; a wildcard covers one
+/// label under it.
+fn public_suffix_len(labels: &[&str]) -> usize {
+    static RULES: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        SUFFIX_LIST.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect()
+    });
+    let mut best = 0;
+    for i in 0..labels.len() {
+        let tail = labels[i..].join(".");
+        if rules.contains(format!("!{tail}").as_str()) {
+            return labels.len() - i - 1;
+        }
+        if rules.contains(tail.as_str()) {
+            best = best.max(labels.len() - i);
+        }
+        if i > 0 && rules.contains(format!("*.{tail}").as_str()) {
+            best = best.max(labels.len() - i + 1);
         }
     }
-    if parts.len() >= 2 {
-        format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1])
-    } else {
-        trimmed
+    best
+}
+
+/// The site a URL belongs to, and so which cookie jar it gets: the registrable
+/// domain. A host the list cannot place keys on itself (less `www.`), which
+/// splits jars rather than sharing one.
+pub fn site_key(url: &str) -> String {
+    let host = stick_web::host_of(url).trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return "default".to_string();
     }
+    let labels: Vec<&str> = host.split('.').filter(|l| !l.is_empty()).collect();
+    let numeric = labels.last().is_some_and(|l| l.chars().all(|c| c.is_ascii_digit()));
+    if !numeric && !host.contains(':') {
+        let suffix = public_suffix_len(&labels);
+        if suffix > 0 && labels.len() > suffix {
+            return labels[labels.len() - suffix - 1..].join(".");
+        }
+    }
+    host.strip_prefix("www.").filter(|rest| rest.contains('.')).unwrap_or(&host).to_string()
 }
 
 pub fn site_profile_dir(base_dir: &Path, url: &str) -> PathBuf {
@@ -1569,4 +1592,25 @@ pub fn allowed_upload_path(path: &str, upload_roots: &[PathBuf]) -> Result<PathB
         }
     }
     Err("that file is outside the folders Stick may upload from".to_string())
+}
+
+#[cfg(test)]
+mod site_key_tests {
+    use super::site_key;
+
+    #[test]
+    fn unrelated_owners_never_share_a_jar() {
+        for (url, key) in [
+            ("https://accounts.google.com/x", "google.com"),
+            ("https://www.bbc.co.uk/", "bbc.co.uk"),
+            ("https://a.github.io/", "a.github.io"),
+            ("https://b.github.io/", "b.github.io"),
+            ("https://shop.example.co.ke/", "example.co.ke"),
+            ("http://192.168.1.5/", "192.168.1.5"),
+            ("http://10.0.1.5/", "10.0.1.5"),
+            ("http://localhost:8080/", "localhost"),
+        ] {
+            assert_eq!(site_key(url), key, "{url}");
+        }
+    }
 }

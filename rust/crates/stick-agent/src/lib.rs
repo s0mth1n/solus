@@ -4004,7 +4004,8 @@ async fn run_worker(
 
     let skill_ctx =
         stick_knowledge::curator::context_for(shared.store.as_ref(), &brief, 3);
-    let context = format!("{WORKER_TOOL_HINTS}\n\n{skill_ctx}");
+    let guides = tools_skills::guides_for(shared.store.data_dir(), &format!("{title} {brief}"));
+    let context = format!("{WORKER_TOOL_HINTS}\n\n{guides}\n\n{skill_ctx}");
     let worker_sys = stick_knowledge::prompts::worker_system(&brief, context.trim_end());
     let mut messages = vec![
         Message::system(worker_sys),
