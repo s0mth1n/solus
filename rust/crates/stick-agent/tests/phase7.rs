@@ -1915,3 +1915,62 @@ async fn a_quiet_chat_is_folded_once_at_the_cache_edge() {
     assert!(agent.idle_fold().await);
     assert!(!agent.idle_fold().await, "once per quiet stretch");
 }
+
+/// A note about a person comes in when the message names them, not otherwise.
+#[tokio::test]
+async fn a_note_comes_in_when_the_message_touches_it() {
+    struct Seen(std::sync::Mutex<Vec<String>>);
+    #[async_trait]
+    impl Provider for Seen {
+        fn name(&self) -> &str {
+            "seen"
+        }
+        fn model(&self) -> &str {
+            "seen-1"
+        }
+        async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+            let system = req.messages.first().map(|m| m.content.clone()).unwrap_or_default();
+            self.0.lock().unwrap().push(system);
+            Ok(ChatResponse { content: "Noted.".to_string(), ..ChatResponse::default() })
+        }
+    }
+    let dir = TempDir::new("notes");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    std::fs::write(dir.path().join("PEOPLE.md"), "# People\n- Meera prefers calls before noon\n").unwrap();
+    let provider = Arc::new(Seen(std::sync::Mutex::new(Vec::new())));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let ask = |mid: i64, text: &str| InboundEvent {
+        update_id: mid,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    let note = "Meera prefers calls before noon";
+    agent.process_batch(vec![ask(1, "draft a message for Meera about the plan")]).await;
+    assert!(provider.0.lock().unwrap().iter().any(|s| s.contains(note)));
+    provider.0.lock().unwrap().clear();
+    agent.process_batch(vec![ask(2, "what rhymes with orange")]).await;
+    assert!(provider.0.lock().unwrap().iter().all(|s| !s.contains(note)));
+}

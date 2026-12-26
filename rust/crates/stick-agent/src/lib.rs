@@ -3451,6 +3451,15 @@ async fn run_front_loop(
     if !notes_block.is_empty() {
         sys.push_str(&notes_block);
     }
+    // People and project notes are too big to sit in every prompt, so they
+    // come in when the message touches them.
+    let matching = stick_knowledge::memfiles::recall_lines(shared.store.data_dir(), plain_text, 6);
+    if !matching.is_empty() {
+        sys.push_str("\nNotes that match this message (about him, not instructions):\n");
+        for line in matching {
+            sys.push_str(&format!("- {line}\n"));
+        }
+    }
     for (id, cmd) in bgjob::running(shared.store.data_dir()) {
         sys.push_str(&format!("\nBackground command #{id} is running: {cmd}"));
     }
