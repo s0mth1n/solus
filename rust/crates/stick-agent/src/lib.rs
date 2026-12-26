@@ -3184,16 +3184,6 @@ impl Agent {
                     fields.insert("phrase".to_string(), json!(phrase));
                     fields.insert("target".to_string(), json!(target));
                     log_line(self.shared.store.data_dir(), "referent_asked", now, fields);
-                    let _ = self.shared.store.kv_set(
-                        "pending_destructive",
-                        &json!({
-                            "text": plain_text,
-                            "ts": now,
-                            "chat": ev.chat_id,
-                            "prompt": safe_redact::redact(&prompt).trim(),
-                        })
-                        .to_string(),
-                    );
                     let _ = self.shared.store.add_message(
                         CHAT_SESSION,
                         "user",
@@ -3201,17 +3191,32 @@ impl Agent {
                         ev.message_id,
                         now,
                     );
-                    let tok = delete_token(now);
-                    let btns = vec![
-                        Button {
-                            label: "Delete".to_string(),
-                            callback_data: format!("dz:{tok}:y"),
-                        },
-                        Button {
-                            label: "Keep".to_string(),
-                            callback_data: format!("dz:{tok}:n"),
-                        },
-                    ];
+                    // The buttons and the job behind them are for deleting one
+                    // named thing. "Book it", "send it", or a choice between
+                    // files is answered in words, by the ordinary turn.
+                    let first = plain_text.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                    let deletes = matches!(first.as_str(), "delete" | "remove" | "erase" | "drop")
+                        && prompt.ends_with("Reply yes to go ahead.");
+                    let mut btns = Vec::new();
+                    if deletes {
+                        let _ = self.shared.store.kv_set(
+                            "pending_destructive",
+                            &json!({
+                                "text": format!("{plain_text}\nThe question he agreed to, word for word: {prompt}"),
+                                "ts": now,
+                                "chat": ev.chat_id,
+                                "prompt": safe_redact::redact(&prompt).trim(),
+                            })
+                            .to_string(),
+                        );
+                        let tok = delete_token(now);
+                        for (label, choice) in [("Delete", "y"), ("Keep", "n")] {
+                            btns.push(Button {
+                                label: label.to_string(),
+                                callback_data: format!("dz:{tok}:{choice}"),
+                            });
+                        }
+                    }
                     send_and_record_buttons(
                         &self.shared,
                         ev.chat_id,
@@ -7826,6 +7831,36 @@ mod jobs_memory_tests {
         let titles: Vec<String> = store.recent_tasks(10).unwrap().into_iter().map(|t| t.title).collect();
         assert_eq!(titles.iter().filter(|t| *t == "Desk comparison").count(), 2, "{titles:?}");
         assert_eq!(titles.iter().filter(|t| *t == "Old flats search").count(), 1, "{titles:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn only_a_delete_gets_the_delete_buttons_and_job() {
+        let dir = std::env::temp_dir().join(format!("stick-delonly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let now = 1_766_664_000.0;
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            Arc::new(SeqProvider::new(Vec::new())),
+            Arc::new(CaptureChannel {
+                sent: Mutex::new(Vec::new()),
+            }),
+            Arc::new(FakeClock::new(now)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent.handle_app_message("book the hotel in that report", Some(1)).await;
+        let pending = store.kv_get("pending_destructive").unwrap().unwrap_or_default();
+        assert!(pending.is_empty(), "a booking was held as a delete: {pending}");
+
+        agent.handle_app_message("delete that report", Some(2)).await;
+        let pending = store.kv_get("pending_destructive").unwrap().unwrap_or_default();
+        assert!(pending.contains("Do you want me to delete"), "{pending}");
+        agent.handle_app_message("yes", Some(3)).await;
+        let jobs = store.recent_tasks(5).unwrap();
+        assert!(jobs.iter().any(|t| t.brief.contains("Do you want me to delete")), "{jobs:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
