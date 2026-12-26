@@ -1686,3 +1686,47 @@ async fn test_v08_no_phone_or_desktop_control_tools_in_live_agent() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_message_reaches_the_code_helper_tools_through_a_worker() {
+    let offered = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mapped = Arc::new(Mutex::new(String::new()));
+    let (names_out, map_out) = (Arc::clone(&offered), Arc::clone(&mapped));
+    let provider = Arc::new(FakeProvider::with_handler(move |req| {
+        let answered = req.messages.iter().rev().find(|m| m.role == stick_core::Role::Tool);
+        if req.background {
+            names_out.lock().unwrap().extend(req.tools.iter().map(|t| t.name.clone()));
+            return match answered {
+                None => ScriptAction::Reply(call_resp(vec![("w1", "project_map", json!({}))])),
+                Some(m) => {
+                    *map_out.lock().unwrap() = format!("{:?}", m.content);
+                    ScriptAction::Reply(text_resp("Mapped it.\nSTATUS: DONE"))
+                }
+            };
+        }
+        if answered.is_none() {
+            return ScriptAction::Reply(call_resp(vec![(
+                "d1",
+                "delegate_task",
+                json!({"title": "Look over the project", "brief": "say what is in the folder"}),
+            )]));
+        }
+        ScriptAction::Reply(text_resp("Handed that off."))
+    }));
+    let (_dir, _store, _tg, agent) = make_harness("codehelpers", Arc::clone(&provider)).await;
+    agent
+        .process_batch(vec![msg(1, "what is in my project folder?")])
+        .await;
+    assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+
+    let offered = offered.lock().unwrap().clone();
+    for name in [
+        "fix_finding", "fix_change_finding", "hygiene_fix", "fix_batch", "wasm_tool",
+        "project_map", "worktree", "pre_push_review", "review_conventions",
+        "propose_conventions", "verify_code",
+    ] {
+        assert!(offered.iter().any(|n| n == name), "{name} is not offered: {offered:?}");
+    }
+    let mapped = mapped.lock().unwrap().clone();
+    assert!(mapped.contains("files") || mapped.contains("empty"), "{mapped}");
+}
