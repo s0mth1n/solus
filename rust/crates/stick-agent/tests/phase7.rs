@@ -3409,3 +3409,23 @@ async fn a_result_word_with_nothing_run_behind_it_never_reaches_him_v49() {
         assert!(!said.iter().any(|t| t.starts_with("Org ")), "{said:?}");
     }
 }
+
+#[tokio::test]
+async fn a_live_price_with_no_page_behind_it_is_not_stated_v46() {
+    let dir = TempDir::new("storedprice");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(Claims("Gold is Rs 72,000 per 10 grams today.")) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    agent.handle_app_message("what is the gold price today?", Some(5)).await;
+    let said = channel.sent_texts();
+    assert!(said.iter().any(|t| t.starts_with("Gold: I have not checked it")), "{said:?}");
+    assert!(!said.iter().any(|t| t.contains("72,000")), "{said:?}");
+}

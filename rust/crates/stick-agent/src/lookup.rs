@@ -596,8 +596,17 @@ fn extract_subject(sentence: &str) -> String {
     const STOP: &[&str] = &[
         "the", "a", "an", "is", "are", "was", "were", "has", "have", "had", "on", "in", "at",
         "of", "for", "to", "from", "with", "that", "this", "it", "now", "currently", "today",
+        "rs", "inr", "usd", "per", "about", "around", "roughly", "costs",
     ];
-    let words: Vec<&str> = sentence
+    // What the figure is about is said before it.
+    let lead = sentence
+        .split(|c: char| c.is_ascii_digit() || "₹$€£".contains(c))
+        .next()
+        .unwrap_or("");
+    let named = lead
+        .split_whitespace()
+        .any(|w| !STOP.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()).to_ascii_lowercase().as_str()));
+    let words: Vec<&str> = if named { lead } else { sentence }
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
         .filter(|w| {
