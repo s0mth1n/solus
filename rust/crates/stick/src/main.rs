@@ -44,6 +44,16 @@ fn main() {
             println!("stick {} ({})", buildinfo::version(), buildinfo::sha());
             return;
         }
+        // Run by the git hook `pre_push_review` installs, in that repo.
+        "pre-push-hook" => {
+            let mut refs = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut refs);
+            let root = std::env::current_dir().unwrap_or_else(|_| ".".into());
+            let bypass = std::env::var_os("STICK_SKIP_HOOK").is_some_and(|v| !v.is_empty());
+            let (code, said) = stick_agent::pre_push_hook(&root, &refs, bypass);
+            println!("{said}");
+            std::process::exit(code);
+        }
         "check" | "--check" => {
             let cfg_path = first_positional(&args[1..]);
             std::process::exit(run_check(&cfg_path, &env));

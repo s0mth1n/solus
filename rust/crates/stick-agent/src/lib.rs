@@ -70,6 +70,8 @@ mod tools_code;
 mod tools_fix;
 mod tools_projmap;
 mod tools_worktree;
+mod tools_prepush;
+pub use tools_prepush::hook_main as pre_push_hook;
 mod cmdrecord;
 mod workstate;
 mod front_surface;
