@@ -1210,7 +1210,67 @@ impl Tool for ReviewChangeTool {
     }
 }
 
+/// `hygiene_sweep` and `hygiene_gate`: read a folder, change nothing.
+struct HygieneTool {
+    gate: bool,
+    deny_cfg: Option<deny::DenyConfig>,
+}
+
+#[async_trait]
+impl Tool for HygieneTool {
+    fn spec(&self) -> ToolSpec {
+        let (name, description) = if self.gate {
+            ("hygiene_gate", "Judge a change in a git repo against the debt already there: the same checks run over the python files as they are and as the base had them, and only what the change added is held against it. staged reads the staged change; base compares against a commit or branch.")
+        } else {
+            ("hygiene_sweep", "Sweep a repo's python files for what will cost later: a function nothing calls, a helper defined twice, a test that cannot fail, an except that hides a real failure. A report only; a fix is edit_code's job.")
+        };
+        ToolSpec {
+            name: name.to_string(),
+            description: description.to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string"},
+                    "staged": {"type": "boolean"},
+                    "base": {"type": "string"}
+                },
+                "required": ["target"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadOnly
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let root = match str_arg(&args, "target") {
+            "" | "." => ctx.work_dir.clone(),
+            raw => resolve_tool_path(raw, ctx, self.deny_cfg.as_ref(), true)?,
+        };
+        if !root.is_dir() {
+            return Ok(ToolOutput::err("error: give the folder to read"));
+        }
+        if !self.gate {
+            return Ok(ToolOutput::ok(stick_upkeep::hygiene::sweep(&root).text));
+        }
+        let staged = args.get("staged").and_then(Value::as_bool).unwrap_or(false);
+        let base = str_arg(&args, "base");
+        if base.starts_with('-') {
+            return Ok(ToolOutput::err("error: base is a commit or branch name"));
+        }
+        match stick_upkeep::hygienegate::score(&root, staged, base) {
+            Ok(report) => Ok(ToolOutput::ok(stick_upkeep::hygienegate::render(&report))),
+            Err(e) => Ok(ToolOutput::err(format!("error: {}", e.0))),
+        }
+    }
+}
+
 pub(crate) fn register(shared: &Arc<AgentShared>) {
+    for gate in [false, true] {
+        let tool: Arc<dyn Tool> = Arc::new(HygieneTool { gate, deny_cfg: shared.deny_cfg.clone() });
+        shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner()).register(tool);
+    }
     let _broker: Arc<dyn crate::tools::ApprovalBroker> =
         Arc::new(WeakAgentOps(Arc::downgrade(shared)));
     let tool: Arc<dyn Tool> = Arc::new(ReviewCodeTool::new(shared.deny_cfg.clone()));
@@ -1251,6 +1311,19 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_hygiene_tools_report_on_a_folder_and_change_nothing() {
+        let dir = temp_dir("hygiene");
+        fs::write(dir.join("a.py"), "def never_called():\n    pass\n").unwrap();
+        let ctx = ToolContext::front(dir.clone(), 1, None, None);
+        let ctx = ToolContext { work_dir: dir.clone(), ..ctx };
+        let sweep = HygieneTool { gate: false, deny_cfg: None };
+        let got = sweep.call(json!({"target": "."}), &ctx).await.unwrap();
+        assert!(got.text.contains("never_called"), "{}", got.text);
+        assert_eq!(fs::read_to_string(dir.join("a.py")).unwrap(), "def never_called():\n    pass\n");
+        let _ = fs::remove_dir_all(dir);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
