@@ -115,7 +115,7 @@ model has been tried. The recall test is small (21 questions, invented).
 | ✅ | Turning something on asks first, including when "undo" would turn it back on |
 | 🟡 | Photos of receipts are read and checked (`read_receipt`) |
 | 🟠 | Google tools have never run against a real account |
-| 🟡 | Web search and page reading (never tried on the real internet from Rust) |
+| 🟡 | Web search and page reading: tried on the real internet on 26 Dec. DuckDuckGo and Keenable did not answer from this laptop; the fallback engines did |
 
 ## Upkeep and deployment
 
