@@ -4261,14 +4261,9 @@ async fn run_front_loop(
                 continue;
             }
             // "Added" with nothing run is not added: he would rely on it.
-            if tools_called.is_empty()
-                && guard::claims_a_change(&resp.content)
-                && !evidence::is_question_or_tag(plain_text)
-            {
+            if tools_called.is_empty() && unbacked_claim(&resp.content, plain_text, ev) {
                 if retried_claim {
-                    final_reply = Some(
-                        "I did not actually do that: nothing was changed. Ask me again.".to_string(),
-                    );
+                    final_reply = Some(NOTHING_CHANGED.to_string());
                     break;
                 }
                 if step + 1 < shared.front_max_steps {
@@ -4516,6 +4511,9 @@ async fn run_front_loop(
             .ok()
             .map(|r| r.content)
             .unwrap_or_default();
+        if tools_called.is_empty() && unbacked_claim(&second, plain_text, ev) {
+            return (NOTHING_CHANGED.to_string(), "answered");
+        }
         if needs_bounce(&second).is_none() {
             let checked =
                 evidence::run_evidence_chain(&second, &turn_ev, evidence::EvidenceWhere::Front);
@@ -4568,6 +4566,16 @@ async fn run_front_loop(
         &checked,
     );
     (checked, "answered")
+}
+
+const NOTHING_CHANGED: &str = "I did not actually do that: nothing was changed. Ask me again.";
+
+/// A reply that says a change was made, to a message that was not a question.
+/// A file he sent is kept without any tool, so "saved" can be true of it.
+fn unbacked_claim(reply: &str, asked: &str, ev: &InboundEvent) -> bool {
+    !evidence::is_question_or_tag(asked)
+        && (guard::claims_a_change(reply)
+            || (ev.attachment.is_none() && guard::claims_saved_or_done(reply)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -8018,6 +8026,59 @@ mod jobs_memory_tests {
         assert_ne!(new, old, "the job was not run again");
         assert!(task_is_restricted(&agent.shared, new));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn saved_or_done_with_no_tool_run_is_not_passed_on() {
+        for (n, replies) in [["Saved.", "Saved."], ["Done.", "Done."], ["OK.", "Saved."]].into_iter().enumerate() {
+            let dir = std::env::temp_dir().join(format!("stick-saved-{n}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+            let channel = Arc::new(CaptureChannel {
+                sent: Mutex::new(Vec::new()),
+            });
+            let agent = Agent::new(
+                20,
+                store,
+                Arc::new(SeqProvider::new(replies.into_iter().map(resp_text).collect())),
+                channel.clone(),
+                Arc::new(FakeClock::new(1_766_664_000.0)),
+                InterruptSignal::new(),
+                new_soft_interrupt_queue(),
+            );
+            agent.handle_app_message("keep a note that I like window seats", Some(1)).await;
+            let sent = channel.sent.lock().unwrap().clone();
+            assert!(sent.iter().any(|m| m.contains("nothing was changed")), "{replies:?}: {sent:?}");
+            assert!(!sent.iter().any(|m| m == "Saved." || m == "Done."), "{sent:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        for said in [
+            "Saved.",
+            "Done!",
+            "All done.",
+            "Got it, saved.",
+            "Done - I've saved it to your notes.",
+            "Saved that. Anything else?",
+            "Done. Anything else I can do?",
+        ] {
+            assert!(guard::claims_saved_or_done(said), "{said}");
+        }
+        for said in [
+            "You saved it yesterday.",
+            "Nothing was saved.",
+            "I haven't saved anything yet.",
+            "Saved searches live under the menu.",
+            "Done is better than perfect.",
+            "Done properly, that takes about an hour.",
+            "Done. The total comes to 42.",
+            "Saved? Not yet.",
+            "I can save that if you like.",
+            "Once it's done I'll tell you.",
+            "Well done!",
+            "OK.",
+        ] {
+            assert!(!guard::claims_saved_or_done(said), "{said}");
+        }
     }
 
     #[tokio::test]

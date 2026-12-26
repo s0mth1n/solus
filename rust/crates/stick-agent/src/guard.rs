@@ -565,6 +565,42 @@ pub fn claims_a_change(text: &str) -> bool {
     ) || low.starts_with("reminder set")
 }
 
+/// "Saved." or "Done." as the whole answer, or an opening "Saved that ...".
+/// An ordinary sentence that merely holds those words is left alone.
+pub fn claims_saved_or_done(text: &str) -> bool {
+    let low = text.to_lowercase().replace('\u{2019}', "'");
+    let mut words: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    if let Some(at) = words.windows(2).position(|w| w == ["anything", "else"]) {
+        words.truncate(at);
+    }
+    loop {
+        match words.as_slice() {
+            ["got", "it", ..] | ["all", "right", ..] if words.len() > 2 => drop(words.drain(..2)),
+            ["ok" | "okay" | "sure" | "alright" | "yes" | "done", ..] if words.len() > 1 => {
+                drop(words.remove(0))
+            }
+            _ => break,
+        }
+    }
+    if matches!(
+        words.join(" ").as_str(),
+        "done" | "all done" | "saved" | "all saved" | "and saved" | "that's done" | "it's done"
+    ) {
+        return true;
+    }
+    let rest = match words.as_slice() {
+        ["i've" | "i", rest @ ..] | ["i", "have", rest @ ..] => rest,
+        all => all,
+    };
+    matches!(
+        rest,
+        ["saved", "that" | "it" | "this" | "to" | "your" | "the" | "as" | "in", ..]
+    )
+}
+
 fn is_bare_ack(norm: &str) -> bool {
     matches!(
         norm,
