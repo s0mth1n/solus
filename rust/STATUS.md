@@ -27,7 +27,8 @@ correctly. Nothing is called perfect.
 | ✅ | Forwarded messages are labelled as someone else's words |
 | ✅ | You hear something when the model is down, and get told when it is back |
 | 🟡 | A short question is answered while a long reply is still being written |
-| 🟠 | A second request that needs a tool still waits its turn |
+| 🟡 | A second request that stands on its own gets its own turn beside a long one; one that leans on the first waits, with 👀 |
+| 🟡 | A question held while every model was down is answered by itself when one is back, once |
 | 🟡 | "Pause everything" stops schedules, watches and check-ins until you say resume, restarts included |
 | 🟡 | WhatsApp as a second door, off unless you switch it on (checked against a fake Meta only) |
 | 🟡 | "Why did you say that?" is answered from the record, without asking a model |
@@ -127,6 +128,7 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | Weekly database backup, nightly clean-up, weekly usage summary (none of these ran until 26 Dec) |
 | ⬜ | Updating itself: it tells you the command to run on the server |
 | ⬜ | Trial run on your server with your bot |
+| 🟡 | Ask it to update itself: a card, then a root service pulls a root-owned checkout and rebuilds (run by hand in a container; the systemd trigger has never fired on a real server) |
 
 ## Ported but never switched on (found 26 Dec, night)
 
@@ -195,11 +197,8 @@ phone control. See `PORT.md`.
 
 - Pairing for unknown senders (approved from the phone app, which is left out).
 - Flight and price tables read cell by cell from a page.
-- Running a held question by itself once a model is reachable again: it says
-  what it could not answer, and you ask again.
 - Some of `Python`'s coding helpers: review findings and fixing them in a batch,
   project map and score, pre-push review, git worktrees, the wasm tool.
-- Updating itself from chat (`stick-ctl health` and `doctor` report its health).
 - Speaking as your own Telegram account (userbot), lending tools to other agent
   programs (MCP server, agent-to-agent), the shared key gateway for several
   installs, and on-device search by meaning. All are off by default in `Python`.
@@ -218,7 +217,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 503 passing, 0 failing.
+- Tests: 531 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
