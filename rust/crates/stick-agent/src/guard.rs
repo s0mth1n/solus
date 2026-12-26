@@ -313,6 +313,7 @@ pub fn reminder_time_refusal(owner_text: &str) -> Option<String> {
     static POS_REL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static PAST_DAY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static PREP_BEFORE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static CUE_LEAD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static TIMED_AFTER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
 
     let t = owner_text.trim();
@@ -322,13 +323,13 @@ pub fn reminder_time_refusal(owner_text: &str) -> Option<String> {
     let split_re = CLAUSE_SPLIT.get_or_init(|| regex::Regex::new(r"[,;.!?\n]+").unwrap());
     let cue_re = ASK_CUE.get_or_init(|| {
         regex::Regex::new(
-            r"(?i)\b(?:remind|reminders?|schedule[sd]?|scheduling|follow[ -]?up|check back|ping me|nudge)\b",
+            r"(?i)\b(?:remind|reminders?|schedule[sd]?|scheduling|follow[ -]?up|check back|ping me|nudge|wake me|don'?t let me forget)\b",
         )
         .unwrap()
     });
     let clock_re = CLOCK_OR_PART.get_or_init(|| {
         regex::Regex::new(
-            r"(?i)(?:\b\d{1,2}\s*[:.]\s*\d{2}\s*(?:am|pm)?\b|\b\d{1,2}\s*(?:am|pm)\b|\b(?:at|by|around|about)\s+\d{1,2}\b|\b(?:noon|midday|midnight|morning|afternoon|evening|tonight|lunch|dinner|dinnertime|supper|breakfast|bedtime)\b)",
+            r"(?i)(?:\b\d{1,2}\s*[:.]\s*\d{2}\s*(?:am|pm)?\b|\b\d{1,2}(?:[:.]\d{2})?\s*(?:am\b|pm\b|a\.m\.|p\.m\.|o'?clock\b|h(?:rs?|ours)?\b)|\b\d{3,4}\s*(?:h|hrs?|hours)\b|\b(?:at|by|around|about)\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half past|quarter (?:past|to))\b|\b(?:noon|midday|midnight|morning|afternoon|evening|night|tonight|lunch|lunchtime|dinner|dinnertime|supper|breakfast|bedtime|eod|end of (?:the )?day|first thing)\b)",
         )
         .unwrap()
     });
@@ -346,7 +347,7 @@ pub fn reminder_time_refusal(owner_text: &str) -> Option<String> {
     });
     let pos_re = POS_REL.get_or_init(|| {
         regex::Regex::new(
-            r"(?i)(?:^|[\s,])(?:in|after)\s+(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|half|couple)\s+(?:minute|min|hour|hr|day|week)s?\b",
+            r"(?i)(?:^|[\s,])(?:in|after)\s+(?:another\s+)?(?:\d+(?:\.\d+)?|half an?|a few|a couple(?: of)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|half|couple)\s*(?:more\s+)?(?:minute|min|hour|hr|day|week)s?\b",
         )
         .unwrap()
     });
@@ -358,6 +359,12 @@ pub fn reminder_time_refusal(owner_text: &str) -> Option<String> {
     });
     let prep_re = PREP_BEFORE.get_or_init(|| {
         regex::Regex::new(r"(?i)\b(?:about|since|from|of|on|in|for)\s*$").unwrap()
+    });
+    let lead_re = CUE_LEAD.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:remind (?:me|us)|reminder|ping me|nudge me|follow up|check back|wake me)(?:\s+(?:for|on))?$",
+        )
+        .unwrap()
     });
     let timed_re = TIMED_AFTER.get_or_init(|| {
         regex::Regex::new(
@@ -383,11 +390,16 @@ pub fn reminder_time_refusal(owner_text: &str) -> Option<String> {
         t
     };
 
-    if let Some(m) = past_re.find(scoped) {
-        let before = &scoped[..m.start()];
+    for m in past_re.find_iter(scoped) {
+        let before = scoped[..m.start()].trim_end();
         let after = &scoped[m.end()..];
-        let opens = !prep_re.is_match(before);
-        let timed = timed_re.is_match(after);
+        // "yesterday's report" is the thing to be reminded of, not when.
+        if after.starts_with('\'') || after.starts_with('\u{2019}') {
+            continue;
+        }
+        // It is the when if it stands where a time goes, or carries a clock.
+        let opens = before.is_empty() || lead_re.is_match(before);
+        let timed = timed_re.is_match(after) && !prep_re.is_match(before);
         if opens || timed {
             let said = m.as_str().to_ascii_lowercase();
             return Some(format!("{said} has passed - which day did you mean?"));
@@ -412,7 +424,9 @@ pub fn reminder_time_refusal(owner_text: &str) -> Option<String> {
         }
     }
 
-    if !clock_re.is_match(scoped) && !pos_re.is_match(scoped) {
+    // A clock said anywhere in the message counts: "remind me tomorrow, 9am".
+    // Without a reminder being asked for there is nothing to hold back.
+    if cue_re.is_match(t) && !clock_re.is_match(t) && !pos_re.is_match(scoped) {
         if let Some(cap) = day_re.captures(scoped) {
             let d = cap[1].to_ascii_lowercase();
             return Some(format!(
@@ -1557,6 +1571,32 @@ mod tests {
         assert!(is_what_can_you_do("hey so what can u do for me?"));
         assert!(!is_what_can_you_do("what can you do about the leak in the roof"));
         assert_eq!(derive_title("compare restic and borg with prices"), "Restic vs borg");
+    }
+
+    #[test]
+    fn ordinary_reminder_phrasings_are_not_refused() {
+        for ok in [
+            "remind me tomorrow, 9am, to call Sam",
+            "Remind me to call mum tomorrow. Make it 6pm.",
+            "remind me tomorrow at nine to call Sam",
+            "remind me tomorrow night to take the bins out",
+            "remind me on Friday at 9 o'clock to pay rent",
+            "remind me in half an hour about today's standup",
+            "remind me in a couple of hours to water the plants today",
+            "remind me to send yesterday's report at 5pm",
+            "remind me tomorrow at 9 to review last week sales",
+            "remind me at 5 to chase the last week numbers",
+            "yes, tomorrow is fine",
+        ] {
+            assert_eq!(reminder_time_refusal(ok), None, "{ok}");
+        }
+        for refused in [
+            "remind me yesterday to call Sam",
+            "set a reminder for last monday",
+            "remind me tomorrow to call Sam",
+        ] {
+            assert!(reminder_time_refusal(refused).is_some(), "{refused}");
+        }
     }
 
     #[test]
