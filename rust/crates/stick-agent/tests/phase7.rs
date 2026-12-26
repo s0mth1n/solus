@@ -1675,3 +1675,80 @@ async fn job_files_arrive_named_and_a_failed_one_is_said_v59_v60_v61_v62() {
     let recorded = store.recent_sent_files(10).unwrap();
     assert!(recorded.iter().all(|f| f.name != "locked.md"), "{recorded:?}");
 }
+
+struct ClaimsAFare(AtomicUsize);
+
+#[async_trait]
+impl Provider for ClaimsAFare {
+    fn name(&self) -> &str {
+        "claims"
+    }
+    fn model(&self) -> &str {
+        "claims-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        const CLAIM: &str = "I checked the fare and it is Rs 4,200 for Tuesday.";
+        let done = req.messages.iter().any(|m| m.role == stick_core::Role::Tool);
+        if !req.background && !done && self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Ok(ChatResponse {
+                tool_calls: vec![stick_core::types::ToolCall {
+                    id: "d1".to_string(),
+                    kind: "function".to_string(),
+                    function: stick_core::types::ToolCallFunction {
+                        name: "delegate_task".to_string(),
+                        arguments: json!({"title": "Fare check", "brief": "find the Tuesday fare"}).to_string(),
+                    },
+                }],
+                ..ChatResponse::default()
+            });
+        }
+        Ok(ChatResponse {
+            content: if req.background { format!("{CLAIM}\nSTATUS: DONE") } else { CLAIM.to_string() },
+            ..ChatResponse::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn one_chain_checks_the_chat_reply_and_the_job_answer_v39() {
+    let dir = TempDir::new("onechain");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        store as Arc<dyn Store>,
+        Arc::new(ClaimsAFare(AtomicUsize::new(0))) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let ask = |mid: i64, text: &str| InboundEvent {
+        update_id: mid,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![ask(1, "find me the Tuesday fare")]).await;
+    assert!(agent.wait_for_workers(Duration::from_secs(5)).await);
+    agent.process_batch(vec![ask(2, "and what is the fare?")]).await;
+
+    // Nothing was fetched, so neither the job's answer nor the reply may claim a check.
+    let said = channel.sent_texts();
+    assert!(said.iter().filter(|t| t.contains("I have not checked")).count() >= 2, "{said:?}");
+    assert!(said.iter().all(|t| !t.contains("I checked the fare")), "{said:?}");
+}
