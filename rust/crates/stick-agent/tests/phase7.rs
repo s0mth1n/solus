@@ -2830,3 +2830,15 @@ async fn never_mind_drops_a_held_question() {
     assert!(offline::held(store.as_ref()).is_empty(), "{:?}", channel.sent_texts());
     assert!(channel.sent_texts().last().unwrap().contains("dropped"));
 }
+
+#[test]
+fn a_secure_link_is_offered_only_where_its_page_is_served_v81() {
+    let base = "public_base_url: https://stick.example\ntelegram:\n  enabled: true\n  allowed_users: [42]\n\
+                providers:\n  - name: local\n    base_url: http://127.0.0.1:9/v1\n    api_key_env: \"\"\n    model: local\n    keyless: true\n";
+    let mut off = Config::parse_str(&format!("{base}services:\n  app_api: false\n"), false, &MapEnv::default()).unwrap();
+    assert!(off.drop_unserved_links());
+    assert!(off.public_base_url.is_empty());
+    let mut on = Config::parse_str(&format!("{base}services:\n  app_api: true\n"), false, &MapEnv::default()).unwrap();
+    assert!(!on.drop_unserved_links());
+    assert_eq!(on.public_base_url, "https://stick.example");
+}

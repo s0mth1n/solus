@@ -510,9 +510,21 @@ impl Channel for TelegramClient {
                 }
             });
 
+            let attachment = inbound_attachment(m);
+            // Said rather than dropped. A service notice has none of these.
+            let unreadable = (chat_type == "private" && !edited && text.is_empty() && attachment.is_none())
+                .then(|| UNREADABLE.iter().find(|(key, _)| m.get(*key).is_some()))
+                .flatten();
+            let kind = match unreadable {
+                Some((_, what)) => InboundKind::Unreadable {
+                    what: (*what).to_string(),
+                },
+                None => InboundKind::Message,
+            };
+
             out.push(InboundEvent {
                 update_id,
-                kind: InboundKind::Message,
+                kind,
                 message_id: m.get("message_id").and_then(Value::as_i64),
                 chat_id,
                 chat_type,
@@ -528,7 +540,7 @@ impl Channel for TelegramClient {
                 forwarded_kind: fwd_kind,
                 mentioned,
                 ts: m.get("date").and_then(Value::as_f64),
-                attachment: inbound_attachment(m),
+                attachment,
             });
         }
 
@@ -958,6 +970,17 @@ pub fn classify_send_error(error: &str) -> (&'static str, Option<f64>) {
 }
 
 /// The file a message carries, if any. Nothing is downloaded here.
+const UNREADABLE: &[(&str, &str)] = &[
+    ("video", "a video"),
+    ("video_note", "a video message"),
+    ("sticker", "a sticker"),
+    ("venue", "a place"),
+    ("location", "a location"),
+    ("contact", "a contact card"),
+    ("poll", "a poll"),
+    ("dice", "a dice throw"),
+];
+
 fn inbound_attachment(m: &Value) -> Option<Attachment> {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     let number = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);

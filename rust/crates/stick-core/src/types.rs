@@ -307,6 +307,10 @@ pub enum InboundKind {
     ChatMemberEvent {
         event: String,
     },
+    /// Something he sent that cannot be read, with no words beside it.
+    Unreadable {
+        what: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

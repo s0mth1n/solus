@@ -2466,7 +2466,21 @@ impl Agent {
                 handle_callback(&self.shared, ev, callback_id, data).await;
             }
             InboundKind::ChatMemberEvent { event } => self.handle_membership(ev, event).await,
+            InboundKind::Unreadable { what } => self.say_unreadable(ev, what).await,
         }
+    }
+
+    /// He is never left wondering whether it landed (VISION V11).
+    async fn say_unreadable(&self, ev: &InboundEvent, what: &str) {
+        let store = self.shared.store.as_ref();
+        if let Some(mid) = ev.message_id {
+            if turnlog::begin(store, ev.chat_id, mid) != turnlog::Begin::Run {
+                return;
+            }
+            turnlog::done(store, ev.chat_id, mid);
+        }
+        let line = format!("That is {what}, which I cannot read. Tell me in words, or send it as a photo, a file or a voice note.");
+        send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &line, false).await;
     }
 
     /// One message, run once, also across a crash.

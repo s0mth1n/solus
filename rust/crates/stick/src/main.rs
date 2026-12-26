@@ -546,6 +546,11 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
     let provider_env = providerenv::ProviderEnv::new(&cfg.data_dir, extra_env_names);
     provider_env.load_into_env();
 
+    let mut cfg = cfg;
+    if cfg.drop_unserved_links() {
+        eprintln!("[stick] public_base_url is ignored: it needs services.app_api: true to serve the links");
+    }
+
     let tg_on = cfg.telegram_enabled(&env);
     if !tg_on && !cfg.app_api {
         return Err(format!(

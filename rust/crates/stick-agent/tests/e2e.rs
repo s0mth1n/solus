@@ -488,3 +488,60 @@ providers:
     assert!(hist.iter().any(|h| h.role == "assistant" && h.content == "Four."));
     assert!(hist.iter().any(|h| h.role == "assistant" && h.content == "No active tasks."));
 }
+
+#[tokio::test]
+async fn something_that_cannot_be_read_is_said_not_dropped() {
+    let dir = TempDir::new("unreadable");
+    let (tg_url, tg_state) = spawn_fake_telegram(vec![vec![json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 7,
+            "from": {"id": 424242, "first_name": "Owner"},
+            "chat": {"id": 424242, "type": "private"},
+            "location": {"latitude": 18.5, "longitude": 73.8}
+        }
+    })]])
+    .await;
+    let yaml = format!(
+        "telegram:\n  enabled: true\n  token_env: STICK_TG_TOKEN\n  allowed_users: [424242]\npaths:\n  data: {}\nproviders:\n  - name: p1\n    base_url: http://127.0.0.1:9/v1\n    api_key_env: KEY_P1\n    model: m\n",
+        dir.path().display()
+    );
+    let cfg_path = dir.path().join("config.yaml");
+    fs::write(&cfg_path, yaml).unwrap();
+    let env = MapEnv::from_pairs([
+        ("STICK_TG_API", tg_url.as_str()),
+        ("STICK_TG_TOKEN", "123456:FAKE_TOKEN"),
+        ("KEY_P1", "sk-fake-p1-123456"),
+    ]);
+    let cfg = Config::load_with_env(&cfg_path, &env).unwrap();
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&cfg.data_dir).unwrap());
+    let clock = Arc::new(FakeClock::new(1_700_000_000.0));
+    let provider = Arc::new(
+        ProviderChain::new(
+            cfg.providers.clone(),
+            cfg.env_overrides.clone(),
+            Arc::new(env.clone()),
+            clock.clone(),
+            Some(Arc::clone(&store)),
+        )
+        .unwrap(),
+    );
+    let channel = Arc::new(
+        TelegramClient::from_config(&cfg, Arc::clone(&store), clock.clone(), &env).unwrap(),
+    );
+    let agent = Agent::new(
+        cfg.history_messages,
+        Arc::clone(&store),
+        provider,
+        channel.clone(),
+        clock.clone(),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let batch = channel.poll().await.unwrap();
+    agent.process_batch(batch).await;
+    let tg = tg_state.lock().unwrap();
+    assert_eq!(tg.sent_messages.len(), 1);
+    let said = tg.sent_messages[0]["text"].as_str().unwrap();
+    assert!(said.contains("a location") && said.contains("cannot read"), "{said}");
+}

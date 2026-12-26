@@ -215,6 +215,17 @@ pub struct Config {
 }
 
 impl Config {
+    /// Secure forms, reveals and file links are pages the app API serves. With
+    /// it off a link would open nothing, so none is offered. True when an
+    /// address he set is being ignored.
+    pub fn drop_unserved_links(&mut self) -> bool {
+        if self.app_api || self.public_base_url.is_empty() {
+            return false;
+        }
+        self.public_base_url.clear();
+        true
+    }
+
     pub fn load(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
         Self::load_with_env(path, &OsEnv)
     }
