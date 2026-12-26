@@ -168,6 +168,8 @@ async fn run_module(
     let command = [
         "node",
         "--max-old-space-size=256",
+        // the module's own memory is outside that heap: 4096 pages is 256 MB
+        "--wasm-max-mem-pages=4096",
         "./host.js",
         "./module.wasm",
         export,
@@ -306,5 +308,17 @@ mod tests {
         let ctx = ctx_with("deny", blob);
         let out = run(&ctx, json!({"path": "out/m.wasm"})).await;
         assert!(!out.ok && out.text.contains("wasi.fd_write"), "{}", out.text);
+    }
+
+    #[tokio::test]
+    async fn a_module_cannot_take_all_the_memory() {
+        if !has_node() {
+            return;
+        }
+        // () -> i32: memory.grow(5000 pages), which answers -1 when refused
+        let blob = b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\x05\x03\x01\0\x01\x07\x07\x01\x03run\0\0\x0a\x09\x01\x07\0\x41\x88\x27\x40\0\x0b";
+        let ctx = ctx_with("grow", blob);
+        let out = run(&ctx, json!({"path": "out/m.wasm"})).await;
+        assert!(out.ok && out.text.contains("returned -1"), "{}", out.text);
     }
 }
