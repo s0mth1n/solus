@@ -3998,6 +3998,7 @@ async fn run_worker(
     let mut any_tool_ok = false;
     let mut error_streak = 0usize;
     let mut last_tool_outcome: Option<(String, String)> = None;
+    let mut job_steps: Vec<(String, bool)> = Vec::new();
     let mut used_need_access = false;
     let mut used_wait_note = false;
     let mut final_text: Option<String> = None;
@@ -4259,6 +4260,20 @@ async fn run_worker(
                 Ok(out) => (out.text, out.ok),
                 Err(e) => (format!("error: {e}"), false),
             };
+            // The action log: what this job did, one row per call.
+            let shown: String = if name.starts_with("mcp__") {
+                "(mcp args hidden)".to_string()
+            } else {
+                safe_redact::redact(raw_args).chars().take(120).collect()
+            };
+            let _ = shared.store.audit_add(
+                &format!("worker#{task_id}"),
+                name,
+                Some(&shown),
+                ok,
+                shared.clock.now_unix(),
+            );
+            job_steps.push((name.to_string(), ok));
             shared
                 .task_evidence
                 .lock()
@@ -4459,6 +4474,11 @@ async fn run_worker(
     let _ = shared
         .store
         .task_finish(task_id, final_status, &final_body, &files_json, result_kind, now);
+    if final_status == "done" {
+        if let Ok(Some(task)) = shared.store.task_get(task_id) {
+            tools_skills::draft_from_job(shared.store.data_dir(), &task.title, &job_steps);
+        }
+    }
 
     deliver_task_result(&shared, task_id).await;
     remove_worker_handle(&shared, task_id);

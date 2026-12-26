@@ -193,7 +193,10 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
     let skill_read: Arc<dyn Tool> =
         Arc::new(tools_skills::SkillReadTool::new(Arc::clone(&shared.store)));
     let skill_save: Arc<dyn Tool> = Arc::new(tools_skills::SkillSaveTool);
-    let skill_manage: Arc<dyn Tool> = Arc::new(tools_skills::SkillManageTool);
+    let skill_manage: Arc<dyn Tool> = Arc::new(tools_skills::SkillManageTool::new(
+        Arc::clone(&nonces),
+        Some(Arc::clone(&broker)),
+    ));
     let edit_code: Arc<dyn Tool> = Arc::new(tools_skills::EditCodeTool::new(
         sh_cfg.clone(),
         Arc::clone(&nonces),

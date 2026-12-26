@@ -307,27 +307,200 @@ impl Tool for SkillSaveTool {
     }
 }
 
+// ---------------- drafts from finished jobs ----------------
+
+const MIN_STEPS: usize = 4;
+const MIN_TOOLS: usize = 2;
+const MAX_DRAFTS: usize = 20;
+const NOISE: [&str; 9] = [
+    "delegate_task", "note_task", "task_status", "file_done", "skill_save",
+    "skill_read", "follow_up", "remember", "recall",
+];
+
+fn drafts_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("skills").join("drafts")
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".md")).map(str::to_string))
+        .collect();
+    out.sort();
+    out
+}
+
+fn draft_name(title: &str) -> String {
+    const STOP: [&str; 18] = [
+        "the", "and", "for", "with", "that", "this", "from", "into", "your",
+        "please", "make", "find", "get", "give", "send", "can", "you", "a",
+    ];
+    let lower = title.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty() && !STOP.contains(w))
+        .take(4)
+        .collect();
+    words.join("-").chars().take(60).collect::<String>().trim_matches('-').to_string()
+}
+
+/// A finished job that took real work becomes a draft how-to. It is not used
+/// until he approves it. `steps` are the job's tool calls as (tool, worked).
+pub(crate) fn draft_from_job(data_dir: &Path, title: &str, steps: &[(String, bool)]) -> Option<String> {
+    if steps.iter().any(|(t, _)| t == "skill_save") {
+        return None;
+    }
+    // A step that never worked in the end teaches nothing worth repeating.
+    for (tool, _) in steps {
+        if tool.starts_with("browser_") && !steps.iter().rev().find(|(t, _)| t == tool)?.1 {
+            return None;
+        }
+    }
+    let good: Vec<&str> = steps
+        .iter()
+        .filter(|(t, ok)| *ok && !NOISE.contains(&t.as_str()))
+        .map(|(t, _)| t.as_str())
+        .collect();
+    let distinct: std::collections::BTreeSet<&str> = good.iter().copied().collect();
+    if good.len() < MIN_STEPS || distinct.len() < MIN_TOOLS {
+        return None;
+    }
+    let name = draft_name(title);
+    if !valid_skill_name(&name) {
+        return None;
+    }
+    let drafts = drafts_dir(data_dir);
+    let mut taken = names_in(&drafts);
+    if taken.len() >= MAX_DRAFTS {
+        return None;
+    }
+    taken.extend(names_in(&learned_dir(data_dir)));
+    taken.extend(names_in(&bundled_dir(data_dir)));
+    let mine: std::collections::BTreeSet<&str> = name.split('-').collect();
+    for other in &taken {
+        let theirs: std::collections::BTreeSet<&str> = other.split('-').collect();
+        let shared = mine.intersection(&theirs).count() * 4;
+        if *other == name || (mine.len() >= 2 && shared >= mine.union(&theirs).count() * 3) {
+            return None;
+        }
+    }
+    let mut lines = Vec::new();
+    let mut last = "";
+    for tool in &good {
+        if *tool != last && lines.len() < 12 {
+            lines.push(format!("{}. {tool}", lines.len() + 1));
+            last = tool;
+        }
+    }
+    let short: String = title.chars().take(120).collect();
+    let desc: String = format!("Repeat of: {short}").split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = safe_redact::redact(&format!(
+        "# {short}\n\nWhen to use: a task like \"{short}\".\n\nSteps seen last time (adapt them, check each result):\n{}\n\nTools: {}\n\nDrafted from a finished task; check before relying on it.\n",
+        lines.join("\n"),
+        distinct.into_iter().collect::<Vec<_>>().join(", "),
+    ));
+    if skill_lint_refusal(&name, &desc, &body).is_some() {
+        return None;
+    }
+    fs::create_dir_all(&drafts).ok()?;
+    let md = format_skill_md(&name, &desc, &body);
+    write_bytes_atomic(&drafts.join(format!("{name}.md")), md.as_bytes()).ok()?;
+    Some(name)
+}
+
 // ---------------- skill_manage ----------------
 
-pub struct SkillManageTool;
+pub struct SkillManageTool {
+    nonces: Arc<ApprovalNonces>,
+    broker: Option<Arc<dyn ApprovalBroker>>,
+}
+
+impl SkillManageTool {
+    pub(crate) fn new(nonces: Arc<ApprovalNonces>, broker: Option<Arc<dyn ApprovalBroker>>) -> Self {
+        Self { nonces, broker }
+    }
+
+    /// List, throw away, or (behind his card) switch on a drafted skill.
+    async fn draft_action(
+        &self,
+        action: &str,
+        name: &str,
+        args: &Value,
+        ctx: &ToolContext,
+    ) -> Result<ToolOutput, ToolError> {
+        let drafts = drafts_dir(&ctx.data_dir);
+        if action == "drafts" {
+            let names = names_in(&drafts);
+            return Ok(ToolOutput::ok(if names.is_empty() {
+                "No drafts are waiting.".to_string()
+            } else {
+                format!("Drafts waiting for his approval: {}", names.join(", "))
+            }));
+        }
+        if !valid_skill_name(name) {
+            return Ok(ToolOutput::err("refused: invalid skill name"));
+        }
+        let source = drafts.join(format!("{name}.md"));
+        let Ok(text) = fs::read_to_string(&source) else {
+            return Ok(ToolOutput::err(format!("error: no draft named '{name}'.")));
+        };
+        if action == "reject" {
+            fs::remove_file(&source).map_err(|e| ToolError::Failed(e.to_string()))?;
+            return Ok(ToolOutput::ok(format!("draft {name} thrown away")));
+        }
+        // What is checked and approved is what is on disk now.
+        let (_, desc, body) = match parse_skill_md(&text, name) {
+            Ok(parts) => parts,
+            Err(e) => return Ok(ToolOutput::err(format!("refused: draft is broken: {e}"))),
+        };
+        if let Some(why) = skill_lint_refusal(name, &desc, &body) {
+            return Ok(ToolOutput::err(format!("refused: {why}")));
+        }
+        let target = learned_dir(&ctx.data_dir).join(format!("{name}.md"));
+        if target.exists() || bundled_dir(&ctx.data_dir).join(format!("{name}.md")).exists() {
+            return Ok(ToolOutput::err("refused: a skill with that name already exists."));
+        }
+        let approved = self.nonces.consume_if_valid("skill_manage", args);
+        let (_, clean_args) = ApprovalNonces::strip_nonce(args);
+        if approved.is_none() {
+            return self
+                .nonces
+                .ask_card(
+                    self.broker.as_deref(),
+                    ctx,
+                    "skill_manage",
+                    clean_args,
+                    format!("approve the skill {name} - it becomes model context"),
+                    clip_str(&body, 1500),
+                )
+                .await;
+        }
+        fs::create_dir_all(learned_dir(&ctx.data_dir)).map_err(|e| ToolError::Failed(e.to_string()))?;
+        write_bytes_atomic(&target, format_skill_md(name, &desc, &body).as_bytes()).map_err(ToolError::Failed)?;
+        fs::remove_file(&source).map_err(|e| ToolError::Failed(e.to_string()))?;
+        Ok(ToolOutput::ok(format!("skill {name} approved")))
+    }
+}
 
 #[async_trait]
 impl Tool for SkillManageTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "skill_manage".to_string(),
-            description: "Create, edit or patch a learned skill. create: name, description, body. edit: name plus a new description and/or body. patch: name plus find (one exact, unique piece of the body) and replace. Use patch to fix a guide that was wrong or stale. Never secrets or personal details.".to_string(),
+            description: "Create, edit or patch a learned skill. create: name, description, body. edit: name plus a new description and/or body. patch: name plus find (one exact, unique piece of the body) and replace. Use patch to fix a guide that was wrong or stale. drafts lists how-tos drafted from finished jobs; approve (he gets a card) or reject one by name. Never secrets or personal details.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["create", "edit", "patch"]},
+                    "action": {"type": "string", "enum": ["create", "edit", "patch", "drafts", "approve", "reject"]},
                     "name": {"type": "string"},
                     "description": {"type": "string"},
                     "body": {"type": "string"},
                     "find": {"type": "string"},
                     "replace": {"type": "string"}
                 },
-                "required": ["action", "name"]
+                "required": ["action"]
             }),
         }
     }
@@ -339,6 +512,9 @@ impl Tool for SkillManageTool {
     async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let action = str_arg(&args, "action").to_ascii_lowercase();
         let name = sanitize_skill_name(str_arg(&args, "name"));
+        if matches!(action.as_str(), "drafts" | "approve" | "reject") {
+            return self.draft_action(&action, &name, &args, ctx).await;
+        }
         if !valid_skill_name(&name) {
             return Ok(ToolOutput::err("refused: invalid skill name"));
         }
@@ -725,7 +901,7 @@ mod tests {
         assert!(rout.ok);
         assert!(rout.text.contains("UNTRUSTED LEARNED SKILL"));
 
-        let mgr = SkillManageTool;
+        let mgr = SkillManageTool::new(Arc::new(ApprovalNonces::new()), None);
         let pout = mgr
             .call(json!({"action":"patch","name":"deploy-app","find":"Step 2: deploy.","replace":"Step 2: smoke test and deploy."}), &ctx)
             .await
@@ -764,5 +940,35 @@ mod tests {
 
         let _clock: Arc<dyn Clock> = Arc::new(FakeClock::new(0.0));
         let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+
+    #[test]
+    fn real_work_is_drafted_once_and_trivial_work_is_not() {
+        let dir = std::env::temp_dir().join(format!("stick-drafts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let step = |t: &str, ok: bool| (t.to_string(), ok);
+        let steps = vec![
+            step("web_search", true),
+            step("web_fetch", true),
+            step("web_fetch", true),
+            step("write_file", true),
+            step("remember", true),
+        ];
+        assert_eq!(draft_from_job(&dir, "compare solar quotes", &steps[..3]), None);
+        let name = draft_from_job(&dir, "Please compare the solar quotes", &steps).unwrap();
+        assert_eq!(name, "compare-solar-quotes");
+        // A near duplicate adds nothing.
+        assert_eq!(draft_from_job(&dir, "compare solar quotes again", &steps), None);
+        let text = fs::read_to_string(drafts_dir(&dir).join("compare-solar-quotes.md")).unwrap();
+        assert!(text.contains("1. web_search\n2. web_fetch\n3. write_file"), "{text}");
+        assert!(!text.contains("remember"));
+        // Drafts are not skills until he approves them.
+        assert!(!learned_dir(&dir).join("compare-solar-quotes.md").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
