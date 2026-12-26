@@ -1,5 +1,7 @@
 config.yaml
-data/
+# run-time data only: source folders named data/ (tests, shipped lists) are kept
+/data/
+/backend/data/
 .venv/
 __pycache__/
 *.pyc
