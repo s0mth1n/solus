@@ -442,6 +442,7 @@ impl ProviderChain {
         &self,
         p: &ProviderConfig,
         req: &ChatRequest,
+        wire: &[Value],
         max_tokens: u32,
     ) -> Result<ChatResponse, ProviderError> {
         let url = format!("{}/chat/completions", p.base_url.trim_end_matches('/'));
@@ -457,14 +458,9 @@ impl ProviderChain {
             }
         }
 
-        let messages: Vec<Value> = req
-            .messages
-            .iter()
-            .map(wire_message)
-            .collect();
         let mut body = json!({
             "model": p.model,
-            "messages": messages,
+            "messages": wire,
             "max_tokens": max_tokens,
             "temperature": req.temperature.unwrap_or(0.4),
         });
@@ -670,6 +666,25 @@ impl Provider for ProviderChain {
             .unwrap_or("")
     }
 
+    fn cache_ttl_s(&self) -> Option<f64> {
+        let name = self.last_served()?;
+        let p = self.providers.iter().find(|p| p.name == name)?;
+        let host = p
+            .base_url
+            .trim()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if host == "api.anthropic.com" || host.ends_with(".api.anthropic.com") {
+            Some(300.0)
+        } else {
+            None
+        }
+    }
+
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
         // Nothing secret goes to a provider: this is the last stop before the wire.
         let mut req = scrubbed(req);
@@ -721,6 +736,15 @@ impl Provider for ProviderChain {
             }
         }
 
+        let mut wire: Vec<Value> = req.messages.iter().map(wire_message).collect();
+        stick_core::images::decay_old_tool_images(
+            &mut wire,
+            stick_core::images::TOOL_IMAGE_DECAY_TRIGGER_BYTES,
+            stick_core::images::TOOL_IMAGE_DECAY_KEEP_BYTES,
+        );
+        let mut image_retried = false;
+        let mut size_retried = false;
+
         let mut last_err: Option<ProviderError> = None;
         let single = providers.len() == 1;
 
@@ -729,9 +753,11 @@ impl Provider for ProviderChain {
             let mut boosted = false;
             let max_attempts = if req.background { 1 } else { 2 };
 
-            for attempt in 0..max_attempts {
+            let mut attempt = 0;
+            while attempt < max_attempts {
+                attempt += 1;
                 let started = self.clock.now_unix();
-                match self.call_once(p, req, max_tokens).await {
+                match self.call_once(p, req, &wire, max_tokens).await {
                     Ok(out) => {
                         self.record_success(p);
                         self.record_usage(p, req, &out);
@@ -755,7 +781,7 @@ impl Provider for ProviderChain {
                             });
                             break;
                         }
-                        if attempt == 0 && single && retry_after_secs <= 5.0 {
+                        if attempt == 1 && single && retry_after_secs <= 5.0 {
                             self.clock.sleep(Duration::from_secs(2)).await;
                             continue;
                         }
@@ -799,6 +825,29 @@ impl Provider for ProviderChain {
                         break;
                     }
                     Err(e @ ProviderError::Request { .. }) => {
+                        {
+                            if let ProviderError::Request { status, ref body, .. } = e {
+                                if !image_retried
+                                    && stick_core::images::is_image_rejection_error(body)
+                                    && stick_core::images::strip_all_images_in_values(&mut wire) > 0
+                                {
+                                    image_retried = true;
+                                    attempt -= 1;
+                                    continue;
+                                }
+                                if !size_retried
+                                    && status == 413
+                                    && stick_core::images::emergency_strip_large_images(
+                                        &mut wire,
+                                        8 * 1024 * 1024,
+                                    ) > 0
+                                {
+                                    size_retried = true;
+                                    attempt -= 1;
+                                    continue;
+                                }
+                            }
+                        }
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         if let ProviderError::Request { status, ref body, .. } = e {
                             if status == 404 && is_retired_model(body) {
@@ -849,7 +898,7 @@ impl Provider for ProviderChain {
                             break;
                         }
                         let elapsed = self.clock.now_unix() - started;
-                        if attempt == 0 && !matches!(e, ProviderError::BadResponse { .. }) && elapsed < 20.0 {
+                        if attempt == 1 && !matches!(e, ProviderError::BadResponse { .. }) && elapsed < 20.0 {
                             self.clock.sleep(Duration::from_secs(2)).await;
                             continue;
                         }
@@ -1606,6 +1655,35 @@ mod tests {
         // After reset window elapses, key is usable again.
         clock.advance(Duration::from_secs(86_400));
         assert_eq!(chain.available_names(false), vec!["nim".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_picture_is_taken_out_and_the_call_retried() {
+        let (url, _h) = spawn_fake_openai(vec![
+            (400, vec![], r#"{"error":{"message":"this model does not support image input"}}"#.to_string()),
+            (200, vec![], r#"{"choices":[{"message":{"content":"answered without it"}}]}"#.to_string()),
+        ])
+        .await;
+        let env = Arc::new(MapEnv::from_pairs([("KEY", "secret-key-1234")]));
+        let mut p = mk_provider("seeing", &url, "KEY", "some-model");
+        p.vision = true;
+        let chain = ProviderChain::new(
+            vec![p],
+            BTreeMap::new(),
+            env,
+            Arc::new(FakeClock::new(1_766_620_800.0)),
+            None,
+        )
+        .unwrap();
+        let mut ask = Message::user("what is this?");
+        ask.images = vec!["data:image/png;base64,AAAA".to_string()];
+        // A background call gets one attempt; taking the picture out is not one.
+        let req = ChatRequest {
+            messages: vec![ask],
+            background: true,
+            ..Default::default()
+        };
+        assert_eq!(chain.chat(&req).await.unwrap().content, "answered without it");
     }
 
     #[tokio::test]

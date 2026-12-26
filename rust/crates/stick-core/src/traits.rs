@@ -28,6 +28,11 @@ pub trait Provider: Send + Sync {
     fn context_window(&self) -> usize {
         0
     }
+    /// Seconds the prompt cache lives on the route that answered last, or
+    /// `None` when the route does not cache (Python `LLM.cache_ttl_s`).
+    fn cache_ttl_s(&self) -> Option<f64> {
+        None
+    }
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError>;
 
     /// Streaming variant used solely for the phone app's live draft bubbles
@@ -152,6 +157,11 @@ pub trait Store: Send + Sync {
         now: f64,
     ) -> Result<Option<i64>, StoreError>;
     fn history(&self, session: &str, limit: usize) -> Result<Vec<HistoryRow>, StoreError>;
+    /// Newest message id and timestamp in a session (Python `chat_last`).
+    fn chat_last(&self, session: &str) -> Result<Option<(i64, f64)>, StoreError> {
+        let rows = self.messages_after(session, 0, 1_000_000)?;
+        Ok(rows.last().map(|(id, _, _, ts)| (*id, *ts)))
+    }
 
     fn task_create(
         &self,

@@ -31,14 +31,33 @@ fn dropped_codes(summary: &str, said: &str) -> Vec<String> {
 }
 
 pub(crate) async fn roll(shared: &AgentShared) {
+    let _ = roll_impl(shared, false).await;
+}
+
+/// Idle fold at the prompt-cache edge: anything past the history window folds,
+/// not only past the window plus `EVERY` (Python `idle=True`).
+pub(crate) async fn roll_idle(shared: &AgentShared) -> bool {
+    roll_impl(shared, true).await
+}
+
+async fn roll_impl(shared: &AgentShared, idle: bool) -> bool {
     let keep = shared.history_limit;
     let Ok(rows) = shared.store.unsummarized(CHAT_SESSION) else {
-        return;
+        return false;
     };
-    if rows.len() < keep + EVERY {
-        return;
+    let enough = if idle {
+        rows.len() > keep
+    } else {
+        rows.len() >= keep + EVERY
+    };
+    if !enough {
+        return false;
     }
-    let old = &rows[..(rows.len() - keep).min(CHUNK)];
+    let fold_n = rows.len().saturating_sub(keep).min(CHUNK);
+    if fold_n == 0 {
+        return false;
+    }
+    let old = &rows[..fold_n];
     let said: Vec<String> = old
         .iter()
         .map(|(_, role, text)| {
@@ -63,11 +82,11 @@ pub(crate) async fn roll(shared: &AgentShared) {
     };
     // No answer leaves the messages for the next turn; search still has them.
     let Ok(resp) = shared.provider.chat(&req).await else {
-        return;
+        return false;
     };
     let reply = resp.content.trim();
     if reply.len() < 40 {
-        return;
+        return false;
     }
     let mut summary: String = reply.chars().take(CAP).collect();
     let lost = dropped_codes(&summary, &said);
@@ -78,6 +97,7 @@ pub(crate) async fn roll(shared: &AgentShared) {
     let _ = shared
         .store
         .summary_fold(CHAT_SESSION, &summary, upto, shared.clock.now_unix());
+    true
 }
 
 #[cfg(test)]

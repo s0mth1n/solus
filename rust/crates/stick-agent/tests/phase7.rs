@@ -1870,3 +1870,48 @@ async fn an_uninvited_group_is_told_to_him_once() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("Flat 4B") && said[0].contains("by Ravi"), "{said:?}");
 }
+
+/// A quiet chat is folded once, just before the prompt cache expires.
+#[tokio::test]
+async fn a_quiet_chat_is_folded_once_at_the_cache_edge() {
+    struct Cached;
+    #[async_trait]
+    impl Provider for Cached {
+        fn name(&self) -> &str {
+            "cached"
+        }
+        fn model(&self) -> &str {
+            "cached-1"
+        }
+        fn cache_ttl_s(&self) -> Option<f64> {
+            Some(300.0)
+        }
+        async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+            Ok(ChatResponse {
+                content: "Summary: he asked for a list of things, in order, and got each one.".to_string(),
+                ..ChatResponse::default()
+            })
+        }
+    }
+    let dir = TempDir::new("idlefold");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let clock = Arc::new(FakeClock::new(1_766_664_000.0));
+    let agent = Agent::new(
+        4,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(Cached) as Arc<dyn Provider>,
+        Arc::new(FakeChannel::new(42)) as Arc<dyn Channel>,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    for n in 0..8 {
+        store
+            .add_message("chat", "user", &format!("thing number {n}"), Some(n), clock.now_unix())
+            .unwrap();
+    }
+    assert!(!agent.idle_fold().await, "not quiet yet");
+    clock.set(clock.now_unix() + 280.0);
+    assert!(agent.idle_fold().await);
+    assert!(!agent.idle_fold().await, "once per quiet stretch");
+}

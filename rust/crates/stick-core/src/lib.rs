@@ -10,6 +10,7 @@ pub mod config;
 pub mod dates;
 pub mod elide;
 pub mod env;
+pub mod images;
 pub mod labels;
 pub mod log;
 pub mod redact;

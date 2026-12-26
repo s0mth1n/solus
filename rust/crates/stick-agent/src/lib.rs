@@ -1584,6 +1584,7 @@ impl Agent {
                             r.flush_to_store(sh.store.as_ref(), now);
                             r.waiting("alive", "sleeping between pulses", Some(20.0));
                             expire_cards(&sh).await;
+                            idle_fold_once(&sh).await;
                             tokio::select! {
                                 _ = sd.notified() => return Ok(()),
                                 _ = sh.clock.sleep(Duration::from_secs(20)) => {}
@@ -1907,6 +1908,10 @@ impl Agent {
             role_restricted,
             None,
         )
+    }
+
+    pub async fn idle_fold(&self) -> bool {
+        idle_fold_once(&self.shared).await
     }
 
     pub async fn expire_old_cards(&self) {
@@ -4793,6 +4798,31 @@ fn card_ttl_s(shared: &AgentShared) -> f64 {
         .as_ref()
         .map_or(30, |c| c.approval_ttl_minutes);
     minutes as f64 * 60.0
+}
+
+/// Fold a quiet chat just before the provider's prompt cache expires, so the
+/// next message starts from a short history. At most once per quiet stretch.
+async fn idle_fold_once(shared: &AgentShared) -> bool {
+    if shared.paused_auto.load(Ordering::SeqCst) {
+        return false;
+    }
+    let Some(ttl) = shared.provider.cache_ttl_s() else {
+        return false;
+    };
+    let Ok(Some((newest, last_ts))) = shared.store.chat_last(CHAT_SESSION) else {
+        return false;
+    };
+    let done = shared
+        .store
+        .kv_get("idle_folded_upto")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<i64>().ok());
+    if !compact::idle_fold_due(shared.clock.now_unix(), last_ts, ttl, done, Some(newest)) {
+        return false;
+    }
+    let _ = shared.store.kv_set("idle_folded_upto", &newest.to_string());
+    rollsum::roll_idle(shared).await
 }
 
 fn expired_line(shared: &AgentShared, asked_at: f64) -> String {
