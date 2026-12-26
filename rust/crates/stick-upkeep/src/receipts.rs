@@ -293,6 +293,9 @@ pub fn for_message(store: &SqliteStore, log_path: &Path, msg_id: i64) -> Receipt
     }
 }
 
+/// Said to him, so he is "you".
+const TAIL: &str = "That is what the records hold. None of it is a reason I wrote down: a reason comes from what you said, and the message above is the record of it.";
+
 pub fn say(store: &SqliteStore, log_path: &Path, msg_id: i64, tz_name: &str, now: f64) -> String {
     let got = for_message(store, log_path, msg_id);
     if !got.found {
@@ -335,10 +338,9 @@ pub fn say(store: &SqliteStore, log_path: &Path, msg_id: i64, tz_name: &str, now
         clip(&got.ask, 70),
         hhmmss(got.at, tz_name, now)
     );
-    let tail = "That is what the records hold. None of it is a reason I wrote down: a reason comes from what he said, and the message above is the record of it.";
     let mut out = vec![head];
     out.extend(body);
-    out.push(tail.to_string());
+    out.push(TAIL.to_string());
     out.join("\n")
 }
 
@@ -371,6 +373,10 @@ pub fn previous_message(store: &SqliteStore, before_msg_id: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_closing_line_speaks_to_him() {
+        assert!(super::TAIL.contains("what you said"));
+    }
     use super::*;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
