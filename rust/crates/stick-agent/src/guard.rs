@@ -495,6 +495,30 @@ pub fn needs_bounce(text: &str) -> Option<BounceReason> {
     None
 }
 
+/// A reply that opens by saying a change was made. With no tool run on the
+/// turn there is nothing behind it.
+pub fn claims_a_change(text: &str) -> bool {
+    let low = text.trim_start().to_ascii_lowercase().replace('\u{2019}', "'");
+    let low = ["done", "got it", "sure", "okay", "ok"]
+        .iter()
+        .find_map(|p| low.strip_prefix(p))
+        .map(|rest| rest.trim_start_matches([' ', ',', '.', '-', '!', '\u{2014}', '\u{2013}', ':']))
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(&low);
+    let low = ["i've ", "i have ", "i "]
+        .iter()
+        .find_map(|p| low.strip_prefix(p))
+        .unwrap_or(low);
+    let verb = low
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("");
+    matches!(
+        verb,
+        "added" | "cancelled" | "canceled" | "deleted" | "removed" | "moved" | "scheduled" | "marked"
+    ) || low.starts_with("reminder set")
+}
+
 fn is_bare_ack(norm: &str) -> bool {
     matches!(
         norm,

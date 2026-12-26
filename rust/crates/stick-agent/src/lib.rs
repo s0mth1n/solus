@@ -4120,6 +4120,7 @@ async fn run_front_loop(
 
     let mut shrunk = false;
     let mut retried_queue_echo = false;
+    let mut retried_claim = false;
     for step in 0..shared.front_max_steps {
         maybe_compact_messages(shared, &mut messages, true).await;
         let mut resp_opt = None;
@@ -4252,6 +4253,26 @@ async fn run_front_loop(
                     "[system note: nothing is queued; this message is yours to handle now. Answer it or start it with delegate_task. Do not reply with a Queued line.]",
                 ));
                 continue;
+            }
+            // "Added" with nothing run is not added: he would rely on it.
+            if tools_called.is_empty()
+                && guard::claims_a_change(&resp.content)
+                && !evidence::is_question_or_tag(plain_text)
+            {
+                if retried_claim {
+                    final_reply = Some(
+                        "I did not actually do that: nothing was changed. Ask me again.".to_string(),
+                    );
+                    break;
+                }
+                if step + 1 < shared.front_max_steps {
+                    retried_claim = true;
+                    messages.push(Message::assistant(resp.content));
+                    messages.push(Message::user(
+                        "[system note: you said a change was made, but you ran no tool in this turn, so nothing changed. Run the tool now, or say plainly that nothing was changed.]",
+                    ));
+                    continue;
+                }
             }
             final_reply = Some(resp.content);
             break;
@@ -5914,6 +5935,31 @@ fn card_thing(item: &PendingOwnerApproval) -> String {
     }
 }
 
+/// A tool of this program's own has a code name he has never seen; a plugin's
+/// or a server's name is the only one there is for it.
+fn own_tool(name: &str) -> bool {
+    name != "shell" && !name.starts_with("mcp__") && !name.starts_with("plugin__")
+}
+
+fn plain_outcome(tool: &str, granted: bool) -> String {
+    match (own_tool(tool), granted) {
+        (true, true) => "Doing it now.".to_string(),
+        (true, false) => "Okay, I left things as they were.".to_string(),
+        (false, true) => format!("Running {tool}."),
+        (false, false) => format!("Okay, I skipped {tool}."),
+    }
+}
+
+/// What he is told once an approved action has been tried.
+fn approved_line(tool: &str, ok: bool, result: &str, rule_line: &str) -> String {
+    match (own_tool(tool), ok) {
+        (true, true) => format!("Done. {result}{rule_line}"),
+        (true, false) => format!("You approved it, but it failed: {result}"),
+        (false, true) => format!("Approved and ran {tool}: {result}{rule_line}"),
+        (false, false) => format!("Tried {tool} after approval, but it failed: {result}"),
+    }
+}
+
 fn card_outcome(item: &PendingOwnerApproval, granted: bool) -> String {
     let thing = card_thing(item);
     match thing.as_str() {
@@ -5931,13 +5977,7 @@ fn card_outcome(item: &PendingOwnerApproval, granted: bool) -> String {
                 "The saved password stays as it is.".to_string()
             }
         }
-        "" => {
-            if granted {
-                format!("Running {}.", item.tool_name)
-            } else {
-                format!("Okay, I skipped {}.", item.tool_name)
-            }
-        }
+        "" => plain_outcome(&item.tool_name, granted),
         _ => {
             if granted {
                 format!("Sending {thing}.")
@@ -6110,7 +6150,7 @@ async fn handle_callback(shared: &Arc<AgentShared>, ev: &InboundEvent, callback_
                 .await;
         }
         let deny_line = if card_thing(&item).is_empty() {
-            format!("Okay, I skipped {}.", item.tool_name)
+            plain_outcome(&item.tool_name, false)
         } else {
             outcome
         };
@@ -6252,7 +6292,7 @@ async fn handle_callback(shared: &Arc<AgentShared>, ev: &InboundEvent, callback_
                             .store
                             .task_set_status(tid, "done", Some(&out.text));
                     }
-                    format!("Approved and ran {}: {}{rule_line}", item.tool_name, out.text)
+                    approved_line(&item.tool_name, true, &out.text, &rule_line)
                 }
                 Ok(out) => {
                     if let Some(tid) = item.task_id {
@@ -6266,10 +6306,7 @@ async fn handle_callback(shared: &Arc<AgentShared>, ev: &InboundEvent, callback_
                             .store
                             .task_set_status(tid, "blocked", Some(&out.text));
                     }
-                    format!(
-                        "Tried {} after approval, but it failed: {}",
-                        item.tool_name, out.text
-                    )
+                    approved_line(&item.tool_name, false, &out.text, &rule_line)
                 }
                 Err(e) => {
                     if let Some(tid) = item.task_id {
@@ -6283,10 +6320,7 @@ async fn handle_callback(shared: &Arc<AgentShared>, ev: &InboundEvent, callback_
                             .store
                             .task_set_status(tid, "blocked", Some(&e.to_string()));
                     }
-                    format!(
-                        "Tried {} after approval, but it failed: {e}",
-                        item.tool_name
-                    )
+                    approved_line(&item.tool_name, false, &e.to_string(), &rule_line)
                 }
             },
             None => format!("No front tool named '{}'.", item.tool_name),
@@ -7954,6 +7988,55 @@ mod jobs_memory_tests {
         assert_ne!(new, old, "the job was not run again");
         assert!(task_is_restricted(&agent.shared, new));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_claimed_change_with_no_tool_run_is_sent_back_to_be_done() {
+        let dir = std::env::temp_dir().join(format!("stick-claim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let provider = Arc::new(SeqProvider::new(vec![
+            resp_text("Added \u{2014} buy printer ink, high priority."),
+            resp_text("Added \u{2014} buy printer ink, high priority."),
+        ]));
+        let channel = Arc::new(CaptureChannel {
+            sent: Mutex::new(Vec::new()),
+        });
+        let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(1_766_664_000.0));
+        let agent = Agent::new(
+            20,
+            store,
+            provider,
+            channel.clone(),
+            clock,
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent
+            .handle_app_message("also put buy printer ink on my list", Some(1))
+            .await;
+        let sent = channel.sent.lock().unwrap().clone();
+        assert!(sent.iter().any(|m| m.contains("nothing was changed")), "{sent:?}");
+        assert!(!sent.iter().any(|m| m.starts_with("Added")), "{sent:?}");
+        for said in ["Done - I've added it.", "Got it, removed.", "Reminder set for 6pm."] {
+            assert!(guard::claims_a_change(said), "{said}");
+        }
+        for said in ["You added it yesterday.", "Done.", "Which one should I cancel?"] {
+            assert!(!guard::claims_a_change(said), "{said}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_approved_card_never_shows_a_code_name() {
+        for line in [
+            super::plain_outcome("manage_schedule", true),
+            super::plain_outcome("manage_schedule", false),
+            super::approved_line("manage_schedule", true, "Cancelled the reminder.", ""),
+            super::approved_line("manage_schedule", false, "it is gone", ""),
+        ] {
+            assert!(!line.contains("manage_schedule"), "{line}");
+        }
     }
 
     #[tokio::test]
