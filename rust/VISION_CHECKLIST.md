@@ -98,22 +98,22 @@ One line per rule. A rule is ticked only when it names the Rust code AND a test 
       code: stick-agent/src/evidence.rs::EVIDENCE_ORDER; stick-agent/src/evidence.rs::run_evidence_chain_with_order  test: stick-agent/tests/phase3.rs::test_v39_v40_chain_order_missing_guard_and_no_withdrawal; stick-agent/tests/phase7.rs::one_chain_checks_the_chat_reply_and_the_job_answer_v39
 - [x] V41 **A sentence crediting a page whose fetch came back unusable** is removed, and the address is named instead.  
       code: stick-agent/src/evidence.rs::guard_unread_pages  test: stick-agent/tests/phase3.rs::test_v41_v42_unread_page_removed_and_plain_condition_report; stick-agent/tests/phase7.rs::one_chain_checks_the_chat_reply_and_the_job_answer_v39
-- [ ] V42 **A refusal or a report about a condition is composed from the value that was tested,** never from an argument name or the exception type that happened to be nearby.  
-      code: stick-agent/src/evidence.rs::plain_condition_report  test: stick-agent/tests/phase3.rs::test_v41_v42_unread_page_removed_and_plain_condition_report (pending cargo test run)
+- [x] V42 **A refusal or a report about a condition is composed from the value that was tested,** never from an argument name or the exception type that happened to be nearby.  
+      code: stick-safety/src/deny.rs::refuse  test: stick-safety/src/deny.rs::tests::a_refusal_names_the_file_that_was_tested_v42
 - [x] V43 **A marker sentence is composed from the record of what this turn actually did:** never a constant, and never written at a call site.  
       code: stick-agent/src/lookup.rs::compose_state; stick-agent/src/lookup.rs::back_claims  test: stick-agent/tests/phase3.rs::test_v38_v43_v44_v45_markers_fresh_fetch_and_delegated_rule; stick-agent/tests/phase7.rs::one_chain_checks_the_chat_reply_and_the_job_answer_v39
 - [x] V44 **A page that came back with content beats any stored copy,** and a marker cannot survive a successful fetch.  
       code: stick-agent/src/lookup.rs::back_claims  test: stick-agent/tests/phase3.rs::test_v38_v43_v44_v45_markers_fresh_fetch_and_delegated_rule; stick-agent/tests/phase7.rs::one_chain_checks_the_chat_reply_and_the_job_answer_v39
 - [x] V45 **A delegated answer carries no "I checked" marker:** the job's own rows and citations own that claim.  
       code: stick-agent/src/evidence.rs::guard_verify_line; stick-agent/src/lib.rs::deliver_task_result  test: stick-agent/tests/phase3.rs::test_v38_v43_v44_v45_markers_fresh_fetch_and_delegated_rule; stick-agent/tests/phase7.rs::one_chain_checks_the_chat_reply_and_the_job_answer_v39
-- [ ] V46 **A stored copy whose origin cannot answer the question is not evidence.**  
-      code: stick-agent/src/lookup.rs::origin_of; stick-agent/src/lookup.rs::decide  test: stick-agent/tests/phase3.rs::test_v46_v47_origin_rules_and_research_presentation (pending cargo test run)
+- [x] V46 **A stored copy whose origin cannot answer the question is not evidence.**  
+      code: stick-agent/src/lookup.rs::back_claims  test: stick-agent/tests/phase7.rs::a_live_price_with_no_page_behind_it_is_not_stated_v46
 - [x] V47 **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.  
       code: stick-agent/src/research.rs::format_research_answer; stick-agent/src/research.rs::check_research_claims; stick-agent/src/figures.rs::figures; stick-agent/src/web_tools.rs::WebRuntime::research  test: stick-agent/tests/phase3.rs::test_v46_v47_origin_rules_and_research_presentation
 - [x] V48 **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it.  
       code: stick-agent/src/evidence.rs::likeliest_reading; stick-agent/src/evidence.rs::is_destructive_order; stick-agent/src/evidence.rs::missing_referent; stick-agent/src/lib.rs::handle_message  test: stick-agent/tests/phase3.rs::test_v48_likeliest_reading_destructive_guard_and_correction_fold
-- [ ] V49 **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.  
-      code: stick-agent/src/evidence.rs::format_result_claim; stick-agent/src/evidence.rs::verify_result_claims  test: stick-agent/tests/phase3.rs::test_v49_v50_six_result_word_gates_and_tentative_trust_mark (pending cargo test run)
+- [x] V49 **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.  
+      code: stick-agent/src/lib.rs::unbacked_claim; stick-agent/src/guard.rs::claims_a_change; stick-agent/src/evidence.rs::run_evidence_chain  test: stick-agent/tests/phase7.rs::a_result_word_with_nothing_run_behind_it_never_reaches_him_v49
 - [x] V50 **A tentative fact that reaches a prompt by any route other than the recall tool does not set the trust mark,** and an action resting on it is covered by the ordinary approval gates only.  
       code: stick-agent/src/evidence.rs::MemoryTrustState; stick-agent/src/tools.rs::RecallTool; stick-agent/src/lib.rs::run_front_loop  test: stick-agent/tests/phase3.rs::test_v49_v50_six_result_word_gates_and_tentative_trust_mark
 

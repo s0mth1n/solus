@@ -291,6 +291,14 @@ pub fn refuse(path: &str, cfg: Option<&DenyConfig>, data_root: Option<&str>) -> 
         return None;
     }
     let real = real_path(raw);
+    // The reason is about where the path leads, so when a link leads to some
+    // other file the refusal names that one too.
+    let other_name = Path::new(&real).file_name() != Path::new(raw).file_name();
+    let shown = if other_name && Path::new(&pathutil::expanduser(raw)).is_symlink() {
+        format!("{raw} (a link to {real})")
+    } else {
+        raw.to_string()
+    };
     for secret in secret_files(cfg) {
         if real_path(&secret) == real {
             return Some(
@@ -314,10 +322,10 @@ pub fn refuse(path: &str, cfg: Option<&DenyConfig>, data_root: Option<&str>) -> 
     if !data.is_empty() {
         let backups = Path::new(&data).join("backups").to_string_lossy().into_owned();
         if within(&real, &backups) {
-            return Some(sentence(raw, "holds the app's own database backups"));
+            return Some(sentence(&shown, "holds the app's own database backups"));
         }
         if real == data {
-            return Some(sentence(raw, "is the app's own data folder"));
+            return Some(sentence(&shown, "is the app's own data folder"));
         }
         // Writing the request is what starts the root update service, which
         // only his tap on the card may do.
@@ -325,29 +333,29 @@ pub fn refuse(path: &str, cfg: Option<&DenyConfig>, data_root: Option<&str>) -> 
             .iter()
             .any(|f| Path::new(&real) == Path::new(&data).join(f))
         {
-            return Some(sentence(raw, "is how the app updates itself, which he starts from the card"));
+            return Some(sentence(&shown, "is how the app updates itself, which he starts from the card"));
         }
         if within(&real, &data) {
             if let Some(why) = private_file_reason(&name) {
-                return Some(sentence(raw, why));
+                return Some(sentence(&shown, why));
             }
             if DB_SUFFIX.iter().any(|suf| name.ends_with(suf)) {
-                return Some(sentence(raw, "is one of the app's own databases"));
+                return Some(sentence(&shown, "is one of the app's own databases"));
             }
         }
     }
     let ssh_dir = Path::new(&home_dir()).join(".ssh").to_string_lossy().into_owned();
     if within(&real, &ssh_dir) {
-        return Some(sentence(raw, "is in ~/.ssh, where your private keys live"));
+        return Some(sentence(&shown, "is in ~/.ssh, where your private keys live"));
     }
     for folder in secret_dirs(cfg) {
         if within(&real, &folder) {
-            return Some(sentence(raw, "is in the folder the app keeps its keys in"));
+            return Some(sentence(&shown, "is in the folder the app keeps its keys in"));
         }
     }
     for extra in extra_roots(cfg) {
         if within(&real, &extra) {
-            return Some(sentence(raw, "is on the list of places your config denies"));
+            return Some(sentence(&shown, "is on the list of places your config denies"));
         }
     }
     None
@@ -423,6 +431,20 @@ pub fn check_call(name: &str, args: &Value, cfg: Option<&DenyConfig>) -> Option<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_refusal_names_the_file_that_was_tested_v42() {
+        let dir = std::env::temp_dir().join(format!("stick-deny-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data/backups")).unwrap();
+        std::fs::write(dir.join("data/backups/old.db"), "x").unwrap();
+        let link = dir.join("notes.txt");
+        std::os::unix::fs::symlink(dir.join("data/backups/old.db"), &link).unwrap();
+        let data = dir.join("data").to_string_lossy().into_owned();
+        let said = refuse(&link.to_string_lossy(), None, Some(&data)).unwrap();
+        assert!(said.contains("notes.txt (a link to ") && said.contains("old.db"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn denies_ssh_data_private_files_and_allows_out_and_sibling() {

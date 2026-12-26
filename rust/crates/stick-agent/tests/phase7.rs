@@ -3414,6 +3414,21 @@ async fn a_result_word_with_nothing_run_behind_it_never_reaches_him_v49() {
 async fn a_live_price_with_no_page_behind_it_is_not_stated_v46() {
     let dir = TempDir::new("storedprice");
     let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    // A price it once kept from its own guessing, which cannot vouch for today's.
+    store
+        .remember(&MemoryWriteRequest {
+            kind: "fact".to_string(),
+            text: "Gold price today is Rs 72,000 per 10 grams".to_string(),
+            status: "active".to_string(),
+            source: Some("dream".to_string()),
+            trust: Some("agent".to_string()),
+            source_message_id: None,
+            ts: None,
+            chat_id: None,
+            words: None,
+            now: 1.0,
+        })
+        .unwrap();
     let channel = Arc::new(FakeChannel::new(42));
     let agent = Agent::new(
         10,

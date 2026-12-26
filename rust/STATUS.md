@@ -186,12 +186,17 @@ About 250 functions were ported and nothing called them. The serious ones:
 | ✅ | A reminder for "in 2 hours" could fire immediately |
 | ✅ | "I'll tell you when it ends" after starting a command was sent back as an empty promise |
 
-## Fixed after the last real-model run, not yet re-run with it
+## Last real-model run
 
-- A job waiting on a slow command is no longer stopped for asking again.
-- "Why did you say that" is answered in plain English.
-- "Saved" or "Done" with nothing run is not passed on as true.
-- Disk and backup notices wait for his first answer.
+Forwarded orders were refused, rapid messages were all answered, files were read,
+strangers got silence, and a job killed half way ran again and delivered its file.
+Fixed from that run and re-run: an essay job gave up because web search was
+unreachable, and a job restarted in its first step was written off and reported
+twice.
+
+Fixed since, covered by tests but not re-run with a model: a job waiting on a slow
+command, "why did you say that", a false "Saved"/"Done"/"Completed", an address
+such as example.org being cut in half in a reply.
 
 ## Memory use (measured 26 Dec, this laptop)
 
@@ -218,9 +223,11 @@ phone control. See `PORT.md`.
 - Speaking as your own Telegram account (userbot), lending tools to other agent
   programs (MCP server, agent-to-agent), the shared key gateway for several
   installs, and on-device search by meaning. All are off by default in `Python`.
-- The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
-  V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
-  working habits; V42, V46 and V49 name checks `Python` does not call either.
+- The 95 rules in `docs/VISION.md`: 88 are ticked with a test. The other 7
+  (V07, V31, V73, V90, V92, V94, V95) are principles no single test can prove.
+- Group chats: it stays silent in every group and nothing switches one on. Group
+  and private memory are not yet kept apart, so it should stay that way until
+  they are.
 - Old branches from the `Python` days: their fixes are carried over, one by one
   (`rust/WIP_AUDIT.md` on branch `work/rust-agy5` says which were skipped).
 
@@ -232,7 +239,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 634 passing, 0 failing.
+- Tests: 641 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
