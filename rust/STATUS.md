@@ -1,6 +1,6 @@
 # Stick in Rust: what is done
 
-Last updated: 26 Dec 2026. On `main` (local). Nothing has been pushed.
+Last updated: 26 Dec 2026. On `main`, pushed to GitHub, CI green.
 
 **Read this first:** nothing here has run against real Telegram or a real
 server. "Works" below means it passed against a fake Telegram. A real model has
@@ -98,6 +98,8 @@ correctly. Nothing is called perfect.
 | ✅ | Conversation older than 60 messages is kept as a running summary |
 | ✅ | Recall answers 21 of 21 on the old Python recall test, with nothing invented |
 | ✅ | Old Python chats, memory and reminders carry over |
+| ✅ | A WhatsApp chat export you send is learned from after a card, as unconfirmed memory (tried with a real model) |
+| ✅ | A group you switch on gets answers when you @mention or reply to the bot there, with no tools and none of your memory (tried with a real model) |
 | ⬜ | Search by meaning: a question sharing no word with the fact can still miss |
 | 🟡 | Nightly tidy-up of memory: it could never start until 26 Dec, now fixed; code tests only |
 | ✅ | "Tomorrow" and "next Friday" are stored with the real date beside your words |
@@ -125,7 +127,8 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | Web search and page reading: tried on the real internet on 26 Dec. DuckDuckGo and Keenable did not answer from this laptop; the fallback engines did |
 | 🟡 | Flight and price tables read cell by cell from a fetched page; the model never writes a number (tried on made-up pages, not real travel sites) |
 | 🟡 | Review findings are fixed one at a time, or as a branch of commits |
-| 🟡 | A small wasm tool that can only log, inside the shell's sandbox |
+| 🟡 | A small wasm tool that can only log, inside the shell's sandbox, with its memory capped |
+| 🟡 | Several files changed as one on a single card (`edit_code_set`), finding a tool by what it does (`tool_search`), and refusing a how-to guide that could talk the agent into harm |
 | 🟡 | A map of a project, a job in its own git worktree, a review before a push, a repository's own rules checked, a script proved on a throwaway copy |
 
 ## Upkeep and deployment
@@ -194,6 +197,11 @@ Fixed from that run and re-run: an essay job gave up because web search was
 unreachable, and a job restarted in its first step was written off and reported
 twice.
 
+A second run, on reminders: "cancel that" added a second reminder instead of
+cancelling, and moving one to Friday got nowhere. Both fixed and re-run. Reading
+the code then showed that a job set for a time inside quiet hours was skipped,
+and a one-off lost; it now runs at your time.
+
 Fixed since, covered by tests but not re-run with a model: a job waiting on a slow
 command, "why did you say that", a false "Saved"/"Done"/"Completed", an address
 such as example.org being cut in half in a reply.
@@ -225,9 +233,10 @@ phone control. See `PORT.md`.
   installs, and on-device search by meaning. All are off by default in `Python`.
 - The 95 rules in `docs/VISION.md`: 88 are ticked with a test. The other 7
   (V07, V31, V73, V90, V92, V94, V95) are principles no single test can prove.
-- Group chats: it stays silent in every group and nothing switches one on. Group
-  and private memory are not yet kept apart, so it should stay that way until
-  they are.
+- In a group it sees only messages that @mention it or reply to it, so it cannot
+  summarise talk it was not part of.
+- `messaging_admin` (switching channels on by chat), telemetry export and Python
+  plugins. Channels and settings are set on the server.
 - Old branches from the `Python` days: their fixes are carried over, one by one
   (`rust/WIP_AUDIT.md` on branch `work/rust-agy5` says which were skipped).
 
@@ -239,7 +248,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 642 passing, 0 failing.
+- Tests: 650 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
