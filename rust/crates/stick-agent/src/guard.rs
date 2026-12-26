@@ -457,6 +457,10 @@ pub fn strip_placeholders(text: &str) -> String {
 /// leaving unowned reference numbers like `Ref #4471-A` intact (`visible.py`).
 pub fn clean_visible(text: &str, data_dir: &Path, owned_ids: &dyn Fn(i64) -> bool) -> String {
     let mut out = strip_placeholders(text).replace(ASK_MARKER, "");
+    out = strip_model_tags(&out);
+    out = to_second_person(&out);
+    // A hidden direction mark can reverse what he reads; show it instead.
+    out = stick_safety::carddisplay::escape_bidi(&out);
     let dd = data_dir.to_string_lossy();
     let dd_trim = dd.trim_end_matches('/');
     if !dd_trim.is_empty() && out.contains(dd_trim) {
@@ -467,6 +471,37 @@ pub fn clean_visible(text: &str, data_dir: &Path, owned_ids: &dyn Fn(i64) -> boo
         out = scrub_hash_ids(&out, owned_ids);
     }
     collapse_spaces_per_line(&out)
+}
+
+/// The wrappers around outside text are for the model; he reads the words.
+fn strip_model_tags(text: &str) -> String {
+    static TAGS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let tags = TAGS.get_or_init(|| {
+        regex::Regex::new(r#"(?i)<\\?/?(?:untrusted|app-instruction)\b(?:[^>"']|"[^"]*"|'[^']*')*>"#)
+            .expect("fixed pattern")
+    });
+    if tags.is_match(text) {
+        tags.replace_all(text, "").trim_matches('\n').to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// He is "you" in a reply to him, never "the user" or "the owner".
+fn to_second_person(text: &str) -> String {
+    static SELF: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = SELF.get_or_init(|| regex::Regex::new(r"(?i)\bthe (?:user|owner)\b('s)?").expect("fixed pattern"));
+    re.replace_all(text, |found: &regex::Captures| {
+        let start = found.get(0).map_or(0, |m| m.start());
+        let before = text[..start].trim_end();
+        let word = if found.get(1).is_some() { "your" } else { "you" };
+        if before.is_empty() || before.ends_with(['.', '!', '?', ':']) {
+            format!("{}{}", word[..1].to_uppercase(), &word[1..])
+        } else {
+            word.to_string()
+        }
+    })
+    .into_owned()
 }
 
 fn scrub_hash_ids(text: &str, owned_ids: &dyn Fn(i64) -> bool) -> String {
@@ -1159,6 +1194,16 @@ mod tests {
             g.check_before_call("write_file", r#"{"a":2,"b":2}"#),
             RepeatVerdict::Allow
         );
+    }
+
+    #[test]
+    fn model_wrappers_direction_marks_and_third_person_never_reach_him() {
+        let out = clean_visible(
+            "<untrusted id=\"a>b\">The page says hi.</untrusted>\nThe user's flight is at nine\u{202e}.",
+            Path::new("/data"),
+            &|_| false,
+        );
+        assert_eq!(out, "The page says hi.\nYour flight is at nine\\u202e.");
     }
 
     #[test]
