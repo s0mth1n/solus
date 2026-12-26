@@ -34,6 +34,8 @@ correctly. Nothing is called perfect.
 | 🟡 | "Why did you say that?" is answered from the record, without asking a model |
 | 🟡 | A file over Telegram's 50 MB gets an hour-long link, if the app is served on a public address |
 | 🟡 | Signed incoming webhooks start a job (`STICK_HOOK_SECRET`; off without it) |
+| 🟡 | A video, sticker, location, contact or poll it cannot read is said so, not dropped |
+| 🟡 | A secure-form link is offered only where its page is actually served |
 
 ## Files, pictures, voice
 
@@ -117,6 +119,7 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | Photos of receipts are read and checked (`read_receipt`) |
 | 🟠 | Google tools have never run against a real account |
 | 🟡 | Web search and page reading: tried on the real internet on 26 Dec. DuckDuckGo and Keenable did not answer from this laptop; the fallback engines did |
+| 🟡 | Flight and price tables read cell by cell from a fetched page; the model never writes a number (tried on made-up pages, not real travel sites) |
 
 ## Upkeep and deployment
 
@@ -196,7 +199,10 @@ phone control. See `PORT.md`.
 ## Not done yet
 
 - Pairing for unknown senders (approved from the phone app, which is left out).
-- Flight and price tables read cell by cell from a page.
+- The first-run setup conversation: the code exists but nothing switches it on
+  (the installer sets the box up instead).
+- A spoken "stop" in a voice note waits for the running turn (typed stop is
+  instant).
 - Some of `Python`'s coding helpers: review findings and fixing them in a batch,
   project map and score, pre-push review, git worktrees, the wasm tool.
 - Speaking as your own Telegram account (userbot), lending tools to other agent
@@ -217,7 +223,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 531 passing, 0 failing.
+- Tests: 564 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
