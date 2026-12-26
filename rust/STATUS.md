@@ -163,6 +163,7 @@ About 250 functions were ported and nothing called them. The serious ones:
 | 🟡 | A long log line was cut mid-way and could not be read |
 | 🟡 | An unknown time zone was used as UTC without telling you |
 | 🟡 | Silence in a voice note could be written down as words |
+| 🟡 | To-dos and projects could be listed but never added or finished |
 
 ## Found with a real model and fixed
 
@@ -194,6 +195,8 @@ phone control. See `PORT.md`.
 
 - Pairing for unknown senders (approved from the phone app, which is left out).
 - Flight and price tables read cell by cell from a page.
+- Running a held question by itself once a model is reachable again: it says
+  what it could not answer, and you ask again.
 - Some of `Python`'s coding helpers: review findings and fixing them in a batch,
   project map and score, pre-push review, git worktrees, the wasm tool.
 - Updating itself from chat (`stick-ctl health` and `doctor` report its health).
@@ -215,7 +218,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 502 passing, 0 failing.
+- Tests: 503 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
