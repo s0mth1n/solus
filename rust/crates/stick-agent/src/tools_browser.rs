@@ -199,7 +199,11 @@ impl BrowserRuntime {
     }
 
     fn ram_ok(&self) -> bool {
-        let mb = self.cfg.ram_mb_override.unwrap_or_else(browser::mem_total_mb);
+        // The service cap counts, or the browser gets the whole service killed.
+        let mb = self
+            .cfg
+            .ram_mb_override
+            .unwrap_or_else(|| crate::mempressure::usable_ram_mb(browser::mem_total_mb()));
         browser::contexts_budget(mb, self.cfg.max_contexts) > 0
     }
 

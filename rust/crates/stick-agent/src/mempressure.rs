@@ -108,6 +108,16 @@ pub fn real_limit_mb() -> (u64, &'static str) {
     (0, "unknown")
 }
 
+/// What this process may really use: the machine's RAM, or less under a
+/// service cap.
+pub fn usable_ram_mb(total_mb: u64) -> u64 {
+    let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    match cgroup_limit_bytes(std::path::Path::new("/sys/fs/cgroup"), &own) {
+        Some(bytes) => total_mb.min(bytes / (1024 * 1024)),
+        None => total_mb,
+    }
+}
+
 /// The smallest `memory.max` from this process's cgroup up to the root.
 pub fn cgroup_limit_bytes(root: &std::path::Path, proc_self_cgroup: &str) -> Option<u64> {
     let own = proc_self_cgroup

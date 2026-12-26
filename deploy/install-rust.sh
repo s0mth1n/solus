@@ -83,7 +83,7 @@ if [ "$MODE" = "uninstall" ]; then
     systemctl stop stick 2>/dev/null || true
     systemctl disable stick 2>/dev/null || true
   fi
-  run rm -f "$UNIT_DIR/stick.service" "$CTL_DIR/stick-ctl" "$BIN_HOME/stick" "$BIN_HOME/stick.prev"
+  run rm -f "$UNIT_DIR/stick.service" "$CTL_DIR/stick-ctl" "$BIN_HOME/stick" "$BIN_HOME/stick.prev" "$UNIT_DIR/stick.service.d/browser.conf"
   if [ "$PURGE" = "1" ]; then
     run rm -rf "$DATA" "$ETC" "$PREFIX"
     printf 'uninstalled and purged %s, %s, %s\n' "$DATA" "$ETC" "$PREFIX"
@@ -237,6 +237,24 @@ fi
 # Install systemd unit and stick-ctl wrapper.
 run install -m 0644 "$REPO_ROOT/deploy/stick-rust.service" "$UNIT_DIR/stick.service"
 record "$UNIT_DIR/stick.service"
+
+# A headless browser does not fit under the unit's 350 MB. Where one is
+# installed and the machine has room, raise the cap for it.
+TOTAL_MB="$(awk '/^MemTotal/{print int($2/1024)}' /proc/meminfo)"
+if command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 \
+   || command -v google-chrome >/dev/null 2>&1; then
+  if [ "${TOTAL_MB:-0}" -ge 1800 ]; then
+    run mkdir -p "$UNIT_DIR/stick.service.d"
+    if [ "$DRY" = "1" ]; then
+      printf '  would write %s/stick.service.d/browser.conf\n' "$UNIT_DIR"
+    else
+      printf '[Service]\nMemoryMax=1200M\n' > "$UNIT_DIR/stick.service.d/browser.conf"
+      record "$UNIT_DIR/stick.service.d/browser.conf"
+    fi
+  fi
+else
+  printf 'no Chromium found: web pages can be read but not clicked through until it is installed and this is run again\n'
+fi
 
 if [ "$DRY" = "1" ]; then
   printf '  would write %s/stick-ctl\n' "$CTL_DIR"
