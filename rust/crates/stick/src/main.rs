@@ -543,6 +543,7 @@ fn load_saved(cfg: &mut Config) {
     providerenv::ProviderEnv::new(&cfg.data_dir, extra).load_into_env();
     let data_dir = cfg.data_dir.clone();
     firstrun::apply_answers(&data_dir, cfg);
+    stick_agent::settings::apply_saved_services(cfg);
 }
 
 /// A bot with no owner pairs one, then asks its first questions. Nothing else

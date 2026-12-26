@@ -115,6 +115,24 @@ pub const SPECS: &[SettingSpec] = &[
         bound: "on or off",
     },
     SettingSpec {
+        key: "whatsapp",
+        what: "WhatsApp as a second door",
+        kind: SettingKind::Limit,
+        home: SettingHome::Services,
+        restart: true,
+        ask: true,
+        bound: "on or off",
+    },
+    SettingSpec {
+        key: "whatsapp_numbers",
+        what: "who may talk to it on WhatsApp",
+        kind: SettingKind::Limit,
+        home: SettingHome::Services,
+        restart: true,
+        ask: true,
+        bound: "phone numbers with country code, separated by commas",
+    },
+    SettingSpec {
         key: "allowlist",
         what: "who may talk to it",
         kind: SettingKind::Limit,
@@ -139,6 +157,18 @@ fn load_services(cfg: &Config) -> serde_json::Map<String, Value> {
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default()
+}
+
+/// The WhatsApp switch and numbers he set by chat, over what config.yaml says.
+/// Applied at start: both take effect after a restart.
+pub fn apply_saved_services(cfg: &mut Config) {
+    let saved = load_services(cfg);
+    if let Some(on) = saved.get("whatsapp").and_then(Value::as_bool) {
+        cfg.whatsapp_on = on;
+    }
+    if let Some(list) = saved.get("whatsapp_numbers").and_then(Value::as_array) {
+        cfg.whatsapp_allowed = list.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    }
 }
 
 pub fn current(cfg: &Config, store: &dyn Store, key: &str) -> Value {
@@ -215,6 +245,8 @@ pub fn current(cfg: &Config, store: &dyn Store, key: &str) -> Value {
             json!(on)
         }
         "allowlist" => json!(cfg.allowed_users),
+        "whatsapp" => json!(load_services(cfg).get("whatsapp").and_then(Value::as_bool).unwrap_or(cfg.whatsapp_on)),
+        "whatsapp_numbers" => load_services(cfg).get("whatsapp_numbers").cloned().unwrap_or_else(|| json!(cfg.whatsapp_allowed)),
         _ => Value::Null,
     }
 }
@@ -257,6 +289,14 @@ pub fn show(key: &str, value: &Value) -> String {
                 "nobody".to_string()
             } else {
                 ids.join(", ")
+            }
+        }
+        "whatsapp_numbers" => {
+            let numbers: Vec<&str> = value.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            if numbers.is_empty() {
+                "nobody".to_string()
+            } else {
+                numbers.join(", ")
             }
         }
         _ => {
@@ -367,7 +407,20 @@ pub fn parse(cfg: &Config, key: &str, raw: &str) -> Result<Value, String> {
                 .ok_or_else(|| format!("the daily brief takes {}", spec.bound))?;
             Ok(json!(format!("{h:02}:{m:02}")))
         }
-        "shell" | "browser" => {
+        "whatsapp_numbers" => {
+            let mut numbers: Vec<String> = Vec::new();
+            for part in raw.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+                let digits: String = part.chars().filter(|c| !matches!(c, '+' | ' ' | '-' | '(' | ')')).collect();
+                if !(8..=15).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!("{part:?} is not a phone number; this takes {}", spec.bound));
+                }
+                if !numbers.contains(&digits) {
+                    numbers.push(digits);
+                }
+            }
+            Ok(json!(numbers))
+        }
+        "shell" | "browser" | "whatsapp" => {
             let on = parse_on_off(raw).ok_or_else(|| format!("{key} takes {}", spec.bound))?;
             Ok(json!(on))
         }
@@ -434,7 +487,15 @@ pub fn card_for(key: &str, before: &Value, new_val: &Value) -> Option<String> {
     if !spec.ask {
         return None;
     }
-    if matches!(key, "shell" | "browser") {
+    if key == "whatsapp_numbers" {
+        let held: Vec<&str> = before.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let added: Vec<&str> = new_val
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).filter(|n| !held.contains(n)).collect())
+            .unwrap_or_default();
+        return (!added.is_empty()).then(|| format!("allow {} to talk to me on WhatsApp (it was {})", added.join(", "), show(key, before)));
+    }
+    if matches!(key, "shell" | "browser" | "whatsapp") {
         if new_val.as_bool() == Some(true) && before.as_bool() != Some(true) {
             return Some(format!("turn {} on (it was off)", spec.what));
         }
@@ -688,6 +749,9 @@ pub fn apply(cfg: &mut Config, store: &dyn Store, key: &str, raw_value: &str) ->
     if spec.restart {
         line.push_str(" It takes effect after a restart.");
     }
+    if key == "whatsapp" && new_val.as_bool() == Some(true) {
+        line.push_str(" Its four STICK_WA_ keys go on the server (WHATSAPP.md); I never take them in chat.");
+    }
     Ok(json!({
         "ok": true,
         "old": before,
@@ -727,7 +791,11 @@ pub fn undo(cfg: &mut Config, store: &dyn Store) -> Result<Value, String> {
             .unwrap_or_default(),
         "cap" => old.as_f64().unwrap_or(0.0).to_string(),
         "unprompted" => old.as_u64().unwrap_or(0).to_string(),
-        "shell" | "browser" => {
+        "whatsapp_numbers" => old
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))
+            .unwrap_or_default(),
+        "shell" | "browser" | "whatsapp" => {
             if old.as_bool().unwrap_or(false) {
                 "on".to_string()
             } else {
@@ -767,6 +835,16 @@ fn cap_first(s: &str) -> String {
 
 #[cfg(test)]
 mod unprompted_tests {
+    #[test]
+    fn whatsapp_is_switched_by_chat_and_its_keys_never_are() {
+        let on = serde_json::json!(true);
+        assert_eq!(super::card_for("whatsapp", &serde_json::json!(false), &on).as_deref(), Some("turn WhatsApp as a second door on (it was off)"));
+        assert!(super::card_for("whatsapp", &on, &serde_json::json!(false)).is_none(), "off never asks");
+        let added = super::card_for("whatsapp_numbers", &serde_json::json!([]), &serde_json::json!(["919800000000"]));
+        assert!(added.unwrap().contains("919800000000"));
+        assert!(super::SPECS.iter().all(|s| !s.key.contains("token") && !s.key.contains("secret")));
+    }
+
     use super::*;
 
     #[test]
