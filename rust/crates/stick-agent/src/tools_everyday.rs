@@ -1565,7 +1565,7 @@ impl Tool for SetSettingTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "set_setting".to_string(),
-            description: "Change a setting in one sentence: quiet_hours, voice, brief, model, cap, shell, browser, whatsapp, whatsapp_numbers, allowlist (Telegram ids), unprompted (how many messages you may start in a day, 0 for no ceiling). undo reverts the last one. brief takes on, off, or a time like 07:30.".to_string(),
+            description: "Change a setting in one sentence: quiet_hours, voice, brief, model, cap, shell, browser, allowlist, unprompted (how many messages you may start in a day, 0 for no ceiling). undo reverts the last one. brief takes on, off, or a time like 07:30.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {

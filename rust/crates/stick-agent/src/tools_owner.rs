@@ -2727,15 +2727,16 @@ impl Tool for ServiceSetTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "service_set".to_string(),
-            description: "Turn the shell, browser or phone service on or off. Always asks the owner first. Shell changes at once; browser and phone apply after the next restart.".to_string(),
+            description: "Turn the shell, browser, phone or WhatsApp on or off. Always asks the owner first. Shell changes at once; the rest after a restart. WhatsApp also takes numbers: who may message on it, with country code. Its keys are never taken in chat.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "service": {
                         "type": "string",
-                        "enum": ["shell", "browser", "phone"]
+                        "enum": ["shell", "browser", "phone", "whatsapp"]
                     },
-                    "enabled": {"type": "boolean"}
+                    "enabled": {"type": "boolean"},
+                    "numbers": {"type": "string"}
                 },
                 "required": ["service", "enabled"]
             }),
@@ -2756,14 +2757,27 @@ impl Tool for ServiceSetTool {
         let (_, clean_args) = ApprovalNonces::strip_nonce(&args);
         let svc = str_arg(&clean_args, "service");
         let on_opt = clean_args.get("enabled").and_then(Value::as_bool);
-        let Some(on) = on_opt.filter(|_| matches!(svc, "shell" | "browser" | "phone")) else {
+        let Some(on) = on_opt.filter(|_| matches!(svc, "shell" | "browser" | "phone" | "whatsapp")) else {
             return Ok(ToolOutput::err(
-                "error: service is shell, browser or phone; enabled true or false",
+                "error: service is shell, browser, phone or whatsapp; enabled true or false",
             ));
         };
+        let mut numbers: Vec<String> = Vec::new();
+        for part in str_arg(&clean_args, "numbers").split([',', ';']).map(str::trim).filter(|p| !p.is_empty() && svc == "whatsapp") {
+            let digits: String = part.chars().filter(|c| !matches!(c, '+' | ' ' | '-' | '(' | ')')).collect();
+            if !(8..=15).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Ok(ToolOutput::err(format!(
+                    "error: {part:?} is not a phone number with its country code"
+                )));
+            }
+            numbers.push(digits);
+        }
         let word = if on { "on" } else { "off" };
         if !approved {
-            let summary = format!("turn the {svc} service {word}");
+            let mut summary = format!("turn the {svc} service {word}");
+            if !numbers.is_empty() {
+                summary.push_str(&format!(" and let {} message me there", numbers.join(", ")));
+            }
             return self
                 .nonces
                 .ask_card(
@@ -2783,6 +2797,9 @@ impl Tool for ServiceSetTool {
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
         cur.insert(svc.to_string(), json!(on));
+        if !numbers.is_empty() {
+            cur.insert("whatsapp_numbers".to_string(), json!(numbers));
+        }
         let body = serde_json::to_string_pretty(&Value::Object(cur))
             .map_err(|e| ToolError::Failed(e.to_string()))?;
         atomic_write_text(&path, &body).map_err(|e| ToolError::Failed(e.to_string()))?;
@@ -2791,6 +2808,11 @@ impl Tool for ServiceSetTool {
                 cfg.browser_enabled = on;
                 self.cfg_access.set_config(cfg);
             }
+        }
+        if svc == "whatsapp" && on {
+            return Ok(ToolOutput::ok(
+                "WhatsApp saved as on; it applies after the next restart. Its four STICK_WA_ keys go on the server (WHATSAPP.md); they are never taken in chat.",
+            ));
         }
         if svc == "shell" {
             Ok(ToolOutput::ok(format!("shell turned {word}")))
@@ -3190,6 +3212,15 @@ mod tests {
         assert!(bcard.ok);
         let bok = tool.call(broker.take().args, &fctx).await.unwrap();
         assert!(bok.text.contains("next restart"));
+
+        let wcard = tool.call(json!({"service": "whatsapp", "enabled": true, "numbers": "+91 98000-00000"}), &fctx).await.unwrap();
+        assert!(wcard.ok);
+        let req = broker.take();
+        assert!(req.summary.contains("919800000000"), "{}", req.summary);
+        assert!(tool.call(req.args, &fctx).await.unwrap().text.contains("never taken in chat"));
+        let saved: Value = serde_json::from_str(&fs::read_to_string(dir.join("services.json")).unwrap()).unwrap();
+        assert_eq!(saved["whatsapp_numbers"], json!(["919800000000"]));
+        assert!(!tool.call(json!({"service": "whatsapp", "enabled": true, "numbers": "bob"}), &fctx).await.unwrap().ok);
         let _ = fs::remove_dir_all(&dir);
     }
 }
