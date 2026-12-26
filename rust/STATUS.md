@@ -123,6 +123,7 @@ model has been tried. The recall test is small (21 questions, invented).
 | 🟡 | Flight and price tables read cell by cell from a fetched page; the model never writes a number (tried on made-up pages, not real travel sites) |
 | 🟡 | Review findings are fixed one at a time, or as a branch of commits |
 | 🟡 | A small wasm tool that can only log, inside the shell's sandbox |
+| 🟡 | A map of a project, a job in its own git worktree, a review before a push, a repository's own rules checked, a script proved on a throwaway copy |
 
 ## Upkeep and deployment
 
@@ -206,17 +207,15 @@ phone control. See `PORT.md`.
   (the installer sets the box up instead).
 - A spoken "stop" in a voice note waits for the running turn (typed stop is
   instant).
-- Some of `Python`'s coding helpers: review findings and fixing them in a batch,
-  project map and score, pre-push review, git worktrees, the wasm tool.
+- `Python`'s project score, and page watching's extras.
 - Speaking as your own Telegram account (userbot), lending tools to other agent
   programs (MCP server, agent-to-agent), the shared key gateway for several
   installs, and on-device search by meaning. All are off by default in `Python`.
-- The 95 rules in `docs/VISION.md`: 85 are ticked with a test. Of the other 10,
+- The 95 rules in `docs/VISION.md`: 84 are ticked with a test. Of the other 11, V76 is the setup conversation above;
   V07, V31, V90, V92, V94 are judgements no test can settle; V73 and V95 are
   working habits; V42, V46 and V49 name checks `Python` does not call either.
-- Old branches from the `Python` days hold fixes to code that is now gone. The
-  finished ones (`work/runtime`) are carried over; the unfinished ones are
-  being checked.
+- Old branches from the `Python` days: their fixes are carried over, one by one
+  (`rust/WIP_AUDIT.md` on branch `work/rust-agy5` says which were skipped).
 
 ## Python
 
@@ -226,7 +225,7 @@ that code, so it builds only from there.
 
 ## Numbers
 
-- Tests: 578 passing, 0 failing.
+- Tests: 596 passing, 0 failing.
 - Code: about 138,000 lines of Rust; the Python it replaced was about 186,000.
 
 ## How to deploy
