@@ -902,7 +902,12 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                         }
                         // Once a night, after 3am his time: trim what is old, and
                         // on Sundays say what the week cost.
-                        if let Some((day, sunday)) = night_due(sqlite.as_ref(), &tz_name, ts) {
+                        let steady_clock = agent.upkeep_allowed().await;
+                        // Asked only on a steady clock: asking marks the night done.
+                        if let Some((day, sunday)) = steady_clock
+                            .then(|| night_due(sqlite.as_ref(), &tz_name, ts))
+                            .flatten()
+                        {
                             match sqlite.prune(ts) {
                                 Ok(got) => eprintln!("[stick] nightly prune: {got:?}"),
                                 Err(e) => eprintln!("[stick] nightly prune failed: {e}"),
@@ -933,7 +938,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                             }
                         }
                         // A consistent copy of the database once a week.
-                        if backup::weekly_due(sqlite.as_ref(), &data_dir, ts) {
+                        if steady_clock && backup::weekly_due(sqlite.as_ref(), &data_dir, ts) {
                             let line = match sqlite.take_backup_snapshot(ts) {
                                 Ok(backup::SnapshotOutcome::BadIntegrity { .. }) => Some("The weekly backup failed its integrity check, so I deleted it. Your live data opened fine when I copied it.".to_string()),
                                 Ok(backup::SnapshotOutcome::Unchecked { reason, .. }) => Some(format!("I could not run the integrity check on this week's backup ({reason}), so I kept the file.")),

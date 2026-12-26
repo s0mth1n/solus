@@ -743,3 +743,51 @@ fn the_memory_limit_is_the_services_own_v55() {
     assert_eq!(mempressure::cgroup_limit_bytes(dir.path(), own), Some(104_857_600));
     assert_eq!(mempressure::cgroup_limit_bytes(&service.join("none"), "0::/"), None);
 }
+
+#[test]
+fn a_restart_or_a_corrected_clock_does_not_hold_the_upkeep_for_good() {
+    let dir = TempDir::new("clock-boot");
+    let st = SqliteStore::open(dir.path()).unwrap();
+    let at = |wall: f64, mono: f64, boot: &str| clockskew::observe_boot(&st, wall, mono, boot).state;
+    assert_eq!(at(1_000.0, 50_000.0, "a"), "ok");
+    // Off for two days, then up again: uptime starts over and that is fine.
+    assert_eq!(at(173_800.0, 30.0, "b"), "ok");
+    assert_eq!(at(173_860.0, 90.0, "b"), "ok");
+    // The clock is stepped forward a day, then stays steady: held, then ok.
+    assert_eq!(at(260_320.0, 150.0, "b"), "jumped");
+    assert_eq!(at(260_380.0, 210.0, "b"), "jumped");
+    assert_eq!(at(260_450.0, 280.0, "b"), "ok");
+    assert_eq!(at(260_510.0, 340.0, "b"), "ok");
+}
+
+#[tokio::test]
+async fn a_reminder_still_fires_after_the_clock_moves_and_the_upkeep_waits() {
+    let dir = TempDir::new("clock-held");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let ch = Arc::new(MockChannel::new());
+    let clock = Arc::new(FakeClock::new(NOON_UTC));
+    let agent = Agent::new(
+        10,
+        store.clone(),
+        Arc::new(MockProvider::scripted(vec![])),
+        ch.clone(),
+        clock.clone(),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    assert!(agent.upkeep_allowed().await);
+    agent.tick_schedules().await;
+    // Two hours pass on the wall clock alone, which the guard cannot explain.
+    clock.set(NOON_UTC + 7200.0);
+    store
+        .schedule_add(None, NOON_UTC + 7000.0, "Ring Sam", None, true, "owner", "owner", false)
+        .unwrap();
+    assert!(!agent.upkeep_allowed().await);
+    assert!(!agent.upkeep_allowed().await);
+    assert_eq!(agent.tick_schedules().await, 1);
+    let texts = ch.texts();
+    assert_eq!(texts.iter().filter(|t| t.contains("clock:")).count(), 1, "{texts:?}");
+    // The reminder ran (the model here just answers "ok") and is used up.
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(store.schedules_due(NOON_UTC + 7200.0).unwrap().is_empty());
+}

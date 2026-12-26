@@ -1462,6 +1462,26 @@ impl Agent {
 
     /// Advance one tick of the schedule runner (clock skew guard, missed slot
     /// detection, quiet-hours hold, overlap skip, daily fire cap, silent deliver).
+    /// May the upkeep jobs run? Not while the clock cannot be trusted, and
+    /// that is said once.
+    pub async fn upkeep_allowed(&self) -> bool {
+        let shared = &self.shared;
+        let now = shared.clock.now_unix();
+        let mono = clockskew::uptime_s()
+            .unwrap_or_else(|| shared.mono_epoch.elapsed().as_secs_f64());
+        let (ok, why) = clockskew::allows_run(shared.store.as_ref(), now, mono);
+        if !ok {
+            let line = clockskew::line(shared.store.as_ref(), now, mono);
+            if !line.is_empty() {
+                let _ = autonomous_say_inner(shared, &line, "safety", None, None).await;
+            }
+            let mut fields = Map::new();
+            fields.insert("why".to_string(), json!(why));
+            log_line(shared.store.data_dir(), "upkeep_clock_held", now, fields);
+        }
+        ok
+    }
+
     pub async fn tick_schedules(&self) -> usize {
         tick_schedules_inner(&self.shared).await
     }
@@ -6015,19 +6035,6 @@ fn budget_spent(shared: &AgentShared, now: f64) -> bool {
 
 async fn tick_schedules_inner(shared: &AgentShared) -> usize {
     let now = shared.clock.now_unix();
-    let mono = shared.mono_epoch.elapsed().as_secs_f64();
-    let (ok_clock, clock_why) = clockskew::allows_run(shared.store.as_ref(), now, mono);
-    if !ok_clock {
-        let line = clockskew::line(shared.store.as_ref(), now, mono);
-        if !line.is_empty() {
-            let _ = autonomous_say_inner(shared, &line, "safety", None, None).await;
-        }
-        let mut fields = Map::new();
-        fields.insert("why".to_string(), json!(clock_why));
-        log_line(shared.store.data_dir(), "schedule_clock_held", now, fields);
-        return 0;
-    }
-
     let due = shared.store.schedules_due(now).unwrap_or_default();
     let day_key = stick_core::tz::day_in(&shared.timezone, now).unwrap_or_default();
     let hour = quiet::local_hour(&shared.timezone, Some(now)).unwrap_or(12);
