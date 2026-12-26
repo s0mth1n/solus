@@ -113,6 +113,29 @@ fn where_in_commit(repo: &Path, sha: &str) -> Vec<String> {
     found
 }
 
+/// The commits made here since HEAD was `was`, newest first, and where HEAD
+/// stood before the first of them. What a pull brought in is not among them.
+fn made_since(repo: &Path, was: &str) -> (Vec<String>, String) {
+    let (_, log) = git_cmd(repo, &["reflog", "show", "-n", "200", "--format=%H %gs", "HEAD"]);
+    let mut made = Vec::new();
+    let mut before_first = String::new();
+    let mut just_made = false;
+    for line in log.lines() {
+        let (sha, how) = line.split_once(' ').unwrap_or((line, ""));
+        if just_made {
+            before_first = sha.to_string();
+        }
+        if sha == was {
+            break;
+        }
+        just_made = how.starts_with("commit");
+        if just_made {
+            made.push(sha.to_string());
+        }
+    }
+    (made, before_first)
+}
+
 /// Inspect new commits created since `before()` and soft-reset any carrying credentials.
 pub fn after(state: &[(PathBuf, String)]) -> String {
     let mut said = Vec::new();
@@ -135,8 +158,18 @@ pub fn after(state: &[(PathBuf, String)]) -> String {
         if !ok {
             continue;
         }
+        let (made, before_first) = made_since(repo, was);
+        let inspect: Vec<&str> = if made.is_empty() {
+            list.split_whitespace().collect()
+        } else {
+            made.iter().map(String::as_str).collect()
+        };
+        let pushed = inspect.iter().any(|sha| {
+            let (ok, on) = git_cmd(repo, &["branch", "-r", "--contains", sha]);
+            ok && !on.trim().is_empty() && !where_in_commit(repo, sha).is_empty()
+        });
         let mut found = Vec::new();
-        for sha in list.split_whitespace() {
+        for sha in inspect {
             for w in where_in_commit(repo, sha) {
                 if !found.contains(&w) {
                     found.push(w);
@@ -155,10 +188,12 @@ pub fn after(state: &[(PathBuf, String)]) -> String {
                 let (old, new) = (parent(was), parent(&now));
                 old.0 && old == new
             };
+        // After a pull, back to what was pulled and no further.
+        let target = if made.is_empty() { was } else { &before_first };
         let (reset_ok, _) = if !grew {
             (false, String::new())
-        } else if !was.is_empty() {
-            git_cmd(repo, &["reset", "--soft", was.as_str()])
+        } else if !target.is_empty() {
+            git_cmd(repo, &["reset", "--soft", target.as_str()])
         } else {
             git_cmd(repo, &["update-ref", "-d", "HEAD"])
         };
@@ -167,10 +202,13 @@ pub fn after(state: &[(PathBuf, String)]) -> String {
             .and_then(|s| s.to_str())
             .unwrap_or("repository");
         let places = found.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
-        if reset_ok && head_of(repo) == *was {
+        if reset_ok && head_of(repo) == *target {
             said.push(format!(
                 "I took that commit back in {repo_name}: it would have put a credential from {places} into the history. The changes are still staged and nothing is lost. Take the credential out and commit again."
             ));
+            if pushed {
+                said.push("It had already been pushed, so treat that credential as leaked and replace it.".to_string());
+            }
         } else {
             said.push(format!(
                 "The commit just made in {repo_name} has a credential in {places}, and I could not take it back. Undo it before anything is pushed."
@@ -248,6 +286,45 @@ mod tests {
         assert!(said.contains("could not take it back"), "{said}");
         assert_eq!(git(&["rev-parse", "HEAD"]), made);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn what_a_pull_brought_in_is_not_taken_back_with_the_commit() {
+        let base = std::env::temp_dir().join(format!("stick-commitpull-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (theirs, mine) = (base.join("theirs"), base.join("mine"));
+        std::fs::create_dir_all(&theirs).unwrap();
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?} {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let commit = |dir: &std::path::Path, file: &str, text: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            git(dir, &["add", file]);
+            git(dir, &["commit", "-qm", file]);
+        };
+        git(&theirs, &["init", "-q"]);
+        commit(&theirs, "a.txt", "one\n");
+        git(&base, &["clone", "-q", "theirs", "mine"]);
+        commit(&theirs, "b.txt", "two\n");
+        let pulled = git(&theirs, &["rev-parse", "HEAD"]);
+
+        let state = super::before("git pull -q && git commit -qm k", &mine);
+        git(&mine, &["pull", "-q", "--ff-only"]);
+        let fake_key = format!("sk-proj-{}", "aB1cD2eF".repeat(6));
+        commit(&mine, "k.txt", &format!("KEY={fake_key}\n"));
+        let said = super::after(&state);
+        assert!(said.contains("took that commit back") && !said.contains("already been pushed"), "{said}");
+        assert_eq!(git(&mine, &["rev-parse", "HEAD"]), pulled);
+        assert_eq!(git(&mine, &["diff", "--cached", "--name-only"]), "k.txt");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
