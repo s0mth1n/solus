@@ -855,3 +855,26 @@ async fn a_job_gets_no_card_for_work_outside_the_ask() {
         .to_string();
     assert!(err.contains("not offered for approval"), "{err}");
 }
+
+/// A tool he switched off in config is neither offered nor run.
+#[tokio::test]
+async fn a_tool_he_denied_is_not_offered() {
+    let tmp = TempDir::new("tooldeny");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let chan = Arc::new(MockChannel::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![text_resp("Hello.")]));
+    let agent = Agent::new(
+        10,
+        store,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&chan) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_700_000_000.0)),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_tool_deny(vec!["web_*".to_string()]);
+    agent.process_batch(vec![msg_event(1, "hello")]).await;
+    let requests = provider.requests.lock().unwrap();
+    let names: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(!names.is_empty() && names.iter().all(|n| !n.starts_with("web_")), "{names:?}");
+}

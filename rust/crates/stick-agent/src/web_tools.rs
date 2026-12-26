@@ -74,6 +74,24 @@ impl WebRuntime {
         }
     }
 
+    /// The runtime with the owner's search providers and network rules.
+    pub fn configured(store: Arc<dyn Store>, clock: Arc<dyn Clock>, cfg: &stick_core::Config) -> Self {
+        let mut runtime = Self::system(store, clock, cfg.net_allow.clone(), cfg.net_deny.clone());
+        let mut search = SearchConfig {
+            results_max: cfg.search_results_max,
+            searxng_url: cfg.search_searxng_url.clone(),
+            ..SearchConfig::default()
+        };
+        if !cfg.search_chain.is_empty() {
+            search.chain = cfg.search_chain.clone();
+        }
+        if !cfg.search_keenable_url.is_empty() {
+            search.keenable_url = cfg.search_keenable_url.clone();
+        }
+        runtime.chain = SearchChain::new(search, runtime.egress.clone());
+        runtime
+    }
+
     pub fn with_components(
         store: Arc<dyn Store>,
         clock: Arc<dyn Clock>,

@@ -227,6 +227,12 @@ impl AgentShared {
         let guard = self.cfg_snapshot.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cfg) = guard.as_ref() {
             out.base_url = cfg.tts_base_url.clone();
+            if cfg.speech_chunk_chars > 0 {
+                out.chunk_chars = cfg.speech_chunk_chars;
+            }
+            if cfg.speech_max_notes > 0 {
+                out.max_notes = cfg.speech_max_notes;
+            }
             if !cfg.tts_model.is_empty() {
                 out.model = cfg.tts_model.clone();
             }
@@ -832,7 +838,31 @@ impl Agent {
         self
     }
 
-    pub fn with_config(self, cfg: stick_core::Config) -> Self {
+    pub fn with_config(mut self, cfg: stick_core::Config) -> Self {
+        // The web tools are built again with his search providers and net rules.
+        let web = Arc::get_mut(&mut self.shared).map(|inner| {
+            inner.web_runtime = Arc::new(web_tools::WebRuntime::configured(
+                Arc::clone(&inner.store),
+                Arc::clone(&inner.clock),
+                &cfg,
+            ));
+            Arc::clone(&inner.web_runtime)
+        });
+        if let Some(web) = web {
+            let rebuilt: [Arc<dyn Tool>; 3] = [
+                Arc::new(web_tools::WebSearchTool::new(Arc::clone(&web))),
+                Arc::new(web_tools::WebFetchTool::new(Arc::clone(&web))),
+                Arc::new(web_tools::WebResearchTool::new(web)),
+            ];
+            for tools in [&self.shared.front_tools, &self.shared.worker_tools] {
+                let mut tools = tools.lock().unwrap_or_else(|e| e.into_inner());
+                for t in &rebuilt {
+                    if tools.has(&t.spec().name) {
+                        tools.register(Arc::clone(t));
+                    }
+                }
+            }
+        }
         *self
             .shared
             .cfg_snapshot
