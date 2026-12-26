@@ -22,6 +22,7 @@ pub mod privatefs;
 pub mod protect;
 pub mod redact;
 pub mod risk;
+pub mod safegit;
 pub mod secondfactor;
 pub mod secretpaths;
 pub mod secrets;

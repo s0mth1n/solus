@@ -10,7 +10,7 @@ use std::fmt;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -64,9 +64,7 @@ pub struct GateReport {
 }
 
 fn run_git(root: &Path, args: &[String]) -> Result<String, GateError> {
-    let mut child = Command::new("git")
-        .args(args)
-        .current_dir(root)
+    let mut child = stick_safety::safegit::command(root, args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

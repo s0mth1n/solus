@@ -14,7 +14,6 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::process::{Command, Stdio};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use stick_core::{AccessMode, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
@@ -420,19 +419,7 @@ impl Tool for ReviewCodeTool {
 // ---------------- shared git helpers ----------------
 
 fn git_hardened(root: &Path, args: &[&str]) -> Result<std::process::Output, std::io::Error> {
-    Command::new("git")
-        .arg("-c")
-        .arg("core.hooksPath=/dev/null")
-        // A repository's own config must not get to run programs while we
-        // only read it.
-        .args(["-c", "core.fsmonitor=false"])
-        .args(args)
-        .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_ASKPASS", "/bin/true")
-        .stdin(Stdio::null())
-        .output()
+    stick_safety::safegit::command(root, args).output()
 }
 
 fn git_root(start: &Path) -> Option<PathBuf> {
