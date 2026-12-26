@@ -1659,7 +1659,7 @@ impl Tool for AgentSettingsTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "agent_settings".to_string(),
-            description: "Show or change the agent's own settings: model (a provider name, or empty for automatic), reasoning_level, fast (true/false), quiet_start and quiet_end (hours 0-23). action get lists them; set changes only the fields given.".to_string(),
+            description: "Show or change the agent's own settings: model (a provider name, or empty for automatic), reasoning_level, fast (true/false), quiet_start and quiet_end (hours 0-23; give both the same hour to turn quiet hours off). action get lists them; set changes only the fields given.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {

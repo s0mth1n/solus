@@ -493,6 +493,18 @@ fn patch_top_scalar(text: &str, key: &str, value: &str) -> Option<String> {
     }
 }
 
+/// A setting left at its default has no line yet: add one. A line written some
+/// other way is left alone rather than given a second key.
+fn add_top_scalar(text: &str, key: &str, value: u64) -> Option<String> {
+    let value = value.to_string();
+    patch_top_scalar(text, key, &value).or_else(|| {
+        (!text.contains(key) && !text.trim_start().starts_with('{')).then(|| {
+            let gap = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+            format!("{text}{gap}{key}: {value}\n")
+        })
+    })
+}
+
 fn patch_section_list(text: &str, section: &str, key: &str, items: &[String]) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let sec_hdr = format!("{section}:");
@@ -574,8 +586,8 @@ pub fn apply(cfg: &mut Config, store: &dyn Store, key: &str, raw_value: &str) ->
                 let arr = new_val.as_array().unwrap();
                 let a = arr[0].as_u64().unwrap();
                 let b = arr[1].as_u64().unwrap();
-                patch_top_scalar(&text, "quiet_start", &a.to_string())
-                    .and_then(|t| patch_top_scalar(&t, "quiet_end", &b.to_string()))
+                add_top_scalar(&text, "quiet_start", a)
+                    .and_then(|t| add_top_scalar(&t, "quiet_end", b))
             } else {
                 let items: Vec<String> = new_val
                     .as_array()
@@ -756,6 +768,16 @@ fn cap_first(s: &str) -> String {
 #[cfg(test)]
 mod unprompted_tests {
     use super::*;
+
+    #[test]
+    fn a_setting_with_no_line_yet_is_added() {
+        assert_eq!(
+            add_top_scalar("paths:\n  data: d", "quiet_start", 22).as_deref(),
+            Some("paths:\n  data: d\nquiet_start: 22\n")
+        );
+        assert_eq!(add_top_scalar("quiet_start: 23\n", "quiet_start", 0).as_deref(), Some("quiet_start: 0\n"));
+        assert_eq!(add_top_scalar("\"quiet_start\": 23\n", "quiet_start", 0), None);
+    }
 
     #[test]
     fn count_from_words_accepts_plain_english_and_zero() {
