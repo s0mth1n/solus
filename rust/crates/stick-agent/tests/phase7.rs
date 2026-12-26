@@ -22,7 +22,7 @@ use stick_core::labels;
 use stick_core::signals::new_soft_interrupt_queue;
 use stick_core::words;
 use stick_core::{
-    AppEventSink, Channel, ChannelError, ChatRequest, ChatResponse, Config, InboundEvent,
+    AppEventSink, Channel, ChannelError, ChatRequest, ChatResponse, Config, InboundEvent, InboundKind,
     InterruptSignal, MemoryWriteRequest, OutboundMessage, Provider, ProviderError, SendReceipt,
     Store, Tool, ToolContext,
 };
@@ -2353,4 +2353,76 @@ async fn each_poll_round_trip_is_recorded_for_health_and_the_watcher() {
         let stamp = store.kv_get(key).unwrap().unwrap_or_default();
         assert_eq!(stamp.parse::<f64>().ok(), Some(1_766_664_000.0), "{key}: {stamp:?}");
     }
+}
+
+#[tokio::test]
+async fn a_message_sent_again_after_a_crash_is_not_acted_on_twice() {
+    use stick_agent::turnlog::{self, Begin};
+    let dir = TempDir::new("replay");
+    let store = SqliteStore::open(dir.path()).unwrap();
+    // Finished: ignored.
+    assert_eq!(turnlog::begin(&store, 42, 1), Begin::Run);
+    turnlog::done(&store, 42, 1);
+    assert_eq!(turnlog::begin(&store, 42, 1), Begin::Skip);
+    // Cut before it changed anything: run again, then given up on.
+    assert_eq!(turnlog::begin(&store, 42, 2), Begin::Run);
+    assert_eq!(turnlog::begin(&store, 42, 2), Begin::Run);
+    assert_eq!(turnlog::begin(&store, 42, 2), Begin::GiveUp);
+    assert_eq!(turnlog::begin(&store, 42, 2), Begin::Skip);
+    // Cut after it began acting: told, not repeated.
+    assert_eq!(turnlog::begin(&store, 42, 3), Begin::Run);
+    turnlog::acting(&store, 42, 3);
+    assert_eq!(turnlog::begin(&store, 42, 3), Begin::CutActing);
+    assert_eq!(turnlog::begin(&store, 42, 3), Begin::Skip);
+}
+
+#[tokio::test]
+async fn a_message_cut_by_a_crash_is_answered_or_reported_and_chats_do_not_collide() {
+    use stick_agent::turnlog;
+    let dir = TempDir::new("replay-agent");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    // The process before this one began both and finished neither.
+    turnlog::begin(store.as_ref(), 42, 7);
+    turnlog::begin(store.as_ref(), 42, 8);
+    turnlog::acting(store.as_ref(), 42, 8);
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(StreamProvider::new(vec!["Here it is.", "Again."])) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    let said = |mid: i64, text: &str| InboundEvent {
+        update_id: mid,
+        kind: InboundKind::Message,
+        message_id: Some(mid),
+        chat_id: 42,
+        chat_type: "private".to_string(),
+        chat_title: String::new(),
+        from_id: 42,
+        from_name: "owner".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: true,
+        ts: Some(1_766_664_000.0),
+        attachment: None,
+    };
+    agent
+        .process_batch(vec![said(7, "what did I say"), said(8, "send the report")])
+        .await;
+    let out = channel.sent_texts();
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(out[0].contains("Here it is."), "{out:?}");
+    assert!(out[1].contains("have not run it again"), "{out:?}");
+    // Sent once more: nothing further.
+    agent.process_batch(vec![said(7, "what did I say")]).await;
+    assert_eq!(channel.sent_texts().len(), 2);
 }

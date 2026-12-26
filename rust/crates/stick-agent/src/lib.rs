@@ -75,6 +75,7 @@ mod tools_home;
 mod tools_mcp;
 mod tools_money;
 mod tools_skills;
+pub mod turnlog;
 pub mod unconfined;
 pub mod watches;
 pub mod web_tools;
@@ -222,6 +223,8 @@ struct AgentShared {
     cfg_snapshot: Mutex<Option<stick_core::Config>>,
     /// A stop cut off the turn in progress, so "nothing is running" would be wrong.
     front_cancelled: AtomicBool,
+    /// Messages being handled by this process, as (chat, message).
+    live_messages: Mutex<HashSet<(i64, i64)>>,
 }
 
 impl AgentShared {
@@ -481,6 +484,7 @@ impl Agent {
             goal_max_minutes: goals::DEFAULT_MINUTES as u64,
             cfg_snapshot: Mutex::new(None),
             front_cancelled: AtomicBool::new(false),
+            live_messages: Mutex::new(HashSet::new()),
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -2161,9 +2165,10 @@ impl Agent {
             return Some(ev);
         }
         if let Some(mid) = ev.message_id {
-            if let Ok(false) = shared.store.claim_message(mid, now) {
+            if turnlog::begin(shared.store.as_ref(), ev.chat_id, mid) != turnlog::Begin::Run {
                 return None;
             }
+            turnlog::done(shared.store.as_ref(), ev.chat_id, mid);
         }
         let _ = shared.store.add_message(CHAT_SESSION, "user", &text, ev.message_id, now);
         send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, reply, true).await;
@@ -2267,12 +2272,51 @@ impl Agent {
 
     async fn handle_event(&self, ev: &InboundEvent) {
         match &ev.kind {
-            InboundKind::Message => self.handle_message(ev).await,
+            InboundKind::Message => self.handle_once(ev).await,
             InboundKind::Callback { callback_id, data } => {
                 handle_callback(&self.shared, ev, callback_id, data).await;
             }
             InboundKind::ChatMemberEvent { event } => self.handle_membership(ev, event).await,
         }
+    }
+
+    /// One message, run once, also across a crash.
+    async fn handle_once(&self, ev: &InboundEvent) {
+        let Some(mid) = ev.message_id.filter(|_| !ev.edited) else {
+            return self.handle_message(ev).await;
+        };
+        let key = (ev.chat_id, mid);
+        let live = |f: &dyn Fn(&mut HashSet<(i64, i64)>) -> bool| {
+            f(&mut self.shared.live_messages.lock().unwrap_or_else(|e| e.into_inner()))
+        };
+        if !live(&|set| set.insert(key)) {
+            return;
+        }
+        let store = self.shared.store.as_ref();
+        let said: String = ev.text.trim().chars().take(80).collect();
+        let line = match turnlog::begin(store, ev.chat_id, mid) {
+            turnlog::Begin::Skip => {
+                let mut fields = Map::new();
+                fields.insert("message_id".to_string(), json!(mid));
+                log_line(store.data_dir(), "duplicate_update_dropped", self.shared.clock.now_unix(), fields);
+                live(&|set| set.remove(&key));
+                return;
+            }
+            turnlog::Begin::Run => {
+                self.handle_message(ev).await;
+                turnlog::done(store, ev.chat_id, mid);
+                live(&|set| set.remove(&key));
+                return;
+            }
+            turnlog::Begin::CutActing => format!(
+                "I restarted while working on \"{said}\", after I had started acting on it, so I have not run it again. Check what got done, and send it again if it still needs doing."
+            ),
+            turnlog::Begin::GiveUp => format!(
+                "\"{said}\" keeps stopping me before I can answer, so I have given up on it. Ask me again if you still want it."
+            ),
+        };
+        send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, &line, true).await;
+        live(&|set| set.remove(&key));
     }
 
     /// Added to or taken out of a group. Uninvited, it stays silent there
@@ -2354,23 +2398,6 @@ impl Agent {
             );
             if !respond {
                 return;
-            }
-        }
-
-        // 0. Dedupe redelivered non-edited messages across restarts.
-        if !ev.edited {
-            if let Some(mid) = ev.message_id {
-                if let Ok(false) = self.shared.store.claim_message(mid, now) {
-                    let mut fields = Map::new();
-                    fields.insert("message_id".to_string(), json!(mid));
-                    log_line(
-                        self.shared.store.data_dir(),
-                        "duplicate_update_dropped",
-                        now,
-                        fields,
-                    );
-                    return;
-                }
             }
         }
 
@@ -3824,6 +3851,9 @@ async fn run_front_loop(
             } else if let Some(t) = tool {
                 if t.access_mode() == stick_core::AccessMode::Write {
                     wrote = true;
+                    if let Some(mid) = ctx.origin_msg {
+                        turnlog::acting(shared.store.as_ref(), ctx.chat_id, mid);
+                    }
                 }
                 checkpoints::call_tracked(t.as_ref(), parsed_args.clone(), &ctx).await
             } else {

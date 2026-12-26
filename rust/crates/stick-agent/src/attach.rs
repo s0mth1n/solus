@@ -71,12 +71,6 @@ fn asr_config(shared: &AgentShared) -> AsrConfig {
 
 /// Answer for a file that cannot be used: the owner always hears why.
 async fn refuse(shared: &AgentShared, ev: &InboundEvent, line: &str) -> Option<InboundEvent> {
-    let now = shared.clock.now_unix();
-    if let Some(mid) = ev.message_id {
-        if !ev.edited && matches!(shared.store.claim_message(mid, now), Ok(false)) {
-            return None;
-        }
-    }
     send_and_record(shared, ev.chat_id, ev.message_id, ev.thread_id, line, false).await;
     None
 }
