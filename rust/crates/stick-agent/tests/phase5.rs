@@ -863,3 +863,36 @@ async fn a_queued_job_survives_a_restart_with_the_same_limits() {
     let seen = model.seen.lock().unwrap().join("\n---\n");
     assert!(seen.contains("Handed browser_open off to the owner role"), "{seen}");
 }
+
+#[tokio::test]
+async fn quiet_hours_run_his_times_and_only_delay_ours() {
+    let dir = TempDir::new("quiet-times");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let ch = Arc::new(MockChannel::new());
+    let clock = Arc::new(FakeClock::new(NIGHT_UTC));
+    let agent = Agent::new(
+        10,
+        store.clone(),
+        Arc::new(MockProvider::scripted(vec![])),
+        ch.clone(),
+        clock.clone(),
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_timezone("UTC")
+    .with_quiet_hours(23, 7);
+    store
+        .schedule_add(None, NIGHT_UTC - 10.0, "Ring Sam", None, true, "owner", "owner", false)
+        .unwrap();
+    store
+        .schedule_add(None, NIGHT_UTC - 10.0, "Tidy the notes", None, true, "model", "model", false)
+        .unwrap();
+    agent.tick_schedules().await;
+    let left = store.schedules_active().unwrap();
+    assert_eq!(left.len(), 1, "his one-off ran: {left:?}");
+    assert_eq!(left[0].text, "Tidy the notes");
+    assert!(left[0].next_due > NIGHT_UTC && left[0].next_due <= MORNING_UTC, "{left:?}");
+    clock.set(MORNING_UTC);
+    agent.tick_schedules().await;
+    assert!(store.schedules_active().unwrap().is_empty(), "the held one ran in the morning");
+}

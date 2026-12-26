@@ -7583,7 +7583,8 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
         }
 
         // Quiet hours hold for non-owner-timed jobs (VISION V85 / owner 12-21 rule).
-        if quiet::in_window(hour, win) && s.deliver != "silent" {
+        // A time he chose runs then, quiet hours or not; only one we chose waits.
+        if quiet::in_window(hour, win) && s.deliver != "silent" && s.time_from != "owner" {
             if let Some((_, end_h)) = win {
                 let until = format!("{end_h:02}:00");
                 let note = if overdue > LATE_AFTER_S {
@@ -7592,15 +7593,16 @@ async fn tick_schedules_inner(shared: &AgentShared) -> usize {
                     backonline::held_line(&s.text, &when_str, &until)
                 };
                 let _ = shared.store.held_add(&note, None, "schedule", now);
-                if let Some(nxt) = next_schedule_due(&s, now, &shared.timezone) {
-                    let _ = shared
-                        .store
-                        .schedule_advance(s.id, nxt, now, "held (quiet hours)", false);
-                } else if s.delete_after_run {
-                    let _ = shared
-                        .store
-                        .schedule_deactivate(s.id, "held (quiet hours)", now);
-                }
+                // It waits for the morning and then runs; it is not dropped.
+                let zone = stick_core::tz::resolve_zone(&shared.timezone).unwrap_or_else(|_| stick_core::tz::Zone::utc());
+                let end_on = |ts: f64| {
+                    let d = zone.local_datetime(ts);
+                    zone.to_unix(d.year, d.month, d.day, u32::from(end_h), 0, 0)
+                };
+                let wake = Some(end_on(now)).filter(|t| *t > now).unwrap_or_else(|| end_on(now + 86_400.0));
+                let _ = shared
+                    .store
+                    .schedule_advance(s.id, wake, now, "held (quiet hours)", false);
                 let _ = shared
                     .store
                     .schedule_run_add(s.id, "held (quiet hours)", &note, 0, now);

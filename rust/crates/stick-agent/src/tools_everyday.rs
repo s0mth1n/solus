@@ -979,6 +979,16 @@ fn named_clock(word: &str) -> Option<(u32, u32)> {
         .flatten()
 }
 
+/// Whether the words name a time of day, not only a day.
+fn says_a_time(when: &str) -> bool {
+    let low = when.to_lowercase();
+    low.starts_with("in ")
+        || low.split_whitespace().any(|w| {
+            named_clock(w).is_some()
+                || matches!(w, "at" | "am" | "pm" | "noon" | "midday" | "midnight" | "morning" | "afternoon" | "evening" | "night" | "tonight")
+        })
+}
+
 fn sched_matches(text: &str, next_due: f64, tz_name: &str, query: &str) -> bool {
     let mut q_low = query.to_ascii_lowercase();
     let mut times = Vec::new();
@@ -1291,10 +1301,21 @@ impl Tool for ManageScheduleTool {
                                 z.to_unix(d.year, d.month, d.day, h, m, 0)
                             })
                         }
-                        _ => match parse_when_simple(when, now, &self.tz) {
-                            Some(ParsedWhen::Once(ts)) => Some(ts),
-                            _ => None,
-                        },
+                        _ => {
+                            // "move it to friday" keeps the time it had
+                            let kept = (!says_a_time(when))
+                                .then(|| stick_core::tz::resolve_zone(&self.tz).ok())
+                                .flatten()
+                                .and_then(|z| {
+                                    let d = z.local_datetime(r.due);
+                                    let with = format!("{when} at {}:{:02}", d.hour, d.minute);
+                                    parse_when_simple(&with, now, &self.tz)
+                                });
+                            match kept.or_else(|| parse_when_simple(when, now, &self.tz)) {
+                                Some(ParsedWhen::Once(ts)) => Some(ts),
+                                _ => None,
+                            }
+                        }
                     };
                     let Some(new_ts) = new_ts.filter(|ts| *ts > now) else {
                         return Ok(ToolOutput::err(format!(
@@ -2145,6 +2166,22 @@ mod tests {
         assert!(out.ok, "{}", out.text);
         let rows = store.reminders_upcoming(10).unwrap();
         assert_eq!(rows.iter().find(|r| r.text == "call mom").unwrap().due, tomorrow_6pm + 3600.0);
+
+        // A day with no time keeps the time it had.
+        let out = tool.call(json!({"action": "move", "query": "mom", "when": "friday"}), &ctx).await.unwrap();
+        assert!(out.ok, "{}", out.text);
+        let rows = store.reminders_upcoming(10).unwrap();
+        let friday_7pm = days_from_civil(2027, 1, 1) as f64 * 86_400.0 + 19.0 * 3600.0;
+        assert_eq!(rows.iter().find(|r| r.text == "call mom").unwrap().due, friday_7pm);
+        store.reminder_move(rows.iter().find(|r| r.text == "call mom").unwrap().id, tomorrow_6pm + 3600.0).unwrap();
+
+        // set_reminder sets and nothing else: no copy from a cancel or a repeat.
+        let setter = crate::tools::SetReminderTool::new(Arc::clone(&store), Arc::new(FakeClock::new(now)), "UTC".to_string());
+        let res = setter.call(json!({"op": "cancel", "text": "laundry", "when": "in 20 minutes"}), &ctx).await;
+        assert!(res.unwrap_err().to_string().contains("manage_schedule"));
+        let out = setter.call(json!({"text": "Laundry", "when": "in 20 minutes"}), &ctx).await.unwrap();
+        assert!(out.text.contains("already set"), "{}", out.text);
+        assert_eq!(store.reminders_upcoming(10).unwrap().len(), 2);
 
         // Cancelling asks him first; with nobody to ask, it stays.
         let res = tool.call(json!({"action": "delete", "query": "laundry reminder"}), &ctx).await;

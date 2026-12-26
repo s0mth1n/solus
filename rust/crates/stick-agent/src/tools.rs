@@ -1745,7 +1745,7 @@ impl Tool for SetReminderTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "set_reminder".to_string(),
-            description: "Set a one-shot reminder. 'when' is plain words: 'in 2 hours', 'tomorrow at 9am'.".to_string(),
+            description: "Set a NEW one-shot reminder. 'when' is plain words: 'in 2 hours', 'tomorrow at 9am'. To cancel or move one he already has, use manage_schedule instead.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1762,6 +1762,16 @@ impl Tool for SetReminderTool {
     }
 
     async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        // A cancel is not a set: a model that says what to do to an existing
+        // one must not get a second reminder for its trouble.
+        let extra = args
+            .as_object()
+            .is_some_and(|m| m.keys().any(|k| !matches!(k.as_str(), "text" | "when" | "due")));
+        if extra {
+            return Err(ToolError::InvalidArgs(
+                "set_reminder only sets a new one. To cancel or move one he already has, use manage_schedule with action delete or move, and 'query' in his words".to_string(),
+            ));
+        }
         let text = args.get("text").and_then(Value::as_str).unwrap_or("").trim();
         if text.is_empty() {
             return Err(ToolError::InvalidArgs("text is required".to_string()));
@@ -1791,6 +1801,20 @@ impl Tool for SetReminderTool {
             return Err(ToolError::InvalidArgs(
                 "that time has already passed; ask for one that is ahead".to_string(),
             ));
+        }
+        let low = text.to_lowercase();
+        let already = self
+            .store
+            .reminders_upcoming(50)
+            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .into_iter()
+            .find(|r| {
+                let held = r.text.to_lowercase();
+                (r.due - due).abs() < 60.0 && (held.contains(&low) || low.contains(&held))
+            });
+        if let Some(r) = already {
+            let at = stick_core::tz::fmt_in(&self.tz, r.due, "%a %H:%M").unwrap_or_default();
+            return Ok(ToolOutput::ok(format!("That one is already set, for {at}: {}. Nothing new was added.", r.text)));
         }
         self.store
             .reminder_add(due, text, ctx.origin_msg)
