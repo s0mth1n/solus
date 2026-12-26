@@ -14,7 +14,7 @@ const FRONT: &[&str] = &[
     "speak", "stop_task", "task_status", "todo", "tool_search", "update_self", "watch", "watch_stop", "weather", "web_search",
     "work_state",
     // only here: no other route to these
-    "decisions", "generate_password", "incident_ack", "list_reminders", "record_decision",
+    "chat_import", "decisions", "generate_password", "incident_ack", "list_reminders", "record_decision",
     "redirect_task", "request_secret", "resume_task", "standing_rules",
     // registered only when a home hub is configured
     "home_devices", "home_set_temperature", "home_state", "home_turn_off", "home_turn_on",

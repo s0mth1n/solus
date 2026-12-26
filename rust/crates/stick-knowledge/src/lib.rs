@@ -18,6 +18,7 @@ pub mod style;
 pub mod sysprompt;
 pub mod timeline;
 pub mod vault;
+pub mod waimport;
 
 use rusqlite::Connection;
 use stick_core::Store;

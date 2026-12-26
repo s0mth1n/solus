@@ -84,6 +84,7 @@ mod tools_google;
 mod tools_home;
 mod tools_mcp;
 mod tools_money;
+mod tools_import;
 mod tools_search;
 mod tools_skills;
 mod tools_todo;
@@ -1558,6 +1559,11 @@ impl Agent {
     }
 
     /// Fire all due reminders immediately (never held by quiet hours).
+    /// One batch of an approved chat import, when one is running.
+    pub async fn tick_import(&self) -> bool {
+        tools_import::step(&self.shared).await
+    }
+
     pub async fn tick_reminders(&self) -> usize {
         tick_reminders_inner(&self.shared).await
     }
@@ -1933,8 +1939,37 @@ impl Agent {
             ));
         }
 
-        // 5. page watch loop (every 60s; skipped when paused_auto)
+        // 5. page watches, and one batch of a chat import he approved
         {
+            let sh_outer = Arc::clone(&self.shared);
+            let clock = Arc::clone(&sh_outer.clock);
+            handles.push(loops::spawn_supervised(
+                "import",
+                reg.clone(),
+                clock,
+                shutdown.clone(),
+                10,
+                move |r, sd| {
+                    let sh = Arc::clone(&sh_outer);
+                    async move {
+                        loop {
+                            if sd.is_set() {
+                                return Ok(());
+                            }
+                            r.beat("import", sh.clock.now_unix());
+                            if !sh.paused_auto.load(Ordering::SeqCst) {
+                                let _ = tools_import::step(&sh).await;
+                            }
+                            r.waiting("import", "waiting for a chat to read", Some(30.0));
+                            tokio::select! {
+                                _ = sd.notified() => return Ok(()),
+                                _ = sh.clock.sleep(Duration::from_secs(30)) => {}
+                            }
+                        }
+                    }
+                },
+            ));
+
             let sh_outer = Arc::clone(&self.shared);
             let clock = Arc::clone(&sh_outer.clock);
             handles.push(loops::spawn_supervised(
@@ -4238,6 +4273,10 @@ async fn run_front_loop(
         .into_iter()
         .filter(|s| front_surface::offered(&s.name))
         .filter(|s| s.name != "speak" || stick_media::tts::asks_for_voice(plain_text))
+        .filter(|s| {
+            let note = ev.attachment.as_ref().map_or("", |a| a.note.as_str());
+            s.name != "chat_import" || tools_import::wanted(shared, plain_text, note)
+        })
         .collect();
     let mut ctx = ToolContext::front(
         shared.store.data_dir().to_path_buf(),

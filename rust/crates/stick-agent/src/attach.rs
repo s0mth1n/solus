@@ -202,6 +202,11 @@ pub(crate) async fn prepare(shared: &AgentShared, ev: &InboundEvent) -> Option<I
             ),
         }
     };
+    let mut note = note;
+    let low = name.to_ascii_lowercase();
+    if low.contains("whatsapp") && (low.ends_with(".zip") || low.ends_with(".txt")) {
+        note.push_str("\nThis looks like a WhatsApp chat export: if he wants you to learn from it, use chat_import (preview) with that path.");
+    }
     out.text = match (caption.is_empty(), att.kind) {
         (false, _) => caption,
         (true, AttachmentKind::Photo) => BARE_PHOTO_ASK.to_string(),

@@ -384,7 +384,7 @@ impl SqliteStore {
             .as_deref()
             .map(|t| t.eq_ignore_ascii_case("owner"))
             .unwrap_or(false)
-            && !matches!(req.source.as_deref(), Some("dream") | Some("web") | Some("peer"));
+            && !matches!(req.source.as_deref(), Some("dream") | Some("web") | Some("peer") | Some("whatsapp_import"));
 
         // Run injection/question checks on the whole text before splitting.
         let pre_clean = mr::neutralize_boundaries(&redact_literals(&req.text));

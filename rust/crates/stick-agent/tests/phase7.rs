@@ -3444,3 +3444,136 @@ async fn a_live_price_with_no_page_behind_it_is_not_stated_v46() {
     assert!(said.iter().any(|t| t.starts_with("Gold: I have not checked it")), "{said:?}");
     assert!(!said.iter().any(|t| t.contains("72,000")), "{said:?}");
 }
+
+struct Importer(Mutex<Vec<String>>);
+
+#[async_trait]
+impl Provider for Importer {
+    fn name(&self) -> &str {
+        "importer"
+    }
+    fn model(&self) -> &str {
+        "importer-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let said = |content: &str| Ok(ChatResponse { content: content.to_string(), ..ChatResponse::default() });
+        if req.messages[0].content.starts_with("Below is part of a WhatsApp chat") {
+            self.0.lock().unwrap().push(req.messages[1].content.clone());
+            return said(r#"[{"kind":"fact","text":"Ravi is moving to Pune in March","who":"Ravi"}]"#);
+        }
+        if req.tools.is_empty() {
+            return said("[]");
+        }
+        if req.messages.last().is_some_and(|m| m.role == stick_core::types::Role::Tool) {
+            return said("Which of these is you?");
+        }
+        let asked = req.messages.iter().rev().find(|m| m.role == stick_core::types::Role::User);
+        let asked = asked.map(|m| m.content.clone()).unwrap_or_default();
+        let args = if let Some(path) = asked.strip_prefix("import this whatsapp chat ") {
+            json!({"action": "preview", "path": path})
+        } else if asked.contains("I am Asha") {
+            json!({"action": "start", "me": "Asha"})
+        } else {
+            return said("ok");
+        };
+        Ok(ChatResponse {
+            tool_calls: vec![stick_core::types::ToolCall {
+                id: "call_1".to_string(),
+                kind: "function".to_string(),
+                function: stick_core::types::ToolCallFunction {
+                    name: "chat_import".to_string(),
+                    arguments: args.to_string(),
+                },
+            }],
+            ..ChatResponse::default()
+        })
+    }
+}
+
+/// A chat export is read only after his tap, as unconfirmed memory, and a
+/// line holding a card number never leaves the box.
+#[tokio::test]
+async fn a_chat_export_is_read_after_his_tap_and_kept_unconfirmed() {
+    let dir = TempDir::new("waimport");
+    let file = dir.path().join("inbox").join("WhatsApp Chat with Ravi.txt");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        "31/12/2025, 21:05 - Ravi: I am moving to Pune in March\n\
+         31/12/2025, 21:06 - Asha: my card is 4111 1111 1111 1111\n\
+         31/12/2025, 21:07 - Asha: that is lovely news\n",
+    )
+    .unwrap();
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let provider = Arc::new(Importer(Mutex::new(Vec::new())));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_767_300_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_timezone("UTC")
+    .with_config(minimal_config(&dir.path().to_path_buf()));
+
+    agent
+        .handle_app_message(&format!("import this whatsapp chat {}", file.display()), Some(1))
+        .await;
+    agent.handle_app_message("I am Asha", Some(2)).await;
+    assert!(!agent.tick_import().await, "nothing runs before the tap");
+    let all: Vec<String> = channel.sent.lock().unwrap().iter().map(|m| m.text.clone()).collect();
+    let tools: Vec<String> = store.messages_after("main", 0, 50).map(|v| v.iter().map(|m| format!("{m:?}")).collect()).unwrap_or_default();
+    fs::write(concat!(env!("CARGO_TARGET_TMPDIR"), "/probe.txt"), format!("{all:#?}\n{tools:#?}\n{:#?}", store.audit_list(20))).unwrap();
+    let card = channel
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|m| !m.buttons.is_empty())
+        .cloned()
+        .expect("an approval card");
+    assert!(card.text.contains("you are Asha"), "{}", card.text);
+    agent
+        .process_batch(vec![InboundEvent {
+            update_id: 3,
+            kind: stick_core::InboundKind::Callback {
+                callback_id: "c1".to_string(),
+                data: card.buttons[0].callback_data.clone(),
+            },
+            message_id: Some(3),
+            chat_id: 42,
+            chat_type: "private".to_string(),
+            chat_title: String::new(),
+            from_id: 42,
+            from_name: "owner".to_string(),
+            text: String::new(),
+            edited: false,
+            thread_id: None,
+            reply_to_mid: None,
+            reply_to_bot: false,
+            forwarded_from: None,
+            forwarded_kind: None,
+            mentioned: false,
+            ts: None,
+            attachment: None,
+        }])
+        .await;
+    let mut read = false;
+    for _ in 0..100 {
+        read = agent.tick_import().await;
+        if read {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(read, "the approved import reads a batch");
+    let sent_out = provider.0.lock().unwrap().join("\n");
+    assert!(sent_out.contains("moving to Pune") && !sent_out.contains("4111"), "{sent_out}");
+    let kept = store.memory_all_raw(20).unwrap();
+    let fact = kept.iter().find(|r| r.text.contains("Pune")).expect("the fact");
+    assert_eq!((fact.status.as_str(), fact.source.as_deref()), ("tentative", Some("whatsapp_import")));
+    assert!(!agent.tick_import().await, "a finished import does not run again");
+}
