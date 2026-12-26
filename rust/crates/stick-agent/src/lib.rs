@@ -81,6 +81,7 @@ mod tools_money;
 mod tools_skills;
 mod tools_todo;
 mod tools_update;
+mod tools_wasm;
 pub mod turnlog;
 pub mod unconfined;
 pub mod watches;

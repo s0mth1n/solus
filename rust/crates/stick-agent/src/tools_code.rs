@@ -1258,6 +1258,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner()).register(tool);
     }
     crate::tools_fix::register(shared);
+    crate::tools_wasm::register(shared);
     let tool: Arc<dyn Tool> = Arc::new(ReviewCodeTool::new(shared.deny_cfg.clone()));
     shared
         .front_tools
