@@ -224,6 +224,35 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    #[tokio::test]
+    async fn a_link_cannot_carry_a_file_tool_to_the_request() {
+        use crate::tools::confine_to_work_dir;
+        let d = dir("link");
+        let work = d.join("jobs/1");
+        fs::create_dir_all(&work).unwrap();
+        fs::write(d.join("secrets.txt"), "his").unwrap();
+        std::os::unix::fs::symlink(d.join(REQUEST), work.join("ask")).unwrap();
+        std::os::unix::fs::symlink(d.join("secrets.txt"), work.join("peek")).unwrap();
+        std::os::unix::fs::symlink(&d, work.join("up")).unwrap();
+        for raw in ["ask", "peek", "up/update.request", "up/new/file"] {
+            assert!(confine_to_work_dir(&work, raw).is_err(), "{raw}");
+            let absolute = work.join(raw).to_string_lossy().into_owned();
+            assert!(confine_to_work_dir(&work, &absolute).is_err(), "{absolute}");
+        }
+        assert!(confine_to_work_dir(&work, "plain/new.txt").is_ok());
+
+        // inside the data folder, the front turn may still not name it
+        let ctx = ToolContext::front(d.clone(), 7, None, None);
+        fs::create_dir_all(d.join("out")).unwrap();
+        std::os::unix::fs::symlink(d.join(REQUEST), d.join("out/ask")).unwrap();
+        fs::write(d.join(REQUEST), "1").unwrap();
+        for raw in [REQUEST, "out/ask"] {
+            let got = crate::tools_files::resolve_tool_path(raw, &ctx, None, true);
+            assert!(got.is_err(), "{raw}: {got:?}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_outcome_is_told_once() {
         let d = dir("outcome");

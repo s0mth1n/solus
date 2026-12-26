@@ -319,6 +319,14 @@ pub fn refuse(path: &str, cfg: Option<&DenyConfig>, data_root: Option<&str>) -> 
         if real == data {
             return Some(sentence(raw, "is the app's own data folder"));
         }
+        // Writing the request is what starts the root update service, which
+        // only his tap on the card may do.
+        if ["update.request", "update.result", "update.before"]
+            .iter()
+            .any(|f| Path::new(&real) == Path::new(&data).join(f))
+        {
+            return Some(sentence(raw, "is how the app updates itself, which he starts from the card"));
+        }
         if within(&real, &data) {
             if let Some(why) = private_file_reason(&name) {
                 return Some(sentence(raw, why));

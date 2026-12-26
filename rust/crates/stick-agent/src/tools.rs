@@ -190,7 +190,7 @@ pub fn confine_to_work_dir(work_dir: &Path, raw_path: &str) -> Result<PathBuf, T
                 "cannot traverse outside this job's own folder".to_string(),
             ));
         }
-        return Ok(p.to_path_buf());
+        return stays_inside(work_dir, p.to_path_buf());
     }
     let mut clean = PathBuf::new();
     for comp in p.components() {
@@ -207,7 +207,23 @@ pub fn confine_to_work_dir(work_dir: &Path, raw_path: &str) -> Result<PathBuf, T
     if clean.as_os_str().is_empty() {
         return Err(ToolError::InvalidArgs("path is required".to_string()));
     }
-    Ok(work_dir.join(clean))
+    stays_inside(work_dir, work_dir.join(clean))
+}
+
+/// The same fence for where the path really leads: a link left in the folder,
+/// by a command or a repository, must not carry a read or a write out of it.
+fn stays_inside(base: &Path, target: PathBuf) -> Result<PathBuf, ToolError> {
+    let Ok(base) = fs::canonicalize(base) else {
+        return Ok(target); // no folder yet, so no link in it
+    };
+    let there = target.ancestors().find(|a| a.symlink_metadata().is_ok());
+    // a link to nothing does not resolve, and writing would still follow it
+    if there.is_some_and(|a| fs::canonicalize(a).is_ok_and(|real| real.starts_with(&base))) {
+        return Ok(target);
+    }
+    Err(ToolError::Denied(
+        "that is a link leading outside this job's own folder".to_string(),
+    ))
 }
 
 fn index_text_file(store: &dyn Store, doc_name: &str, path: &Path, text: &str, now: f64) {
