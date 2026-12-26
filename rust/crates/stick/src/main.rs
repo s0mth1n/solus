@@ -793,6 +793,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
         let prov_outer = Arc::clone(&provider);
         let clock_outer = Arc::clone(&clock);
         let tz_outer = cfg.timezone.clone();
+        let providers_outer = cfg.providers.clone();
         let data_dir_outer = cfg.data_dir.clone();
         let disk_warn_percent = cfg.disk_warn_percent as i64;
         let restart_slot = Arc::new(std::sync::Mutex::new(restart_line));
@@ -814,6 +815,7 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                 let prov = Arc::clone(&prov_outer);
                 let clock = Arc::clone(&clock_outer);
                 let tz_name = tz_outer.clone();
+                let providers = providers_outer.clone();
                 let data_dir = data_dir_outer.clone();
                 let restart_slot = Arc::clone(&restart_slot);
                 async move {
@@ -901,6 +903,13 @@ async fn run_daemon(cfg_path: &str) -> Result<(), String> {
                                 Err(e) => Some(format!("I could not back up the database this week: {e}")),
                             };
                             if let Some(line) = line {
+                                let _ = agent.autonomous_say(&line, "safety", None, None).await;
+                            }
+                        }
+                        // A money cap that cannot see a provider's price is said.
+                        if stick_store::usage::get_budget(sqlite.as_ref()).usd > 0.0 {
+                            let rates = pricing::usage_rates_map(&pricing::load(&data_dir, ts));
+                            if let Some(line) = stick_store::usage::blind_warning_due(sqlite.as_ref(), &providers, Some(&rates)) {
                                 let _ = agent.autonomous_say(&line, "safety", None, None).await;
                             }
                         }

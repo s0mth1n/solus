@@ -186,6 +186,11 @@ fn usage_caps_unpriced_notices_digest_and_yesterday_fix_v66() {
     usage::set_budget(&st, Some(1.0), None).unwrap();
 
     // Blind warning fires when USD cap is active and an enabled provider has no price.
+    let three = [free.clone(), blind.clone(), priced.clone()];
+    assert!(usage::blind_warning_due(&st, &three, None).is_some_and(|w| w.contains("mystery")));
+    assert_eq!(usage::blind_warning_due(&st, &three, None), None, "said once");
+    assert_eq!(usage::blind_warning_due(&st, &[free.clone(), priced.clone()], None), None);
+    assert!(usage::blind_warning_due(&st, &three, None).is_some(), "owed again");
     let warn = usage::blind_warning(&st, &[free.clone(), blind.clone(), priced.clone()], None);
     assert!(warn.contains("mystery"), "{warn}");
     assert!(!warn.contains("free_local"), "{warn}");

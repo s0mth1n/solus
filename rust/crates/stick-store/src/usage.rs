@@ -261,6 +261,26 @@ pub fn blind_warning(
     )
 }
 
+/// The warning, if it has not been said for this cap and these providers. It
+/// is owed again once the state has been fixed and breaks again.
+pub fn blind_warning_due(
+    store: &dyn Store,
+    providers: &[ProviderConfig],
+    catalog: Option<&HashMap<String, Rates>>,
+) -> Option<String> {
+    let text = blind_warning(store, providers, catalog);
+    let key = if text.is_empty() {
+        String::new()
+    } else {
+        format!("{}|{text}", get_budget(store).usd)
+    };
+    if store.kv_get("cap_blind_warned").ok().flatten().unwrap_or_default() == key {
+        return None;
+    }
+    let _ = store.kv_set("cap_blind_warned", &key);
+    (!text.is_empty()).then_some(text)
+}
+
 /// Zero-LLM 7-day vs prior-7-day digest. Empty when both weeks have zero calls.
 pub fn weekly_digest(store: &dyn Store, tz_name: &str, now: f64) -> String {
     let today = tz::day_offset(tz_name, now, 0).unwrap_or_else(|_| tz::day_in("UTC", now).unwrap());
