@@ -78,6 +78,15 @@ record() {
 [ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] || [ -n "$ROOT" ] \
   || { echo "run as root (or set STICK_DRY_RUN=1 / STICK_ROOT=...)" >&2; exit 1; }
 
+# The keys live in stick.env, so a check of the installed config loads them, as
+# the service does.
+preflight() {
+  (
+    if [ -r "$ETC/stick.env" ]; then set -a; . "$ETC/stick.env"; set +a; fi
+    "$BIN_HOME/stick" --check "$ETC/config.yaml"
+  )
+}
+
 if [ "$MODE" = "uninstall" ]; then
   if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
     systemctl stop stick 2>/dev/null || true
@@ -96,7 +105,7 @@ fi
 if [ "$MODE" = "rollback" ]; then
   [ -x "$BIN_HOME/stick.prev" ] || { echo "no previous binary at $BIN_HOME/stick.prev" >&2; exit 1; }
   run mv -f "$BIN_HOME/stick.prev" "$BIN_HOME/stick"
-  run "$BIN_HOME/stick" --check "$ETC/config.yaml"
+  run preflight
   if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
     systemctl daemon-reload
     systemctl restart stick
@@ -293,14 +302,16 @@ fi
 
 # Preflight before restarting so a broken config never replaces a live daemon.
 if [ -f "$ETC/config.yaml" ] && [ "$DRY" != "1" ]; then
-  "$BIN_HOME/stick" --check "$ETC/config.yaml"
+  preflight
 fi
 
 if [ -z "$ROOT" ] && [ "$DRY" != "1" ]; then
   systemctl daemon-reload
   systemctl enable stick
   systemctl restart stick
-  "$BIN_HOME/stick" --health "$ETC/config.yaml" || true
+  # Give it a moment to open its store before asking how it is.
+  sleep 5
+  "$CTL_DIR/stick-ctl" health || true
 fi
 
 printf 'installed stick binary to %s/stick\n' "$BIN_HOME"
