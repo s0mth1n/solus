@@ -7,7 +7,7 @@
 use crate::tools::{run_gated_tests, ApprovalBroker, ShellConfig};
 use crate::tools_approval::{clip_str, looks_secret, str_arg, wrap_untrusted, ApprovalNonces};
 use crate::tools_files::resolve_tool_path;
-use crate::{codepatch, repo, unconfined};
+use crate::{codepatch, editset, repo, unconfined};
 use async_trait::async_trait;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -757,6 +757,120 @@ impl Tool for EditCodeTool {
     }
 }
 
+// ---------------- edit_code_set ----------------
+
+/// Past this a card cannot show the whole change, and he would be approving
+/// something he has not seen.
+const SET_CARD_CHARS: usize = 3200;
+
+pub struct EditCodeSetTool {
+    cfg: ShellConfig,
+    nonces: Arc<ApprovalNonces>,
+    broker: Option<Arc<dyn ApprovalBroker>>,
+}
+
+impl EditCodeSetTool {
+    pub(crate) fn new(
+        cfg: ShellConfig,
+        nonces: Arc<ApprovalNonces>,
+        broker: Option<Arc<dyn ApprovalBroker>>,
+    ) -> Self {
+        Self { cfg, nonces, broker }
+    }
+}
+
+#[async_trait]
+impl Tool for EditCodeSetTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "edit_code_set".to_string(),
+            description: "Change several files as one change. Give each file with the exact text to replace (old) and its replacement (new). The whole set is checked first and shown on ONE card as a combined diff; if any text is missing or appears twice nothing is written, and a file that no longer parses puts every file back. The test command runs once at the end. At most 12 files. It never commits, stages or pushes.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "edits": {"type": "array", "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "old": {"type": "string"},
+                            "new": {"type": "string"}
+                        },
+                        "required": ["path", "old", "new"]
+                    }},
+                    "test": {"type": "string"}
+                },
+                "required": ["edits"]
+            }),
+        }
+    }
+
+    fn access_mode(&self) -> AccessMode {
+        AccessMode::Write
+    }
+
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let approved = self.nonces.consume_if_valid("edit_code_set", &args);
+        let (_, clean) = ApprovalNonces::strip_nonce(&args);
+        if ctx.read_only_task || ctx.role_restricted {
+            return Ok(ToolOutput::err("refused: this job may not change files"));
+        }
+        let Some(items) = clean.get("edits").and_then(Value::as_array) else {
+            return Err(ToolError::InvalidArgs("edits is a list of {path, old, new}".to_string()));
+        };
+        let text = |item: &Value, key: &str| {
+            item.get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| ToolError::InvalidArgs(format!("every edit needs {key}")))
+        };
+        let mut edits = Vec::new();
+        for item in items {
+            let path = resolve_tool_path(&text(item, "path")?, ctx, self.cfg.deny_cfg.as_ref(), true)?;
+            edits.push(editset::FileEdit { path, old: text(item, "old")?, new: text(item, "new")? });
+        }
+        let root = if edits.iter().all(|e| e.path.starts_with(&ctx.work_dir)) {
+            ctx.work_dir.clone()
+        } else {
+            ctx.data_dir.clone()
+        };
+        let test = str_arg(&clean, "test").to_string();
+        let planned = match editset::plan(&edits, &root, editset::MAX_FILES) {
+            Ok(p) => p,
+            Err(e) => return Ok(ToolOutput::err(format!("error: {e}"))),
+        };
+        if approved.is_none() {
+            let shown = carddisplay::sanitize_command_for_display(&planned.diff, false);
+            if shown.chars().count() > SET_CARD_CHARS {
+                return Ok(ToolOutput::err(
+                    "error: that set is too long to show on one card, so nothing was written. Split it into smaller sets.",
+                ));
+            }
+            let mut summary = format!(
+                "change {} file(s), {} line(s), as one",
+                planned.files.len(),
+                planned.changed_lines
+            );
+            if !test.is_empty() {
+                summary.push_str(&format!(
+                    ", then run: {}",
+                    carddisplay::sanitize_command_for_display(&test, false)
+                ));
+            }
+            return self
+                .nonces
+                .ask_card(self.broker.as_deref(), ctx, "edit_code_set", clean, summary, shown)
+                .await;
+        }
+        let mut res = editset::edit_set(&edits, &test, &root).map_err(ToolError::Failed)?;
+        if res.applied && !res.tests.command.is_empty() {
+            let tests = run_gated_tests(&res.tests.command, &res.test_dir, ctx, &self.cfg).await;
+            res.set_tests(tests);
+        }
+        let said = safe_redact::redact(&editset::render_result(&res));
+        Ok(if res.applied { ToolOutput::ok(said) } else { ToolOutput::err(said) })
+    }
+}
+
 // ---------------- verify ----------------
 
 pub struct VerifyTool {
@@ -1034,5 +1148,39 @@ mod bundled_tests {
         assert!(!plain.contains("Your own memory of products"), "{plain}");
         assert!(super::guides_for(&dir, "what is the iphone price").contains("Your own memory of products"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod edit_set_tests {
+    use super::*;
+    use crate::tools_approval::ApprovalNonces;
+
+    #[tokio::test]
+    async fn a_set_waits_for_the_card_then_changes_every_file_or_none() {
+        let data = std::env::temp_dir().join(format!("stick-editcodeset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("out")).unwrap();
+        fs::write(data.join("out/a.py"), "x = 1\n").unwrap();
+        fs::write(data.join("out/b.py"), "y = 1\n").unwrap();
+        let ctx = ToolContext::front(data.clone(), 7, None, None);
+        let nonces = Arc::new(ApprovalNonces::new());
+        let tool = EditCodeSetTool::new(ShellConfig::default(), Arc::clone(&nonces), None);
+        let edits = json!({"edits": [
+            {"path": "out/a.py", "old": "x = 1", "new": "x = 2"},
+            {"path": "out/b.py", "old": "y = 1", "new": "y = 2"}
+        ]});
+        // no card broker: it is refused, and nothing is written
+        assert!(tool.call(edits, &ctx).await.is_err());
+        assert_eq!(fs::read_to_string(data.join("out/a.py")).unwrap(), "x = 1\n");
+        // one region missing refuses the whole set before any card
+        let bad = json!({"edits": [
+            {"path": "out/a.py", "old": "x = 1", "new": "x = 2"},
+            {"path": "out/b.py", "old": "nowhere", "new": "z"}
+        ]});
+        let got = tool.call(bad, &ctx).await.unwrap();
+        assert!(!got.ok && got.text.contains("b.py"), "{}", got.text);
+        assert_eq!(fs::read_to_string(data.join("out/a.py")).unwrap(), "x = 1\n");
+        let _ = fs::remove_dir_all(&data);
     }
 }

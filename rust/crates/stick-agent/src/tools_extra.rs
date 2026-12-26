@@ -224,6 +224,11 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         Arc::clone(&nonces),
         Some(Arc::clone(&broker)),
     ));
+    let edit_code_set: Arc<dyn Tool> = Arc::new(tools_skills::EditCodeSetTool::new(
+        sh_cfg.clone(),
+        Arc::clone(&nonces),
+        Some(Arc::clone(&broker)),
+    ));
     let verify: Arc<dyn Tool> = Arc::new(tools_skills::VerifyTool::new(
         sh_cfg,
         Arc::clone(&shared.store),
@@ -282,6 +287,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         front.register(Arc::clone(&skill_save));
         front.register(Arc::clone(&skill_manage));
         front.register(Arc::clone(&edit_code));
+        front.register(Arc::clone(&edit_code_set));
         front.register(Arc::clone(&verify));
         front.register(Arc::clone(&command_history));
 
@@ -392,6 +398,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
         worker.register(skill_save);
         worker.register(skill_manage);
         worker.register(edit_code);
+        worker.register(edit_code_set);
         worker.register(verify);
         worker.register(command_history);
     }

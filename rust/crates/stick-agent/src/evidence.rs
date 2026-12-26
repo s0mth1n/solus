@@ -129,6 +129,7 @@ impl TurnEvidence {
                 | "shell"
                 | "execute_code"
                 | "edit_code"
+                | "edit_code_set"
                 | "export_patch"
                 | "restore_file"
                 | "sheet_create"
