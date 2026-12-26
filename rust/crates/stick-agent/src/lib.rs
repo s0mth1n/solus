@@ -5647,32 +5647,28 @@ fn names_a_goal(store: &dyn Store, target: &str) -> bool {
     })
 }
 
-fn offer_again(store: &dyn Store, task_id: i64, line: &str) {
-    let cur: Value = store
+/// The offers made, each line with the jobs it offered to run again.
+fn offers(store: &dyn Store) -> Vec<(String, Vec<i64>)> {
+    store
         .kv_get("again_offer")
         .ok()
         .flatten()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| json!({}));
-    let mut ids: Vec<i64> = cur
-        .get("ids")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_i64).filter(|&i| i != task_id).collect())
-        .unwrap_or_default();
-    ids.push(task_id);
-    if ids.len() > 5 {
-        ids.drain(0..ids.len() - 5);
+        .unwrap_or_default()
+}
+
+fn offer_again(store: &dyn Store, task_id: i64, line: &str) {
+    let mut all = offers(store);
+    let line = line.trim();
+    match all.iter_mut().find(|(l, _)| l == line) {
+        Some((_, ids)) if !ids.contains(&task_id) => ids.push(task_id),
+        Some(_) => {}
+        None => all.push((line.to_string(), vec![task_id])),
     }
-    let mut lines: Vec<String> = cur
-        .get("lines")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(ToString::to_string).collect())
-        .unwrap_or_default();
-    lines.push(line.to_string());
-    if lines.len() > 5 {
-        lines.drain(0..lines.len() - 5);
+    if all.len() > 5 {
+        all.drain(0..all.len() - 5);
     }
-    let _ = store.kv_set("again_offer", &json!({ "ids": ids, "lines": lines }).to_string());
+    let _ = store.kv_set("again_offer", &json!(all).to_string());
 }
 
 fn is_rerun_words(text: &str) -> bool {
@@ -5695,22 +5691,6 @@ async fn maybe_run_offered_again(
     if !is_rerun_words(text) {
         return false;
     }
-    let Ok(Some(raw)) = shared.store.kv_get("again_offer") else {
-        return false;
-    };
-    let Ok(offer) = serde_json::from_str::<Value>(&raw) else {
-        return false;
-    };
-    let ids: Vec<i64> = offer
-        .get("ids")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default();
-    let lines: Vec<String> = offer
-        .get("lines")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect())
-        .unwrap_or_default();
     let last_asst = shared
         .store
         .history(CHAT_SESSION, 6)
@@ -5720,10 +5700,13 @@ async fn maybe_run_offered_again(
         .find(|r| r.role == "assistant")
         .map(|r| r.content.trim().to_string())
         .unwrap_or_default();
-    if ids.is_empty() || !lines.iter().any(|l| l == &last_asst) {
+    // Only the jobs named by the line he is answering, not older ones.
+    let mut all = offers(shared.store.as_ref());
+    let Some(at) = all.iter().position(|(l, _)| l == &last_asst) else {
         return false;
-    }
-    let _ = shared.store.kv_set("again_offer", "{}");
+    };
+    let (_, ids) = all.remove(at);
+    let _ = shared.store.kv_set("again_offer", &json!(all).to_string());
     let _ = shared
         .store
         .add_message(CHAT_SESSION, "user", text, ev.message_id, now);
@@ -7809,6 +7792,40 @@ mod jobs_memory_tests {
         agent.handle_app_message("did the shortlist go to her", Some(1)).await;
         let said = channel.sent.lock().unwrap().join("\n");
         assert!(said.contains("sent it by email") && said.contains("shortlist.pdf"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn retry_runs_only_the_jobs_the_last_line_offered() {
+        let dir = std::env::temp_dir().join(format!("stick-retryone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let now = 1_766_664_000.0;
+        for title in ["Old flats search", "Desk comparison"] {
+            let id = store.task_create(title, "b", None, 0, None, now).unwrap();
+            store
+                .task_finish(id, "failed", "Interrupted.", "[]", "result", now)
+                .unwrap();
+            offer_again(store.as_ref(), id, &format!("{title} did not finish. Say retry."));
+        }
+        store
+            .add_message(CHAT_SESSION, "assistant", "Desk comparison did not finish. Say retry.", None, now)
+            .unwrap();
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            Arc::new(SeqProvider::new(Vec::new())),
+            Arc::new(CaptureChannel {
+                sent: Mutex::new(Vec::new()),
+            }),
+            Arc::new(FakeClock::new(now)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent.handle_app_message("retry", Some(1)).await;
+        let titles: Vec<String> = store.recent_tasks(10).unwrap().into_iter().map(|t| t.title).collect();
+        assert_eq!(titles.iter().filter(|t| *t == "Desk comparison").count(), 2, "{titles:?}");
+        assert_eq!(titles.iter().filter(|t| *t == "Old flats search").count(), 1, "{titles:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
