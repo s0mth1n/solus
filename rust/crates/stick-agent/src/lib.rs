@@ -409,6 +409,7 @@ impl Agent {
             Arc::clone(&clock),
             "UTC".to_string(),
         )));
+        let was_paused = store.kv_get("auto_paused").ok().flatten().as_deref() == Some("1");
         let shared = Arc::new(AgentShared {
             history_limit: history_limit.max(1),
             front_max_steps: DEFAULT_FRONT_MAX_STEPS,
@@ -465,7 +466,7 @@ impl Agent {
                 stick_integrations::mcp::McpManager::new(),
             )),
             app_sink: None,
-            paused_auto: AtomicBool::new(false),
+            paused_auto: AtomicBool::new(was_paused),
             setup_mode: AtomicBool::new(false),
             goal_max_steps: goals::DEFAULT_STEPS as usize,
             goal_max_minutes: goals::DEFAULT_MINUTES as u64,
@@ -2326,6 +2327,34 @@ impl Agent {
             ev
         };
         let raw_text = ev.text.trim();
+
+        // The kill switch for automatic work, in his own words (VISION V93).
+        // Jobs to park or resume are reported by the step below instead.
+        if !ev.is_forwarded() {
+            if let Some(pause) = pause_words(raw_text) {
+                let was = self.is_auto_paused();
+                let jobs = self
+                    .shared
+                    .store
+                    .recent_tasks(20)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|t| t.status == if pause { "running" } else { "parked" });
+                if pause || was {
+                    self.set_auto_paused(pause);
+                    if !jobs {
+                        let reply = if pause {
+                            "Paused. Schedules, watches and check-ins wait until you tell me to resume. Reminders, running work and your own messages still go."
+                        } else {
+                            "Back on: schedules, watches and check-ins run again."
+                        };
+                        let _ = self.shared.store.add_message(CHAT_SESSION, "user", raw_text, ev.message_id, now);
+                        send_and_record(&self.shared, ev.chat_id, ev.message_id, ev.thread_id, reply, true).await;
+                        return;
+                    }
+                }
+            }
+        }
 
         // 1. Deterministic stop/pause interception BEFORE any model call.
         if let Some(intent) = match_stop_intent(raw_text, ev.is_forwarded()) {
@@ -4752,6 +4781,32 @@ async fn expire_cards(shared: &AgentShared) {
         line = format!("{line} ({} cards in all.)", gone.len());
     }
     send_and_record(shared, first.chat_id, None, first.thread_id, &line, true).await;
+}
+
+/// `Some(true)` to pause all automatic work, `Some(false)` to resume it.
+fn pause_words(text: &str) -> Option<bool> {
+    static PAUSE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static RESUME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    const WORK: &str = r"(?:all(?: of it)?|all (?:the )?(?:automatic|background|scheduled) (?:work|jobs|stuff)|(?:the )?(?:automatic|background|scheduled) (?:work|jobs|stuff)|(?:the |all )?schedules?|(?:the )?check-?ins|(?:the )?watches)";
+    let pause = PAUSE.get_or_init(|| {
+        regex::Regex::new(&format!(
+            r"(?i)^\s*(?:(?:please|ok|okay|hey)[,. ]+)?(?:(?:pause|hold|freeze)(?: on)? (?:everything|{WORK})(?: for now| please)?|stop {WORK}(?: for now)?|go quiet(?: for now)?)\s*[.!]*\s*$"
+        ))
+        .expect("fixed pattern")
+    });
+    let resume = RESUME.get_or_init(|| {
+        regex::Regex::new(&format!(
+            r"(?i)^\s*(?:(?:ok|okay|alright|right)[,. ]+)?(?:(?:resume|unpause)(?: (?:everything|{WORK}))?|(?:start|restart|turn on|switch on) (?:everything|{WORK})(?: again)?|carry on with (?:everything|{WORK})(?: again)?|you can (?:start|carry on|resume)(?: (?:everything|{WORK}))? again)\s*[.!]*\s*$"
+        ))
+        .expect("fixed pattern")
+    });
+    if pause.is_match(text) {
+        Some(true)
+    } else if resume.is_match(text) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 async fn handle_callback(shared: &AgentShared, ev: &InboundEvent, callback_id: &str, data: &str) {

@@ -925,3 +925,31 @@ async fn jobs_cut_off_by_a_restart_are_resumed_or_said_v63() {
     assert_eq!(store.task_get(mid).unwrap().unwrap().status, "failed");
     assert!(chan.texts().iter().any(|t| t.contains("Mail the invoice") && t.contains("mail_send")), "{:?}", chan.texts());
 }
+
+/// "Pause everything" stops automatic work without a model call, and a restart
+/// does not forget it.
+#[tokio::test]
+async fn pausing_in_plain_words_survives_a_restart_v93() {
+    let tmp = TempDir::new("killswitch");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let chan = Arc::new(MockChannel::new());
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let make = || {
+        Agent::new(
+            10,
+            Arc::clone(&store),
+            Arc::clone(&provider) as Arc<dyn Provider>,
+            Arc::clone(&chan) as Arc<dyn Channel>,
+            Arc::new(FakeClock::new(1_700_000_000.0)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        )
+    };
+    make().process_batch(vec![msg_event(1, "pause everything")]).await;
+    let restarted = make();
+    assert!(restarted.is_auto_paused());
+    assert!(chan.texts().iter().any(|t| t.starts_with("Paused.")));
+    restarted.process_batch(vec![msg_event(2, "resume")]).await;
+    assert!(!restarted.is_auto_paused());
+    assert!(provider.requests.lock().unwrap().is_empty());
+}
