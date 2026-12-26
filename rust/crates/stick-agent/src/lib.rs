@@ -3184,7 +3184,13 @@ impl Agent {
                     log_line(self.shared.store.data_dir(), "referent_asked", now, fields);
                     let _ = self.shared.store.kv_set(
                         "pending_destructive",
-                        &json!({ "text": plain_text, "ts": now }).to_string(),
+                        &json!({
+                            "text": plain_text,
+                            "ts": now,
+                            "chat": ev.chat_id,
+                            "prompt": safe_redact::redact(&prompt).trim(),
+                        })
+                        .to_string(),
                     );
                     let _ = self.shared.store.add_message(
                         CHAT_SESSION,
@@ -5829,7 +5835,20 @@ async fn handle_pending_destructive_reply(
         return false;
     };
     let ts = pd.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
-    let fresh = now - ts < 600.0;
+    // A "yes" answers this question only where it was asked, and only while
+    // it is the last thing said to him.
+    if pd.get("chat").and_then(Value::as_i64) != Some(ev.chat_id) {
+        return false;
+    }
+    let asked_last = shared
+        .store
+        .history(CHAT_SESSION, 6)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .find(|r| r.role == "assistant")
+        .is_some_and(|r| pd.get("prompt").and_then(Value::as_str) == Some(r.content.trim()));
+    let fresh = now - ts < 600.0 && asked_last;
     let yes = is_plain_yes(text);
     let no = is_plain_no(text);
     if fresh && (yes || no) {
@@ -7687,6 +7706,39 @@ mod jobs_memory_tests {
         let said = channel.sent.lock().unwrap()[0].clone();
         assert!(!left.is_empty() && left.len() < 5, "{left:?}");
         assert!(left.iter().all(|h| h.kind == "capped" && !said.contains(&h.text[..6])), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_yes_to_something_else_deletes_nothing() {
+        let dir = std::env::temp_dir().join(format!("stick-yesdel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let now = 1_766_664_000.0;
+        store
+            .kv_set(
+                "pending_destructive",
+                &json!({"text": "delete the old reports", "ts": now, "chat": 1, "prompt": "Delete them?"})
+                    .to_string(),
+            )
+            .unwrap();
+        store.add_message(CHAT_SESSION, "assistant", "Delete them?", None, now).unwrap();
+        store
+            .add_message(CHAT_SESSION, "assistant", "Done. Shall I send it to Ravi?", None, now)
+            .unwrap();
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            Arc::new(SeqProvider::new(Vec::new())),
+            Arc::new(CaptureChannel {
+                sent: Mutex::new(Vec::new()),
+            }),
+            Arc::new(FakeClock::new(now)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent.handle_app_message("yes", Some(1)).await;
+        assert!(store.recent_tasks(5).unwrap().is_empty(), "the delete was started");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
