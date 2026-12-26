@@ -55,6 +55,7 @@ mod recollect;
 mod rollsum;
 pub mod shellrun;
 pub mod sources;
+pub mod tables;
 pub mod tools;
 mod tools_approval;
 mod tools_device;
@@ -508,7 +509,12 @@ impl Agent {
         let sh_cfg = shared.shell_config();
         let notice: Arc<dyn bgjob::JobNotice> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
         let job_tools = bgjob::JobTool::all(&sh_cfg, &shared.store, &notice);
-        let doc_tools = doctools::DocTool::all(shared.speech_config());
+        let doc_tools = doctools::DocTool::all(
+            shared.speech_config(),
+            Arc::clone(&shared.store),
+            Arc::clone(&shared.clock),
+            shared.timezone.clone(),
+        );
         {
             let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
             worker.with_deny_config(shared.deny_cfg.clone());
@@ -899,7 +905,12 @@ impl Agent {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(cfg);
         // Speech is known only once the config is in.
-        let voiced = doctools::DocTool::all(self.shared.speech_config());
+        let voiced = doctools::DocTool::all(
+            self.shared.speech_config(),
+            Arc::clone(&self.shared.store),
+            Arc::clone(&self.shared.clock),
+            self.shared.timezone.clone(),
+        );
         for tools in [&self.shared.front_tools, &self.shared.worker_tools] {
             let mut tools = tools.lock().unwrap_or_else(|e| e.into_inner());
             for t in &voiced {
@@ -4507,6 +4518,12 @@ async fn run_front_loop(
 
     let checked = evidence::run_evidence_chain(&reply, &turn_ev, evidence::EvidenceWhere::Front);
     let checked = evidence::verify_file_and_channel_claims(&checked, &turn_ev);
+    let (checked, _dropped_rows) = tables::task_rows_guard(
+        shared.store.as_ref(),
+        &shared.timezone,
+        shared.clock.now_unix(),
+        &checked,
+    );
     (checked, "answered")
 }
 
@@ -6818,7 +6835,12 @@ fn rebind_ops(shared: &Arc<AgentShared>) {
     let sh_cfg = shared.shell_config();
     let notice: Arc<dyn bgjob::JobNotice> = Arc::new(WeakAgentOps(Arc::downgrade(shared)));
     let job_tools = bgjob::JobTool::all(&sh_cfg, &shared.store, &notice);
-    let doc_tools = doctools::DocTool::all(shared.speech_config());
+    let doc_tools = doctools::DocTool::all(
+        shared.speech_config(),
+        Arc::clone(&shared.store),
+        Arc::clone(&shared.clock),
+        shared.timezone.clone(),
+    );
     {
         let mut worker = shared.worker_tools.lock().unwrap_or_else(|e| e.into_inner());
         worker.with_deny_config(shared.deny_cfg.clone());

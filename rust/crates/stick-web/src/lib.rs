@@ -12,7 +12,9 @@
 pub mod dates;
 pub mod egress;
 pub mod netpolicy;
+pub mod pageparse;
 pub mod pagewatch;
+pub mod rows;
 pub mod search;
 pub mod webread;
 pub mod world;

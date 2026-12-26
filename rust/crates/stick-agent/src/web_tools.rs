@@ -202,9 +202,13 @@ impl WebRuntime {
     }
 
     pub async fn fetch(&self, url: &str) -> Page {
+        self.fetch_with_readable(url, true).await
+    }
+
+    pub async fn fetch_with_readable(&self, url: &str, readable: bool) -> Page {
         let opts = ReadOptions {
             timeout: Duration::from_secs(15),
-            readable: true,
+            readable,
             allowed: self.allowed_hosts.clone(),
         };
         read_page(&self.egress, url, &opts).await
@@ -217,6 +221,16 @@ impl WebRuntime {
         question: &str,
         queries: &[String],
         max_pages: usize,
+    ) -> ResearchBrief {
+        self.research_for_task(question, queries, max_pages, None).await
+    }
+
+    pub async fn research_for_task(
+        &self,
+        question: &str,
+        queries: &[String],
+        max_pages: usize,
+        task_id: Option<i64>,
     ) -> ResearchBrief {
         let mut urls: Vec<String> = Vec::new();
         let mut seen = HashSet::new();
@@ -238,6 +252,28 @@ impl WebRuntime {
             let sid = format!("S{}", idx + 1);
             let page = self.fetch(&u).await;
             if page.ok {
+                let now = self.clock.now_unix();
+                crate::tables::page_text_put(
+                    self.store.as_ref(),
+                    task_id,
+                    &u,
+                    &page.text,
+                    "research",
+                    now,
+                );
+                if !page.final_url.is_empty()
+                    && stick_web::pageparse::norm_url(&page.final_url)
+                        != stick_web::pageparse::norm_url(&u)
+                {
+                    crate::tables::page_text_put(
+                        self.store.as_ref(),
+                        task_id,
+                        &page.final_url,
+                        &page.text,
+                        "research",
+                        now,
+                    );
+                }
                 let picked = passages(&page.text, question, 1400, 3);
                 for p in picked {
                     excerpts.push(ResearchExcerpt {
@@ -258,6 +294,7 @@ impl WebRuntime {
                     reason: String::new(),
                 });
             } else {
+                crate::tables::mark_unusable(self.store.as_ref(), task_id, &u, &page.reason);
                 sources.push(ResearchSource {
                     sid,
                     url: u,
@@ -355,12 +392,13 @@ impl Tool for WebFetchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "web_fetch".to_string(),
-            description: "Read a web page through the SSRF/DNS-pinned egress guard and extract readable article text or relevant passages.".to_string(),
+            description: "Read a web page through the SSRF/DNS-pinned egress guard. Preserves line breaks by default so flight/price tables can be parsed cell by cell with parse_page_rows; set readable=true for article extraction.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "url": { "type": "string" },
-                    "question": { "type": "string", "description": "Optional question to pick matching passages" }
+                    "question": { "type": "string", "description": "Optional question to pick matching passages" },
+                    "readable": { "type": "boolean", "description": "Extract main article only (off by default to preserve table rows)" }
                 },
                 "required": ["url"]
             }),
@@ -371,15 +409,40 @@ impl Tool for WebFetchTool {
         AccessMode::ReadOnly
     }
 
-    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let url = args
             .get("url")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing url".to_string()))?;
         let question = args.get("question").and_then(Value::as_str).unwrap_or("");
-        let page = self.rt.fetch(url).await;
+        let readable = args.get("readable").and_then(Value::as_bool).unwrap_or(false);
+        let page = self.rt.fetch_with_readable(url, readable).await;
         if !page.ok {
+            crate::tables::mark_unusable(self.rt.store.as_ref(), ctx.task_id, url, &page.reason);
             return Ok(ToolOutput::err(format!("Could not read {url}: {}", page.why())));
+        }
+        let now = self.rt.clock.now_unix();
+        let route = if readable { "fetch:readable" } else { "fetch" };
+        crate::tables::page_text_put(
+            self.rt.store.as_ref(),
+            ctx.task_id,
+            url,
+            &page.text,
+            route,
+            now,
+        );
+        if !page.final_url.is_empty()
+            && stick_web::pageparse::norm_url(&page.final_url)
+                != stick_web::pageparse::norm_url(url)
+        {
+            crate::tables::page_text_put(
+                self.rt.store.as_ref(),
+                ctx.task_id,
+                &page.final_url,
+                &page.text,
+                route,
+                now,
+            );
         }
         let body = if !question.trim().is_empty() {
             let ps = passages(&page.text, question, 3000, 5);
@@ -431,7 +494,7 @@ impl Tool for WebResearchTool {
         AccessMode::ReadOnly
     }
 
-    async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let question = args
             .get("question")
             .and_then(Value::as_str)
@@ -451,7 +514,10 @@ impl Tool for WebResearchTool {
             .get("max_pages")
             .and_then(Value::as_u64)
             .unwrap_or(3) as usize;
-        let brief = self.rt.research(question, &queries, max_pages).await;
+        let brief = self
+            .rt
+            .research_for_task(question, &queries, max_pages, ctx.task_id)
+            .await;
         let formatted = research::format_research_answer(&brief);
         Ok(ToolOutput::ok(wrap_untrusted_web("RESEARCH", "", &formatted)))
     }

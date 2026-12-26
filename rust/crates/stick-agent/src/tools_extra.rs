@@ -398,4 +398,5 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
 
     tools_memory::register(shared);
     crate::tools_send::register(shared);
+    crate::tables::register(shared);
 }
