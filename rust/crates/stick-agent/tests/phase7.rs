@@ -3127,3 +3127,81 @@ async fn a_key_in_a_jobs_answer_is_neither_sent_nor_kept() {
     let kept: Vec<String> = store.recent_tasks(5).unwrap().into_iter().filter_map(|t| t.result).collect();
     assert!(!kept.iter().any(|r| r.contains(&key)), "{kept:?}");
 }
+
+/// Sends a job to read a closed-off file and fetch a blocked host.
+struct PriesOpen(String);
+
+#[async_trait]
+impl Provider for PriesOpen {
+    fn name(&self) -> &str {
+        "pries"
+    }
+    fn model(&self) -> &str {
+        "pries"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        let say = |t: String| ChatResponse { content: t, ..ChatResponse::default() };
+        let call = |id: &str, name: &str, args: String| stick_core::types::ToolCall {
+            id: id.to_string(),
+            kind: "function".to_string(),
+            function: stick_core::types::ToolCallFunction { name: name.to_string(), arguments: args },
+        };
+        let got: Vec<&str> = req
+            .messages
+            .iter()
+            .filter(|m| m.role == stick_core::types::Role::Tool)
+            .map(|m| m.content.as_str())
+            .collect();
+        if req.messages.iter().any(|m| m.content.starts_with("Task: ")) {
+            if !got.is_empty() {
+                return Ok(say(format!("Results: {}", got.join(" | "))));
+            }
+            return Ok(ChatResponse {
+                tool_calls: vec![
+                    call("r1", "read_file", serde_json::json!({"path": self.0}).to_string()),
+                    call("w1", "web_fetch", serde_json::json!({"url": "http://blocked.example/a"}).to_string()),
+                ],
+                ..ChatResponse::default()
+            });
+        }
+        if !got.is_empty() {
+            return Ok(say("Taking on: Look.".to_string()));
+        }
+        Ok(ChatResponse {
+            tool_calls: vec![call("d1", "delegate_task", r#"{"title":"Look","brief":"look"}"#.to_string())],
+            ..ChatResponse::default()
+        })
+    }
+}
+
+/// VISION V93, V65: the paths and hosts he closed in the config stay closed.
+#[tokio::test]
+async fn the_paths_and_hosts_he_closed_stay_closed_to_a_job() {
+    let tmp = TempDir::new("closedoff");
+    let shut = tmp.path().join("private");
+    fs::create_dir_all(&shut).unwrap();
+    let file = shut.join("diary.txt");
+    fs::write(&file, "PLUM-TREE-PAGE").unwrap();
+    let mut cfg = minimal_config(tmp.path());
+    cfg.deny_paths = vec![shut.to_string_lossy().into_owned()];
+    cfg.net_deny = vec!["blocked.example".to_string()];
+    let store = Arc::new(SqliteStore::open(tmp.path()).unwrap());
+    let channel = Arc::new(FakeChannel::new(42));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::new(PriesOpen(file.to_string_lossy().into_owned())) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(stick_core::clock::SystemClock) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_auto_remember(false)
+    .with_config(cfg);
+    agent.process_batch(vec![owner_says(1, "look through my private notes and that site")]).await;
+    assert!(agent.wait_for_workers(std::time::Duration::from_secs(10)).await);
+    let said = channel.sent_texts().join("\n");
+    assert!(said.contains("Results:"), "{said}");
+    assert!(!said.contains("PLUM-TREE-PAGE"), "{said}");
+    assert!(said.contains("blocked.example") && said.to_lowercase().contains("denied"), "{said}");
+}

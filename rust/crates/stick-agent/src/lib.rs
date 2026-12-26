@@ -883,51 +883,60 @@ impl Agent {
         self
     }
 
-    pub fn with_config(mut self, cfg: stick_core::Config) -> Self {
-        // The web tools are built again with his search providers and net rules.
-        let web = Arc::get_mut(&mut self.shared).map(|inner| {
-            inner.web_runtime = Arc::new(web_tools::WebRuntime::configured(
-                Arc::clone(&inner.store),
-                Arc::clone(&inner.clock),
-                &cfg,
-            ));
-            Arc::clone(&inner.web_runtime)
+    pub fn with_config(self, cfg: stick_core::Config) -> Self {
+        // By value, as the other builders do: the tools hold weak handles, so a
+        // borrow of the shared state is never exclusive once they are bound.
+        let mut inner = Arc::try_unwrap(self.shared).unwrap_or_else(|_| {
+            panic!("with_config must be called before cloning or running Agent")
         });
-        if let Some(web) = web {
-            let rebuilt: [Arc<dyn Tool>; 3] = [
-                Arc::new(web_tools::WebSearchTool::new(Arc::clone(&web))),
-                Arc::new(web_tools::WebFetchTool::new(Arc::clone(&web))),
-                Arc::new(web_tools::WebResearchTool::new(web)),
-            ];
-            for tools in [&self.shared.front_tools, &self.shared.worker_tools] {
-                let mut tools = tools.lock().unwrap_or_else(|e| e.into_inner());
-                for t in &rebuilt {
-                    if tools.has(&t.spec().name) {
-                        tools.register(Arc::clone(t));
-                    }
+        // The web tools are built again with his search providers and net rules.
+        inner.web_runtime = Arc::new(web_tools::WebRuntime::configured(
+            Arc::clone(&inner.store),
+            Arc::clone(&inner.clock),
+            &cfg,
+        ));
+        // What he closed off, and the config that says so (VISION V93).
+        if let Some(deny_cfg) = inner.deny_cfg.as_mut() {
+            deny_cfg.deny_paths = cfg.deny_paths.clone();
+            deny_cfg.loaded_from = cfg.loaded_from.as_ref().map(|p| p.to_string_lossy().into_owned());
+        }
+        let web = Arc::clone(&inner.web_runtime);
+        let shared = Arc::new(inner);
+        rebind_ops(&shared);
+        let rebuilt: [Arc<dyn Tool>; 3] = [
+            Arc::new(web_tools::WebSearchTool::new(Arc::clone(&web))),
+            Arc::new(web_tools::WebFetchTool::new(Arc::clone(&web))),
+            Arc::new(web_tools::WebResearchTool::new(web)),
+        ];
+        for tools in [&shared.front_tools, &shared.worker_tools] {
+            let mut tools = tools.lock().unwrap_or_else(|e| e.into_inner());
+            for t in &rebuilt {
+                if tools.has(&t.spec().name) {
+                    tools.register(Arc::clone(t));
                 }
             }
         }
-        *self
+        let this = Self { shared };
+        *this
             .shared
             .cfg_snapshot
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(cfg);
         // Speech is known only once the config is in.
         let voiced = doctools::DocTool::all(
-            self.shared.speech_config(),
-            Arc::clone(&self.shared.store),
-            Arc::clone(&self.shared.clock),
-            self.shared.timezone.clone(),
+            this.shared.speech_config(),
+            Arc::clone(&this.shared.store),
+            Arc::clone(&this.shared.clock),
+            this.shared.timezone.clone(),
         );
-        for tools in [&self.shared.front_tools, &self.shared.worker_tools] {
+        for tools in [&this.shared.front_tools, &this.shared.worker_tools] {
             let mut tools = tools.lock().unwrap_or_else(|e| e.into_inner());
             for t in &voiced {
                 tools.register(Arc::clone(t));
             }
         }
-        tools_extra::register(&self.shared);
-        self
+        tools_extra::register(&this.shared);
+        this
     }
 
     /// Connect configured MCP servers and register their tools on the front
