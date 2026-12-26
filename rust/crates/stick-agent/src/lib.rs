@@ -237,6 +237,8 @@ struct AgentShared {
     live_messages: Mutex<HashSet<(i64, i64)>>,
     /// The requests being worked on by a turn right now, in his words.
     in_hand: Mutex<Vec<String>>,
+    /// When a held question is next tried, and how long the last wait was.
+    held_next: Mutex<(f64, f64)>,
 }
 
 impl AgentShared {
@@ -498,6 +500,7 @@ impl Agent {
             front_cancelled: AtomicBool::new(false),
             live_messages: Mutex::new(HashSet::new()),
             in_hand: Mutex::new(Vec::new()),
+            held_next: Mutex::new((0.0, 0.0)),
         });
 
         let ops: Arc<dyn AgentOps> = Arc::new(WeakAgentOps(Arc::downgrade(&shared)));
@@ -2050,6 +2053,19 @@ impl Agent {
                 if let Some(running) = side.take() {
                     turn_started = side_started;
                     turn = Some(running);
+                } else if waiting.is_empty() && self.held_due() {
+                    turn_started = self.shared.clock.now_unix();
+                    turn = Some(Turn {
+                        text: offline::held(self.shared.store.as_ref())
+                            .first()
+                            .map(|h| h.text.clone())
+                            .unwrap_or_default(),
+                        work: true,
+                        run: Box::pin(async move {
+                            self.answer_held().await;
+                            None
+                        }),
+                    });
                 } else if let Some(next) = waiting.pop_front() {
                     turn_started = self.shared.clock.now_unix();
                     let ev = next.ev;
@@ -2164,6 +2180,89 @@ impl Agent {
         };
         let _ = tokio::time::timeout(Duration::from_secs(8), last).await;
         Ok(())
+    }
+
+    fn held_due(&self) -> bool {
+        let next = self.shared.held_next.lock().unwrap_or_else(|e| e.into_inner()).0;
+        self.shared.clock.now_unix() >= next
+            && !offline::held(self.shared.store.as_ref()).is_empty()
+    }
+
+    /// Answer the oldest question that was held while no model was reachable.
+    /// Nothing that may already have acted, or been sent, is run again.
+    pub async fn answer_held(&self) {
+        use offline::HeldState;
+        let shared = &self.shared;
+        let store = shared.store.as_ref();
+        let Some(mut ask) = offline::held(store).into_iter().next() else {
+            return;
+        };
+        let now = shared.clock.now_unix();
+        let named = ask.named();
+        let given_up = match ask.state {
+            HeldState::Acted => Some(format!(
+                "I was answering \"{named}\" and had already started acting on it when I was cut off, so I have not run it again. Check what got done, and ask again if it still needs doing."
+            )),
+            HeldState::Answering => Some(format!(
+                "I was cut off just as I sent the answer to \"{named}\". If it did not reach you, ask me again."
+            )),
+            _ if now - ask.at > offline::HELD_AGE_S => Some(format!(
+                "I could not get a model to answer \"{named}\" within a day, so I have let it go. Ask again if you still want it."
+            )),
+            _ if ask.tries >= offline::HELD_TRIES => Some(format!(
+                "I could not answer \"{named}\" after {} tries. Ask again if you still want it.",
+                ask.tries
+            )),
+            _ => None,
+        };
+        if let Some(line) = given_up {
+            offline::release(store, &ask);
+            send_and_record(shared, ask.chat, ask.msg, ask.thread, &line, true).await;
+            return;
+        }
+        ask.state = HeldState::Running;
+        ask.tries += 1;
+        offline::hold(store, &ask);
+
+        let ev = held_event(&ask);
+        let made: Arc<Mutex<Vec<String>>> = Arc::default();
+        let _in_hand = InHand::new(shared, &ask.text);
+        let typing = Typing::start(Arc::clone(&shared.channel), ask.chat, ask.thread);
+        let turn = run_front_loop(shared, &ev, &ask.text, None, &made, Some(ask.at));
+        let (raw, stage) = tokio::time::timeout(Duration::from_secs(shared.front_timeout_s), turn)
+            .await
+            .unwrap_or_else(|_| (String::new(), "error"));
+        drop(typing);
+        let acted = offline::held(store)
+            .iter()
+            .any(|h| h.msg == ask.msg && h.chat == ask.chat && h.state == HeldState::Acted);
+        if !acted && matches!(stage, "down" | "error") {
+            // Still no model: that is not a try, and the next look is later.
+            if stage == "down" {
+                ask.tries -= 1;
+            }
+            ask.state = HeldState::Waiting;
+            offline::hold(store, &ask);
+            let mut next = shared.held_next.lock().unwrap_or_else(|e| e.into_inner());
+            let wait = (next.1 * 2.0).clamp(60.0, 600.0);
+            *next = (shared.clock.now_unix() + wait, wait);
+            return;
+        }
+        let reply = if raw.is_empty() {
+            "I started on it and did not finish. Check what got done.".to_string()
+        } else {
+            presentable(shared, &raw, &ask.text)
+        };
+        let reply = format!("You asked \"{named}\" while no model was reachable.\n{reply}");
+        ask.state = HeldState::Answering;
+        offline::hold(store, &ask);
+        send_and_record(shared, ask.chat, ask.msg, ask.thread, &reply, true).await;
+        offline::release(store, &ask);
+        let _ = offline::returned_line(store);
+        *shared.held_next.lock().unwrap_or_else(|e| e.into_inner()) = (0.0, 0.0);
+        let made: Vec<String> = made.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let folder = store.data_dir().join("out");
+        send_produced(shared, &folder, &made, ask.chat, ask.msg, ask.thread, None).await;
     }
 
     fn may_go_beside(&self, ev: &InboundEvent, running: &str) -> bool {
@@ -2586,6 +2685,17 @@ impl Agent {
             let cut_short = self.shared.front_cancelled.swap(false, Ordering::SeqCst);
             if cut_short && affected.is_empty() {
                 reply = "Stopped.".to_string();
+            }
+            // A held question he stops is not answered later. With nothing
+            // else to stop, "never mind" is about the ones waiting.
+            let store = self.shared.store.as_ref();
+            let cut_held = offline::drop_held(store, |h| h.state != offline::HeldState::Waiting);
+            if intent == StopIntent::Stop && !cut_short && cut_held == 0 && affected.is_empty() && jobs.is_empty() {
+                let dropped = offline::drop_held(store, |_| true);
+                if dropped > 0 {
+                    let what = if dropped == 1 { "question" } else { "questions" };
+                    reply = format!("Nothing is running. I have dropped the {dropped} {what} I was holding.");
+                }
             }
             if !jobs.is_empty() {
                 let names: Vec<String> = jobs.iter().map(|(id, cmd)| format!("#{id} {cmd}")).collect();
@@ -3164,7 +3274,7 @@ impl Agent {
         let typing = Typing::start(Arc::clone(&self.shared.channel), ev.chat_id, ev.thread_id);
         let made: Arc<Mutex<Vec<String>>> = Arc::default();
         let cap = self.shared.front_timeout_s;
-        let turn = run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref(), &made);
+        let turn = run_front_loop(&self.shared, ev, plain_text, reading_hint.as_deref(), &made, None);
         // One hung call must not hold every later message behind it.
         let (raw_reply, stage) = tokio::time::timeout(Duration::from_secs(cap), turn)
             .await
@@ -3179,12 +3289,7 @@ impl Agent {
             Some(pfx) => format!("{pfx}\n{raw_reply}"),
             None => raw_reply,
         };
-        let combined = stick_knowledge::style::clean_reply(&combined, plain_text);
-        let store_ref = Arc::clone(&self.shared.store);
-        let reply = clean_visible(&combined, self.shared.store.data_dir(), &|n| {
-            store_ref.task_get(n).ok().flatten().is_some()
-        });
-        let reply = delivery::hide_job_folders(&reply);
+        let reply = presentable(&self.shared, &combined, plain_text);
 
         drop(typing);
         let sent_ok =
@@ -3211,11 +3316,11 @@ impl Agent {
                 }),
             );
         }
+        // A model is back: what was held is answered next.
         if stage == "answered" {
-            let back = offline::returned_line(self.shared.store.as_ref());
-            if !back.is_empty() {
-                send_and_record(&self.shared, ev.chat_id, None, ev.thread_id, &back, false).await;
-            }
+            offline::answered(self.shared.store.as_ref(), plain_text);
+            let _ = offline::returned_line(self.shared.store.as_ref());
+            *self.shared.held_next.lock().unwrap_or_else(|e| e.into_inner()) = (0.0, 0.0);
         }
         if let Some(tid) = turn_id {
             let _ = self
@@ -3283,6 +3388,49 @@ impl Drop for InHand<'_> {
         if let Some(at) = list.iter().position(|t| *t == self.1) {
             list.remove(at);
         }
+    }
+}
+
+/// A reply as it may be shown to him.
+fn presentable(shared: &AgentShared, raw: &str, asked: &str) -> String {
+    let styled = stick_knowledge::style::clean_reply(raw, asked);
+    let reply = clean_visible(&styled, shared.store.data_dir(), &|n| {
+        shared.store.task_get(n).ok().flatten().is_some()
+    });
+    delivery::hide_job_folders(&reply)
+}
+
+/// The held question as the message it was.
+fn held_event(ask: &offline::Held) -> InboundEvent {
+    let attachment = (!ask.note.is_empty()).then(|| stick_core::types::Attachment {
+        kind: stick_core::types::AttachmentKind::Document,
+        file_id: String::new(),
+        name: String::new(),
+        mime: String::new(),
+        size: 0,
+        duration_s: 0,
+        note: ask.note.clone(),
+        image: ask.image.clone(),
+    });
+    InboundEvent {
+        update_id: 0,
+        kind: InboundKind::Message,
+        message_id: ask.msg,
+        chat_id: ask.chat,
+        chat_type: String::new(),
+        chat_title: String::new(),
+        from_id: ask.chat,
+        from_name: String::new(),
+        text: ask.text.clone(),
+        edited: false,
+        thread_id: ask.thread,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: Some(ask.at),
+        attachment,
     }
 }
 
@@ -3699,6 +3847,8 @@ async fn run_front_loop(
     plain_text: &str,
     reading_hint: Option<&str>,
     files: &Arc<Mutex<Vec<String>>>,
+    // When he sent it, for a question held while no model was reachable.
+    held_since: Option<f64>,
 ) -> (String, &'static str) {
     let status_block = format_jobs_status(shared.store.as_ref());
     let mut sys = match shared
@@ -3810,6 +3960,13 @@ async fn run_front_loop(
         sys.push_str(&beside::note(&others));
     }
 
+    if let Some(at) = held_since {
+        let sent = stick_core::tz::fmt_in(&shared.timezone, at, "%H:%M on %a %d %b").unwrap_or_default();
+        sys.push_str(&format!(
+            "\n\nHis last message below was sent at {sent}, when no model was reachable, and is only now being answered. Answer it now. Times in it count from when it was sent; if its moment has passed, say so and do not act on it."
+        ));
+    }
+
     let mut messages = vec![Message::system(sys)];
 
     if let Ok(hist) = shared.store.history(CHAT_SESSION, shared.history_limit) {
@@ -3832,6 +3989,11 @@ async fn run_front_loop(
             }
         }
         messages.push(Message::system(att.note.clone()));
+    }
+
+    if held_since.is_some() {
+        // Later talk is in the history; this is the question being answered.
+        messages.push(Message::user(plain_text));
     }
 
     // Document follow-up grounding (VISION V17): inject passages from recently
@@ -3965,6 +4127,13 @@ async fn run_front_loop(
                 continue;
             }
             Err(err) => {
+                if held_since.is_some() {
+                    // It was told to him once already.
+                    let down = matches!(err, ProviderError::AllDown { .. });
+                    if step == 0 || down {
+                        return (String::new(), if down { "down" } else { "error" });
+                    }
+                }
                 if step == 0 {
                     if let ProviderError::AllDown { ref kind, .. } = err {
                         if matches!(kind.as_str(), "key" | "credit") {
@@ -3984,6 +4153,23 @@ async fn run_front_loop(
                         ) {
                             return (local, "answered");
                         }
+                        let att = ev.attachment.as_ref();
+                        offline::hold(
+                            shared.store.as_ref(),
+                            &offline::Held {
+                                chat: ev.chat_id,
+                                msg: ev.message_id,
+                                thread: ev.thread_id,
+                                text: plain_text.to_string(),
+                                at: shared.clock.now_unix(),
+                                tries: 0,
+                                state: offline::HeldState::Waiting,
+                                note: att.map(|a| a.note.clone()).unwrap_or_default(),
+                                image: att.map(|a| a.image.clone()).unwrap_or_default(),
+                            },
+                        );
+                        *shared.held_next.lock().unwrap_or_else(|e| e.into_inner()) =
+                            (shared.clock.now_unix() + 60.0, 60.0);
                         return (
                             offline::refusal(
                                 shared.store.as_ref(),
@@ -4103,6 +4289,9 @@ async fn run_front_loop(
                     wrote = true;
                     if let Some(mid) = ctx.origin_msg {
                         turnlog::acting(shared.store.as_ref(), ctx.chat_id, mid);
+                    }
+                    if held_since.is_some() {
+                        offline::held_acting(shared.store.as_ref(), ctx.chat_id, ctx.origin_msg);
                     }
                 }
                 checkpoints::call_tracked(t.as_ref(), parsed_args.clone(), &ctx).await

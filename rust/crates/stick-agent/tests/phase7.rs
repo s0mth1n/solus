@@ -2672,3 +2672,161 @@ async fn a_correction_to_the_long_request_waits_for_it() {
     let (said, _) = run_second("corrects", "actually make it a short one").await;
     assert!(said.first().is_some_and(|t| t.contains("summed up")), "{said:?}");
 }
+
+/// A model that can be switched off and on.
+struct Switch {
+    up: std::sync::atomic::AtomicBool,
+    /// Answer by calling the to-do tool, then go down again.
+    acts_then_drops: bool,
+    asked: Mutex<Vec<ChatRequest>>,
+}
+
+impl Switch {
+    fn new(acts_then_drops: bool) -> Arc<Self> {
+        Arc::new(Switch {
+            up: std::sync::atomic::AtomicBool::new(false),
+            acts_then_drops,
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+#[async_trait]
+impl Provider for Switch {
+    fn name(&self) -> &str {
+        "switch"
+    }
+    fn model(&self) -> &str {
+        "switch-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        self.asked.lock().unwrap().push(req.clone());
+        let tool_back = req.messages.last().is_some_and(|m| m.role == stick_core::types::Role::Tool);
+        if !self.up.load(Ordering::SeqCst) || (self.acts_then_drops && tool_back) {
+            return Err(ProviderError::AllDown {
+                retry_after_secs: 60.0,
+                provider: "switch".to_string(),
+                model: "switch-1".to_string(),
+                reason: "rate limit".to_string(),
+                permanent: false,
+                kind: "quota".to_string(),
+            });
+        }
+        let mut out = ChatResponse::default();
+        if self.acts_then_drops {
+            out.tool_calls = vec![stick_core::types::ToolCall {
+                id: "c1".to_string(),
+                kind: "function".to_string(),
+                function: stick_core::types::ToolCallFunction {
+                    name: "todo".to_string(),
+                    arguments: json!({"action": "add", "title": "buy milk"}).to_string(),
+                },
+            }];
+        } else {
+            out.content = "A memo starts with who it is for and what it asks.".to_string();
+        }
+        Ok(out)
+    }
+}
+
+fn held_agent(
+    dir: &TempDir,
+    model: &Arc<Switch>,
+    channel: &Arc<FakeChannel>,
+    clock: &FakeClock,
+) -> (Agent, Arc<SqliteStore>) {
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::clone(model) as Arc<dyn Provider>,
+        Arc::clone(channel) as Arc<dyn Channel>,
+        Arc::new(clock.clone()) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    );
+    (agent, store)
+}
+
+const MEMO: &str = "how should a business memo be laid out?";
+
+#[tokio::test]
+async fn a_question_held_while_models_were_down_is_answered_by_itself_once() {
+    let dir = TempDir::new("held");
+    let model = Switch::new(false);
+    let channel = Arc::new(FakeChannel::new(42));
+    let clock = FakeClock::new(1_766_664_000.0);
+    let (agent, store) = held_agent(&dir, &model, &channel, &clock);
+    agent.process_batch(vec![owner_says(1, MEMO)]).await;
+    assert!(channel.sent_texts()[0].contains("will answer it when a model is back"));
+
+    // Still down: nothing more is said, and it stays held.
+    clock.advance(Duration::from_secs(120));
+    agent.answer_held().await;
+    assert_eq!(channel.sent_texts().len(), 1, "{:?}", channel.sent_texts());
+    assert_eq!(offline::held(store.as_ref())[0].tries, 0);
+    drop(agent);
+
+    // A restart later, with the model back, nobody having said anything.
+    model.up.store(true, Ordering::SeqCst);
+    let (agent, store) = held_agent(&dir, &model, &channel, &clock);
+    let _ = tokio::time::timeout(Duration::from_millis(500), agent.run_until(InterruptSignal::new())).await;
+    let said = channel.sent_texts();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[1].starts_with(&format!("You asked \"{MEMO}\"")), "{said:?}");
+    assert!(said[1].contains("who it is for"), "{said:?}");
+    assert!(offline::held(store.as_ref()).is_empty());
+    drop(agent);
+
+    let (agent, _) = held_agent(&dir, &model, &channel, &clock);
+    let _ = tokio::time::timeout(Duration::from_millis(300), agent.run_until(InterruptSignal::new())).await;
+    assert_eq!(channel.sent_texts().len(), 2, "answered twice");
+}
+
+#[tokio::test]
+async fn a_held_question_that_began_to_act_is_never_run_again() {
+    let dir = TempDir::new("heldacted");
+    let model = Switch::new(true);
+    let channel = Arc::new(FakeChannel::new(42));
+    let clock = FakeClock::new(1_766_664_000.0);
+    let (agent, store) = held_agent(&dir, &model, &channel, &clock);
+    agent.process_batch(vec![owner_says(1, "put buy milk on my todo list")]).await;
+    model.up.store(true, Ordering::SeqCst);
+    agent.answer_held().await;
+    assert!(offline::held(store.as_ref()).is_empty(), "{:?}", channel.sent_texts());
+    let calls = model.asked.lock().unwrap().len();
+    agent.answer_held().await;
+    assert_eq!(model.asked.lock().unwrap().len(), calls);
+
+    // Cut off after it had acted, as a crash would leave it.
+    offline::hold(
+        store.as_ref(),
+        &offline::Held {
+            chat: 42,
+            msg: Some(9),
+            thread: None,
+            text: "send the report".to_string(),
+            at: clock.now_unix(),
+            tries: 1,
+            state: offline::HeldState::Acted,
+            note: String::new(),
+            image: String::new(),
+        },
+    );
+    agent.answer_held().await;
+    assert_eq!(model.asked.lock().unwrap().len(), calls);
+    assert!(channel.sent_texts().last().unwrap().contains("not run it again"));
+    assert!(offline::held(store.as_ref()).is_empty());
+}
+
+#[tokio::test]
+async fn never_mind_drops_a_held_question() {
+    let dir = TempDir::new("heldstop");
+    let model = Switch::new(false);
+    let channel = Arc::new(FakeChannel::new(42));
+    let clock = FakeClock::new(1_766_664_000.0);
+    let (agent, store) = held_agent(&dir, &model, &channel, &clock);
+    agent.process_batch(vec![owner_says(1, MEMO), owner_says(2, "never mind")]).await;
+    assert!(offline::held(store.as_ref()).is_empty(), "{:?}", channel.sent_texts());
+    assert!(channel.sent_texts().last().unwrap().contains("dropped"));
+}
