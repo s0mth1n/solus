@@ -71,6 +71,7 @@ mod tools_fix;
 mod tools_projmap;
 mod tools_worktree;
 mod tools_prepush;
+mod tools_conventions;
 pub use tools_prepush::hook_main as pre_push_hook;
 mod cmdrecord;
 mod workstate;

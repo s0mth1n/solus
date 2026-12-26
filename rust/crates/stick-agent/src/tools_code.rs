@@ -1,6 +1,6 @@
 //! Code tools ported from `backend/stick` one at a time.
 //! `review_code`, `review_change`, `export_patch`, `verify_code`,
-//! `review_conventions`, `hygiene_sweep`,
+//! `hygiene_sweep`,
 //! `hygiene_gate`. The fixes are in `tools_fix`.
 
 #![deny(unsafe_code)]
@@ -1262,6 +1262,7 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
     crate::tools_projmap::register(shared);
     crate::tools_worktree::register(shared);
     crate::tools_prepush::register(shared);
+    crate::tools_conventions::register(shared);
     let tool: Arc<dyn Tool> = Arc::new(ReviewCodeTool::new(shared.deny_cfg.clone()));
     shared
         .front_tools
