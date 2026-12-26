@@ -408,4 +408,5 @@ pub(crate) fn register(shared: &Arc<AgentShared>) {
     crate::tables::register(shared);
     crate::tools_search::register(shared);
     crate::tools_import::register(shared);
+    crate::groupchat::register(shared);
 }

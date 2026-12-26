@@ -84,6 +84,7 @@ mod tools_google;
 mod tools_home;
 mod tools_mcp;
 mod tools_money;
+mod groupchat;
 mod tools_import;
 mod tools_search;
 mod tools_skills;
@@ -2744,7 +2745,13 @@ impl Agent {
             store, ev.chat_id, &ev.chat_title, Some(ev.from_id), &ev.from_name, his, now,
         );
         let Some(owner) = owner else { return };
-        if his || !stick_knowledge::groups::tell_once(store, ev.chat_id, now) {
+        if !stick_knowledge::groups::tell_once(store, ev.chat_id, now) {
+            return;
+        }
+        if his {
+            let title = if ev.chat_title.is_empty() { "that group" } else { &ev.chat_title };
+            let told = format!("I am in \"{title}\" now and staying quiet there. Say \"turn on the group\" if you want me to answer in it.");
+            send_and_record(&self.shared, owner, None, None, &told, true).await;
             return;
         }
         let who = if ev.from_name.is_empty() { "someone" } else { &ev.from_name };
@@ -2756,6 +2763,10 @@ impl Agent {
     }
 
     async fn handle_message(&self, ev: &InboundEvent) {
+        // A group is apart from everything below: none of it is theirs to see.
+        if ev.chat_id < 0 {
+            return groupchat::turn(&self.shared, ev).await;
+        }
         let prepared;
         let ev = if ev.attachment.is_some() {
             match attach::prepare(&self.shared, ev).await {
@@ -2787,29 +2798,6 @@ impl Agent {
         let now = self.shared.clock.now_unix();
         let chat_key = format!("tg:{}", ev.chat_id);
         stick_knowledge::memfiles::seed(self.shared.store.data_dir());
-
-        // Group chats are opt-in: only enabled groups that address Stick get a reply.
-        if ev.chat_id < 0 {
-            stick_knowledge::groups::log_message(
-                self.shared.store.as_ref(),
-                ev.chat_id,
-                ev.message_id,
-                ev.from_id,
-                &ev.from_name,
-                &stick_safety::redact::scrub_ingest(raw_text).0,
-                now,
-            );
-            let (_hit, respond) = stick_knowledge::groups::gate(
-                self.shared.store.as_ref(),
-                ev.chat_id,
-                raw_text,
-                "Stick",
-                now,
-            );
-            if !respond {
-                return;
-            }
-        }
 
         // 0b. First-run conversational setup mode (VISION V76).
         if !ev.is_forwarded()
@@ -4277,6 +4265,7 @@ async fn run_front_loop(
             let note = ev.attachment.as_ref().map_or("", |a| a.note.as_str());
             s.name != "chat_import" || tools_import::wanted(shared, plain_text, note)
         })
+        .filter(|s| s.name != "group_chats" || groupchat::wanted(shared, plain_text))
         .collect();
     let mut ctx = ToolContext::front(
         shared.store.data_dir().to_path_buf(),

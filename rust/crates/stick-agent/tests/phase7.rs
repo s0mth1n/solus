@@ -3577,3 +3577,74 @@ async fn a_chat_export_is_read_after_his_tap_and_kept_unconfirmed() {
     assert_eq!((fact.status.as_str(), fact.source.as_deref()), ("tentative", Some("whatsapp_import")));
     assert!(!agent.tick_import().await, "a finished import does not run again");
 }
+
+struct Gossip(Mutex<Vec<ChatRequest>>);
+
+#[async_trait]
+impl Provider for Gossip {
+    fn name(&self) -> &str {
+        "gossip"
+    }
+    fn model(&self) -> &str {
+        "gossip-1"
+    }
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        self.0.lock().unwrap().push(req.clone());
+        Ok(ChatResponse { content: "Seven it is.".to_string(), ..ChatResponse::default() })
+    }
+}
+
+/// A group is silent until switched on, and then sees nothing of his.
+#[tokio::test]
+async fn a_group_turn_has_no_tools_and_nothing_private() {
+    let dir = TempDir::new("grouped");
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    store.add_message("chat", "user", "my locker word is BLUEHERON", Some(1), 1_766_664_000.0).unwrap();
+    store
+        .remember(&stick_core::MemoryWriteRequest::owner_fact("The locker word is BLUEHERON", 1_766_664_000.0))
+        .unwrap();
+    let channel = Arc::new(FakeChannel::new(42));
+    let provider = Arc::new(Gossip(Mutex::new(Vec::new())));
+    let agent = Agent::new(
+        10,
+        Arc::clone(&store) as Arc<dyn Store>,
+        Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::clone(&channel) as Arc<dyn Channel>,
+        Arc::new(FakeClock::new(1_766_664_000.0)) as Arc<dyn Clock>,
+        InterruptSignal::new(),
+        new_soft_interrupt_queue(),
+    )
+    .with_config(minimal_config(&dir.path().to_path_buf()));
+    let said = |update_id: i64, text: &str| InboundEvent {
+        update_id,
+        kind: stick_core::InboundKind::Message,
+        message_id: Some(update_id),
+        chat_id: -500,
+        chat_type: "group".to_string(),
+        chat_title: "Flat 4B".to_string(),
+        from_id: 42,
+        from_name: "Asha".to_string(),
+        text: text.to_string(),
+        edited: false,
+        thread_id: None,
+        reply_to_mid: None,
+        reply_to_bot: false,
+        forwarded_from: None,
+        forwarded_kind: None,
+        mentioned: false,
+        ts: None,
+        attachment: None,
+    };
+    agent.process_batch(vec![said(1, "Stick what is the locker word?")]).await;
+    assert!(channel.sent_texts().is_empty() && provider.0.lock().unwrap().is_empty(), "off: silent");
+
+    stick_knowledge::groups::enable(store.as_ref(), -500, "", 1_766_664_000.0).unwrap();
+    agent.process_batch(vec![said(2, "dinner at seven?")]).await;
+    assert!(channel.sent_texts().is_empty(), "not addressed: silent");
+    agent.process_batch(vec![said(3, "Stick, what time did we say?")]).await;
+    assert_eq!(channel.sent_texts(), ["Seven it is."]);
+    let seen = provider.0.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let all: String = seen[0].messages.iter().map(|m| m.content.as_str()).collect();
+    assert!(seen[0].tools.is_empty() && !all.contains("BLUEHERON") && all.contains("dinner at seven"), "{all}");
+}
