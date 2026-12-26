@@ -498,3 +498,15 @@ fn the_nightly_pass_drops_old_summarised_chat_and_keeps_the_rest() {
     assert_eq!(left, vec!["old, no summary yet".to_string(), "new".to_string()]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Said again with nothing added is one fact; a negation or a new value is not.
+#[test]
+fn a_bare_restatement_adds_no_row() {
+    use stick_store::memory_rules::bare_restatement as same;
+    assert!(same("vegetarian", "i am vegetarian"));
+    assert!(same("vegetarian i am", "i am vegetarian"));
+    assert!(!same("vegetarian", "i am not vegetarian"));
+    assert!(!same("rent is 4000", "rent is 40000"));
+    assert!(!same("i am", "i am vegetarian"));
+    assert!(!same("i am vegetarian and allergic to nuts", "i am vegetarian"));
+}

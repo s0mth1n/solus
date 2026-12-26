@@ -201,6 +201,24 @@ pub fn fact_norm(text: &str) -> String {
     normalize_words(text).join(" ")
 }
 
+/// The same fact said again with nothing added: the same words in another
+/// order, or a shorter cut of one already held ("vegetarian" after "I am
+/// vegetarian"). A negation left out is a different fact, not a shorter one.
+pub fn bare_restatement(new_norm: &str, held_norm: &str) -> bool {
+    let new: std::collections::BTreeSet<&str> = new_norm.split_whitespace().collect();
+    let held: std::collections::BTreeSet<&str> = held_norm.split_whitespace().collect();
+    if new.is_empty() {
+        return false;
+    }
+    if new == held {
+        return true;
+    }
+    let cut = format!(" {held_norm} ").contains(&format!(" {new_norm} "))
+        && (new_norm.len() * 10 > held_norm.len() * 6 || new_norm.len() >= 15);
+    const TURNS_IT_ROUND: [&str; 8] = ["not", "no", "never", "stopped", "quit", "anymore", "without", "except"];
+    cut && !held.difference(&new).any(|w| TURNS_IT_ROUND.contains(w) || w.ends_with("n't"))
+}
+
 fn is_plain_number(w: &str) -> bool {
     let clean = w.replace(',', "");
     !clean.is_empty() && clean.chars().all(|c| c.is_ascii_digit() || c == '.')
