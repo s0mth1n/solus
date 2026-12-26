@@ -4523,6 +4523,7 @@ async fn run_front_loop(
     }
 
     let checked = evidence::run_evidence_chain(&reply, &turn_ev, evidence::EvidenceWhere::Front);
+    recall_sends(shared, &mut turn_ev);
     let checked = evidence::verify_file_and_channel_claims(&checked, &turn_ev);
     let (checked, _dropped_rows) = tables::task_rows_guard(
         shared.store.as_ref(),
@@ -6325,6 +6326,7 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
             .unwrap_or_else(|e| e.into_inner())
             .remove(&task_id);
         // After a restart there is nothing to judge links against.
+        let watched = seen.is_some();
         let mut del_ev = seen.unwrap_or_else(|| {
             let mut ev = evidence::TurnEvidence::default();
             ev.saw(&cleaned);
@@ -6336,7 +6338,13 @@ async fn deliver_task_result(shared: &AgentShared, task_id: i64) {
             .collect();
         // VISION V39, V45: run the exact same evidence chain on delegated answers.
         let checked = evidence::run_evidence_chain(&cleaned, &del_ev, evidence::EvidenceWhere::Delegated);
-        let checked = evidence::verify_file_and_channel_claims(&checked, &del_ev);
+        // Nor, then, anything to judge "I saved it" or "I sent it" against.
+        let checked = if watched {
+            recall_sends(shared, &mut del_ev);
+            evidence::verify_file_and_channel_claims(&checked, &del_ev)
+        } else {
+            checked
+        };
         apply_verify_record(&checked, shared.store.as_ref(), task_id)
     };
 
@@ -6634,6 +6642,27 @@ async fn send_produced(
 }
 
 /// One row of the action log; an outside server's arguments are not kept.
+/// What went out in the last day, so "I emailed it" after an approval in an
+/// earlier turn is not called a failure (which would get it sent twice).
+fn recall_sends(shared: &AgentShared, ev: &mut evidence::TurnEvidence) {
+    ev.data_dir = Some(shared.store.data_dir().to_path_buf());
+    let now = shared.clock.now_unix();
+    for row in shared.store.audit_list(500).unwrap_or_default() {
+        if !matches!(row.action.as_str(), "send_confirmed" | "send_accepted") || now - row.ts > 86_400.0 {
+            continue;
+        }
+        let channel = row
+            .detail
+            .as_deref()
+            .and_then(|d| d.split_whitespace().find_map(|w| w.strip_prefix("channel=")));
+        if let Some(c) = channel {
+            if !ev.sent_channels.iter().any(|have| have == c) {
+                ev.sent_channels.push(c.to_string());
+            }
+        }
+    }
+}
+
 fn audit_call(shared: &AgentShared, actor: &str, name: &str, raw_args: &str, ok: bool) {
     let shown: String = if name.starts_with("mcp__") {
         "(mcp args hidden)".to_string()
@@ -7739,6 +7768,36 @@ mod jobs_memory_tests {
         );
         agent.handle_app_message("yes", Some(1)).await;
         assert!(store.recent_tasks(5).unwrap().is_empty(), "the delete was started");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_send_or_file_from_an_earlier_turn_is_not_denied() {
+        let dir = std::env::temp_dir().join(format!("stick-earlier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store: Arc<dyn Store> = Arc::new(stick_store::SqliteStore::open(&dir).unwrap());
+        let now = 1_766_664_000.0;
+        store
+            .audit_add("front", "send_confirmed", Some("channel=gmail gmail=x1"), true, now - 60.0)
+            .unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("out/shortlist.pdf"), "x").unwrap();
+        let line = "Yes, I've sent it by email. I've saved it in out/shortlist.pdf.";
+        let channel = Arc::new(CaptureChannel {
+            sent: Mutex::new(Vec::new()),
+        });
+        let agent = Agent::new(
+            20,
+            Arc::clone(&store),
+            Arc::new(SeqProvider::new(vec![resp_text(line)])),
+            channel.clone(),
+            Arc::new(FakeClock::new(now)),
+            InterruptSignal::new(),
+            new_soft_interrupt_queue(),
+        );
+        agent.handle_app_message("did the shortlist go to her", Some(1)).await;
+        let said = channel.sent.lock().unwrap().join("\n");
+        assert!(said.contains("sent it by email") && said.contains("shortlist.pdf"), "{said}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

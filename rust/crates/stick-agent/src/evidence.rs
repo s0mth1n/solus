@@ -60,6 +60,8 @@ pub struct TurnEvidence {
     pub failed_reads: Vec<(String, String)>, // (subject, reason)
     pub sent_channels: Vec<String>,
     pub files_written: bool,
+    /// Where a file named in the reply may already be from an earlier turn.
+    pub data_dir: Option<std::path::PathBuf>,
 }
 
 impl TurnEvidence {
@@ -126,6 +128,18 @@ impl TurnEvidence {
                 | "edit_document"
                 | "shell"
                 | "execute_code"
+                | "edit_code"
+                | "export_patch"
+                | "restore_file"
+                | "sheet_create"
+                | "sheet_update"
+                | "expense_sheet"
+                | "docs_create"
+                | "drive_read"
+                | "memory_export"
+                | "image_generate"
+                | "mail_attachment"
+                | "send_download"
         ) {
             self.files_written = true;
         }
@@ -472,6 +486,19 @@ pub fn channel_backs(sentence: &str, channels: &[String]) -> bool {
     named.iter().any(|n| channels.iter().any(|c| c == n))
 }
 
+/// Whether the file a claim ends on is in his folder already.
+fn file_is_there(claim: &str, data_dir: Option<&Path>) -> bool {
+    let Some(dir) = data_dir else { return false };
+    let name = claim
+        .rsplit([' ', '`', '"', '\'', '\n'])
+        .next()
+        .unwrap_or("");
+    !name.is_empty()
+        && ["", "out", "downloads"]
+            .iter()
+            .any(|sub| dir.join(sub).join(name).is_file())
+}
+
 /// Withdraw unbacked "I put it in foo.pdf" claims (#62) and wrong-channel send claims (#301).
 pub fn verify_file_and_channel_claims(text: &str, ev: &TurnEvidence) -> String {
     static FILE_PUT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -487,7 +514,11 @@ pub fn verify_file_and_channel_claims(text: &str, ev: &TurnEvidence) -> String {
     });
     let mut out = Vec::new();
     for (s, sep) in lookup::split_sentences_with_seps(text) {
-        if !ev.files_written && file_put_re.is_match(&s) {
+        let unbacked_file = !ev.files_written
+            && file_put_re
+                .find(&s)
+                .is_some_and(|m| !file_is_there(m.as_str(), ev.data_dir.as_deref()));
+        if unbacked_file {
             out.push((
                 "No file was written: nothing in this run saved one. Say the word and I will build it.".to_string(),
                 sep,
